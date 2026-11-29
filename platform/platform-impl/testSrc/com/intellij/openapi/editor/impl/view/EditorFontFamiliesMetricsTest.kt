@@ -26,6 +26,12 @@ private const val FAMILY_DESCENT = 10
 private const val SHORT_FAMILY_DESCENT = 2
 private const val OTHER_WIDTH = 10
 private const val MISSING_FAMILY = "No Such Font Family"
+private const val LONG_LINE_LENGTH = 1500
+
+/**
+ * More lines than the chunk cache of an editor that is not showing keeps, so the layout of the last lines drops the first chunks.
+ */
+private const val LINES_OVER_CACHE_LIMIT = 15
 
 /**
  * Checks that the overhangs and the width estimates of the editor cover the resolved font families.
@@ -167,6 +173,46 @@ internal class EditorFontFamiliesMetricsTest {
     editor.view.textLayoutCache.invalidateLines(2, 2)
 
     assertThat(reachedLines(editor, 0..4)).containsExactly(1, 3)
+  }
+
+  @Test
+  fun `a line keeps its font families metric after the cache drops the layout of its chunk`(): Unit =
+    withVisibleEditor((0 until LINES_OVER_CACHE_LIMIT).joinToString("\n") { "line $it" }) { editor ->
+      val view = editor.view
+      view.resolveFontFamilies(listOf(value))
+      layOut(editor, 0 until LINES_OVER_CACHE_LIMIT)
+
+      val chunks = mutableListOf<LineChunk>()
+      view.textLayoutCache.getCachedLineLayout(2)!!.forEachChunk { chunks.add(it) }
+      assertThat(chunks).isNotEmpty().noneMatch { it.isLaidOut }
+      // The first lines have no text in the tall font family. They keep this metric without their fragments, so they reach no line.
+      assertThat(reachedLines(editor, 0..3)).isEmpty()
+    }
+
+  @Test
+  fun `a long line with a layout but no laid out chunk reaches the lines next to it`(): Unit =
+    withVisibleEditor("a\nb\n" + "c".repeat(LONG_LINE_LENGTH) + "\nd\ne") { editor ->
+      val view = editor.view
+      view.resolveFontFamilies(listOf(value))
+      layOut(editor, 0..4)
+
+      view.textLayoutCache.invalidateLines(2, 2)
+      // A query such as the bidi check of the caret creates the layout of the line and lays out no chunk of it.
+      view.textLayoutCache.getLineLayout(editor.document.documentText, 2)
+
+      assertThat(reachedLines(editor, 0..4)).containsExactly(1, 3)
+    }
+
+  @Test
+  fun `an empty line with a layout reaches no line`(): Unit = withVisibleEditor("a\n\nc") { editor ->
+    val view = editor.view
+    view.resolveFontFamilies(listOf(value))
+    layOut(editor, 0..2)
+
+    view.textLayoutCache.invalidateLines(1, 1)
+    view.textLayoutCache.getLineLayout(editor.document.documentText, 1)
+
+    assertThat(reachedLines(editor, 0..2)).isEmpty()
   }
 
   @Test

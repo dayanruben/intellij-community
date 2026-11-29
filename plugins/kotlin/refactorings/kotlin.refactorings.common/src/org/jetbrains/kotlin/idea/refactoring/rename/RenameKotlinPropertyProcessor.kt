@@ -335,7 +335,7 @@ class RenameKotlinPropertyProcessor : RenameKotlinPsiProcessor() {
   }
 
   /** @return whether [usage] refers to the getter named [oldGetterName], to the setter named [oldSetterName], or to the property */
-  internal fun usageKindOf(usage: UsageInfo, oldGetterName: String, oldSetterName: String): UsageKind {
+  internal fun getUsageKind(usage: UsageInfo, oldGetterName: String, oldSetterName: String): UsageKind {
       val refElement = usage.reference?.resolve()
       return if (refElement is PsiMethod) {
           val refElementName = refElement.name
@@ -488,7 +488,7 @@ class RenameKotlinPropertyProcessor : RenameKotlinPsiProcessor() {
               usages.toList()
           }
 
-          val refKindUsages = adjustedUsages.groupBy { usage: UsageInfo -> usageKindOf(usage, oldGetterName, oldSetterName) }
+          val refKindUsages = adjustedUsages.groupBy { usage: UsageInfo -> getUsageKind(usage, oldGetterName, oldSetterName) }
 
           adjustedUsages to refKindUsages
       }
@@ -542,12 +542,12 @@ class ModPlanKotlinPropertyRenameProvider :
    * class B : A() { override val first: Int = 2 }   // rename B.first: rename A.first instead?
    * ```
    */
-  override fun substitutionQuestions(subject: SymbolPointer, element: PsiElement): List<ModPlanQuestion> {
+  override fun createQuestionsBeforeSubstitute(subject: SymbolPointer, element: PsiElement): List<ModPlanQuestion> {
     val callableDeclaration = element.namedUnwrappedElement as? KtCallableDeclaration ?: return emptyList()
     if (callableDeclaration is KtProperty && callableDeclaration.isLocal) return emptyList()
     val deepestSuperDeclaration = processor.findDeepestOverriddenDeclaration(callableDeclaration)
     if (deepestSuperDeclaration == null || deepestSuperDeclaration == callableDeclaration) return emptyList()
-    return listOf(BasePropertyQuestion(subject, renameBaseDeclarationQuestion(callableDeclaration, listOf(deepestSuperDeclaration))))
+    return listOf(BasePropertyQuestion(subject, createRenameBaseDeclarationQuestion(callableDeclaration, listOf(deepestSuperDeclaration))))
   }
 
   /**
@@ -560,7 +560,7 @@ class ModPlanKotlinPropertyRenameProvider :
    * new AP().getFirst();   // rename getFirst to getSecond: rename setFirst as well?
    * ```
    */
-  override fun prepareQuestions(element: PsiElement, newName: String): List<ModPlanQuestion> {
+  override fun createQuestionsBeforePrepare(element: PsiElement, newName: String): List<ModPlanQuestion> {
     if (element !is KtLightMethod || propertyNameByAccessor(newName, element) == null) return emptyList()
     val propertyMethods = when (val namedUnwrappedElement = element.namedUnwrappedElement) {
       is KtProperty -> if (namedUnwrappedElement.isLocal) return emptyList() else LightClassUtil.getLightClassPropertyMethods(namedUnwrappedElement)

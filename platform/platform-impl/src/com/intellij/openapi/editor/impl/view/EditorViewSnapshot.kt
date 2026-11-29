@@ -4,22 +4,33 @@ package com.intellij.openapi.editor.impl.view
 import com.intellij.openapi.editor.markup.TextAttributes
 import java.awt.font.FontRenderContext
 
-internal data class EditorViewSnapshot(
+/**
+ * A getter of a metric, or of a value that the metrics give, fails when the snapshot has no metrics yet.
+ * [EditorView.getSnapshotWithMetrics] and [EditorView.getSnapshot] return a snapshot with metrics.
+ * Without metrics, [metrics] returns [EditorViewMetrics.UNINITIALIZED] and does not fail.
+ *
+ * A copy keeps the instance of the text layout inputs while their values stay equal, see [textLayoutInputs].
+ */
+@ConsistentCopyVisibility
+internal data class EditorViewSnapshot private constructor(
   private val fontRenderContext: FontRenderContext,
   private val metrics: EditorViewMetrics,
   private val fontResolver: EditorFontResolver,
   private val tabSize: Int,
   private val bidiFlags: Int,
   private val rtlEnabled: Boolean,
+  private val caretInsideTabs: Boolean,
   private val prefix: EditorPrefix?,
   private val paintCallback: Runnable?,
   private val gridSpec: CharacterGridSpec?,
   private val insets: EditorInsets,
+  private val textLayoutInputs: TextLayoutInputs,
 ) {
   constructor(
     fontRenderContext: FontRenderContext,
     tabSize: Int,
     rtlEnabled: Boolean,
+    caretInsideTabs: Boolean,
     insets: EditorInsets,
   ) : this(
     fontRenderContext = fontRenderContext,
@@ -28,23 +39,34 @@ internal data class EditorViewSnapshot(
     tabSize = tabSize,
     bidiFlags = 0,
     rtlEnabled = rtlEnabled,
+    caretInsideTabs = caretInsideTabs,
     prefix = null,
     paintCallback = null,
     gridSpec = null,
     insets = insets,
+    textLayoutInputs = createTextLayoutInputs(
+      fontRenderContext = fontRenderContext,
+      metrics = EditorViewMetrics.UNINITIALIZED,
+      fontResolver = EditorFontResolver.UNINITIALIZED,
+      tabSize = tabSize,
+      bidiFlags = 0,
+      rtlEnabled = rtlEnabled,
+      caretInsideTabs = caretInsideTabs,
+      gridSpec = null,
+    ),
   )
 
   fun fontRenderContext(): FontRenderContext = fontRenderContext
-  fun plainSpaceWidth(): Float = metrics.plainSpaceWidth
-  fun lineHeight(): Int = metrics.lineHeight
-  fun descent(): Int = metrics.descent
-  fun charHeight(): Int = metrics.charHeight
-  fun capHeight(): Int = metrics.capHeight
-  fun caretHeight(): Int = metrics.caretHeight
-  fun caretTopOverhang(): Int = metrics.caretTopOverhang
-  fun ascent(): Int = metrics.ascent
+  fun plainSpaceWidth(): Float = requireMetrics().plainSpaceWidth
+  fun lineHeight(): Int = requireMetrics().lineHeight
+  fun descent(): Int = requireMetrics().descent
+  fun charHeight(): Int = requireMetrics().charHeight
+  fun capHeight(): Int = requireMetrics().capHeight
+  fun caretHeight(): Int = requireMetrics().caretHeight
+  fun caretTopOverhang(): Int = requireMetrics().caretTopOverhang
+  fun ascent(): Int = requireMetrics().ascent
   fun prefixText(): String? = prefix?.prefixText
-  fun prefixLayout(): LineLayout? = prefix?.prefixLayout
+  fun prefixLayout(): StandaloneTextLayout? = prefix?.prefixLayout
   fun prefixAttributes(): TextAttributes? = prefix?.prefixAttributes
   fun tabSize(): Int = tabSize
   fun bidiFlags(): Int = bidiFlags
@@ -65,7 +87,7 @@ internal data class EditorViewSnapshot(
    * The width comes from the editor fonts alone, so the font families of the text do not change the grid.
    */
   fun gridCellWidth(): Float {
-    return metrics.maxCharWidth * requireGridSpec().columnSpacing
+    return requireMetrics().maxCharWidth * requireGridSpec().columnSpacing
   }
 
   private fun requireGridSpec(): CharacterGridSpec {
@@ -73,9 +95,19 @@ internal data class EditorViewSnapshot(
   }
 
   /**
+   * Returns the fragment of a tab character.
+   * Its values come from this snapshot: the tab size, the plain space width and the caret-inside-tabs setting.
+   */
+  fun tabFragment(): TabFragment {
+    requireMetrics()
+    return textLayoutInputs.tabFragment
+  }
+
+  /**
    * Returns how far text can reach above its line, in the editor fonts and in the resolved font families.
    */
   fun topOverhang(): Int {
+    val metrics = requireMetrics()
     return maxOf(metrics.topOverhang, fontResolver.fontFamiliesAscent() - metrics.ascent)
   }
 
@@ -83,6 +115,7 @@ internal data class EditorViewSnapshot(
    * Returns how far text can reach below its line, in the editor fonts and in the resolved font families.
    */
   fun bottomOverhang(): Int {
+    val metrics = requireMetrics()
     return maxOf(metrics.bottomOverhang, fontResolver.fontFamiliesDescent() - metrics.descent)
   }
 
@@ -91,14 +124,34 @@ internal data class EditorViewSnapshot(
    * The value of the editor fonts alone is in [metrics].
    */
   fun maxCharWidth(): Float {
-    return maxOf(metrics.maxCharWidth, fontResolver.fontFamiliesMaxCharWidth())
+    return maxOf(requireMetrics().maxCharWidth, fontResolver.fontFamiliesMaxCharWidth())
+  }
+
+  /**
+   * Returns the values of this snapshot that a text layout reads.
+   * The instance changes only when a value changes, so a cache of layouts can compare the instances.
+   * The snapshot must have metrics and a font resolver, see [EditorView.getSnapshotForTextLayout].
+   */
+  fun textLayoutInputs(): TextLayoutInputs {
+    requireMetrics()
+    requireFontResolver()
+    return textLayoutInputs
+  }
+
+  private fun requireFontResolver() {
+    check(fontResolver !== EditorFontResolver.UNINITIALIZED) { "The snapshot must have a font resolver, see EditorView.getSnapshotForTextLayout" }
+  }
+
+  private fun requireMetrics(): EditorViewMetrics {
+    check(metrics !== EditorViewMetrics.UNINITIALIZED) { "The snapshot must have metrics, see EditorView.getSnapshotWithMetrics" }
+    return metrics
   }
 
   fun withFontRenderContext(fontRenderContext: FontRenderContext): EditorViewSnapshot {
     return if (fontRenderContext === this.fontRenderContext) {
       this
     } else {
-      copy(fontRenderContext = fontRenderContext)
+      copy(fontRenderContext = fontRenderContext).withDerivedTextLayoutInputs()
     }
   }
 
@@ -106,7 +159,7 @@ internal data class EditorViewSnapshot(
     return if (metrics === this.metrics) {
       this
     } else {
-      copy(metrics = metrics)
+      copy(metrics = metrics).withDerivedTextLayoutInputs()
     }
   }
 
@@ -114,7 +167,7 @@ internal data class EditorViewSnapshot(
     return if (fontResolver === this.fontResolver) {
       this
     } else {
-      copy(fontResolver = fontResolver)
+      copy(fontResolver = fontResolver).withDerivedTextLayoutInputs()
     }
   }
 
@@ -122,7 +175,7 @@ internal data class EditorViewSnapshot(
     return if (tabSize == this.tabSize) {
       this
     } else {
-      copy(tabSize = tabSize)
+      copy(tabSize = tabSize).withDerivedTextLayoutInputs()
     }
   }
 
@@ -130,7 +183,7 @@ internal data class EditorViewSnapshot(
     return if (bidiFlags == this.bidiFlags) {
       this
     } else {
-      copy(bidiFlags = bidiFlags)
+      copy(bidiFlags = bidiFlags).withDerivedTextLayoutInputs()
     }
   }
 
@@ -138,7 +191,15 @@ internal data class EditorViewSnapshot(
     return if (rtlEnabled == this.rtlEnabled) {
       this
     } else {
-      copy(rtlEnabled = rtlEnabled)
+      copy(rtlEnabled = rtlEnabled).withDerivedTextLayoutInputs()
+    }
+  }
+
+  fun withCaretInsideTabs(caretInsideTabs: Boolean): EditorViewSnapshot {
+    return if (caretInsideTabs == this.caretInsideTabs) {
+      this
+    } else {
+      copy(caretInsideTabs = caretInsideTabs).withDerivedTextLayoutInputs()
     }
   }
 
@@ -150,7 +211,7 @@ internal data class EditorViewSnapshot(
     }
   }
 
-  fun withPrefixLayout(prefixLayout: LineLayout?): EditorViewSnapshot {
+  fun withPrefixLayout(prefixLayout: StandaloneTextLayout?): EditorViewSnapshot {
     return withPrefix(prefix?.withPrefixLayout(prefixLayout))
   }
 
@@ -166,7 +227,7 @@ internal data class EditorViewSnapshot(
     return if (gridSpec == this.gridSpec) {
       this
     } else {
-      copy(gridSpec = gridSpec)
+      copy(gridSpec = gridSpec).withDerivedTextLayoutInputs()
     }
   }
 
@@ -177,4 +238,48 @@ internal data class EditorViewSnapshot(
       copy(insets = insets)
     }
   }
+
+  /**
+   * Derives the text layout inputs from the values of this snapshot.
+   * It keeps the instance of the inputs when their values are equal.
+   */
+  private fun withDerivedTextLayoutInputs(): EditorViewSnapshot {
+    val inputs = createTextLayoutInputs(
+      fontRenderContext = fontRenderContext,
+      metrics = metrics,
+      fontResolver = fontResolver,
+      tabSize = tabSize,
+      bidiFlags = bidiFlags,
+      rtlEnabled = rtlEnabled,
+      caretInsideTabs = caretInsideTabs,
+      gridSpec = gridSpec,
+    )
+    return if (inputs == textLayoutInputs) {
+      this
+    } else {
+      copy(textLayoutInputs = inputs)
+    }
+  }
+}
+
+private fun createTextLayoutInputs(
+  fontRenderContext: FontRenderContext,
+  metrics: EditorViewMetrics,
+  fontResolver: EditorFontResolver,
+  tabSize: Int,
+  bidiFlags: Int,
+  rtlEnabled: Boolean,
+  caretInsideTabs: Boolean,
+  gridSpec: CharacterGridSpec?,
+): TextLayoutInputs {
+  return TextLayoutInputs(
+    fontRenderContext = fontRenderContext,
+    editorFonts = fontResolver.editorFonts(),
+    specialCharacterFont = fontResolver.specialCharacterFont(),
+    metrics = metrics,
+    tabFragment = TabFragment(tabSize, metrics.plainSpaceWidth, caretInsideTabs),
+    rtlEnabled = rtlEnabled,
+    bidiFlags = bidiFlags,
+    gridSpec = gridSpec,
+  )
 }

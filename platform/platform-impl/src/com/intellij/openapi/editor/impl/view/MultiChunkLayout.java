@@ -5,13 +5,11 @@ import org.jetbrains.annotations.NotNull;
 
 import java.util.function.Consumer;
 
-final class MultiChunkLayout extends LineLayout {
+final class MultiChunkLayout extends DocumentLineLayout {
   private final LineBidiRun[] runsInLogicalOrder;
-  private final LineBidiRun[] runsInVisualOrder;
 
-  MultiChunkLayout(LineBidiRun @NotNull [] runsInLogicalOrder, LineBidiRun @NotNull [] runsInVisualOrder) {
+  MultiChunkLayout(LineBidiRun @NotNull [] runsInLogicalOrder) {
     this.runsInLogicalOrder = runsInLogicalOrder;
-    this.runsInVisualOrder = runsInVisualOrder;
   }
 
   @Override
@@ -20,6 +18,15 @@ final class MultiChunkLayout extends LineLayout {
     for (int i = 0; i < runsInLogicalOrder.length; i++) {
       runsInLogicalOrder[i].forEachChunk(action);
     }
+  }
+
+  @Override
+  int getFontFamiliesMetric(boolean descent) {
+    int max = -1;
+    for (LineBidiRun run : runsInLogicalOrder) {
+      max = Math.max(max, run.getFontFamiliesMetric(descent));
+    }
+    return max;
   }
 
   @Override
@@ -73,10 +80,5 @@ final class MultiChunkLayout extends LineLayout {
   @Override
   LineBidiRun @NotNull [] getRunsInLogicalOrder() {
     return runsInLogicalOrder;
-  }
-
-  @Override
-  LineBidiRun @NotNull [] getRunsInVisualOrder() {
-    return runsInVisualOrder;
   }
 }

@@ -23,6 +23,21 @@ public class K2PlainTextImportsCopyPastePostProcessorTestGenerated extends Abstr
         KotlinTestUtils.runTest(this::doTest, this, testDataFilePath);
     }
 
+    @TestMetadata("CommentAfterImports.test")
+    public void testCommentAfterImports() throws Exception {
+        runTest("testData/copyPaste/plainTextImports/CommentAfterImports.test");
+    }
+
+    @TestMetadata("CommentBeforeNonImport.test")
+    public void testCommentBeforeNonImport() throws Exception {
+        runTest("testData/copyPaste/plainTextImports/CommentBeforeNonImport.test");
+    }
+
+    @TestMetadata("CommentBetweenImports.test")
+    public void testCommentBetweenImports() throws Exception {
+        runTest("testData/copyPaste/plainTextImports/CommentBetweenImports.test");
+    }
+
     @TestMetadata("DuplicateImport.test")
     public void testDuplicateImport() throws Exception {
         runTest("testData/copyPaste/plainTextImports/DuplicateImport.test");
@@ -38,8 +53,58 @@ public class K2PlainTextImportsCopyPastePostProcessorTestGenerated extends Abstr
         runTest("testData/copyPaste/plainTextImports/ImportInScript.test");
     }
 
+    @TestMetadata("LeadingBlockCommentBeforeImport.test")
+    public void testLeadingBlockCommentBeforeImport() throws Exception {
+        runTest("testData/copyPaste/plainTextImports/LeadingBlockCommentBeforeImport.test");
+    }
+
+    @TestMetadata("LeadingCommentBeforeImport.test")
+    public void testLeadingCommentBeforeImport() throws Exception {
+        runTest("testData/copyPaste/plainTextImports/LeadingCommentBeforeImport.test");
+    }
+
+    @TestMetadata("NestedBlockCommentBeforeImport.test")
+    public void testNestedBlockCommentBeforeImport() throws Exception {
+        runTest("testData/copyPaste/plainTextImports/NestedBlockCommentBeforeImport.test");
+    }
+
     @TestMetadata("NonLeadingImport.test")
     public void testNonLeadingImport() throws Exception {
         runTest("testData/copyPaste/plainTextImports/NonLeadingImport.test");
+    }
+
+    @TestMetadata("PasteAfterLineComment.test")
+    public void testPasteAfterLineComment() throws Exception {
+        runTest("testData/copyPaste/plainTextImports/PasteAfterLineComment.test");
+    }
+
+    @TestMetadata("PasteIntoBlockComment.test")
+    public void testPasteIntoBlockComment() throws Exception {
+        runTest("testData/copyPaste/plainTextImports/PasteIntoBlockComment.test");
+    }
+
+    @TestMetadata("PasteIntoKDoc.test")
+    public void testPasteIntoKDoc() throws Exception {
+        runTest("testData/copyPaste/plainTextImports/PasteIntoKDoc.test");
+    }
+
+    @TestMetadata("PasteIntoString.test")
+    public void testPasteIntoString() throws Exception {
+        runTest("testData/copyPaste/plainTextImports/PasteIntoString.test");
+    }
+
+    @TestMetadata("TrailingCommentOnDuplicateImport.test")
+    public void testTrailingCommentOnDuplicateImport() throws Exception {
+        runTest("testData/copyPaste/plainTextImports/TrailingCommentOnDuplicateImport.test");
+    }
+
+    @TestMetadata("TrailingCommentOnImport.test")
+    public void testTrailingCommentOnImport() throws Exception {
+        runTest("testData/copyPaste/plainTextImports/TrailingCommentOnImport.test");
+    }
+
+    @TestMetadata("TrailingCommentsOnImportsAmongExistingImports.test")
+    public void testTrailingCommentsOnImportsAmongExistingImports() throws Exception {
+        runTest("testData/copyPaste/plainTextImports/TrailingCommentsOnImportsAmongExistingImports.test");
     }
 }

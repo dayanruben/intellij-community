@@ -8,6 +8,7 @@ import com.intellij.openapi.editor.Inlay
 import com.intellij.openapi.editor.ex.BidiTextDirection
 import com.intellij.openapi.editor.ex.EditorEx
 import com.intellij.openapi.editor.ex.EditorSettingsExternalizable
+import com.intellij.openapi.editor.impl.EditorModelFixture
 import com.intellij.openapi.editor.impl.EditorViewAccessor
 import com.intellij.openapi.editor.impl.editorModelFixture
 import com.intellij.openapi.editor.markup.TextAttributes
@@ -139,6 +140,60 @@ class EditorViewSnapshotTest {
       !rtlEnabled,
       view.isRtlEnabled,
       "The view takes the RTL setting from the editor settings",
+    )
+  }
+
+  @Test
+  fun `test turning RTL on reverses the right-to-left text of a laid out line`(): Unit = fixture.runTest {
+    initText("abc \u05d0\u05d1\u05d2 def\n")
+    editor.settings.isRtlEnabled = false
+    assertEquals(
+      5,
+      editor.offsetToVisualPosition(5).column,
+      "Without RTL, the Hebrew letters keep their logical order",
+    )
+    editor.settings.isRtlEnabled = true
+    assertEquals(
+      6,
+      editor.offsetToVisualPosition(5).column,
+      "With RTL, the line is laid out again, and the Hebrew letters go from right to left",
+    )
+  }
+
+  @Test
+  fun `test the caret-inside-tabs setting of one editor reaches its tabs`(): Unit = fixture.runTest {
+    initText("\tb")
+    editor.settings.setTabSize(4)
+    editor.settings.isCaretInsideTabs = true
+    assertEquals(
+      1,
+      editor.xyToVisualPosition(insideFirstTabColumn()).column,
+      "With the caret inside tabs, an x inside a tab maps to a column inside it",
+    )
+    editor.settings.isCaretInsideTabs = false
+    assertEquals(
+      0,
+      editor.xyToVisualPosition(insideFirstTabColumn()).column,
+      "Without the caret inside tabs, an x in the first half of a tab maps to its start",
+    )
+  }
+
+  @Test
+  fun `test the column mode puts the caret inside tabs`(): Unit = fixture.runTest {
+    initText("\tb")
+    editor.settings.setTabSize(4)
+    editor.settings.isCaretInsideTabs = false
+    editorEx.isColumnMode = true
+    assertEquals(
+      1,
+      editor.xyToVisualPosition(insideFirstTabColumn()).column,
+      "The column mode puts the caret inside tabs, also over the setting of the editor",
+    )
+    editorEx.isColumnMode = false
+    assertEquals(
+      0,
+      editor.xyToVisualPosition(insideFirstTabColumn()).column,
+      "Without the column mode, the setting of the editor holds again",
     )
   }
 
@@ -477,5 +532,10 @@ class EditorViewSnapshotTest {
     private const val REINIT_COUNT = 200
     private const val TIMEOUT_SECONDS = 30L
     private const val GAP = 5
+
+    /**
+     * Returns a point in the first column of a tab at the line start. With a tab size of 4, the tab stop is 40 pixels away.
+     */
+    private fun insideFirstTabColumn(): Point = Point(EditorModelFixture.TEST_CHAR_WIDTH + 2, 0)
   }
 }

@@ -2,12 +2,20 @@
 package com.jetbrains.python;
 
 import com.intellij.idea.TestFor;
+import com.intellij.openapi.application.ReadAction;
+import com.intellij.openapi.application.WriteAction;
+import com.intellij.openapi.module.Module;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.RecursionManager;
+import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiFile;
+import com.intellij.testFramework.TestDataPath;
+import com.intellij.testFramework.fixtures.CodeInsightTestFixture;
+import com.intellij.testFramework.junit5.TestApplication;
+import com.intellij.testFramework.junit5.fixture.TestFixture;
 import com.jetbrains.python.allure.Layers;
 import com.jetbrains.python.allure.Subsystems;
-import com.jetbrains.python.fixtures.PyTestCase;
+import com.jetbrains.python.fixtures.PyTestFixture;
 import com.jetbrains.python.inspections.PyTypeCheckerInspectionTest;
 import com.jetbrains.python.psi.PyExpression;
 import com.jetbrains.python.psi.types.PyAnyType;
@@ -23,18 +31,37 @@ import com.jetbrains.python.psi.types.PyTypeVarType;
 import com.jetbrains.python.psi.types.PyTypeVarTypeImpl;
 import com.jetbrains.python.psi.types.PyUnionType;
 import com.jetbrains.python.psi.types.TypeEvalContext;
-import junit.framework.ComparisonFailure;
 import org.jetbrains.annotations.NotNull;
+import org.junit.jupiter.api.Test;
+import org.opentest4j.AssertionFailedError;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.List;
 import java.util.Map;
+
+import static com.jetbrains.python.fixtures.PyTestFixture.assertType;
+import static com.jetbrains.python.fixtures.PyTestFixture.fixme;
+import static com.jetbrains.python.fixtures.PyTestFixtures.pyTestFixture;
+import static com.jetbrains.python.fixtures.PyTestFixtures.pyTestModuleFixture;
+import static com.jetbrains.python.fixtures.PyTestFixtures.pyTestProjectFixture;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * legacy, use a `PyCodeInsightTestCase` suite
  */
+@TestApplication
+@TestDataPath("$PROJECT_ROOT/community/python/testData")
 @Subsystems.CodeInsight
 @Layers.Functional
-public class Py3TypeTest extends PyTestCase {
+public class Py3TypeTest {
+  private static final TestFixture<Project> projectFixture = pyTestProjectFixture();
+  private static final TestFixture<Module> moduleFixture = pyTestModuleFixture(projectFixture);
+  private final TestFixture<PyTestFixture> py = pyTestFixture(moduleFixture);
+
   public static final String TEST_DIRECTORY = "/types/";
 
   @TestFor(issues = "PY-76659")
@@ -61,6 +88,7 @@ public class Py3TypeTest extends PyTestCase {
   }
 
   @TestFor(issues = "PY-21655")
+  @Test
   public void testUsageOfFunctionDecoratedWithAsyncioCoroutine() {
     doMultiFileTest("Literal[3]",
                     """
@@ -75,6 +103,7 @@ public class Py3TypeTest extends PyTestCase {
   }
 
   @TestFor(issues = "PY-21655")
+  @Test
   public void testUsageOfFunctionDecoratedWithTypesCoroutine() {
     doMultiFileTest("Literal[3]",
                     """
@@ -90,6 +119,7 @@ public class Py3TypeTest extends PyTestCase {
   }
 
   @TestFor(issues = "PY-26847")
+  @Test
   public void testAwaitOnImportedCoroutine() {
     doMultiFileTest("Any",
                     """
@@ -146,7 +176,9 @@ public class Py3TypeTest extends PyTestCase {
    * @see #testRecursiveDictTopDown()
    * @see PyTypeCheckerInspectionTest#testRecursiveDictAttribute()
    */
+  @Test
   public void testRecursiveDictBottomUp() {
+    CodeInsightTestFixture myFixture = py.get().getFixture();
     String text = """
       class C:
           def f(self, x):
@@ -155,13 +187,15 @@ public class Py3TypeTest extends PyTestCase {
               expr = self.foo
       """;
     myFixture.configureByText(PythonFileType.INSTANCE, text);
-    PyExpression dict = myFixture.findElementByText("{'foo': self.foo}", PyExpression.class);
+    PyExpression dict = ReadAction.computeBlocking(() -> myFixture.findElementByText("{'foo': self.foo}", PyExpression.class));
     assertExpressionType("dict[str, Unknown]", dict);
-    final PyExpression expr = myFixture.findElementByText("expr", PyExpression.class);
+    final PyExpression expr = ReadAction.computeBlocking(() -> myFixture.findElementByText("expr", PyExpression.class));
     assertExpressionType("dict[str, Unknown]", expr);
   }
 
+  @Test
   public void testRecursiveDictTopDown() {
+    CodeInsightTestFixture myFixture = py.get().getFixture();
     String text = """
       class C:
           def f(self, x):
@@ -170,15 +204,16 @@ public class Py3TypeTest extends PyTestCase {
               expr = self.foo
       """;
     myFixture.configureByText(PythonFileType.INSTANCE, text);
-    final PyExpression expr = myFixture.findElementByText("expr", PyExpression.class);
+    final PyExpression expr = ReadAction.computeBlocking(() -> myFixture.findElementByText("expr", PyExpression.class));
     assertExpressionType("dict[str, Unknown]", expr);
-    PyExpression dict = myFixture.findElementByText("{'foo': self.foo}", PyExpression.class);
+    PyExpression dict = ReadAction.computeBlocking(() -> myFixture.findElementByText("{'foo': self.foo}", PyExpression.class));
     assertExpressionType("dict[str, Unknown]", dict);
   }
-
 
   @TestFor(issues = "PY-90122")
+  @Test
   public void testLoopFixedPointAnalysisThreshold() {
+    CodeInsightTestFixture myFixture = py.get().getFixture();
     myFixture.configureByText(PythonFileType.INSTANCE, """
       def input_data_valid(levels: int):
           data = ["foo"]
@@ -186,9 +221,9 @@ public class Py3TypeTest extends PyTestCase {
               data = [data for _ in range(levels)]
           expr = data
       """);
-    PyExpression expr = myFixture.findElementByText("expr", PyExpression.class);
+    PyExpression expr = ReadAction.computeBlocking(() -> myFixture.findElementByText("expr", PyExpression.class));
     TypeEvalContext context = TypeEvalContext.codeAnalysis(myFixture.getProject(), myFixture.getFile());
-    PyType type = context.getType(expr);
+    PyType type = ReadAction.computeBlocking(() -> context.getType(expr));
 
     int[] classTypeCount = new int[]{0};
     PyRecursiveTypeVisitor.traverse(type, context, new PyRecursiveTypeVisitor.PyTypeTraverser() {
@@ -198,15 +233,16 @@ public class Py3TypeTest extends PyTestCase {
         return PyRecursiveTypeVisitor.Traversal.CONTINUE;
       }
     });
-    assertInstanceOf(type, PyUnionType.class);
-    assertTrue("%d class types in the resulting union type".formatted(classTypeCount[0]), classTypeCount[0] < 100);
+    assertInstanceOf(PyUnionType.class, type);
+    assertTrue(classTypeCount[0] < 100, "%d class types in the resulting union type".formatted(classTypeCount[0]));
   }
 
   @TestFor(issues = "PY-54336")
+  @Test
   public void testCyclePreventionDuringGenericsSubstitution() {
     PyTypeVarType typeVarT = new PyTypeVarTypeImpl("T", PyAnyType.getUnknown());
     PyTypeVarType typeVarV = new PyTypeVarTypeImpl("V", PyAnyType.getUnknown());
-    TypeEvalContext context = TypeEvalContext.codeInsightFallback(myFixture.getProject());
+    TypeEvalContext context = TypeEvalContext.codeInsightFallback(py.get().getFixture().getProject());
     PyType substituted;
 
     substituted = PyTypeChecker.substitute(typeVarT, new GenericSubstitutions(Map.of(typeVarT, typeVarT)), context);
@@ -217,7 +253,7 @@ public class Py3TypeTest extends PyTestCase {
 
     PyCallableType callable = new PyCallableTypeImpl(List.of(), typeVarT);
     substituted = PyTypeChecker.substitute(callable, new GenericSubstitutions(Map.of(typeVarT, typeVarV, typeVarV, callable)), context);
-    PyCallableType substitutedCallable = assertInstanceOf(substituted, PyCallableType.class);
+    PyCallableType substitutedCallable = assertInstanceOf(PyCallableType.class, substituted);
     assertEquals(PyAnyType.getUnknown(), substitutedCallable.getReturnType(context));
 
     // A cyclic substitution where each hop rebuilds the type variable in its `type[T]` (definition) form, so every
@@ -232,8 +268,9 @@ public class Py3TypeTest extends PyTestCase {
     assertEquals(typeVarTClass, substituted);
   }
 
-
+  @Test
   public void testTypeGuardCannotBeReturned() {
+    CodeInsightTestFixture myFixture = py.get().getFixture();
     myFixture.configureByText(PythonFileType.INSTANCE, """
       from typing import List
       from typing import TypeGuard
@@ -248,11 +285,11 @@ public class Py3TypeTest extends PyTestCase {
       def func2(val):
           expr = func1(val)                    
       """);
-    final PyExpression expr = myFixture.findElementByText("expr", PyExpression.class);
-    final Project project = expr.getProject();
-    final PsiFile containingFile = expr.getContainingFile();
-    final PyType type = TypeEvalContext.userInitiated(project, containingFile).getType(expr);
-    assertFalse("type is instance of PyNarrowedType ", type instanceof PyNarrowedType);
+    final PyExpression expr = ReadAction.computeBlocking(() -> myFixture.findElementByText("expr", PyExpression.class));
+    final Project project = ReadAction.computeBlocking(() -> expr.getProject());
+    final PsiFile containingFile = ReadAction.computeBlocking(() -> expr.getContainingFile());
+    final PyType type = ReadAction.computeBlocking(() -> TypeEvalContext.userInitiated(project, containingFile).getType(expr));
+    assertFalse(type instanceof PyNarrowedType, "type is instance of PyNarrowedType ");
   }
 
   @TestFor(issues = "PY-62078")
@@ -277,6 +314,7 @@ public class Py3TypeTest extends PyTestCase {
   }
 
   @TestFor(issues = "PY-86928")
+  @Test
   public void testProperlyImportedQualifiedNameInTypeHint() {
     doMultiFileTest("MyClass", """
       from lib import f
@@ -286,6 +324,7 @@ public class Py3TypeTest extends PyTestCase {
   }
 
   @TestFor(issues = "PY-86928")
+  @Test
   public void testProperlyImportedQualifiedNameFromNamespacePackageInTypeHint() {
     doMultiFileTest("MyClass", """
       from lib import f
@@ -295,14 +334,22 @@ public class Py3TypeTest extends PyTestCase {
   }
 
   @TestFor(issues = "PY-83529")
+  @Test
   public void testImportNestedBinarySubModule() {
-    String testDir = TEST_DIRECTORY + getTestName(false);
-    runWithAdditionalClassEntryInSdkRoots(testDir + "/site-packages", () -> {
-      runWithAdditionalClassEntryInSdkRoots(testDir + "/python_stubs", () -> {
+    String testDir = TEST_DIRECTORY + py.get().getTestName(false);
+    py.get().runWithAdditionalClassEntryInSdkRoots(testDir + "/site-packages", () -> {
+      py.get().runWithAdditionalClassEntryInSdkRoots(testDir + "/python_stubs", () -> {
         doTest("pkg", """
           import pkg.subpkg
           expr = pkg
           """);
+        VirtualFile firstFile = ReadAction.computeBlocking(() -> py.get().getFixture().getFile().getVirtualFile());
+        try {
+          WriteAction.runAndWait(() -> firstFile.delete(this));
+        }
+        catch (IOException e) {
+          throw new UncheckedIOException(e);
+        }
         doTest("pkg.subpkg", """
           import pkg.subpkg
           expr = pkg.subpkg
@@ -312,6 +359,7 @@ public class Py3TypeTest extends PyTestCase {
   }
 
   @TestFor(issues = "PY-88477")
+  @Test
   public void testHeterogeneousEnumValues() {
     doTest("tuple[Literal[1, \"\"], Literal[1], Literal[\"\"]]",
            """
@@ -326,8 +374,9 @@ public class Py3TypeTest extends PyTestCase {
   }
 
   @TestFor(issues = "PY-79198")
+  @Test
   public void testEnumNameLiteralValues() {
-    runWithAdditionalFileInLibDir("mod.py", """
+    py.get().runWithAdditionalFileInLibDir("mod.py", """
       from enum import Enum
 
       class E(Enum):
@@ -347,8 +396,9 @@ public class Py3TypeTest extends PyTestCase {
   }
 
   @TestFor(issues="PY-79204")
+  @Test
   public void testInferParameterFromDecoratorNoReturnAnnotation() {
-    RecursionManager.assertOnRecursionPrevention(myFixture.getTestRootDisposable());
+    RecursionManager.assertOnRecursionPrevention(py.get().getTestRootDisposable());
     doTest("int", """
       from typing import Callable
 
@@ -361,8 +411,9 @@ public class Py3TypeTest extends PyTestCase {
   }
 
   @TestFor(issues="PY-79204")
+  @Test
   public void testInferParameterFromDecoratorUntypedInnermostFallsBackToOuter() {
-    RecursionManager.assertOnRecursionPrevention(myFixture.getTestRootDisposable());
+    RecursionManager.assertOnRecursionPrevention(py.get().getTestRootDisposable());
     doTest("int", """
       from collections.abc import Callable
 
@@ -378,8 +429,9 @@ public class Py3TypeTest extends PyTestCase {
   }
 
   @TestFor(issues="PY-79204")
+  @Test
   public void testInferParameterFromDecoratorKnownDecoratorDoesNotOverrideSelf() {
-    RecursionManager.assertOnRecursionPrevention(myFixture.getTestRootDisposable());
+    RecursionManager.assertOnRecursionPrevention(py.get().getTestRootDisposable());
     doTest("Self@A", """
       class A:
           @property
@@ -389,6 +441,7 @@ public class Py3TypeTest extends PyTestCase {
   }
 
   @TestFor(issues="PY-12592")
+  @Test
   public void testListLiteralSpreadType() {
     doTest("list[int]", """
       expr = [*[1]]
@@ -396,6 +449,7 @@ public class Py3TypeTest extends PyTestCase {
   }
 
   @TestFor(issues="PY-12592")
+  @Test
   public void testStarTargetInTupleUnpackingType() {
     doTest("list[str]", """
       a = (1, "b")
@@ -405,6 +459,7 @@ public class Py3TypeTest extends PyTestCase {
   }
 
   @TestFor(issues="PY-12592")
+  @Test
   public void testNestedTailTargetAfterStarInTupleUnpackingType() {
     doTest("Literal[\"b\"]", """
       a = (1, (2, "b"))
@@ -414,6 +469,7 @@ public class Py3TypeTest extends PyTestCase {
   }
 
   @TestFor(issues="PY-12592")
+  @Test
   public void testNestedSequenceTargetInTupleUnpacking() {
     doTest("tuple[int, int]", """
       data = [[1, 2]]
@@ -423,6 +479,7 @@ public class Py3TypeTest extends PyTestCase {
   }
 
   @TestFor(issues="PY-89352")
+  @Test
   public void testHeadTypeInHomogeneousTupleStarTargetUnpacking() {
     doTest("int", """
       a: tuple[int, ...]
@@ -432,6 +489,7 @@ public class Py3TypeTest extends PyTestCase {
   }
 
   @TestFor(issues="PY-89352")
+  @Test
   public void testTailTypeInHomogeneousTupleStarTargetUnpacking() {
     doTest("list[int]", """
       a: tuple[int, ...]
@@ -441,6 +499,7 @@ public class Py3TypeTest extends PyTestCase {
   }
 
   @TestFor(issues = "PY-89956")
+  @Test
   public void testLongDefUseChainStackOverflow() {
     String code = """
                   x = 0
@@ -452,6 +511,7 @@ public class Py3TypeTest extends PyTestCase {
 
   // PY-37275
   @TestFor(issues = "PY-37275")
+  @Test
   public void testFunctoolsPartialPositionalBinding() {
     doTest("(b: str, c: float | int) -> bool", """
       import functools
@@ -462,6 +522,7 @@ public class Py3TypeTest extends PyTestCase {
 
   // PY-37275
   @TestFor(issues = "PY-37275")
+  @Test
   public void testFunctoolsPartialKeywordBinding() {
     doTest("(a: int, b: str) -> bool", """
       import functools
@@ -472,6 +533,7 @@ public class Py3TypeTest extends PyTestCase {
 
   // PY-37275
   @TestFor(issues = "PY-37275")
+  @Test
   public void testFunctoolsPartialMixedBinding() {
     doTest("(b: str) -> bool", """
       import functools
@@ -482,6 +544,7 @@ public class Py3TypeTest extends PyTestCase {
 
   // PY-37275
   @TestFor(issues = "PY-37275")
+  @Test
   public void testFunctoolsPartialNoBoundArgs() {
     doTest("(a: int, b: str) -> bool", """
       import functools
@@ -492,6 +555,7 @@ public class Py3TypeTest extends PyTestCase {
 
   // PY-37275
   @TestFor(issues = "PY-37275")
+  @Test
   public void testFunctoolsPartialAllBound() {
     doTest("() -> bool", """
       import functools
@@ -502,6 +566,7 @@ public class Py3TypeTest extends PyTestCase {
 
   // PY-37275
   @TestFor(issues = "PY-37275")
+  @Test
   public void testFunctoolsPartialArgsPreservedAfterExplicitPositionalBinding() {
     doTest("(*args: int) -> None", """
       import functools
@@ -512,6 +577,7 @@ public class Py3TypeTest extends PyTestCase {
 
   // PY-37275
   @TestFor(issues = "PY-37275")
+  @Test
   public void testFunctoolsPartialKwargsPreservedAfterExplicitKeywordBinding() {
     doTest("(**kwargs: str) -> None", """
       import functools
@@ -522,6 +588,7 @@ public class Py3TypeTest extends PyTestCase {
 
   // PY-37275
   @TestFor(issues = "PY-37275")
+  @Test
   public void testFunctoolsPartialOverBoundPositional() {
     doTest("() -> bool", """
       import functools
@@ -532,6 +599,7 @@ public class Py3TypeTest extends PyTestCase {
 
   // PY-37275
   @TestFor(issues = "PY-37275")
+  @Test
   public void testFunctoolsPartialExtraKeywordBound() {
     doTest("() -> bool", """
       import functools
@@ -542,6 +610,7 @@ public class Py3TypeTest extends PyTestCase {
 
   // PY-37275
   @TestFor(issues = "PY-37275")
+  @Test
   public void testFunctoolsPartialDoubleBinding() {
     doTest("(b: str) -> bool", """
       import functools
@@ -552,6 +621,7 @@ public class Py3TypeTest extends PyTestCase {
 
   // PY-37275
   @TestFor(issues = "PY-37275")
+  @Test
   public void testFunctoolsPartialKeywordOnly() {
     doTest("(*, k: bytes) -> None", """
       import functools
@@ -562,6 +632,7 @@ public class Py3TypeTest extends PyTestCase {
 
   // PY-37275
   @TestFor(issues = "PY-37275")
+  @Test
   public void testFunctoolsPartialKeywordOnlySeparatorCleanup() {
     doTest("() -> None", """
       import functools
@@ -572,6 +643,7 @@ public class Py3TypeTest extends PyTestCase {
 
   // PY-37275
   @TestFor(issues = "PY-37275")
+  @Test
   public void testFunctoolsPartialKwargsKeywordOnlySeparatorCleanup() {
     doTest("(**opts: str) -> None", """
       import functools
@@ -583,6 +655,7 @@ public class Py3TypeTest extends PyTestCase {
 
   // PY-37275
   @TestFor(issues = "PY-37275")
+  @Test
   public void testFunctoolsPartialPositionOnlySeparatorCleanup() {
     doTest("(s: str) -> None", """
       import functools
@@ -593,6 +666,7 @@ public class Py3TypeTest extends PyTestCase {
 
   // PY-37275
   @TestFor(issues = "PY-37275")
+  @Test
   public void testFunctoolsPartialArgumentUnpackingDoesNotChangeSignature() {
     doTest("(x: int, /, s: str) -> None", """
       import functools
@@ -603,9 +677,10 @@ public class Py3TypeTest extends PyTestCase {
   }
 
   // PY-37275 PY-89166
+  @Test
   public void testFunctoolsPartialBindingImportedFromAnotherFile() {
     fixme("PY-89166 functools.partial is not supported in PSI stubs",
-          ComparisonFailure.class,
+          AssertionFailedError.class,
           "Failed in TypeEvalContext(false, false, PyFile:aaa.py) context", () ->
             doMultiFileTest("(b: str) -> bool", """
               from mod import bound
@@ -617,6 +692,7 @@ public class Py3TypeTest extends PyTestCase {
 
   // PY-37275
   @TestFor(issues = "PY-37275")
+  @Test
   public void testFunctoolsPartialBoundMethod() {
     doTest("(y: str) -> bool", """
       import functools
@@ -629,6 +705,7 @@ public class Py3TypeTest extends PyTestCase {
 
   // PY-37275
   @TestFor(issues = "PY-37275")
+  @Test
   public void testFunctoolsPartialUnboundMethod() {
     doTest("(y: str) -> bool", """
       import functools
@@ -641,6 +718,7 @@ public class Py3TypeTest extends PyTestCase {
 
   // PY-37275
   @TestFor(issues = "PY-37275")
+  @Test
   public void testFunctoolsPartialClassMethod() {
     doTest("(y: str) -> bool", """
       import functools
@@ -653,6 +731,7 @@ public class Py3TypeTest extends PyTestCase {
 
   // PY-37275
   @TestFor(issues = "PY-37275")
+  @Test
   public void testFunctoolsPartialClassMethodOnInstance() {
     doTest("(y: str) -> bool", """
       import functools
@@ -667,6 +746,7 @@ public class Py3TypeTest extends PyTestCase {
 
   // PY-37275
   @TestFor(issues = "PY-37275")
+  @Test
   public void testFunctoolsPartialStaticMethod() {
     doTest("(y: str) -> bool", """
       import functools
@@ -679,6 +759,7 @@ public class Py3TypeTest extends PyTestCase {
 
   // PY-37275
   @TestFor(issues = "PY-37275")
+  @Test
   public void testFunctoolsPartialStaticMethodOnInstance() {
     doTest("(y: str) -> bool", """
       import functools
@@ -691,21 +772,22 @@ public class Py3TypeTest extends PyTestCase {
   }
 
   private void doTest(final String expectedType, final String text) {
+    CodeInsightTestFixture myFixture = py.get().getFixture();
     myFixture.configureByText(PythonFileType.INSTANCE, text);
-    final PyExpression expr = myFixture.findElementByText("expr", PyExpression.class);
+    final PyExpression expr = ReadAction.computeBlocking(() -> myFixture.findElementByText("expr", PyExpression.class));
     assertExpressionType(expectedType, expr);
   }
 
   private void assertExpressionType(@NotNull String expectedType, @NotNull PyExpression expr) {
-    final Project project = expr.getProject();
-    final PsiFile containingFile = expr.getContainingFile();
+    final Project project = ReadAction.computeBlocking(() -> expr.getProject());
+    final PsiFile containingFile = ReadAction.computeBlocking(() -> expr.getContainingFile());
     assertType(expectedType, expr, TypeEvalContext.codeAnalysis(project, containingFile));
-    assertProjectFilesNotParsed(containingFile);
+    py.get().assertProjectFilesNotParsed(containingFile);
     assertType(expectedType, expr, TypeEvalContext.userInitiated(project, containingFile));
   }
 
   private void doMultiFileTest(@NotNull String expectedType, @NotNull String text) {
-    myFixture.copyDirectoryToProject(TEST_DIRECTORY + getTestName(false), "");
+    py.get().getFixture().copyDirectoryToProject(TEST_DIRECTORY + py.get().getTestName(false), "");
     doTest(expectedType, text);
   }
 }

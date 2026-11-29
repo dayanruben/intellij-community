@@ -7,7 +7,7 @@ import org.jetbrains.annotations.Nullable;
 import java.util.Collections;
 import java.util.function.Consumer;
 
-final class SingleChunkLayout extends LineLayout {
+final class SingleChunkLayout extends DocumentLineLayout {
   private final @Nullable LineChunk chunk;
 
   SingleChunkLayout(@Nullable LineChunk chunk) {
@@ -20,6 +20,12 @@ final class SingleChunkLayout extends LineLayout {
     if (chunk != null) {
       action.accept(chunk);
     }
+  }
+
+  @Override
+  int getFontFamiliesMetric(boolean descent) {
+    LineChunk chunk = this.chunk;
+    return chunk == null ? 0 : chunk.getFontFamiliesMetric(descent);
   }
 
   @Override
@@ -39,15 +45,6 @@ final class SingleChunkLayout extends LineLayout {
 
   @Override
   LineBidiRun @NotNull [] getRunsInLogicalOrder() {
-    return createRuns();
-  }
-
-  @Override
-  LineBidiRun @NotNull [] getRunsInVisualOrder() {
-    return createRuns();
-  }
-
-  private LineBidiRun[] createRuns() {
     if (chunk == null) {
       return LineBidiRun.EMPTY_ARRAY;
     }

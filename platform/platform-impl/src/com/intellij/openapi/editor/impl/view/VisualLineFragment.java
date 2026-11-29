@@ -18,8 +18,8 @@ abstract sealed class VisualLineFragment {
   private final EditorView view;
   private final int visualLineStartOffset;
   /**
-   * The x shift of a right-aligned visual line, or 0.
-   * The x coordinates of a fragment include it. The x coordinates of a {@link PositionedLineFragment} do not.
+   * The x of the text origin of the visual line: the left inset, or the start of a right-aligned line.
+   * The x coordinates of a fragment include it. The x coordinates of a {@link PositionedLineFragment} are relative to it.
    */
   private final float xOffset;
   private float startX;
@@ -35,7 +35,7 @@ abstract sealed class VisualLineFragment {
   }
 
   /**
-   * Sets the bounds of this fragment. The x coordinates do not include the x shift of a right-aligned line.
+   * Sets the bounds of this fragment. The x coordinates are relative to the text origin.
    */
   final void setBounds(
     float startX,
@@ -504,7 +504,7 @@ abstract sealed class VisualLineFragment {
     @Override
     @NotNull
     Consumer<Graphics2D> draw(float x, float y, int startRelativeOffset, int endRelativeOffset) {
-      LineLayout foldRegionLayout = getFoldRegionLayout();
+      StandaloneTextLayout foldRegionLayout = getFoldRegionLayout();
       return g -> {
         int relativeOffset = 0;
         for (var fragment : foldRegionLayout.getFragmentsInVisualOrder(x)) {
@@ -521,12 +521,12 @@ abstract sealed class VisualLineFragment {
       };
     }
 
-    private @NotNull LineLayout getFoldRegionLayout() {
+    private @NotNull StandaloneTextLayout getFoldRegionLayout() {
       return getView().getFoldRegionLayout(region);
     }
 
     private @NotNull VisualColumn getVisualColumnForXInsideFoldRegion(float x) {
-      LineLayout layout = getFoldRegionLayout();
+      StandaloneTextLayout layout = getFoldRegionLayout();
       for (var fragment : layout.getFragmentsInVisualOrder(0)) {
         if (x <= fragment.getEndX()) {
           return fragment.xToVisualColumn(x);
@@ -536,7 +536,7 @@ abstract sealed class VisualLineFragment {
     }
 
     private float getXForVisualColumnInsideFoldRegion(int column) {
-      LineLayout layout = getFoldRegionLayout();
+      StandaloneTextLayout layout = getFoldRegionLayout();
       for (PositionedLineFragment fragment : layout.getFragmentsInVisualOrder(0)) {
         if (column <= fragment.getEndVisualColumn()) {
           return fragment.visualColumnToX(column);

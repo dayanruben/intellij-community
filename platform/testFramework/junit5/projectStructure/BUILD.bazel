@@ -73,6 +73,11 @@ jvm_library(
     ),
     module_name = "intellij.platform.testFramework.junit5.projectStructure.tests",
     visibility = ["//visibility:public"],
+    runtime_deps = [
+        # do not sort,
+        "//platform/main/intellij.platform.monolith.main:monolith-main",
+        "//community-resources:customization",
+    ],
     deps = [
         # do not sort,
         "//platform/analysis-api:analysis",
@@ -89,6 +94,7 @@ jvm_library(
         "@lib//:kotlin-stdlib",
         "//platform/lang-api:lang",
         "//platform/testFramework/junit5/projectStructure",
+        "//platform/testFramework",
     ],
 )
 ### auto-generated section `build intellij.platform.testFramework.junit5.projectStructure.tests` end

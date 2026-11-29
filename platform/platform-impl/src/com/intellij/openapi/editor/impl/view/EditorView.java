@@ -6,11 +6,11 @@ import com.intellij.ide.ui.UISettings;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.Application;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.diagnostic.Attachment;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.editor.CustomFoldRegion;
 import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.editor.EditorSettings;
-import com.intellij.openapi.editor.EditorThreading;
 import com.intellij.openapi.editor.FoldRegion;
 import com.intellij.openapi.editor.LogicalPosition;
 import com.intellij.openapi.editor.ScrollingModel;
@@ -47,13 +47,12 @@ import com.intellij.openapi.editor.registry.EditorRegistry;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.Key;
 import com.intellij.openapi.util.text.StringUtil;
-import com.intellij.util.DocumentInternalUtil;
 import com.intellij.util.concurrency.annotations.RequiresEdt;
+import com.intellij.util.ui.JdkConstants.FontStyle;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.TestOnly;
-import org.jetbrains.annotations.VisibleForTesting;
 
 import javax.swing.border.Border;
 import javax.swing.border.CompoundBorder;
@@ -78,7 +77,6 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
 
 /**
@@ -91,15 +89,13 @@ import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
 public final class EditorView implements TextDrawingCallback, Disposable, Dumpable, HierarchyListener, VisibleAreaListener {
   private static final Logger LOG = Logger.getInstance(EditorView.class);
   private static final Key<FoldRegionTextLayout> FOLD_REGION_TEXT_LAYOUT = Key.create("text.layout");
-  private static final LineLayout NOT_INITIALIZED_PREFIX = new SingleChunkLayout(null);
   private static final AtomicReferenceFieldUpdater<EditorView, EditorViewSnapshot> SNAPSHOT_UPDATER
     = AtomicReferenceFieldUpdater.newUpdater(EditorView.class, EditorViewSnapshot.class, "mySnapshot");
   private static final String BORDER_PROPERTY = "border";
   private static final String UI_PROPERTY = "UI";
 
   private volatile EditorViewSnapshot mySnapshot;
-  private final PropertyChangeListener myInsetsListener = e -> updateInsets();
-  private final AtomicInteger myFoldRegionLayoutGeneration = new AtomicInteger();
+  private final PropertyChangeListener myInsetsListener = _ -> updateInsets();
   private final EditorImpl myEditor;
   private final EditorModel myEditorModel;
   private final DocumentEx myDocument;
@@ -108,7 +104,6 @@ public final class EditorView implements TextDrawingCallback, Disposable, Dumpab
   private final EditorSizeManager mySizeManager;
   private final TextLayoutCache myTextLayoutCache;
   private final LogicalPositionCache myLogicalPositionCache;
-  private final TabFragment myTabFragment;
 
   public EditorView(
     @NotNull EditorImpl editor,
@@ -121,6 +116,7 @@ public final class EditorView implements TextDrawingCallback, Disposable, Dumpab
       normalizeFontRenderContext(readFontRenderContext(), true),
       readTabSize(settings),
       settings.isRtlEnabled(),
+      settings.isCaretInsideTabs(),
       readInsets()
     );
     myEditorModel = editorModel;
@@ -130,7 +126,6 @@ public final class EditorView implements TextDrawingCallback, Disposable, Dumpab
     myMapper = new EditorCoordinateMapper(this, myLogicalPositionCache);
     mySizeManager = new EditorSizeManager(this);
     myTextLayoutCache = new TextLayoutCache(this, new ComponentVisibilityTracker(myEditor.getContentComponent()));
-    myTabFragment = new TabFragment(this);
 
     myEditor.getContentComponent().addHierarchyListener(this);
     myEditor.getContentComponent().addPropertyChangeListener(BORDER_PROPERTY, myInsetsListener);
@@ -247,7 +242,7 @@ public final class EditorView implements TextDrawingCallback, Disposable, Dumpab
   }
 
   public float getPrefixTextWidthInPixels() {
-    LineLayout layout = getPrefixLayout();
+    StandaloneTextLayout layout = getPrefixLayout();
     return layout == null ? 0 : layout.getWidth();
   }
 
@@ -339,7 +334,7 @@ public final class EditorView implements TextDrawingCallback, Disposable, Dumpab
       }
     } 
     int line = document.lineNumber(offset);
-    LineLayout layout = myTextLayoutCache.getLineLayout(document, line);
+    DocumentLineLayout layout = myTextLayoutCache.getLineLayout(document, line);
     return layout.isRtlLocation(offset - document.lineStartOffset(line), logicalPosition.leansForward);
   }
 
@@ -362,7 +357,7 @@ public final class EditorView implements TextDrawingCallback, Disposable, Dumpab
       return -1;
     }
     int line = document.lineNumber(offset);
-    LineLayout layout = myTextLayoutCache.getLineLayout(document, line);
+    DocumentLineLayout layout = myTextLayoutCache.getLineLayout(document, line);
     int lineStartOffset = document.lineStartOffset(line);
     int relativeOffset = layout.findNearestDirectionBoundary(offset - lineStartOffset, lookForward);
     return relativeOffset < 0 ? -1 : lineStartOffset + relativeOffset;
@@ -376,13 +371,13 @@ public final class EditorView implements TextDrawingCallback, Disposable, Dumpab
       leanTowardsLargerOffsets = true;
     }
     int maxColumn = 0;
-    int logicalColumn = DocumentInternalUtil.calcLogicalColumn(text, 0, 0, offset, getTabSize());
+    int logicalColumn = StandaloneTextLayout.logicalColumn(text, offset);
     for (PositionedLineFragment fragment : getFoldRegionLayout(region).getFragmentsInVisualOrder(0)) {
-      int startLC = fragment.getStartLogicalColumn();
-      int endLC = fragment.getEndLogicalColumn();
-      if (logicalColumn > startLC && logicalColumn < endLC ||
-          logicalColumn == startLC && leanTowardsLargerOffsets ||
-          logicalColumn == endLC && !leanTowardsLargerOffsets) {
+      int minLogicalColumn = fragment.getMinLogicalColumn();
+      int maxLogicalColumn = fragment.getMaxLogicalColumn();
+      if (logicalColumn > minLogicalColumn && logicalColumn < maxLogicalColumn ||
+          logicalColumn == minLogicalColumn && leanTowardsLargerOffsets ||
+          logicalColumn == maxLogicalColumn && !leanTowardsLargerOffsets) {
         return fragment.logicalToVisualColumn(logicalColumn);
       }
       maxColumn = fragment.getEndVisualColumn();
@@ -400,7 +395,7 @@ public final class EditorView implements TextDrawingCallback, Disposable, Dumpab
           visualColumn == startVC && leansRight ||
           visualColumn == endVC && !leansRight) {
         int logicalColumn = fragment.visualToLogicalColumn(visualColumn);
-        return DocumentInternalUtil.calcLogicalOffset(text, logicalColumn, 0, 0, text.length(), getTabSize());
+        return StandaloneTextLayout.logicalOffset(text, logicalColumn);
       }
     }
     return text.length();
@@ -430,7 +425,7 @@ public final class EditorView implements TextDrawingCallback, Disposable, Dumpab
     checkPrefixAttributes(prefixText, attributes);
     var prefix = (prefixText == null || prefixText.isEmpty()) && attributes == null
                  ? null
-                 : new EditorPrefix(prefixText, attributes, NOT_INITIALIZED_PREFIX);
+                 : new EditorPrefix(prefixText, attributes, StandaloneTextLayout.UNINITIALIZED);
     SNAPSHOT_UPDATER.updateAndGet(this, snapshot -> snapshot.withPrefix(prefix));
     mySizeManager.invalidateRange(0, 0);
   }
@@ -466,12 +461,12 @@ public final class EditorView implements TextDrawingCallback, Disposable, Dumpab
         .withTabSize(newTabSize)
         .withBidiFlags(newBidiFlags)
         .withRtlEnabled(settings.isRtlEnabled())
-        .withPrefixLayout(NOT_INITIALIZED_PREFIX)
+        .withCaretInsideTabs(settings.isCaretInsideTabs())
+        .withPrefixLayout(StandaloneTextLayout.UNINITIALIZED)
         .withGridSpec(newGridSpec);
     });
     myLogicalPositionCache.reset(false, getTabSize());
     myTextLayoutCache.resetToDocumentSize(false);
-    invalidateFoldRegionLayouts();
     mySizeManager.reset();
   }
 
@@ -552,7 +547,6 @@ public final class EditorView implements TextDrawingCallback, Disposable, Dumpab
            "]";
   }
 
-  @VisibleForTesting
   public LogicalPositionCache getLogicalPositionCache() {
     return myLogicalPositionCache;
   }
@@ -580,7 +574,7 @@ public final class EditorView implements TextDrawingCallback, Disposable, Dumpab
     return maxWidth;
   }
 
-  @Nullable LineLayout getPrefixLayout() {
+  @Nullable StandaloneTextLayout getPrefixLayout() {
     FoldRegion[] topLevelRegions = getFoldingModel().fetchTopLevel();
     if (topLevelRegions != null && topLevelRegions.length > 0) {
       FoldRegion firstRegion = topLevelRegions[0];
@@ -647,10 +641,6 @@ public final class EditorView implements TextDrawingCallback, Disposable, Dumpab
     return myTextLayoutCache;
   }
 
-  TabFragment getTabFragment() {
-    return myTabFragment;
-  }
-
   float getRightAlignmentLineStartX(int visualLine) {
     return myMapper.getRightAlignmentLineStartX(visualLine);
   }
@@ -659,23 +649,38 @@ public final class EditorView implements TextDrawingCallback, Disposable, Dumpab
     return myMapper.getRightAlignmentMarginX();
   }
 
-  @NotNull LineLayout getFoldRegionLayout(@NotNull FoldRegion foldRegion) {
-    int generation = myFoldRegionLayoutGeneration.get();
+  /**
+   * Returns the layout of the placeholder of a collapsed fold region.
+   * A cached layout is valid while the text layout inputs and the font style of the placeholder stay the same.
+   * A change of the placeholder text drops it, see {@link #invalidateFoldRegionLayout}.
+   */
+  @NotNull StandaloneTextLayout getFoldRegionLayout(@NotNull FoldRegion foldRegion) {
+    EditorViewSnapshot viewSnapshot = getSnapshotForTextLayout();
+    TextLayoutInputs inputs = viewSnapshot.textLayoutInputs();
+    TextAttributes placeholderAttributes = getFoldingModel().getPlaceholderAttributes();
+    @FontStyle int fontStyle = placeholderAttributes == null ? Font.PLAIN : placeholderAttributes.getFontType();
     FoldRegionTextLayout cached = foldRegion.getUserData(FOLD_REGION_TEXT_LAYOUT);
-    if (cached == null || cached.generation() != generation) {
-      TextAttributes placeholderAttributes = getFoldingModel().getPlaceholderAttributes();
-      LineLayout layout = LineLayout.createForStandaloneText(
+    if (cached == null || cached.inputs() != inputs || cached.fontStyle() != fontStyle) {
+      StandaloneTextLayout layout = StandaloneTextLayout.create(
         this,
+        viewSnapshot,
         StringUtil.replace(foldRegion.getPlaceholderText(), "\n", " "),
-        placeholderAttributes == null ? Font.PLAIN : placeholderAttributes.getFontType()
+        fontStyle
       );
-      cached = new FoldRegionTextLayout(generation, layout);
+      cached = new FoldRegionTextLayout(inputs, fontStyle, layout);
       foldRegion.putUserData(FOLD_REGION_TEXT_LAYOUT, cached);
     }
     return cached.layout();
   }
 
-  private record FoldRegionTextLayout(int generation, @NotNull LineLayout layout) {}
+  /**
+   * The layout of a fold placeholder, with the text layout inputs and the font style that it was laid out with.
+   */
+  private record FoldRegionTextLayout(
+    @NotNull TextLayoutInputs inputs,
+    @FontStyle int fontStyle,
+    @NotNull StandaloneTextLayout layout
+  ) {}
 
   /**
    * Returns the font resolver of the current font settings.
@@ -829,11 +834,19 @@ public final class EditorView implements TextDrawingCallback, Disposable, Dumpab
     if (mismatch == null) {
       return;
     }
+    reportContractViolation(mismatch);
+  }
+
+  /**
+   * Reports a broken contract of the view snapshot or of a cache that reads it.
+   * It is an error with the attachments in tests and in the internal mode, and a warning elsewhere.
+   */
+  static void reportContractViolation(@NotNull String message, Attachment @NotNull ... attachments) {
     Application application = ApplicationManager.getApplication();
     if (application.isUnitTestMode() || application.isInternal()) {
-      LOG.error(mismatch);
+      LOG.error(message, new Throwable(message), attachments);
     } else {
-      LOG.warn(mismatch);
+      LOG.warn(message);
     }
   }
 
@@ -854,10 +867,6 @@ public final class EditorView implements TextDrawingCallback, Disposable, Dumpab
     if (callback != null) {
       callback.run();
     }
-  }
-
-  private void invalidateFoldRegionLayouts() {
-    EditorThreading.run(() -> myFoldRegionLayoutGeneration.incrementAndGet());
   }
 
   public float getPlainSpaceWidth() {
@@ -975,7 +984,7 @@ public final class EditorView implements TextDrawingCallback, Disposable, Dumpab
       EditorViewSnapshot snapshot = mySnapshot;
       if (snapshot.metrics() != EditorViewMetrics.UNINITIALIZED &&
           snapshot.fontResolver() != EditorFontResolver.UNINITIALIZED &&
-          snapshot.prefixLayout() != NOT_INITIALIZED_PREFIX) {
+          snapshot.prefixLayout() != StandaloneTextLayout.UNINITIALIZED) {
         return snapshot;
       }
       initAllLazyFields();
@@ -1009,24 +1018,21 @@ public final class EditorView implements TextDrawingCallback, Disposable, Dumpab
   }
 
   /**
-   * Returns the prefix layout, and computes it when the snapshot holds {@link #NOT_INITIALIZED_PREFIX}.
+   * Returns the prefix layout, and computes it when the snapshot holds {@link StandaloneTextLayout#UNINITIALIZED}.
    */
-  private @Nullable LineLayout getOrComputePrefixLayout() {
-    // force the metrics and font resolver calculations to avoid nested CAS loop in createForStandaloneText
-    getSnapshotWithMetrics();
-    getFontResolver();
+  private @Nullable StandaloneTextLayout getOrComputePrefixLayout() {
     while (true) {
-      EditorViewSnapshot snapshot = mySnapshot;
-      LineLayout layout = snapshot.prefixLayout();
-      if (layout != NOT_INITIALIZED_PREFIX) {
+      EditorViewSnapshot snapshot = getSnapshotForTextLayout();
+      StandaloneTextLayout layout = snapshot.prefixLayout();
+      if (layout != StandaloneTextLayout.UNINITIALIZED) {
         return layout;
       }
       String prefixText = snapshot.prefixText();
       TextAttributes attributes = snapshot.prefixAttributes();
       // setPrefix rejects a text without attributes, so the last test only makes the null safety local.
-      LineLayout newPrefixLayout = prefixText == null || prefixText.isEmpty() || attributes == null
-                                   ? null
-                                   : LineLayout.createForStandaloneText(this, prefixText, attributes.getFontType());
+      StandaloneTextLayout newPrefixLayout = prefixText == null || prefixText.isEmpty() || attributes == null
+                                             ? null
+                                             : StandaloneTextLayout.create(this, snapshot, prefixText, attributes.getFontType());
       EditorViewSnapshot newSnapshot = snapshot.withPrefixLayout(newPrefixLayout);
       if (SNAPSHOT_UPDATER.compareAndSet(this, snapshot, newSnapshot)) {
         return newPrefixLayout;
@@ -1052,13 +1058,13 @@ public final class EditorView implements TextDrawingCallback, Disposable, Dumpab
    * of the logical line, or -1 when it is unknown.
    */
   private int getFontFamiliesMetric(int logicalLine, boolean descent) {
-    LineLayout layout = myTextLayoutCache.getCachedLineLayout(logicalLine);
+    DocumentLineLayout layout = myTextLayoutCache.getCachedLineLayout(logicalLine);
     return layout == null ? -1 : layout.getFontFamiliesMetric(descent);
   }
 
   /**
    * Returns the current snapshot with its metrics, and measures them when the snapshot has none.
-   * It leaves the font resolver and the prefix layout alone, so a text layout can call it.
+   * It leaves the font resolver and the prefix layout alone.
    */
   @NotNull EditorViewSnapshot getSnapshotWithMetrics() {
     while (true) {
@@ -1073,6 +1079,30 @@ public final class EditorView implements TextDrawingCallback, Disposable, Dumpab
         return newSnapshot;
       }
     }
+  }
+
+  /**
+   * Returns the current snapshot with its metrics and its font resolver, the values that a text layout reads.
+   * It computes the values that the snapshot does not have yet, but not the prefix layout.
+   * A text layout can call it, also the layout of the prefix.
+   */
+  @NotNull EditorViewSnapshot getSnapshotForTextLayout() {
+    while (true) {
+      EditorViewSnapshot snapshot = mySnapshot;
+      if (snapshot.metrics() != EditorViewMetrics.UNINITIALIZED &&
+          snapshot.fontResolver() != EditorFontResolver.UNINITIALIZED) {
+        return snapshot;
+      }
+      getSnapshotWithMetrics();
+      getFontResolver();
+    }
+  }
+
+  /**
+   * Returns the current snapshot as it is. It computes none of the lazy values: the metrics, the font resolver and the prefix layout.
+   */
+  @NotNull EditorViewSnapshot getPublishedSnapshot() {
+    return mySnapshot;
   }
 
   /**
@@ -1209,7 +1239,6 @@ public final class EditorView implements TextDrawingCallback, Disposable, Dumpab
     }
     invalidateAnimationCaches(null);
     myTextLayoutCache.resetToDocumentSize(false);
-    invalidateFoldRegionLayouts();
     getSoftWrapModel().onTextWidthsChanged();
     getFoldingModel().updateCachedOffsets();
     // TODO IJPL-255731: also invalidate the cached visual line widths of mySizeManager.
@@ -1233,7 +1262,7 @@ public final class EditorView implements TextDrawingCallback, Disposable, Dumpab
         .withFontRenderContext(newContext)
         .withMetrics(EditorViewMetrics.UNINITIALIZED)
         .withFontResolver(createFontResolver(newContext, snapshot.fontResolver().resolvedFontFamilies(), snapshot.gridSpec()))
-        .withPrefixLayout(NOT_INITIALIZED_PREFIX);
+        .withPrefixLayout(StandaloneTextLayout.UNINITIALIZED);
       if (SNAPSHOT_UPDATER.compareAndSet(this, snapshot, newSnapshot)) {
         return true;
       }
