@@ -7,6 +7,8 @@ import com.intellij.openapi.project.DumbService;
 import com.intellij.openapi.util.Pair;
 import com.intellij.openapi.util.TextRange;
 import com.intellij.openapi.vfs.VirtualFile;
+import com.intellij.pom.PsiDeclaredTarget;
+import com.intellij.psi.ElementManipulators;
 import com.intellij.psi.PsiElement;
 import com.intellij.psi.PsiFile;
 import com.intellij.psi.PsiFileSystemItem;
@@ -45,6 +47,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
 
@@ -52,8 +55,8 @@ import java.util.function.Predicate;
  * Static helpers for the providers that edit with the legacy {@code UsageInfo}s, which the search of the legacy rename or move finds, see
  * {@link #ownUsages}. Every edit here carries out a decision of the analysis.
  * <p>
- * An edit resolves nothing in the copy it writes, with two exceptions. {@link #referenceEdits} computes the path of a file reference to
- * its target. {@link #bindingEdits} calls {@link PsiReference#bindToElement}, which resolves in the copy.
+ * An edit resolves nothing in the copy it writes, with two exceptions. {@link #createReferenceEdits} computes the path of a file reference
+ * to its target. {@link #bindingEdits} calls {@link PsiReference#bindToElement}, which resolves in the copy.
  */
 @ApiStatus.Internal
 public final class ModPlanRenameUtil {
@@ -98,7 +101,7 @@ public final class ModPlanRenameUtil {
    * @return the edit that renames a named element; a file or a directory is moved to its new name
    */
   @RequiresReadLock
-  public static @NotNull ModPlanEdit declarationEdit(@NotNull PsiElement element, @NotNull String newName) {
+  public static @NotNull ModPlanEdit createDeclarationEdit(@NotNull PsiElement element, @NotNull String newName) {
     if (element instanceof PsiFileSystemItem item) {
       VirtualFile file = item.getVirtualFile();
       VirtualFile parent = file == null ? null : file.getParent();
@@ -113,6 +116,20 @@ public final class ModPlanRenameUtil {
   }
 
   /**
+   * A model target, such as a DOM element, writes its name through its model in the legacy rename. A copy has no model, so the edit
+   * replaces the name range of the target in its navigation element, with the manipulator of that element.
+   *
+   * @return the edit that renames {@code target}, or null if its navigation element has no name range or no manipulator
+   */
+  @RequiresReadLock
+  public static @Nullable ModPlanEdit createDeclaredTargetEdit(@NotNull PsiDeclaredTarget target, @NotNull String newName) {
+    PsiElement navigationElement = target.getNavigationElement();
+    TextRange range = target.getNameIdentifierRange();
+    if (range == null || !navigationElement.isPhysical() || ElementManipulators.getManipulator(navigationElement) == null) return null;
+    return ModPlanEdit.update(navigationElement, copy -> ElementManipulators.getManipulator(copy).handleContentChange(copy, range, newName));
+  }
+
+  /**
    * @return the edits that give {@code references} the new name: one {@link ModPlanEdit.UpdateRange} for each range of a reference in
    * its file, so an earlier edit can move the reference or build its element again. The write finds every reference of the range before
    * it renames the first one, as the rename changes the range: the getter and the setter of {@code a.size++}.
@@ -124,7 +141,7 @@ public final class ModPlanRenameUtil {
    * Null if a reference cannot get the new name, see {@link #isRenamedByName}
    */
   @RequiresReadLock
-  public static @Nullable List<ModPlanEdit> referenceEdits(@NotNull List<UsageInfo> references, @NotNull String newName) {
+  public static @Nullable List<ModPlanEdit> createReferenceEdits(@NotNull List<UsageInfo> references, @NotNull String newName) {
     return editsAtPlaces(
       references, ModPlanRenameUtil::isRenamedByName,
       usage -> {
@@ -142,6 +159,23 @@ public final class ModPlanRenameUtil {
           reference.handleElementRename(newName);
         }
       });
+  }
+
+  /**
+   * @return the edits that write {@code references} with {@code write}, placed as {@link #createReferenceEdits(List, String)} places them:
+   * one {@link ModPlanEdit.UpdateRange} for each range. The caller writes the whole reference, so it is not bound, and only the copy must
+   * find it again, see {@link #indexAt}. Null if the copy cannot find a reference.
+   * <pre>{@code
+   * // Kotlin: bean.count = bean.count + 1; getCount is renamed to getHit, setCount keeps its name
+   * createReferenceEdits(accesses, reference -> renameJavaPropertyAccess(reference, "getHit", null))
+   * // after: bean.setCount(bean.hit + 1)
+   * }</pre>
+   */
+  @ApiStatus.Internal
+  @RequiresReadLock
+  public static @Nullable List<ModPlanEdit> createReferenceEdits(@NotNull List<UsageInfo> references,
+                                                                 @NotNull Consumer<? super PsiReference> write) {
+    return editsAtPlaces(references, reference -> indexAt(reference) >= 0, usage -> null, (reference, ignored) -> write.accept(reference));
   }
 
   private static <T> @Nullable List<ModPlanEdit> editsAtPlaces(@NotNull List<UsageInfo> references,
@@ -182,7 +216,8 @@ public final class ModPlanRenameUtil {
   /**
    * The edits bind each reference to the element that {@code targetOf} gives for its usage. The bind resolves in the copy of the file.
    * <p>
-   * The edit of a place finds every reference of the place again in the copy before it binds the first, as {@link #referenceEdits} does.
+   * The edit of a place finds every reference of the place again in the copy before it binds the first, as
+   * {@link #createReferenceEdits} does.
    *
    * @param targetOf gives the element that a reference of the usage refers to after the edit
    * @return one {@link ModPlanEdit.UpdateRange} for each place; null if a usage has no reference or the write cannot find it again,
@@ -224,7 +259,7 @@ public final class ModPlanRenameUtil {
   }
 
   /**
-   * @return whether {@link #referenceEdits} writes {@code reference} as the legacy rename does. The legacy rename binds a
+   * @return whether {@link #createReferenceEdits} writes {@code reference} as the legacy rename does. The legacy rename binds a
    * {@link BindablePsiReference} to the renamed element after the write, see {@code RenameUtilBase.renameReference}. A fragment-only
    * reference gets the new name there too. A {@link FileReference} to a file or a directory is bound, then renamed. False for another
    * bindable reference, and if the write cannot find the reference again in the copy, see {@link #indexAt}.

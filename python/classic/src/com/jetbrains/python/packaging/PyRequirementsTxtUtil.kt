@@ -19,7 +19,6 @@ import com.intellij.openapi.fileTypes.FileTypeManager
 import com.intellij.openapi.fileTypes.UnknownFileType
 import com.intellij.openapi.module.Module
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.roots.ModuleRootManager
 import com.intellij.openapi.util.NlsContexts
 import com.intellij.openapi.util.io.toNioPathOrNull
 import com.intellij.openapi.vfs.VirtualFile
@@ -47,7 +46,9 @@ import com.jetbrains.python.packaging.management.PythonPackageManager
 import com.jetbrains.python.packaging.requirementsTxt.PyRequirementsSyncService
 import com.jetbrains.python.packaging.requirementsTxt.PythonRequirementTxtSdkUtils
 import com.jetbrains.python.packaging.utils.PyPackageCoroutine
-import com.jetbrains.python.project.PyProject.Companion.asPyProject
+import com.jetbrains.python.project.PyProject
+import com.jetbrains.python.project.project
+import com.jetbrains.python.project.contentRoots
 import com.jetbrains.python.psi.PyFile
 import com.jetbrains.python.sdk.PySdkPopupFactory
 import com.jetbrains.python.statistics.SyncPythonRequirementsIdsHolder.Companion.ANALYZE_ENTRIES_IN_REQUIREMENTS_FILE_FAILED
@@ -116,13 +117,16 @@ private suspend fun collectImports(module: Module, psiManager: PsiManager): Set<
 }
 
 internal class PyRequirementsSyncServiceImpl : PyRequirementsSyncService {
-  override suspend fun syncWithImports(module: Module): Unit = com.jetbrains.python.packaging.syncWithImports(module)
+  override suspend fun syncWithImports(pyProject: PyProject): Unit = com.jetbrains.python.packaging.syncWithImports(pyProject)
 }
 
-internal suspend fun syncWithImports(module: Module) {
-  val project = module.project
+internal suspend fun syncWithImports(pyProject: PyProject) {
+  val project = pyProject.project
   val notificationGroup = NotificationGroupManager.getInstance().getNotificationGroup("Sync Python requirements")
-  val interpreter = module.asPyProject()?.getInterpreter()
+  // The settings, the interpreter popup and the content scope belong to the module.
+  @Suppress("DEPRECATION")
+  val module = pyProject.residesOnModule
+  val interpreter = pyProject.getInterpreter()
   if (interpreter == null) {
     val configureSdkAction = NotificationAction.createSimpleExpiring(PySdkBundle.message("python.configure.interpreter.action")) {
       PySdkPopupFactory.createAndShow(module)
@@ -140,13 +144,13 @@ internal suspend fun syncWithImports(module: Module) {
   val settings = PyPackageRequirementsSettings.getInstance(module)
 
   if (!ApplicationManager.getApplication().isUnitTestMode) {
-    val initialPath = readAction { resolveSyncDialogInitialPath(module, interpreter) }
-    val proceed = withContext(Dispatchers.EDT) { showSyncSettingsDialog(module, settings, interpreter, initialPath) }
+    val initialPath = readAction { resolveSyncDialogInitialPath(pyProject, interpreter) }
+    val proceed = withContext(Dispatchers.EDT) { showSyncSettingsDialog(pyProject, settings, interpreter, initialPath) }
     if (!proceed) return
   }
 
-  val requirementsFile = PyPackageUtil.findRequirementsTxt(module) ?: edtWriteAction {
-    PythonRequirementTxtSdkUtils.createRequirementsTxtPath(module, interpreter)
+  val requirementsFile = PyPackageUtil.findRequirementsTxt(pyProject) ?: edtWriteAction {
+    PythonRequirementTxtSdkUtils.createRequirementsTxtPath(pyProject, interpreter)
   }
 
   if (requirementsFile == null) {
@@ -249,23 +253,23 @@ private suspend fun prepareRequirementsText(
 @PyInternalExecApi
 @RequiresBackgroundThread
 @RequiresReadLock
-fun resolveSyncDialogInitialPath(module: Module, interpreter: PythonInterpreter): Path? =
+fun resolveSyncDialogInitialPath(pyProject: PyProject, interpreter: PythonInterpreter): Path? =
   interpreter.requirementsPath
-  ?: PyPackageUtil.findRequirementsTxt(module)?.toNioPathOrNull()
+  ?: PyPackageUtil.findRequirementsTxt(pyProject)?.toNioPathOrNull()
 
 @RequiresEdt
 private fun showSyncSettingsDialog(
-  module: Module,
+  pyProject: PyProject,
   settings: PyPackageRequirementsSettings,
   interpreter: PythonInterpreter,
   initialPath: Path?,
 ): Boolean {
   val initialPathString = initialPath?.toString().orEmpty()
-  val project = module.project
+  val project = pyProject.project
   // Scope the browse dialog to the module's content roots so the default directory is the project root,
   // not the IDE-wide last-chosen directory (PY-84976).
   val descriptor = FileChooserDescriptor(true, false, false, false, false, false)
-    .withRoots(*ModuleRootManager.getInstance(module).contentRoots)
+    .withRoots(pyProject.contentRoots)
   val panel = panel {
     row(PyBundle.message("form.integrated.tools.package.requirements.file")) {
       textFieldWithBrowseButton(project = project, fileChooserDescriptor = descriptor)

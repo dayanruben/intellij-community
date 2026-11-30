@@ -19,21 +19,24 @@ load(":host_platforms.bzl", "HOST_PLATFORMS", "platform_parts")
 load(":intellij_dev.bzl", "dist_build_test", "export_vm_options", "intellij_dev_java_launcher_binary", "intellij_dist_config")
 
 def _plugin_component_entries(platform_prefix, tier, entries):
-    """Reads one tier of the generated component map as `struct(main_module, label, labels)` entries.
+    """Reads one tier of the generated component map as `struct(main_module, label, labels, ij_plugin)` entries.
 
     The map keys a plugin by its main module. The value is the label of the one component that serves every
-    platform, or a dict from a `HOST_PLATFORMS` entry to the component that serves it.
+    platform, a dict from a `HOST_PLATFORMS` entry to the component that serves it, or `struct(ij_plugin = label)` for
+    a component that is the `ij_plugin` target of the plugin. Such a component serves every platform.
     """
     if type(entries) != "dict":
         fail("Generated dev-plugin component tier '%s/%s' must map main modules to labels" % (platform_prefix, tier))
     result = []
     for main_module, value in entries.items():
         if type(value) == "string":
-            result.append(struct(main_module = main_module, label = value, labels = None))
+            result.append(struct(main_module = main_module, label = value, labels = None, ij_plugin = False))
         elif type(value) == "dict":
-            result.append(struct(main_module = main_module, label = "", labels = value))
+            result.append(struct(main_module = main_module, label = "", labels = value, ij_plugin = False))
+        elif type(value) == "struct":
+            result.append(struct(main_module = main_module, label = value.ij_plugin, labels = None, ij_plugin = True))
         else:
-            fail("Generated dev-plugin component '%s' in tier '%s/%s' must be a label or a platform-to-label dict" % (main_module, platform_prefix, tier))
+            fail("Generated dev-plugin component '%s' in tier '%s/%s' must be a label, a platform-to-label dict or an ij_plugin struct" % (main_module, platform_prefix, tier))
     return result
 
 # The two tiers of `tables.plugin_components[product]`, in the order the catalogue reads them.
@@ -156,6 +159,9 @@ def _plugin_components(target_platform, entries, selected_modules = None):
     component is listed directly. A per-platform component takes the label of `target_platform` when one is set, and
     a `select` over the host platform otherwise. A per-platform plugin absent from a platform contributes nothing on
     that platform. `selected_modules` keeps the entries of the named main modules only.
+
+    The label of an `ij_plugin` component goes to `ij_plugins` and not to `labels`, because a consumer reaches such a
+    target without the stamp class transition. `modules` names every component.
     """
     if selected_modules != None:
         selected = {module: True for module in selected_modules}
@@ -163,10 +169,11 @@ def _plugin_components(target_platform, entries, selected_modules = None):
 
     neutral = [entry for entry in entries if entry.labels == None]
     per_platform = [entry for entry in entries if entry.labels != None]
-    labels = [entry.label for entry in neutral]
+    ij_plugins = [entry.label for entry in neutral if entry.ij_plugin]
+    labels = [entry.label for entry in neutral if not entry.ij_plugin]
     modules = [entry.main_module for entry in neutral]
     if not per_platform:
-        return struct(labels = labels, modules = modules)
+        return struct(labels = labels, modules = modules, ij_plugins = ij_plugins)
 
     if target_platform:
         if target_platform not in HOST_PLATFORMS:
@@ -175,6 +182,7 @@ def _plugin_components(target_platform, entries, selected_modules = None):
         return struct(
             labels = labels + [entry.labels[target_platform] for entry in present],
             modules = modules + [entry.main_module for entry in present],
+            ij_plugins = ij_plugins,
         )
 
     def by_host(field):
@@ -190,6 +198,7 @@ def _plugin_components(target_platform, entries, selected_modules = None):
     return struct(
         labels = labels + by_host("label"),
         modules = modules + by_host("main_module"),
+        ij_plugins = ij_plugins,
     )
 
 # The `DevMainKt` property of a run configuration that asks for the runtime module repository. A row states it as an
@@ -479,9 +488,11 @@ def _platform_set(tables, product, name, target_platform, visibility):
         # its two files in `modules/`. Returns the label of the component.
         catalogue = _plugin_component_catalogue(tables, product)
         repository = name + "_runtime_module_repository_files"
+        bundled_components = _plugin_components(target_platform, catalogue.bundled)
         dist_runtime_layout_parts(
             name = repository + "_parts",
-            plugins = _plugin_components(target_platform, catalogue.bundled).labels,
+            plugins = bundled_components.labels,
+            ij_plugins = bundled_components.ij_plugins,
             stamp_class = tables.product_mode(product),
             tags = ["manual"],
         )
@@ -496,9 +507,11 @@ def _platform_set(tables, product, name, target_platform, visibility):
             frontend_order = tables.platform_jar_orders[frontend]
             bundled = {entry.main_module: True for entry in catalogue.bundled}
             frontend_only = [entry.main_module for entry in frontend_catalogue.bundled if entry.main_module not in bundled]
+            frontend_components = _plugin_components(target_platform, frontend_catalogue.bundled, selected_modules = frontend_only)
             dist_runtime_layout_parts(
                 name = repository + "_frontend_parts",
-                plugins = _plugin_components(target_platform, frontend_catalogue.bundled, selected_modules = frontend_only).labels,
+                plugins = frontend_components.labels,
+                ij_plugins = frontend_components.ij_plugins,
                 stamp_class = tables.product_mode(product),
                 tags = ["manual"],
             )
@@ -784,6 +797,7 @@ def _declare_components_dist(
             components = components,
             platform_prefix = product,
             plugin_components = plugin_components,
+            ij_plugin_components = bundled_components.ij_plugins + additional_components.ij_plugins,
             stamp_class = _product_mode(tables, product),
             expect_components = expect_components,
             additional_modules = additional_modules,

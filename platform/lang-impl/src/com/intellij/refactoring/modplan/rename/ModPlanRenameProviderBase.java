@@ -4,6 +4,7 @@ package com.intellij.refactoring.modplan.rename;
 import com.intellij.model.SymbolPointer;
 import com.intellij.openapi.util.NlsContexts.DialogMessage;
 import com.intellij.pom.PomTargetPsiElement;
+import com.intellij.pom.PsiDeclaredTarget;
 import com.intellij.psi.PsiElement;
 import com.intellij.psi.PsiNamedElement;
 import com.intellij.psi.SmartPointersKt;
@@ -16,6 +17,7 @@ import com.intellij.refactoring.modplan.ModPlanConflicts;
 import com.intellij.refactoring.modplan.ModPlanEdit;
 import com.intellij.refactoring.modplan.ModPlanOptionValues;
 import com.intellij.refactoring.modplan.ModPlanQuestion;
+import com.intellij.refactoring.modplan.ModPlanRenameableElement;
 import com.intellij.refactoring.modplan.ModPlanRequest;
 import com.intellij.refactoring.rename.CollisionUsageInfo;
 import com.intellij.refactoring.rename.RenameUtilBase;
@@ -46,8 +48,8 @@ import java.util.Objects;
  * <p>
  * A subclass must override {@link #usagesOf}. It may override {@link #nameConflicts(PsiElement, String, Map)},
  * {@link #createQuestionsBeforeSubstitute}, {@link #substitute}, {@link #searchStorage}, {@link #shouldPrepareWith},
- * {@link #createQuestionsBeforePrepare}, {@link #prepareRenaming}, {@link #analyze(PsiElement, String, List, Map)}, {@link #referenceEdits}
- * and {@link #declarationEdits}.
+ * {@link #createQuestionsBeforePrepare}, {@link #prepareRenaming}, {@link #analyze(PsiElement, String, List, Map)},
+ * {@link #createReferenceEdits} and {@link #createDeclarationEdits}.
  * <p>
  * A hook is synchronous and never returns a chain. A subclass asks the user only through {@link #createQuestionsBeforeSubstitute} and
  * {@link #createQuestionsBeforePrepare}. The base asks these questions, then calls the hook that computes the result. The engine asks the
@@ -254,10 +256,10 @@ public abstract class ModPlanRenameProviderBase implements ModPlanRenameProvider
                                                    @NotNull String newName,
                                                    @NotNull List<UsageInfo> usages,
                                                    @NotNull Map<PsiElement, String> renamed) {
-    List<ModPlanEdit> referenceEdits = referenceEdits(element, newName, referencesAmong(usages, renamed), renamed);
+    List<ModPlanEdit> referenceEdits = createReferenceEdits(element, newName, filterReferences(usages, renamed), renamed);
     if (referenceEdits == null) return new ModPlanAnalysisResult.Refused(ModPlanAnalysisResult.RefusedReason.NOT_SUPPORTED);
     List<ModPlanEdit> edits = new ArrayList<>(referenceEdits);
-    edits.addAll(declarationEdits(element, newName));
+    edits.addAll(createDeclarationEdits(element, newName));
     ModPlanConflicts.Builder conflicts = ModPlanConflicts.builder();
     for (UsageInfo usage : usages) {
       PsiElement usageElement = usage.getElement();
@@ -288,15 +290,15 @@ public abstract class ModPlanRenameProviderBase implements ModPlanRenameProvider
   }
 
   /**
-   * @return the edits of {@code references}, the references among the usages, see {@link #referencesAmong}: by default each one gets
-   * the new name, see {@link ModPlanRenameUtil#referenceEdits}; null to refuse the plan with {@code NOT_SUPPORTED}
+   * @return the edits of {@code references}, the references among the usages, see {@link #filterReferences}: by default each one gets
+   * the new name, see {@link ModPlanRenameUtil#createReferenceEdits}; null to refuse the plan with {@code NOT_SUPPORTED}
    */
   @RequiresReadLock
-  protected @Nullable List<ModPlanEdit> referenceEdits(@NotNull PsiElement element,
-                                                       @NotNull String newName,
-                                                       @NotNull List<UsageInfo> references,
-                                                       @NotNull Map<PsiElement, String> renamed) {
-    return ModPlanRenameUtil.referenceEdits(references, newName);
+  protected @Nullable List<ModPlanEdit> createReferenceEdits(@NotNull PsiElement element,
+                                                             @NotNull String newName,
+                                                             @NotNull List<UsageInfo> references,
+                                                             @NotNull Map<PsiElement, String> renamed) {
+    return ModPlanRenameUtil.createReferenceEdits(references, newName);
   }
 
   /**
@@ -304,7 +306,7 @@ public abstract class ModPlanRenameProviderBase implements ModPlanRenameProvider
    * {@link ModPlanWritableUsageInfo}, no renamed element. Every other usage is a reference, as {@link RenameUtilBase#rename} writes it
    */
   @RequiresReadLock
-  protected static @NotNull List<UsageInfo> referencesAmong(@NotNull List<UsageInfo> usages, @NotNull Map<PsiElement, String> renamed) {
+  protected static @NotNull List<UsageInfo> filterReferences(@NotNull List<UsageInfo> usages, @NotNull Map<PsiElement, String> renamed) {
     List<UsageInfo> result = new ArrayList<>();
     for (UsageInfo usage : usages) {
       PsiElement usageElement = usage.getElement();
@@ -319,16 +321,23 @@ public abstract class ModPlanRenameProviderBase implements ModPlanRenameProvider
   /**
    * @return the edits that rename the declaration of {@code element}. An element with no text of its own gets no edit, and its usages
    * get the new name. Such an element is a fake element of no file, such as a path variable. It is also a light element whose source has
-   * another name, such as a Lombok getter. The subject of the source renames the source.
+   * another name, such as a Lombok getter. The subject of the source renames the source. A model target that declares its name range,
+   * such as a DOM element, gets the edit of {@link ModPlanRenameUtil#createDeclaredTargetEdit}. A {@link ModPlanRenameableElement} gives
+   * its own edits.
    */
-  protected @NotNull List<ModPlanEdit> declarationEdits(@NotNull PsiElement element, @NotNull String newName) {
+  protected @NotNull List<ModPlanEdit> createDeclarationEdits(@NotNull PsiElement element, @NotNull String newName) {
+    if (element instanceof ModPlanRenameableElement renameable) return renameable.createNameEdits(newName);
+    if (element instanceof PomTargetPsiElement pomElement && pomElement.getTarget() instanceof PsiDeclaredTarget declaredTarget) {
+      ModPlanEdit edit = ModPlanRenameUtil.createDeclaredTargetEdit(declaredTarget, newName);
+      if (edit != null) return List.of(edit);
+    }
     if (element instanceof PomTargetPsiElement && element.getContainingFile() == null) return List.of();
     PsiElement source = element.getNavigationElement();
     if (!element.isPhysical() && source != element && source instanceof PsiNamedElement namedSource &&
         element instanceof PsiNamedElement named && !Objects.equals(namedSource.getName(), named.getName())) {
       return List.of();
     }
-    return List.of(ModPlanRenameUtil.declarationEdit(element, newName));
+    return List.of(ModPlanRenameUtil.createDeclarationEdit(element, newName));
   }
 
   /** A usage of {@code usagesOf} with its place, see {@link #findUsages}. */

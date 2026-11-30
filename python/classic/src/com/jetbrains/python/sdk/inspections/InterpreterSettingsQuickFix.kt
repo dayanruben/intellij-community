@@ -5,12 +5,12 @@ import com.intellij.codeInspection.LocalQuickFix
 import com.intellij.codeInspection.ProblemDescriptor
 import com.intellij.ide.DataManager
 import com.intellij.openapi.actionSystem.DataContext
+import com.intellij.openapi.application.readAction
 import com.intellij.openapi.diagnostic.fileLogger
 import com.intellij.openapi.diagnostic.trace
 import com.intellij.openapi.module.Module
 import com.intellij.openapi.options.ShowSettingsUtil
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.roots.ModuleRootManager
 import com.intellij.openapi.ui.popup.JBPopup
 import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.openapi.util.use
@@ -39,8 +39,11 @@ import com.jetbrains.python.configuration.interpreter.PyWorkspaceStructureConfig
 import com.jetbrains.python.errorProcessing.ErrorSink
 import com.jetbrains.python.errorProcessing.PyResult
 import com.jetbrains.python.errorProcessing.emit
-import com.jetbrains.python.impl.getRootModuleOrNull
+import com.jetbrains.python.impl.getToolRootPyProject
 import com.jetbrains.python.project.PyProject.Companion.asPyProject
+import com.jetbrains.python.project.asPyProjectCandidate
+import com.jetbrains.python.project.asPyProjectOrCandidate
+import com.jetbrains.python.project.contentRoots
 import com.jetbrains.python.sdk.ModuleOrProject
 import com.jetbrains.python.sdk.configuration.CreateInterpreterInfo
 import com.jetbrains.python.sdk.configuration.CreateSdkInfoWithTool
@@ -170,7 +173,9 @@ private class UseProvidedInterpreterFix(
         withBackgroundProgress(project, myCreateSdkInfo.createSdkInfo.intentionName, false) {
           lifetime.use { setSdkUsingCreateSdkInfo(myModule, myCreateSdkInfo) }
         }
-        RefreshQueue.getInstance().refresh(recursive = false, files = ModuleRootManager.getInstance(myModule).contentRoots.toList())
+        val pyProject = myModule.asPyProjectOrCandidate()
+        val contentRoots = readAction { pyProject?.contentRoots.orEmpty() }
+        RefreshQueue.getInstance().refresh(recursive = false, files = contentRoots)
       }
     }
   }
@@ -265,7 +270,7 @@ private suspend fun setSdkUsingCreateSdkInfo(module: Module, createSdkInfoWithTo
         // This specific CreateSdkInfo is only supposed to be used for proposing tool installation,
         // it never should be used for SDK creation.
         PyResult.localizedError(PySdkBundle.message("python.sdk.cannot.create.tool.should.be.installed"))
-      is CreateInterpreterInfo.ExistingEnv, is CreateInterpreterInfo.WillCreateEnv -> createSdkInfo.getInterpreterCreator(module).createInterpreter()
+      is CreateInterpreterInfo.ExistingEnv, is CreateInterpreterInfo.WillCreateEnv -> createSdkInfo.getInterpreterCreator(module.name).createInterpreter()
     }.getOr {
       ErrorSink().emit(it.error, module.project)
       return@withContext
@@ -273,7 +278,7 @@ private suspend fun setSdkUsingCreateSdkInfo(module: Module, createSdkInfoWithTo
 
     // Before the waiter releases its callers, so they read the new interpreter from the snapshot.
     // The tool root sets it first, so it registers the interpreter it owns, and the module then uses that one.
-    val set = module.getRootModuleOrNull(createSdkInfoWithTool.toolId)?.asPyProject()?.setPythonInterpreter(sdk)?.getOr {
+    val set = module.asPyProjectCandidate()?.getToolRootPyProject(createSdkInfoWithTool.toolId)?.setPythonInterpreter(sdk)?.getOr {
       ErrorSink().emit(it.error, module.project)
       return@withContext
     } ?: sdk

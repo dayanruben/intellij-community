@@ -159,8 +159,10 @@ fscopy = { path = "crates/fscopy" }
 jarpack = { path = "crates/jarpack" }
 javaglob = { path = "crates/javaglob" }
 planfile = { path = "crates/planfile" }
+pluginlayout = { path = "crates/pluginlayout" }
 pluginpack = { path = "crates/pluginpack" }
 prompt = { path = "crates/prompt" }
+test-plan = { path = "crates/test-plan" }
 # Dev-only: only `[dev-dependencies]` name it.
 testkit = { path = "crates/testkit" }
 trace = { path = "crates/trace" }

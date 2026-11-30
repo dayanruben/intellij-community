@@ -340,6 +340,19 @@ f:git4idea.push.GitSpecialRefRemoteBranch
 - getFullName():java.lang.String
 - getNameForLocalOperations():java.lang.String
 - getNameForRemoteOperations():java.lang.String
+f:git4idea.remote.GitRemoteUrlUtil
+- sf:getUriFromRemoteUrl(java.lang.String):java.net.URI
+- sf:isSshUrl(java.lang.String):Z
+- sf:removeProtocolPrefix(java.lang.String):java.lang.String
+f:git4idea.remote.hosting.GitHostingUrlUtil
+- sf:getUriFromRemoteUrl(java.lang.String):java.net.URI
+- sf:isSshUrl(java.lang.String):Z
+- sf:removeProtocolPrefix(java.lang.String):java.lang.String
+f:git4idea.remote.hosting.SingleHostedGitRepositoryConnectionManagerImpl
+- closeConnection(kotlin.coroutines.Continuation):java.lang.Object
+f:git4idea.remote.hosting.ui.RepositoryAndAccountSelectorComponentFactory
+- <init>(git4idea.remote.hosting.ui.RepositoryAndAccountSelectorViewModel):V
+git4idea.remote.hosting.ui.RepositoryAndAccountSelectorViewModel$Error
 f:git4idea.repo.GitRemote
 - java.lang.Comparable
 - sf:Companion:git4idea.repo.GitRemote$Companion

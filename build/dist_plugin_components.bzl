@@ -21,16 +21,17 @@ def _check_overrides(table_name, overrides, products):
             if main_module not in main_modules:
                 fail("%s names the plugin '%s' of '%s', which no tier of that product has" % (table_name, main_module, product))
 
-def plugin_components(labels, platform_stems, products, product_labels = {}, product_platform_stems = {}):
+def plugin_components(labels, platform_stems, products, product_labels = {}, product_platform_stems = {}, ij_plugin_labels = {}):
     """Returns `DIST_PLUGIN_COMPONENTS`: the component of every plugin by product key, tier and main module.
 
     Most plugins have one component in every product, so the tables state it once per plugin. A product states only
     the main modules of each tier, in tier order. The bundled tier is in composition order. An override table states
     the component of a plugin in one product when it differs.
 
-    The value of a plugin in the result is one label, or a dict from host platform to label. A platform stem
-    `<package>:<stem>` stands for the label `<package>:<stem>_<platform>_component` of each `HOST_PLATFORMS` entry, in
-    sorted order.
+    The value of a plugin in the result is one label, a dict from host platform to label, or
+    `struct(ij_plugin = label)` for a component that is the `ij_plugin` target of the plugin. A consumer gives the
+    label of such a struct to an attribute without the stamp class transition. A platform stem `<package>:<stem>`
+    stands for the label `<package>:<stem>_<platform>_component` of each `HOST_PLATFORMS` entry, in sorted order.
 
     Args:
         labels: the main module to the label of the component of every product, or to a dict from host platform to
@@ -42,12 +43,18 @@ def plugin_components(labels, platform_stems, products, product_labels = {}, pro
             product differs.
         product_platform_stems: the product key to the main module to a platform stem, for a plugin whose component
             in that product differs.
+        ij_plugin_labels: the main module to the label of its `ij_plugin` target, for a plugin whose component in
+            every product is that target. No other table of every product names such a plugin. The result gives the
+            label as `struct(ij_plugin = label)`.
 
     Returns:
         The product key to the tier to the main module to the value, in the order of `products`.
     """
     _check_overrides("product_labels", product_labels, products)
     _check_overrides("product_platform_stems", product_platform_stems, products)
+    for main_module in ij_plugin_labels:
+        if main_module in labels or main_module in platform_stems:
+            fail("ij_plugin_labels names the plugin '%s', which labels or platform_stems also names" % main_module)
     result = {}
     for product, tiers in products.items():
         own_labels = product_labels.get(product, {})
@@ -68,6 +75,8 @@ def plugin_components(labels, platform_stems, products, product_labels = {}, pro
                     components[main_module] = labels[main_module]
                 elif main_module in platform_stems:
                     components[main_module] = _platform_labels(platform_stems[main_module])
+                elif main_module in ij_plugin_labels:
+                    components[main_module] = struct(ij_plugin = ij_plugin_labels[main_module])
                 else:
                     fail("The tier '%s' of '%s' names the plugin '%s', which no table gives a component" % (tier, product, main_module))
             expanded[tier] = components

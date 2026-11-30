@@ -11,6 +11,7 @@ load("@community//build:project_model_manifest.bzl", "write_project_model_manife
 load("//build:host_platforms.bzl", "platform_parts")
 load(":dist_content.bzl", "DistPlatformPayloadInfo")
 load(":dist_plugin_descriptor.bzl", "dist_stamp_class_consumer_transition")
+load(":ij_plugin_component.bzl", "IJ_PLUGIN_COMPONENTS_ATTR", "ij_plugin_component")
 
 IntellijDevComponentInfo = provider(
     doc = "A component that a distribution composes. Its manifest names each file where it already is.",
@@ -33,6 +34,8 @@ DistPlacementInfo = provider(
         "files": "Dictionary from a file destination to its `File`.",
         "trees": "Dictionary from a directory destination to a directory `File` that holds every entry below it at the same relative path.",
         "executables": "The file destinations that need the executable bit.",
+        "sources": """Optional. The `File` of each file whose destination only the component manifest states. A content
+        module jar of an `ij_plugin` component is one, because only its layout file gives the destination.""",
     },
 )
 
@@ -46,7 +49,7 @@ IntellijDistInfo = provider(
         "home_prefix": "The directory below `home` that holds the home of the IDE: `Contents` for a macOS app, or `\"\"` for `home` itself. `home_prefix` of `dist_product_files.bzl` states the rule.",
         "ide_config": "The config file used by PreBuiltDevMain.",
         "runtime_files": "Component artifacts used directly by a local launch.",
-        "placement": "The merged `DistPlacementInfo` of a local launch as `struct(files, trees, executables)`. None for a full distribution or a component without a placement.",
+        "placement": "The merged `DistPlacementInfo` of a local launch as `struct(files, trees, executables, sources)`. None for a full distribution or a component without a placement.",
         "core_classpath": "The `core-classpath.txt` of a local launch as a file of its own, or None.",
         "plugin_classpath": "The `plugins/plugin-classpath.txt` of a local launch as a file of its own, or None.",
         "sibling_vm_options": "The sibling vmoptions file `<name>.dist.vmoptions` of an export, or None.",
@@ -162,17 +165,23 @@ def _side_output_group(own, dependencies, group_name):
 
     Args:
         own: this target's own files, which may hold None for a flag that is off.
-        dependencies: the targets to propagate the same group from.
+        dependencies: the targets to propagate the same group from, or the `output_groups` of a component view.
         group_name: the group's name.
     """
     return depset(
         direct = [file for file in own if file != None],
         transitive = [
-            getattr(target[OutputGroupInfo], group_name)
-            for target in dependencies
-            if OutputGroupInfo in target and hasattr(target[OutputGroupInfo], group_name)
+            getattr(groups, group_name)
+            for groups in [_output_groups(dependency) for dependency in dependencies]
+            if groups != None and hasattr(groups, group_name)
         ],
     )
+
+def _output_groups(dependency):
+    """The output groups of a target, or the `output_groups` struct of a component view, or None."""
+    if type(dependency) == "Target":
+        return dependency[OutputGroupInfo] if OutputGroupInfo in dependency else None
+    return dependency.output_groups
 
 def _spans_output_group(own, dependencies):
     return _side_output_group(own, dependencies, "trace_spans")
@@ -551,8 +560,8 @@ def _parents(path):
     parts = path.split("/")
     return ["/".join(parts[:index]) for index in range(len(parts) - 1, 0, -1)]
 
-def _merge_placements(ctx, component_targets):
-    """The merged placement of every component, or None when a component states none.
+def _merge_placements(ctx, components):
+    """The merged placement of every component view, or None when a component states none.
 
     A destination belongs to one component. No file and no directory lies below a tree, because a runfiles tree cannot
     write into a linked directory.
@@ -560,12 +569,13 @@ def _merge_placements(ctx, component_targets):
     files = {}
     trees = {}
     executables = []
+    sources = []
     owners = {}
-    for target in component_targets:
-        if DistPlacementInfo not in target:
+    for component in components:
+        placement = component.placement
+        if placement == None:
             return None
-        placement = target[DistPlacementInfo]
-        kind = target[IntellijDevComponentInfo].name
+        kind = component.info.name
         for into, entries in [(files, placement.files), (trees, placement.trees)]:
             for destination, file in entries.items():
                 if destination in owners:
@@ -573,14 +583,26 @@ def _merge_placements(ctx, component_targets):
                 owners[destination] = kind
                 into[destination] = file
         executables.extend(placement.executables)
+        sources.extend(getattr(placement, "sources", None) or [])
     for destination in owners:
         for parent in _parents(destination):
             if parent in trees:
                 fail("%s: '%s' of %s is below '%s', which %s links as a whole" % (ctx.label, destination, owners[destination], parent, owners[parent]))
-    return struct(files = files, trees = trees, executables = executables)
+    return struct(files = files, trees = trees, executables = executables, sources = sources)
 
 # The token of a sibling vmoptions line that stands for the absolute path of the home of the export.
 _EXPORT_TOKEN = "${EXPORT}"
+
+def _placement_spec(placement):
+    """The placement of the composition spec. `sources` is absent without a placed source, so such a spec keeps its bytes."""
+    spec = {
+        "files": {destination: file.path for destination, file in placement.files.items()},
+        "trees": {destination: tree.path for destination, tree in placement.trees.items()},
+        "executables": placement.executables,
+    }
+    if placement.sources:
+        spec["sources"] = [source.path for source in placement.sources]
+    return spec
 
 def _sibling_vm_options(ctx, home):
     """Writes the sibling vmoptions file of the export `home`, or returns None when the rule states no line.
@@ -612,14 +634,41 @@ def _sibling_vm_options(ctx, home):
     ctx.actions.write(file, "".join([line + "\n" for line in resolved]))
     return file
 
-def _compose(ctx, component_targets):
+def _component_views(targets):
+    """One view of each component target: `struct(info, placement, output_groups)`.
+
+    `info` has the fields of `IntellijDevComponentInfo`. A component of an `ij_plugin` target is a view of the same
+    shape, see `_ij_plugin_views`, so the composition reads both kinds the same way.
+    """
+    return [
+        struct(
+            info = target[IntellijDevComponentInfo],
+            placement = target[DistPlacementInfo] if DistPlacementInfo in target else None,
+            output_groups = target[OutputGroupInfo] if OutputGroupInfo in target else None,
+        )
+        for target in targets
+    ]
+
+def _ij_plugin_views(targets, stamp_class):
+    """The component of each `ij_plugin` target in the mode `stamp_class`, as `_component_views` gives it.
+
+    Its placement names each content module jar in `sources`, because only the component manifest states its
+    destination.
+    """
+    views = []
+    for target in targets:
+        component = ij_plugin_component(target, stamp_class)
+        views.append(struct(info = component, placement = component.placement, output_groups = component.output_groups))
+    return views
+
+def _compose(ctx, component_views):
     local_launch = ctx.attr.local_launch
     home = ctx.actions.declare_directory(ctx.label.name + (".metadata" if local_launch else ".dist"))
     sibling_vm_options = _sibling_vm_options(ctx, home)
     ide_config = ctx.actions.declare_file(ctx.label.name + ".ide.config")
     fingerprint = ctx.actions.declare_file(ctx.label.name + ".fingerprint")
     mac_binaries = None if local_launch else ctx.actions.declare_file(ctx.label.name + ".mac-binaries.json")
-    components = [target[IntellijDevComponentInfo] for target in component_targets]
+    components = [view.info for view in component_views]
     component_files = depset(transitive = [component.payload for component in components if component.payload])
     runtime_files = component_files if local_launch else depset()
 
@@ -630,7 +679,7 @@ def _compose(ctx, component_targets):
 
     # A local launch also writes the two metadata files as files of their own, and checks the placement of a launcher
     # that links its home in the runfiles tree.
-    placement = _merge_placements(ctx, component_targets) if local_launch else None
+    placement = _merge_placements(ctx, component_views) if local_launch else None
     core_classpath = ctx.actions.declare_file(ctx.label.name + ".core-classpath.txt") if local_launch else None
     plugin_classpath = ctx.actions.declare_file(ctx.label.name + ".plugin-classpath.txt") if local_launch and parts else None
 
@@ -663,11 +712,7 @@ def _compose(ctx, component_targets):
             "sourceRunfiles": {file.path: _runfile_path(ctx, file) for file in runtime_files.to_list()} if local_launch else None,
             "sourceDirectoryRunfiles": {file.path: _runfile_path(ctx, file) for file in component_files.to_list() if file.is_directory},
             "sourceBindings": source_bindings.path if source_bindings else None,
-            "placement": {
-                "files": {destination: file.path for destination, file in placement.files.items()},
-                "trees": {destination: tree.path for destination, tree in placement.trees.items()},
-                "executables": placement.executables,
-            } if placement else None,
+            "placement": _placement_spec(placement) if placement else None,
         }),
     )
 
@@ -726,19 +771,25 @@ def _compose(ctx, component_targets):
         OutputGroupInfo(
             ide_config = depset([ide_config]),
             # The complete production plugin payload, without opening component archives or directories.
-            dist_plugin_outputs = _side_output_group([], component_targets, "dist_plugin_outputs"),
+            dist_plugin_outputs = _side_output_group([], component_views, "dist_plugin_outputs"),
             # Every span file of this distribution in one request: the composition's own and each component's. This is the
             # group a measuring run asks for.
-            trace_spans = _spans_output_group([spans], component_targets),
+            trace_spans = _spans_output_group([spans], component_views),
         ),
     ]
 
 def _compose_components_impl(ctx):
-    if ctx.attr.plugin_components and not ctx.attr.stamp_class:
+    if (ctx.attr.plugin_components or ctx.attr.ij_plugin_components) and not ctx.attr.stamp_class:
         fail("%s composes plugin components and states no stamp_class" % ctx.label, attr = "stamp_class")
 
-    # The plugin components follow the platform components. The composer checks the set of kinds, not their order.
-    return _compose(ctx, ctx.attr.components + ctx.attr.plugin_components)
+    # The plugin components follow the platform components. The composer checks the set of kinds, not their order, and
+    # it writes `plugin-classpath.txt` in the order of the components. So an `ij_plugin` component takes its place of
+    # `expect_components`, which lists the components in the order of the catalogue.
+    plugins = _component_views(ctx.attr.plugin_components) + _ij_plugin_views(ctx.attr.ij_plugin_components, ctx.attr.stamp_class)
+    if ctx.attr.ij_plugin_components and ctx.attr.expect_components:
+        order = {name: index for index, name in enumerate(ctx.attr.expect_components)}
+        plugins = sorted(plugins, key = lambda view: order.get(view.info.name, len(order)))
+    return _compose(ctx, _component_views(ctx.attr.components) + plugins)
 
 intellij_components_dist = rule(
     implementation = _compose_components_impl,
@@ -758,6 +809,7 @@ and the fingerprint hashes it. No component manifest states a product, so a plug
 Transitioned onto `stamp_class`. Each component keeps only its stamp class, so one component target per plugin serves
 every product of one stamp class.""",
         ),
+        "ij_plugin_components": IJ_PLUGIN_COMPONENTS_ATTR,
         "stamp_class": attr.string(
             doc = "The mode of the product, the value of `dist_stamp_class` for `plugin_components`. Required when that list is not empty.",
         ),

@@ -7,6 +7,7 @@ payload of the packed `lib/` jars of one product.
 
 load(":content_module_jar.bzl", "ContentModuleJarInfo", "DistPlatformJarInfo")
 load(":dist_plugin_descriptor.bzl", "DIST_STAMP_CLASS_CONSUMER_ATTRS", "dist_stamp_class_consumer_transition")
+load(":ij_plugin_component.bzl", "IJ_PLUGIN_COMPONENTS_ATTR", "ij_plugin_component")
 
 DistContentInfo = provider(
     doc = "The module and library jars one slice of the distribution is made of.",
@@ -148,8 +149,9 @@ dist_platform_payload = rule(
 def _dist_plugin_content_impl(ctx):
     module_jars = []
     library_jars = []
-    for target in ctx.attr.plugins + ctx.attr.deps:
-        content = target[DistContentInfo]
+    contents = [target[DistContentInfo] for target in ctx.attr.plugins + ctx.attr.deps]
+    contents.extend([ij_plugin_component(target, ctx.attr.stamp_class).content for target in ctx.attr.ij_plugins])
+    for content in contents:
         module_jars.append(content.module_jars)
         library_jars.append(content.library_jars)
     content = DistContentInfo(
@@ -191,6 +193,7 @@ dist_plugin_content = rule(
             cfg = dist_stamp_class_consumer_transition,
             providers = [DistContentInfo],
         ),
+        "ij_plugins": IJ_PLUGIN_COMPONENTS_ATTR,
         "deps": attr.label_list(
             doc = "Other content targets, merged as they are.",
             providers = [DistContentInfo],
@@ -199,7 +202,9 @@ dist_plugin_content = rule(
 )
 
 def _dist_plugin_components_impl(ctx):
-    return [DefaultInfo(files = depset(transitive = [target[OutputGroupInfo].dist_plugin_outputs for target in ctx.attr.plugins]))]
+    outputs = [target[OutputGroupInfo].dist_plugin_outputs for target in ctx.attr.plugins]
+    outputs.extend([ij_plugin_component(target, ctx.attr.stamp_class).output_groups.dist_plugin_outputs for target in ctx.attr.ij_plugins])
+    return [DefaultInfo(files = depset(transitive = outputs))]
 
 dist_plugin_components = rule(
     doc = """Builds plugin components under one product, every platform variant of each.
@@ -213,8 +218,8 @@ dist_plugin_components = rule(
         "plugins": attr.label_list(
             doc = "The plugin components to build. Each one publishes the `dist_plugin_outputs` output group.",
             cfg = dist_stamp_class_consumer_transition,
-            mandatory = True,
         ),
+        "ij_plugins": IJ_PLUGIN_COMPONENTS_ATTR,
     } | DIST_STAMP_CLASS_CONSUMER_ATTRS,
 )
 
@@ -224,21 +229,30 @@ def dist_plugin_component_builds(components, modes):
     A component serves every product of its stamp class, so the first product that names a component builds it.
 
     Args:
-        components: The component map, `{product: {tier: {main module: label or {platform: label}}}}`.
+        components: The component map, `{product: {tier: {main module: label, {platform: label} or
+            struct(ij_plugin = label)}}}`. The label of an `ij_plugin` struct goes to `ij_plugins`.
         modes: The mode of each product of the map, keyed by the product key. It is the stamp class of the product.
     """
     claimed = {}
     for product, tiers in components.items():
         plugins = []
+        ij_plugins = []
         for entries in tiers.values():
             for value in entries.values():
-                for label in (value.values() if type(value) == "dict" else [value]):
+                if type(value) == "struct":
+                    labels, target = [value.ij_plugin], ij_plugins
+                elif type(value) == "dict":
+                    labels, target = value.values(), plugins
+                else:
+                    labels, target = [value], plugins
+                for label in labels:
                     if label not in claimed:
                         claimed[label] = True
-                        plugins.append(label)
-        if plugins:
+                        target.append(label)
+        if plugins or ij_plugins:
             dist_plugin_components(
                 name = product + "_plugin_components",
                 plugins = plugins,
+                ij_plugins = ij_plugins,
                 stamp_class = modes[product],
             )

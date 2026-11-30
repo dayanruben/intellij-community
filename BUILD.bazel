@@ -406,6 +406,17 @@ jvm_library(
         "//platform/platform-tests/debugger:debugger_test_lib",
         "//platform/platform-tests/wslPyEnv:wslPyEnv_test_lib",
         "//platform/platform-tests/wsl:wsl_test_lib",
+        "//plugins/gradle/backend:backend-tests_test_lib",
+        "//plugins/gradle/java/tests/integration:integration_test_lib",
+        "//plugins/gradle/java/tests/integration/eel:eel_test_lib",
+        "//plugins/gradle/java/tests/quarantine:quarantine_test_lib",
+        "//plugins/gradle/java/toml/tests:tests_test_lib",
+        "//plugins/gradle/properties/tests/integration:integration_test_lib",
+        "//plugins/gradle/tests/integration:integration_test_lib",
+        "//plugins/gradle/tests/integration/eel:eel_test_lib",
+        "//plugins/gradle/tests/quarantine:quarantine_test_lib",
+        "//plugins/gradle/tooling-extension-impl/tests/integration:integration_test_lib",
+        "//platform/terminal/tests:tests_test_lib",
         "//xml/tests/js:js_test_lib",
     ],
     deps = [
@@ -744,6 +755,7 @@ jvm_library(
         "//plugins/devkit/devkit-kotlin-tests:kotlin-tests_test_lib",
         "//platform/platform-impl/file-chooser-universal:ide-fileChooser-universal-tests_test_lib",
         "//platform/multiverse-tests:multiverse-tests_test_lib",
+        "//python/python-test-env/junit5/tests:tests_test_lib",
     ],
 )
 ### auto-generated section `build intellij.idea.community.main.tests` end

@@ -18,8 +18,10 @@ internal class PyProjectServiceImpl : PyProjectService {
 
   override fun getPyProjectsWithoutJpsSync(project: Project): List<PyProject> = project.getPyProjectsWithCurrentStorage().first
 
-  override fun isPyProject(module: Module): Boolean =
-    PyProjectImpl.create(module, WorkspaceModel.getInstance(module.project).currentSnapshot) != null
+  override fun getPyProjectWithoutJpsSync(module: Module): PyProject? =
+    PyProjectImpl.create(module, WorkspaceModel.getInstance(module.project).currentSnapshot)
+
+  override fun isPyProject(module: Module): Boolean = getPyProjectWithoutJpsSync(module) != null
 
   override fun getPyProjectCandidate(module: Module): PyProject? =
     PyProjectImpl.createCandidate(module, WorkspaceModel.getInstance(module.project).currentSnapshot)

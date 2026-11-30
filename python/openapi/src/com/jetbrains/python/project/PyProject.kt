@@ -6,6 +6,7 @@ import com.intellij.openapi.components.service
 import com.intellij.openapi.module.Module
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.NlsSafe
+import com.intellij.openapi.util.io.FileUtil
 import com.intellij.platform.eel.EelApi
 import com.intellij.platform.eel.EelDescriptor
 import com.intellij.platform.eel.provider.getEelDescriptor
@@ -42,13 +43,13 @@ interface PyProject {
      * `null` means module is non-python or disposed and must be ignored
      *
      * Waits for the synchronization with the JPS model. Do not call it under a modal progress or from a modal dialog,
-     * see [getPyProjectsWithoutJpsSync].
+     * see [pyProjects].
      */
     suspend fun Module.asPyProject(): PyProject? = service.getPyProject(this)
 
     /**
      * Waits for the synchronization with the JPS model. Do not call it under a modal progress or from a modal dialog,
-     * see [getPyProjectsWithoutJpsSync].
+     * see [pyProjects].
      */
     suspend fun Project.getPyProjects(): List<PyProject> = service.getPyProjects(this)
 
@@ -58,15 +59,24 @@ interface PyProject {
 }
 
 /**
- * The [PyProject]s of the current workspace model, without the wait for the synchronization with the JPS model that
- * [PyProject.getPyProjects] makes. While the project opens, the workspace model can be the cache of the last session.
+ * The [PyProject]s of this project as they are now. [PyProject.getPyProjects] waits for the synchronization with the
+ * JPS model, and this property does not wait. While the project opens, the answer can come from the cache of the last
+ * session.
  *
  * For a reader that reads again on each module change, so the synchronization corrects it, and that a modal progress
  * or a modal dialog can hold up: they hold the synchronization back.
  */
-@ApiStatus.Internal
-fun Project.getPyProjectsWithoutJpsSync(): List<PyProject> =
-  ApplicationManager.getApplication().service<PyProjectService>().getPyProjectsWithoutJpsSync(this)
+@get:ApiStatus.Internal
+val Project.pyProjects: List<PyProject>
+  get() = ApplicationManager.getApplication().service<PyProjectService>().getPyProjectsWithoutJpsSync(this)
+
+/**
+ * Whether this project is at the base dir of its IDE project. The main Python project makes the IDE project a Python
+ * project. A project has one main Python project at most.
+ */
+@get:ApiStatus.Internal
+val PyProject.isMain: Boolean
+  get() = project.basePath?.let(FileUtil::toSystemIndependentName) == FileUtil.toSystemIndependentName(baseDir.toString())
 
 /**
  * This module as a [PyProject] at its content root, also when it is no Python project yet: [PyProject.asPyProject] is

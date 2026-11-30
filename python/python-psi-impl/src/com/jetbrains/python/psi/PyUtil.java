@@ -10,9 +10,7 @@ import com.intellij.lang.ASTFactory;
 import com.intellij.lang.ASTNode;
 import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.module.Module;
-import com.intellij.openapi.module.ModuleUtilCore;
 import com.intellij.openapi.project.Project;
-import com.intellij.openapi.roots.ModuleRootManager;
 import com.intellij.openapi.roots.ProjectFileIndex;
 import com.intellij.openapi.util.Comparing;
 import com.intellij.openapi.util.Key;
@@ -60,6 +58,8 @@ import com.jetbrains.python.codeInsight.controlflow.ScopeOwner;
 import com.jetbrains.python.codeInsight.dataflow.scope.ScopeUtil;
 import com.jetbrains.python.codeInsight.mlcompletion.PyCompletionMlElementInfo;
 import com.jetbrains.python.codeInsight.mlcompletion.PyCompletionMlElementKind;
+import com.jetbrains.python.project.PyProject;
+import com.jetbrains.python.project.PyProjectRootsKt;
 import com.jetbrains.python.psi.impl.PyBuiltinCache;
 import com.jetbrains.python.psi.impl.PyExpressionCodeFragmentImpl;
 import com.jetbrains.python.psi.impl.PyPsiUtils;
@@ -96,7 +96,6 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -1073,22 +1072,16 @@ public final class PyUtil {
    * @return Source roots <strong>and</strong> content roots for element's project
    */
   public static @NotNull Collection<VirtualFile> getSourceRoots(@NotNull PsiElement foothold) {
-    final Module module = ModuleUtilCore.findModuleForPsiElement(foothold);
-    if (module != null) {
-      return getSourceRoots(module);
-    }
-    return Collections.emptyList();
+    final PyProject pyProject = PyProjectRootsKt.getPyProject(foothold);
+    return pyProject != null ? PyProjectRootsKt.getSourceAndContentRoots(pyProject) : Collections.emptyList();
   }
 
   /**
    * @return Source roots <strong>and</strong> content roots for module
    */
   public static @NotNull Collection<VirtualFile> getSourceRoots(@NotNull Module module) {
-    final Set<VirtualFile> result = new LinkedHashSet<>();
-    final ModuleRootManager manager = ModuleRootManager.getInstance(module);
-    Collections.addAll(result, manager.getSourceRoots());
-    Collections.addAll(result, manager.getContentRoots());
-    return result;
+    final PyProject pyProject = PyProjectRootsKt.getPyProject(module);
+    return pyProject != null ? PyProjectRootsKt.getSourceAndContentRoots(pyProject) : Collections.emptySet();
   }
 
   public static @Nullable VirtualFile findInRoots(Module module, String path) {

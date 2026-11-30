@@ -30,7 +30,6 @@ import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.module.Module
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.roots.ModuleRootManager
 import com.intellij.openapi.util.NlsSafe
 import com.intellij.openapi.util.io.toNioPathOrNull
 import com.intellij.platform.eel.provider.toEelApi
@@ -106,11 +105,11 @@ import com.jetbrains.python.errorProcessing.PyError
 import com.jetbrains.python.errorProcessing.PyResult
 import com.jetbrains.python.errorProcessing.emit
 import com.jetbrains.python.getOrNull
-import com.jetbrains.python.impl.getRootModuleOrNull
+import com.jetbrains.python.impl.getToolRootPyProject
 import com.jetbrains.python.packaging.PyVersionSpecifiers
 import com.jetbrains.python.packaging.management.PythonPackageManager
 import com.jetbrains.python.project.PyProject
-import com.jetbrains.python.project.PyProject.Companion.asPyProject
+import com.jetbrains.python.project.contentRoots
 import com.jetbrains.python.project.eelDescriptor
 import com.jetbrains.python.project.name
 import com.jetbrains.python.project.project
@@ -510,7 +509,6 @@ private object PyEvoSdkApiImpl : PyEvoSdkApi {
    *
    * Under a read action, because the content roots of a module are project-model state.
    */
-  @Suppress("DEPRECATION")
   private fun EvoPyProjectModel.Snapshot.toDtos(): List<EvoPyProjectDto> = workspaces.flatMap { workspace ->
     workspace.members.map { member ->
       EvoPyProjectDto(
@@ -526,12 +524,9 @@ private object PyEvoSdkApiImpl : PyEvoSdkApi {
         // even when the project lives on an SSH host (PY-94224).
         toolsEnabled = areToolsEnabledFor(member.pyProject.eelDescriptor),
         // A frontend with no module model of its own matches the open file against these (PY-94235). A generation
-        // can outlive a module, and asking a disposed one throws, so it states no roots and is matched by its key
-        // alone — the same rejection `Snapshot.forModule` makes.
-        contentRoots = member.pyProject.residesOnModule
-          .takeUnless { it.isDisposed }
-          ?.let { ModuleRootManager.getInstance(it).contentRoots.map { root -> root.path } }
-          .orEmpty(),
+        // can outlive a module. A project whose module is gone states no roots and is matched by its key alone — the
+        // same rejection `Snapshot.forModule` makes.
+        contentRoots = member.pyProject.contentRoots.map { root -> root.path },
       )
     }
   }
@@ -1085,11 +1080,11 @@ private object PyEvoSdkApiImpl : PyEvoSdkApi {
    * result at all (PY-92192).
    */
   private suspend fun EvoWorkspace.applyAutoconfigOption(option: CreateSdkInfoWithTool): PyResult<Unit> {
-    // [EvoWorkspace.module] is the root's, as everything on this path uses. The creator resolves its own working
-    // directory from the module it is handed, so handing it a member built the environment in the member's directory.
+    // [EvoWorkspace.pyProject] is the root's, as everything on this path uses. The creator resolves its own working
+    // directory from the project it is handed, so handing it a member built the environment in the member's directory.
     val sdk = when (val info = option.createSdkInfo) {
       // Both carry a creator (smart-cast to CreateSdkInfoWithSdkCreator in this branch); a not-yet-installed tool has none.
-      is CreateInterpreterInfo.ExistingEnv, is CreateInterpreterInfo.WillCreateEnv -> info.getInterpreterCreator(module).createInterpreter()
+      is CreateInterpreterInfo.ExistingEnv, is CreateInterpreterInfo.WillCreateEnv -> info.getInterpreterCreator(pyProject).createInterpreter()
         .getOr { return it }
       // Never taken: every caller checks the option kind first. Stated as an error rather than a silent `false`.
       is CreateInterpreterInfo.WillInstallTool -> return PyResult.localizedError(PySdkBundle.message("evolution.error.select.failed"))
@@ -1097,7 +1092,7 @@ private object PyEvoSdkApiImpl : PyEvoSdkApi {
     // A tool root outside the widget's own workspace (a differently-scoped tool) still gets the SDK, as before. The
     // widget's workspace is tool-agnostic, so a tool that declares another root is not covered by [EvoWorkspace].
     val applied = applySdk(sdk).getOr { return it }
-    module.getRootModuleOrNull(option.toolId)?.asPyProject()?.setPythonInterpreter(applied, waitForSnapshot = false)?.getOr { return it }
+    pyProject.getToolRootPyProject(option.toolId)?.setPythonInterpreter(applied, waitForSnapshot = false)?.getOr { return it }
     // Same continuity argument as in doSelectInterpreter: a "Shortcuts" row configures an interpreter too, and the
     // `python.sdk.configuration` events these options already emit describe the env creation, not the SDK that landed.
     PythonNewInterpreterAddedCollector.logPythonNewInterpreterAdded(applied, isPreviouslyConfigured = false)

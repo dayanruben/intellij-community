@@ -6,11 +6,8 @@ import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParseException
 import com.google.gson.JsonParser
-import com.intellij.openapi.application.readAction
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.diagnostic.logger
-import com.intellij.openapi.module.Module
-import com.intellij.openapi.module.ModuleManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.NlsSafe
 import com.intellij.python.community.execService.Args
@@ -18,6 +15,9 @@ import com.intellij.python.pyproject.model.evolution.evoPyProjects
 import com.intellij.python.pytools.backend.PyTool
 import com.intellij.python.pytools.backend.runtime.executeTool
 import com.jetbrains.python.orLogException
+import com.jetbrains.python.project.PyProject
+import com.jetbrains.python.project.PyProject.Companion.getPyProjects
+import com.jetbrains.python.project.name
 import com.jetbrains.python.sdk.ModuleOrProject
 import kotlinx.coroutines.CoroutineScope
 import org.intellij.lang.annotations.Language
@@ -216,8 +216,8 @@ class RuffService(val project: Project, val cs: CoroutineScope) {
    * no answer, because a restarted server is a new chance for that query. A sibling module on another
    * Ruff also renews the budget. [RuffSharedQuery] still waits its retry delay between two attempts.
    */
-  suspend fun gatherInformation(module: Module, version: String?) {
-    if (!adoptSource(module.name, version)) {
+  suspend fun gatherInformation(pyProject: PyProject, version: String?) {
+    if (!adoptSource(pyProject.name, version)) {
       configOptionQuery.renewAttempts()
       ruleQuery.renewAttempts()
     }
@@ -258,8 +258,9 @@ class RuffService(val project: Project, val cs: CoroutineScope) {
     }
   }
 
-  private suspend fun moduleExists(name: String): Boolean =
-    readAction { ModuleManager.getInstance(project).findModuleByName(name) } != null
+  private suspend fun moduleExists(name: String): Boolean = findPyProject(name) != null
+
+  private suspend fun findPyProject(name: String): PyProject? = project.getPyProjects().firstOrNull { it.name == name }
 
   /**
    * Where to run Ruff.
@@ -273,12 +274,12 @@ class RuffService(val project: Project, val cs: CoroutineScope) {
   @VisibleForTesting
   suspend fun queryScope(): ModuleOrProject {
     val name = answerSource.get()?.moduleName ?: return guessScope()
-    val module = readAction { ModuleManager.getInstance(project).findModuleByName(name) }
-    if (module == null) {
+    val pyProject = findPyProject(name)
+    if (pyProject == null) {
       LOG.debug("Module $name is gone; guessing the scope of the Ruff query")
       return guessScope()
     }
-    return ModuleOrProject.ModuleAndProject(module)
+    return ModuleOrProject.ModuleAndProject(pyProject)
   }
 
   /**
@@ -292,7 +293,7 @@ class RuffService(val project: Project, val cs: CoroutineScope) {
   private suspend fun guessScope(): ModuleOrProject {
     val entry = project.evoPyProjects().firstOrNull { it.interpreter != null }
                 ?: return ModuleOrProject.ProjectOnly(project)
-    return ModuleOrProject.ModuleAndProject(entry.pyProject.residesOnModule)
+    return ModuleOrProject.ModuleAndProject(entry.pyProject)
   }
 
   companion object {

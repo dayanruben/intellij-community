@@ -45,6 +45,7 @@ jvm_library(
         "//platform/util/text-matching",
         "//platform/platform-impl/ui",
         "//platform/ide-core",
+        "//platform/ide-core-impl",
         "//platform/diagnostic/telemetry",
         "//libraries/opentelemetry",
         "//platform/vcs-api/shared",
@@ -52,6 +53,7 @@ jvm_library(
         "//platform/util:util-ui",
         "//platform/collaboration-tools/shared",
         "//platform/util/diff",
+        "//libraries/miglayout-swing",
     ],
 )
 ### auto-generated section `build intellij.vcs.git.shared` end

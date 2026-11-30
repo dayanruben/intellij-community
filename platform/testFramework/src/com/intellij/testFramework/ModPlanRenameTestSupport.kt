@@ -15,8 +15,10 @@ import com.intellij.refactoring.modplan.ModPlanOptionValues
 import com.intellij.refactoring.modplan.rename.ModPlanRenameOptions
 import com.intellij.refactoring.modplan.rename.ModPlanRenameRefactoring
 import com.intellij.refactoring.rename.PsiElementRenameHandler
+import com.intellij.refactoring.rename.RenamePsiElementProcessor
 import com.intellij.refactoring.rename.naming.AutomaticRenamerFactory
 import com.intellij.refactoring.util.CommonRefactoringUtil
+import com.intellij.testFramework.fixtures.CodeInsightTestFixture
 import org.jetbrains.annotations.TestOnly
 import java.util.concurrent.Callable
 
@@ -32,7 +34,17 @@ object ModPlanRenameTestSupport {
    */
   @JvmStatic
   fun renameOnModPlan(project: Project, target: PsiElement, newName: String, options: ModPlanOptionValues) {
-    val ready = when (val plan = planOnModPlan(project, target, newName, options)) {
+    renameOnModPlan(project, target, newName, substitute = true, options)
+  }
+
+  /**
+   * @param substitute whether the provider may substitute [target]; off for a test that substitutes it itself, as a legacy test that
+   * gives the substituted element to `RenameProcessor`
+   * @see renameOnModPlan
+   */
+  @JvmStatic
+  fun renameOnModPlan(project: Project, target: PsiElement, newName: String, substitute: Boolean, options: ModPlanOptionValues) {
+    val ready = when (val plan = planOnModPlan(project, target, newName, substitute, options)) {
       // The legacy rename shows the message of a general reason before it starts, as an error hint, which a unit test throws.
       is ModPlan.RefusedPlan -> throw runReadActionBlocking { PsiElementRenameHandler.getRenameErrorMessage(project, null, target, true) }?.let {
         CommonRefactoringUtil.RefactoringErrorHintException(RefactoringBundle.getCannotRefactorMessage(it))
@@ -40,6 +52,19 @@ object ModPlanRenameTestSupport {
       is ModPlan.AcceptedPlan -> plan
     }
     applyAsLegacyTest(ready)
+  }
+
+  /**
+   * Renames the element at the caret of [fixture] on the ModPlan engine, as [CodeInsightTestFixture.renameElementAtCaret] renames it:
+   * the element of the rename processor, with no search in comments and in text occurrences.
+   */
+  @JvmStatic
+  fun renameElementAtCaretOnModPlan(fixture: CodeInsightTestFixture, newName: String) {
+    val element = fixture.elementAtCaret
+    val substitution = RenamePsiElementProcessor.forElement(element).substituteElementToRename(element, fixture.editor) ?: return
+    val options = ModPlanOptionValues.EMPTY.with(ModPlanRenameOptions.SEARCH_IN_COMMENTS, false)
+      .with(ModPlanRenameOptions.SEARCH_TEXT_OCCURRENCES, false)
+    renameOnModPlan(fixture.project, substitution, newName, options)
   }
 
   /**

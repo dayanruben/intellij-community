@@ -4,7 +4,6 @@ package com.jetbrains.python.packaging.pip
 import com.intellij.openapi.module.Module
 import com.intellij.python.sdk.backend.languageLevel
 import com.intellij.python.sdk.backend.PythonInterpreter
-import com.intellij.openapi.module.ModuleUtilCore
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.platform.eel.EelApi
 import com.intellij.psi.PsiFile
@@ -34,6 +33,8 @@ import com.jetbrains.python.packaging.requirementsTxt.PyRequirementsSyncService
 import com.jetbrains.python.packaging.requirementsTxt.addRequirement
 import com.jetbrains.python.packaging.requirementsTxt.readDeclaredPackages
 import com.jetbrains.python.packaging.utils.PyPackageCoroutine
+import com.jetbrains.python.project.project
+import com.jetbrains.python.project.pyProject
 import com.jetbrains.python.psi.LanguageLevel
 import com.jetbrains.python.sdk.PythonSdkAdditionalData
 import com.jetbrains.python.sdk.executeHelper
@@ -61,8 +62,8 @@ open class PipPythonPackageManager(interpreter: PythonInterpreter) : PythonPacka
   override val dependenciesExporter: DependenciesExporter?
     get() = object : DependenciesExporter {
       override fun export(file: PsiFile) {
-        val module = ModuleUtilCore.findModuleForPsiElement(file) ?: return
-        PyPackageCoroutine.launch(module.project) { PyRequirementsSyncService.getInstance().syncWithImports(module) }
+        val pyProject = file.pyProject ?: return
+        PyPackageCoroutine.launch(pyProject.project) { PyRequirementsSyncService.getInstance().syncWithImports(pyProject) }
       }
     }
 

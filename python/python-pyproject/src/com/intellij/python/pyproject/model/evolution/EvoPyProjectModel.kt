@@ -16,15 +16,16 @@ import com.intellij.openapi.fileEditor.FileEditorManagerListener.FILE_EDITOR_MAN
 import com.intellij.openapi.module.Module
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.ProjectFileIndex
-import com.intellij.openapi.util.io.FileUtil
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.platform.backend.workspace.WorkspaceModel
 import com.intellij.platform.util.coroutines.flow.zipWithNext
 import com.intellij.platform.workspace.jps.entities.ContentRootEntity
+import com.intellij.platform.workspace.jps.entities.ExcludeUrlEntity
 import com.intellij.platform.workspace.jps.entities.FacetEntity
 import com.intellij.platform.workspace.jps.entities.InheritedSdkDependency
 import com.intellij.platform.workspace.jps.entities.ModuleEntity
 import com.intellij.platform.workspace.jps.entities.ProjectSettingsEntity
+import com.intellij.platform.workspace.jps.entities.SourceRootEntity
 import com.intellij.platform.workspace.storage.VersionedStorageChange
 import com.intellij.platform.workspace.storage.WorkspaceEntity
 import com.intellij.platform.workspace.storage.entities
@@ -46,6 +47,7 @@ import com.intellij.util.concurrency.annotations.RequiresReadLock
 import com.intellij.workspaceModel.ide.legacyBridge.findModuleEntity
 import com.jetbrains.python.project.PyProject
 import com.jetbrains.python.project.PyProject.Companion.getPyProjects
+import com.jetbrains.python.project.isMain
 import com.jetbrains.python.project.project
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -78,10 +80,17 @@ private val AWAIT_INTERPRETER_TIMEOUT = 1.minutes
  * The entities [PyProject] is derived from ([com.intellij.python.pyproject.model.internal.pyProject.PyProjectImpl]):
  * the module (for its type), its facets (for a Python facet on a module of another type) and its content roots (for
  * the base dir). A change to any of them can add, remove or move a `PyProject`, or repoint one at another interpreter,
- * which a module holds among its dependencies; a change to anything else cannot.
+ * which a module holds among its dependencies. The source roots and the exclusions are the other roots of a
+ * `PyProject`, see `com.jetbrains.python.project.sourceRoots`. A change to anything else cannot alter a
+ * snapshot.
  */
-private val PY_PROJECT_ENTITIES: List<Class<out WorkspaceEntity>> =
-  listOf(ModuleEntity::class.java, FacetEntity::class.java, ContentRootEntity::class.java)
+private val PY_PROJECT_ENTITIES: List<Class<out WorkspaceEntity>> = listOf(
+  ModuleEntity::class.java,
+  FacetEntity::class.java,
+  ContentRootEntity::class.java,
+  SourceRootEntity::class.java,
+  ExcludeUrlEntity::class.java,
+)
 
 /**
  * Whether this change can alter anything [EvoPyProjectModel.computeSnapshot] reads: the entities a [PyProject] is
@@ -401,11 +410,9 @@ class EvoPyProjectModel(private val project: Project, scope: CoroutineScope) {
       return EvoWorkspace(root, members)
     }
 
-    // Same spelling as the keys, so "is this the main one" is a comparison of like with like.
-    val mainKey = project.basePath?.let { FileUtil.toSystemIndependentName(it) }
     // One workspace per group, built where its first member appears, so the order follows the project model.
     val workspaces = sources.map { it.residesOnModule }.distinctBy(::workspaceKeyOf).map(::workspaceOf)
-    return Snapshot(workspaces, projectsByModule.values.firstOrNull { it.key == mainKey }, interpreterKeys)
+    return Snapshot(workspaces, projectsByModule.values.firstOrNull { it.pyProject.isMain }, interpreterKeys)
   }
 
   /**
@@ -572,4 +579,12 @@ suspend fun Project.findPythonInterpreter(file: VirtualFile, mainForOrphans: Boo
 @ApiStatus.Internal
 suspend fun PyProject.getInterpreter(): PythonInterpreter? =
   EvoPyProjectModel.getInstance(project).snapshot().forPyProject(this)?.interpreter
+
+/**
+ * [getInterpreter] without the wait. `null` before the first snapshot. For code that cannot suspend and holds a
+ * [PyProject], such as an action `update` or an inspection.
+ */
+@ApiStatus.Internal
+fun PyProject.getInterpreterIfReady(): PythonInterpreter? =
+  EvoPyProjectModel.getInstance(project).snapshotOrNull()?.forPyProject(this)?.interpreter
 

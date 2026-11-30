@@ -20,7 +20,6 @@ import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.editor.ex.EditorSettingsExternalizable;
 import com.intellij.openapi.fileTypes.FileTypeRegistry;
-import com.intellij.openapi.module.Module;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.TextRange;
 import com.intellij.openapi.util.text.StringUtil;
@@ -40,9 +39,10 @@ import com.intellij.util.containers.ContainerUtil;
 import com.jetbrains.python.PyBundle;
 import com.jetbrains.python.PyPsiBundle;
 import com.jetbrains.python.PythonFileType;
+import com.jetbrains.python.project.PyProject;
+import com.jetbrains.python.project.PyProjectRootsKt;
 import com.jetbrains.python.PythonLanguage;
 import com.jetbrains.python.codeInsight.imports.OptimizeImportsQuickFix;
-import com.jetbrains.python.documentation.docstrings.DocStringParser;
 import com.jetbrains.python.formatter.PyCodeStyleSettings;
 import com.jetbrains.python.inspections.PyPep8Inspection;
 import com.jetbrains.python.inspections.flake8.Flake8InspectionSuppressor;
@@ -149,7 +149,7 @@ public final class Pep8ExternalAnnotator extends ExternalAnnotator<Pep8ExternalA
     }
 
     return new State(psiFile.getProject(),
-                     DocStringParser.getModuleForElement(psiFile),
+                     PyProjectRootsKt.getPyProject(psiFile),
                      psiFile.getText(),
                      profile.getErrorLevel(key, psiFile),
                      ignoredErrors,
@@ -179,7 +179,7 @@ public final class Pep8ExternalAnnotator extends ExternalAnnotator<Pep8ExternalA
     if (collectedInfo == null) return null;
     // The Python that runs pycodestyle.py can have another version than the interpreter of the project. So the helper is
     // selected for the language level of that Python, not for LanguageLevel.forElement(file).
-    LocalHelperPython python = LocalHelperPythonKt.findLocalHelperPythonBlocking(collectedInfo.project, collectedInfo.module);
+    LocalHelperPython python = LocalHelperPythonKt.findLocalHelperPythonBlocking(collectedInfo.project, collectedInfo.pyProject);
     if (python == null) {
       if (!myReportedMissingInterpreter) {
         myReportedMissingInterpreter = true;
@@ -330,7 +330,7 @@ public final class Pep8ExternalAnnotator extends ExternalAnnotator<Pep8ExternalA
 
   static class State {
     private final @NotNull Project project;
-    private final @Nullable Module module;
+    private final @Nullable PyProject pyProject;
     private final String fileText;
     private final HighlightDisplayLevel level;
     private final List<String> ignoredErrors;
@@ -338,14 +338,14 @@ public final class Pep8ExternalAnnotator extends ExternalAnnotator<Pep8ExternalA
     private final boolean hangClosingBrackets;
 
     State(@NotNull Project project,
-          @Nullable Module module,
+          @Nullable PyProject pyProject,
           String fileText,
           HighlightDisplayLevel level,
           List<String> ignoredErrors,
           int margin,
           boolean hangClosingBrackets) {
       this.project = project;
-      this.module = module;
+      this.pyProject = pyProject;
       this.fileText = fileText;
       this.level = level;
       this.ignoredErrors = ignoredErrors;

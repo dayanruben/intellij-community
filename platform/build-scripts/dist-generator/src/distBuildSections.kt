@@ -28,6 +28,7 @@ import org.jetbrains.intellij.build.productLayout.discovery.DiscoveredProduct
 import org.jetbrains.intellij.build.productLayout.stats.DistPlanFileResult
 import org.jetbrains.intellij.build.productLayout.util.DeferredFileUpdater
 import org.jetbrains.jps.model.JpsProject
+import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Collections
 import java.util.IdentityHashMap
@@ -117,6 +118,12 @@ internal class DistBuildSections private constructor(
   private val registrySourceTrees: Map<String, List<DeclaredResourceSource>> = emptyMap(),
   /** The planned update plugins of each updater product, see [DistSectionInputs.updatePluginModules]. */
   @JvmField val updatePluginModules: Map<String, List<String>> = emptyMap(),
+  /** The plugins whose component is their `ij_plugin` target, see [IJ_PLUGIN_COMPONENT_PLUGINS]. */
+  private val ijPluginComponentPlugins: Set<String> = IJ_PLUGIN_COMPONENT_PLUGINS,
+  /** The community plugins whose section this half states differently, see [foreignCommunitySections]. */
+  private val foreignSections: Set<String> = emptySet(),
+  /** Whether a module descriptor file declares `package`, see [DistSectionInputs.hasPackageAttribute]. */
+  private val hasPackageAttribute: (Path) -> Boolean = { false },
 ) {
   private val canonicalOwnerIndex = DistCanonicalOwners(verdicts.contentModuleJarLabels.mapValues { it.value.canonicalArtifact }, index)
   private val completedPluginPlans = LinkedHashMap<DistPluginPlanKey, DistPluginPlanRecord>()
@@ -124,6 +131,9 @@ internal class DistBuildSections private constructor(
   private val simplePackagings = TreeMap<String, DistSimplePackaging?>()
   private val divergentPackagings = TreeMap<String, DistSimplePackaging>()
   private val renderedDevSections = TreeMap<String, String>()
+  private val ijPluginConformances = TreeMap<String, IjPluginConformance>()
+  private val ijPluginComponents = TreeMap<String, String>()
+  private val droppedContentModuleJarCalls = TreeSet<String>()
   private val renderedResourceFilegroups = TreeMap<String, String>()
   private var resourceStatements: DistResourceStatements? = null
   private val pluginExecutionCalls = TreeMap<String, String>()
@@ -231,7 +241,20 @@ internal class DistBuildSections private constructor(
   val pluginPlanEntries: List<DistPluginPlanEntry>
     get() = checkNotNull(boundPluginPlanEntries) { "The plugin plan entries are not bound yet" }
 
-  /** The body of the `dev <main module>` section of every plugin that states content or a descriptor, keyed by main module. */
+  /**
+   * The `ij_plugin` conformance of every plugin that a baseline product plans, keyed by main module and sorted, see
+   * [checkIjPluginConformance].
+   */
+  val ijPluginConformance: Map<String, IjPluginConformance>
+    get() {
+      check(boundPluginPlanEntries != null) { "The ij_plugin conformance is known after the plugin plan entries are bound" }
+      return Collections.unmodifiableMap(ijPluginConformances)
+    }
+
+  /**
+   * The body of the `dev <main module>` section of every plugin that states content or a descriptor, keyed by main module.
+   * A plugin whose component is its `ij_plugin` target has no body, see [pluginComponentLabel].
+   */
   val devSections: Map<String, String>
     get() {
       check(boundPluginPlanEntries != null) { "The dev sections render after the plugin plan entries are bound" }
@@ -303,16 +326,138 @@ internal class DistBuildSections private constructor(
       }
     }
     simplePackagings.putAll(byPlugin)
+    bindIjPluginComponents(entries = entries, packagings = byPlugin)
     for ((mainModule, draft) in pendingSections) {
+      if (mainModule in ijPluginComponents) {
+        continue
+      }
       renderedDevSections.put(mainModule, draft.render(simplePackagings.get(mainModule)).body)
     }
     renderedResourceFilegroups.putAll(renderResourceFilegroups())
   }
 
   /**
+   * Checks the `ij_plugin` conformance of every plugin of [packagings], and takes the `ij_plugin` target as the component
+   * of each plugin of [ijPluginComponentPlugins]. Such a plugin renders no section, and its plans name no resource
+   * statement. A plugin of the list that does not conform stops the run, see [selectIjPluginComponents].
+   */
+  private fun bindIjPluginComponents(entries: List<DistPluginPlanEntry>, packagings: Map<String, DistSimplePackaging?>) {
+    val productsByPlugin = entries.groupBy(keySelector = { it.mainModule }, valueTransform = { it.product })
+    val libraryJars = libraryJarFileNames(index.targets)
+    val moduleFacts = DistIjPluginModuleFacts()
+    for ((mainModule, packaging) in packagings) {
+      val productPackages = if (packaging == null || mainModule !in residueClasses) {
+        emptyList()
+      }
+      else {
+        productsByPlugin.get(mainModule).orEmpty().filter { readsProductPackage(mainModule, it) }
+      }
+      ijPluginConformances.put(mainModule, checkIjPluginConformance(
+        mainModule = mainModule,
+        declaration = ijPluginDeclaration(mainModule),
+        packaging = packaging,
+        section = pendingSections.get(mainModule),
+        baseline = residueClasses.get(mainModule)?.baseline,
+        foreign = mainModule in foreignSections,
+        productPackages = productPackages,
+        index = index,
+        libraryJars = { libraryTokenJarNames(it, libraryJars) },
+        moduleFacts = moduleFacts,
+      ))
+    }
+    ijPluginComponents.putAll(selectIjPluginComponents(ijPluginConformances.values, ijPluginComponentPlugins, half.name))
+    droppedContentModuleJarCalls.addAll(unusedContentModuleJarCalls())
+  }
+
+  /**
+   * The modules of this half whose `content_module_jar` call only the plugins of [ijPluginComponents] read, sorted.
+   *
+   * The bridge packs a content module of such a plugin itself, so the call has no reader. A call stays when another
+   * plugin plan reuses the jar, or when a product packs the module into its platform. A community module keeps its call,
+   * because the community half cannot see the ultimate plugins that reuse the jar. A relocated call stays too.
+   */
+  private fun unusedContentModuleJarCalls(): Set<String> {
+    if (ijPluginComponents.isEmpty()) {
+      return emptySet()
+    }
+    val readers = HashMap<String, MutableSet<String>>()
+    for ((key, record) in completedPluginPlans) {
+      for (planned in record.plan.selectedPlan().assets) {
+        val module = planned.artifact?.module ?: continue
+        readers.computeIfAbsent(module) { HashSet() }.add(key.plugin)
+      }
+    }
+    val platformModules = HashSet<String>()
+    platformJars.platformJars.flatMapTo(platformModules) { it.members }
+    platformJars.platformContentModules.mapTo(platformModules) { it.module }
+    val result = TreeSet<String>()
+    for (mainModule in ijPluginComponents.keys) {
+      for (module in pendingSections.get(mainModule)?.contentModuleNames.orEmpty()) {
+        if (module in contentModuleJarCalls && module !in relocatedContentModuleJarCalls && module !in platformModules &&
+            index.isCommunity(module) == false && readers.get(module).orEmpty().all { it in ijPluginComponents }) {
+          result.add(module)
+        }
+      }
+    }
+    return result
+  }
+
+  /** [IjPluginModuleFacts] over the descriptors and the `BUILD.bazel` files of this run, each read once. */
+  private inner class DistIjPluginModuleFacts : IjPluginModuleFacts {
+    private val buildFiles = HashMap<Path, String>()
+
+    override fun hasPackageAttribute(module: String): Boolean? {
+      val label = index.conventionalDescriptorLabel(module) ?: return null
+      val packagePath = label.substringAfter("//").substringBefore(':')
+      val root = if (label.startsWith(COMMUNITY_REPOSITORY_PREFIX)) index.communityRoot else index.projectRoot
+      val file = root.resolve(packagePath).resolve(label.substringAfter(':'))
+      return if (Files.isRegularFile(file)) hasPackageAttribute(file) else null
+    }
+
+    override fun declaration(module: String): IjPluginModuleDeclaration? {
+      val packageDir = index.packageDir(module) ?: return null
+      val file = packageDir.resolve(BUILD_FILE_NAME).takeIf { Files.isRegularFile(it) } ?: return null
+      val isCommunity = index.isCommunity(module) == true
+      return readIjPluginModuleDeclaration(module, buildFiles.computeIfAbsent(file) { Files.readString(it) }, packageDir) { label ->
+        // A `//pkg` label of a community package names a community package.
+        val root = if (label.startsWith(COMMUNITY_REPOSITORY_PREFIX) || isCommunity) index.communityRoot else index.projectRoot
+        val directory = root.resolve(label.substringAfter("//"))
+        val other = directory.resolve(BUILD_FILE_NAME)
+        if (Files.isRegularFile(other)) buildFiles.computeIfAbsent(other) { Files.readString(it) } to directory else null
+      }
+    }
+  }
+
+  /** The `ij_plugin` target of [mainModule] as its `BUILD.bazel` states it, or `null` when the targets JSON names none. */
+  private fun ijPluginDeclaration(mainModule: String): IjPluginDeclaration? {
+    val label = index.targets.pluginDistributionTargets.get(mainModule)?.target ?: return null
+    val buildFile = index.packageDir(mainModule)?.resolve(BUILD_FILE_NAME)?.takeIf { Files.isRegularFile(it) }
+    return readIjPluginDeclaration(label = label, mainModule = mainModule, buildFile = buildFile?.let(Files::readString).orEmpty())
+  }
+
+  /**
+   * The component label of the simple plugin of [packaging] for [product]: the `ij_plugin` target of a plugin of
+   * [ijPluginComponentPlugins], else its `dev_plugin`, see [devPluginLabel]. The label is in the recorded form.
+   */
+  fun pluginComponentLabel(packaging: DistSimplePackaging, product: String): String {
+    return ijPluginComponents.get(packaging.mainModule) ?: devPluginLabel(packaging, product)
+  }
+
+  /** Whether the component of [mainModule] is its `ij_plugin` target, see [pluginComponentLabel]. */
+  fun isIjPluginComponent(mainModule: String): Boolean = ijPluginComponents.containsKey(mainModule)
+
+  /** The main modules of the plugins whose component is their `ij_plugin` target, sorted. */
+  val ijPluginComponentModules: Set<String>
+    get() {
+      check(boundPluginPlanEntries != null) { "The ij_plugin components are known after the plugin plan entries are bound" }
+      return Collections.unmodifiableSet(ijPluginComponents.keys)
+    }
+
+  /**
    * The resource statements of every package a plan names, keyed by the module whose section carries them.
    *
-   * The plan of every registered plugin takes part, whatever its tier. A complex plugin's chain reads the inputs through
+   * The plan of every registered plugin takes part, whatever its tier. A plugin whose component is its `ij_plugin`
+   * target takes no part, because it has no `dev` section to read them. A complex plugin's chain reads the inputs through
    * its plan file, and a simple plugin's `dev_plugin` reads them through its `files`, so both need the same statements.
    */
   private fun renderResourceFilegroups(): Map<String, String> {
@@ -321,6 +466,9 @@ internal class DistBuildSections private constructor(
       statements.addDirectory(absolutePackage = absolutePackage, packageRelativePath = packageRelativePath, requester = "the ${half.name} asset binder")
     }
     for ((key, record) in completedPluginPlans) {
+      if (key.plugin in ijPluginComponents) {
+        continue
+      }
       statements.addPlanInputs(plugin = key.plugin, inputs = record.plan.requiredRawInputs)
     }
     for ((plugin, sources) in registrySourceTrees) {
@@ -615,7 +763,7 @@ internal class DistBuildSections private constructor(
    */
   fun sectionBody(module: String): String? {
     check(pluginExecutionsBound) { "The dev sections render after the plugin executions are bound" }
-    val call = contentModuleJarCalls.get(module)
+    val call = contentModuleJarCalls.get(module)?.takeIf { module !in droppedContentModuleJarCalls }
     val filegroup = renderedResourceFilegroups.get(module)
     val section = devSections.get(module)
     val complexPluginCalls = pluginExecutionCalls.get(module)
@@ -689,6 +837,8 @@ internal class DistBuildSections private constructor(
           relocatedContentModuleJarCalls = inputs.relocatedContentModuleJarCalls,
           registrySourceTrees = inputs.registrySourceTrees,
           updatePluginModules = inputs.updatePluginModules,
+          foreignSections = foreignSections,
+          hasPackageAttribute = inputs.hasPackageAttribute,
         )
         buildSpan("dev sections: register plugin plans") { span ->
           val reusedGroups = registerGeneratedDistPluginPlans(
