@@ -12,6 +12,7 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.TextRange
 import com.intellij.psi.PsiComment
 import com.intellij.psi.PsiElement
+import com.intellij.psi.PsiWhiteSpace
 import com.intellij.psi.SmartPsiElementPointer
 import com.intellij.psi.createSmartPointer
 import com.intellij.psi.util.parents
@@ -49,6 +50,7 @@ import org.jetbrains.kotlin.psi.KtParenthesizedExpression
 import org.jetbrains.kotlin.psi.KtPsiFactory
 import org.jetbrains.kotlin.psi.KtQualifiedExpression
 import org.jetbrains.kotlin.psi.KtValueArgument
+import org.jetbrains.kotlin.psi.KtValueArgumentList
 import org.jetbrains.kotlin.psi.KtVisitorVoid
 import org.jetbrains.kotlin.psi.expressionVisitor
 import org.jetbrains.kotlin.psi.psiUtil.allChildren
@@ -302,7 +304,7 @@ class CollectionConcatenationToBuildCollectionInspection :
                     val nameReferenceExpression = callExpression.calleeExpression as? KtNameReferenceExpression ?: return
                     val identifier = nameReferenceExpression.getIdentifier() ?: return
                     val valueArgumentList = callExpression.getOrCreateValueArgumentList()
-                    valueArgumentList.appendValueArgument(ktPsiFactory.createArgument(ktPsiFactory.createThisExpression()))
+                    valueArgumentList.insertThisArgumentFirst(ktPsiFactory)
                     identifier.replace(ktPsiFactory.createIdentifier(operation.kind.toCallShortName))
 
                     val typeArgumentsList = callExpression.typeArgumentList
@@ -330,6 +332,24 @@ class CollectionConcatenationToBuildCollectionInspection :
             }
         }
         replacementTarget.replace(buildCall) as KtExpression
+    }
+
+    /**
+     * Inserts `this` as the first value argument of this list.
+     * The comments and the line breaks before the old first argument stay before that argument.
+     */
+    private fun KtValueArgumentList.insertThisArgumentFirst(ktPsiFactory: KtPsiFactory) {
+        val thisArgument = ktPsiFactory.createArgument(ktPsiFactory.createThisExpression())
+        val leftParenthesis = leftParenthesis
+        if (arguments.isEmpty() || leftParenthesis == null) {
+            appendValueArgument(thisArgument)
+            return
+        }
+        val whiteSpace = leftParenthesis.nextSibling as? PsiWhiteSpace
+        val firstItem = whiteSpace?.nextSibling ?: leftParenthesis.nextSibling
+        val addedArgument = addBefore(thisArgument, firstItem)
+        val comma = addAfter(ktPsiFactory.createComma(), addedArgument)
+        addAfter(whiteSpace?.copy() ?: ktPsiFactory.createWhiteSpace(" "), comma)
     }
 
     private fun Context.Operation.toWritable(updater: ModPsiUpdater): Context.Operation? {

@@ -24,7 +24,7 @@ import com.intellij.psi.PsiMethodCallExpression;
 import com.intellij.psi.PsiReference;
 import com.intellij.psi.PsiReferenceExpression;
 import com.intellij.testFramework.LightResolveFixture;
-import com.intellij.testFramework.fixtures.LightJavaCodeInsightFixtureTestCase;
+import com.intellij.testFramework.fixtures.JavaLightProjectDescriptors;
 import com.intellij.testFramework.fixtures.LightJavaProject;
 import com.intellij.testFramework.junit5.TestApplication;
 import com.intellij.testFramework.junit5.fixture.TestFixture;
@@ -33,16 +33,15 @@ import org.junit.jupiter.api.Test;
 
 import static com.intellij.testFramework.LightResolveFixtureKt.lightResolveFixture;
 import static com.intellij.testFramework.fixtures.LightJavaFixturesKt.lightJavaProjectFixture;
-import static org.hamcrest.MatcherAssert.assertThat;
-import static org.hamcrest.core.IsInstanceOf.instanceOf;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @TestApplication
 public class ResolveVarargsMethodTest {
-  private static final TestFixture<LightJavaProject> projectFixture = lightJavaProjectFixture(LightJavaCodeInsightFixtureTestCase.JAVA_1_5);
+  private static final TestFixture<LightJavaProject> projectFixture = lightJavaProjectFixture(JavaLightProjectDescriptors.JAVA_1_5);
   private final TestFixture<LightResolveFixture> resolveFixture = lightResolveFixture(projectFixture);
 
   @Test
@@ -84,7 +83,7 @@ public class ResolveVarargsMethodTest {
   private void doTest(int resolved) throws Exception {
     final PsiReference ref = configureByFile();
     ReadAction.runBlocking(() -> {
-      assertThat(ref, instanceOf(PsiReferenceExpression.class));
+      assertInstanceOf(PsiReferenceExpression.class, ref);
       final PsiReferenceExpression refExpr = (PsiReferenceExpression)ref;
       PsiCallExpression call = (PsiCallExpression) refExpr.getParent();
       JavaResolveResult resolveResult = call.resolveMethodGenerics();
@@ -103,10 +102,10 @@ public class ResolveVarargsMethodTest {
     return resolveFixture.get().findReferenceAtCaret("method/varargs/" + resolveFixture.get().getTestName(false) + ".java");
   }
   private static PsiMethod checkResolvesUnique(final PsiReference ref) {
-    assertThat(ref, instanceOf(PsiReferenceExpression.class));
+    assertInstanceOf(PsiReferenceExpression.class, ref);
     final PsiReferenceExpression refExpr = (PsiReferenceExpression)ref;
     final PsiElement parent = refExpr.getParent();
-    assertThat(parent, instanceOf(PsiMethodCallExpression.class));
+    assertInstanceOf(PsiMethodCallExpression.class, parent);
     final PsiMethodCallExpression expression = (PsiMethodCallExpression)parent;
     final PsiMethod method = expression.resolveMethod();
     assertNotNull(method);

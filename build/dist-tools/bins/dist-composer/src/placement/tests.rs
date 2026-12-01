@@ -194,15 +194,25 @@ fn a_file_placed_by_its_source_passes() {
     unused.sources.push("out/b/intellij.cron.b.jar".to_owned());
     check_placement(&[&manifest], &unused).expect("a placed source of no manifest entry");
 
+    let second = with_entries(
+        test_manifest("intellij.other"),
+        vec![
+            directory_entry("plugins/other/lib/modules", 0o755),
+            sourced_entry("plugins/other/lib/modules/intellij.cron.a.jar", "out/a/intellij.cron.a.jar"),
+        ],
+    );
+    check_placement(&[&manifest, &second], &sourced).expect("two components share one placed source");
+
     let mut twice = manifest;
     twice
         .entries
         .push(sourced_entry("plugins/cron/lib/modules/copy.jar", "out/a/intellij.cron.a.jar"));
+    let expected = "the component 'intellij.cron' places 2 files from the placed source out/a/intellij.cron.a.jar";
     let message = check_placement(&[&twice], &sourced).expect_err("two entries of one source");
-    assert!(
-        format!("{message:#}").contains("and 2 manifest entries come from it"),
-        "{message:#}"
-    );
+    assert!(format!("{message:#}").contains(expected), "{message:#}");
+    // A second component that places the same source once gives no allowance to the first one.
+    let message = check_placement(&[&twice, &second], &sourced).expect_err("two entries of one source in one component");
+    assert!(format!("{message:#}").contains(expected), "{message:#}");
 
     let executable = with_entries(
         test_manifest("intellij.cron"),

@@ -28,9 +28,11 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import java.util.Locale
 import kotlin.io.path.isDirectory
 import kotlin.io.path.listDirectoryEntries
+import kotlin.io.path.name
 
 private val LOG = logger<MigrationInstallException>()
 
@@ -47,6 +49,9 @@ private const val CODESIGN_REQUIREMENT_FAILED = 3
 internal const val ALLOW_UNSIGNED_PROPERTY: String = "ide.update.migration.allow.unsigned"
 private const val TEAM_ID_PREFIX = "TeamIdentifier="
 private val TEAM_ID = Regex("[A-Z0-9]{10}")
+
+internal const val PARTIAL_DIR_PREFIX: String = ".migration-partial-"
+private const val STALE_PARTIAL_DIR_MS = 24 * 60 * 60 * 1000L
 
 private val SHA256_LINE = Regex("([0-9a-fA-F]{64})(?:\\s+\\*?\\S.*)?")
 
@@ -153,7 +158,7 @@ fun downloadAndVerify(
 internal fun installMigrationDistribution(distribution: DistributionInfo, indicator: ProgressIndicator): Path {
   return withMigrationWorkDir(PathManager.getTempDir().resolve("migration-update")) { workDir ->
     when (OS.CURRENT) {
-      OS.macOS -> installMacApp(downloadAndVerify(distribution.fileUrl, workDir, indicator), distribution.product, indicator)
+      OS.macOS -> installMacDistribution(distribution, workDir, indicator)
       OS.Windows -> installWindowsDistribution(distribution, workDir, indicator)
       OS.Linux -> installLinuxDistribution(distribution, workDir, indicator)
       OS.FreeBSD, OS.OHOS, OS.Other -> throw installError("no install of the distribution for ${OS.CURRENT}")
@@ -161,7 +166,64 @@ internal fun installMigrationDistribution(distribution: DistributionInfo, indica
   }
 }
 
-private fun installMacApp(dmg: Path, product: String, indicator: ProgressIndicator): Path {
+private fun installMacDistribution(distribution: DistributionInfo, workDir: Path, indicator: ProgressIndicator): Path {
+  val applications = Path.of(SystemProperties.getUserHome(), "Applications")
+  val isTrusted = { app: Path -> isTrustedMacApp(app, indicator) }
+  return installMacApp(
+    applications = applications,
+    product = distribution.product,
+    indicator = indicator,
+    isTrusted = isTrusted,
+    download = { downloadAndVerify(distribution.fileUrl, workDir, indicator) },
+    installImage = { dmg -> installDiskImage(dmg, applications, distribution.product, indicator, isTrusted) },
+  )
+}
+
+/**
+ * Returns the Unified IDE with the product code [product] in [applications], or `null`.
+ * It looks at each `*.app` folder of [applications], one level deep.
+ * A folder is a match when it is not a symbolic link, its `product-info.json` has [product], and [isTrusted] accepts it.
+ * A folder that fails the check is not a match, and it does not change.
+ * From more than one match, the result is the folder with the last name in the order of `String`.
+ */
+@ApiStatus.Internal
+fun findInstalledMacApp(applications: Path, product: String, isTrusted: (Path) -> Boolean): Path? {
+  val apps = try {
+    applications.listDirectoryEntries("*.app")
+  }
+  catch (e: IOException) {
+    LOG.info("cannot list ${applications}: ${e.message}")
+    return null
+  }
+  return apps
+    .filter { it.isDirectory(LinkOption.NOFOLLOW_LINKS) && readInstalledProductInfo(it, OS.macOS)?.productCode == product }
+    .sortedByDescending { it.name }
+    .firstOrNull { isTrusted(it) }
+}
+
+/**
+ * Installs the distribution with the product code [product] into [applications], or uses an installed Unified IDE.
+ * See [findInstalledMacApp]. [download] gives the disk image, and [installImage] installs the application from it.
+ * Both run only when no installed Unified IDE matches.
+ */
+@ApiStatus.Internal
+fun installMacApp(
+  applications: Path,
+  product: String,
+  indicator: ProgressIndicator,
+  isTrusted: (Path) -> Boolean,
+  download: () -> Path,
+  installImage: (dmg: Path) -> Path,
+): Path {
+  indicator.text = IdeBundle.message("updates.migration.progress.verify")
+  findInstalledMacApp(applications, product, isTrusted)?.let {
+    LOG.info("${it} is already installed, and the disk image is not downloaded")
+    return it
+  }
+  return installImage(download())
+}
+
+private fun installDiskImage(dmg: Path, applications: Path, product: String, indicator: ProgressIndicator, isTrusted: (Path) -> Boolean): Path {
   indicator.text = IdeBundle.message("updates.migration.progress.install")
   indicator.text2 = ""
   indicator.isIndeterminate = true
@@ -171,8 +233,8 @@ private fun installMacApp(dmg: Path, product: String, indicator: ProgressIndicat
     runCommand(GeneralCommandLine("hdiutil", "attach", "-readonly", "-nobrowse", "-noautoopen", "-noautofsck", "-noverify",
                                   "-mountpoint", mountPoint.toString(), dmg.toString()), indicator)
     val app = findSingleApp(mountPoint) ?: throw installError("the disk image has no single application: ${mountPoint.listDirectoryEntries()}")
-    val applications = Path.of(SystemProperties.getUserHome(), "Applications")
-    return installMountedApp(app, applications, product, indicator) { isTrustedMacApp(it, indicator) }
+    val copy = { source: Path, target: Path -> runCommand(GeneralCommandLine("ditto", source.toString(), target.toString()), indicator) }
+    return installMountedApp(app, applications, product, indicator, copy, isTrusted)
   }
   finally {
     detach(mountPoint)
@@ -182,47 +244,82 @@ private fun installMacApp(dmg: Path, product: String, indicator: ProgressIndicat
 /**
  * Copies [app] into [applications], or reuses an installed application with the product code [product].
  * The IDE uses an application only when [isTrusted] accepts it. It never deletes or changes an application that exists before the call.
+ *
+ * [copy] copies an application to a path that does not exist. The copy goes into a partial folder of this call in [applications].
+ * A rename then makes the install, and it never replaces an application.
+ * When another IDE installs the application during the copy, the IDE uses it after the same check.
+ * After a success, a failure and a cancel, the partial folder is deleted.
+ * A partial folder of an IDE that did not end as usual stays. A later call deletes it when it is older than a day.
  */
 @ApiStatus.Internal
-fun installMountedApp(app: Path, applications: Path, product: String, indicator: ProgressIndicator, isTrusted: (Path) -> Boolean): Path {
+fun installMountedApp(
+  app: Path,
+  applications: Path,
+  product: String,
+  indicator: ProgressIndicator,
+  copy: (source: Path, target: Path) -> Unit,
+  isTrusted: (Path) -> Boolean,
+): Path {
   Files.createDirectories(applications)
   val target = applications.resolve(app.fileName.toString())
   if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
-    val productCode = readInstalledProductInfo(target)?.productCode
-    if (productCode != product) {
-      throw MigrationInstallException(IdeBundle.message("updates.migration.error.exists", target.toString()),
-                                      "${target} has the product code ${productCode}, expected ${product}")
-    }
-    indicator.text = IdeBundle.message("updates.migration.progress.verify")
-    if (!isTrusted(target)) {
-      throw MigrationInstallException(IdeBundle.message("updates.migration.error.exists", target.toString()),
-                                      "${target} fails the signature check")
-    }
-    LOG.info("${target} is already installed and is not copied")
-    return target
+    return useInstalledApp(target, product, indicator, isTrusted)
   }
+  return copyApp(app, target, product, indicator, copy, isTrusted)
+}
 
-  copyApp(app, target, indicator, isTrusted)
+private fun useInstalledApp(target: Path, product: String, indicator: ProgressIndicator, isTrusted: (Path) -> Boolean): Path {
+  val productCode = readInstalledProductInfo(target)?.productCode
+  if (productCode != product) {
+    throw existsError(target, "${target} has the product code ${productCode}, expected ${product}")
+  }
+  indicator.text = IdeBundle.message("updates.migration.progress.verify")
+  if (!isTrusted(target)) {
+    throw existsError(target, "${target} fails the signature check")
+  }
+  LOG.info("${target} is already installed and is not copied")
   return target
 }
 
-private fun copyApp(app: Path, target: Path, indicator: ProgressIndicator, isTrusted: (Path) -> Boolean) {
-  val partial = target.resolveSibling(".${target.fileName}.partial")
-  NioFiles.deleteRecursively(partial)
-  var copied = false
+private fun copyApp(
+  app: Path,
+  target: Path,
+  product: String,
+  indicator: ProgressIndicator,
+  copy: (source: Path, target: Path) -> Unit,
+  isTrusted: (Path) -> Boolean,
+): Path {
+  val applications = target.parent
+  deleteStalePartialDirs(applications)
+  val partial = try {
+    Files.createTempDirectory(applications, PARTIAL_DIR_PREFIX)
+  }
+  catch (e: IOException) {
+    throw installError("cannot make a folder in ${applications}: ${e.message}", e)
+  }
   try {
-    runCommand(GeneralCommandLine("ditto", app.toString(), partial.toString()), indicator)
+    // the system takes a folder with the name `*.app` as an application, so the copy has another name until the check accepts it
+    val copied = partial.resolve("${target.fileName}.partial")
+    copy(app, copied)
     indicator.text = IdeBundle.message("updates.migration.progress.verify")
-    if (!isTrusted(partial)) {
-      throw installError("${partial} fails the signature check")
+    if (!isTrusted(copied)) {
+      throw installError("${copied} fails the signature check")
     }
-    Files.move(partial, target)
-    copied = true
+    try {
+      // the rename replaces an empty folder, and it fails for a folder with content
+      Files.move(copied, target, StandardCopyOption.ATOMIC_MOVE)
+    }
+    catch (e: IOException) {
+      if (!Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
+        throw installError("cannot move ${copied} to ${target}: ${e}", e)
+      }
+      // another IDE of the user installed the application during the copy
+      return useInstalledApp(target, product, indicator, isTrusted)
+    }
+    return target
   }
   finally {
-    if (!copied) {
-      deleteLogged(partial)
-    }
+    deleteLogged(partial)
   }
 }
 
@@ -365,8 +462,37 @@ internal fun deleteLogged(path: Path) {
   }
 }
 
+/**
+ * A live install changes its partial folder only at the start, so the age limit is much longer than an unpack or a copy.
+ * A failure is logged, because the install does not need the cleanup.
+ */
+internal fun deleteStalePartialDirs(parent: Path) {
+  val limit = System.currentTimeMillis() - STALE_PARTIAL_DIR_MS
+  val dirs = try {
+    parent.listDirectoryEntries("${PARTIAL_DIR_PREFIX}*")
+  }
+  catch (e: IOException) {
+    LOG.info("cannot list ${parent}: ${e.message}")
+    return
+  }
+  for (dir in dirs) {
+    try {
+      if (dir.isDirectory(LinkOption.NOFOLLOW_LINKS) && Files.getLastModifiedTime(dir, LinkOption.NOFOLLOW_LINKS).toMillis() < limit) {
+        LOG.info("deleting the old partial folder ${dir}")
+        deleteLogged(dir)
+      }
+    }
+    catch (e: IOException) {
+      LOG.info("cannot read ${dir}: ${e.message}")
+    }
+  }
+}
+
 private fun checksumError(logMessage: String, cause: Throwable?): MigrationInstallException =
   MigrationInstallException(IdeBundle.message("updates.migration.error.checksum"), logMessage, cause)
 
 internal fun installError(reason: String, cause: Throwable? = null): MigrationInstallException =
   MigrationInstallException(IdeBundle.message("updates.migration.error.install"), reason, cause)
+
+internal fun existsError(target: Path, logMessage: String): MigrationInstallException =
+  MigrationInstallException(IdeBundle.message("updates.migration.error.exists", target.toString()), logMessage)

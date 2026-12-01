@@ -1,6 +1,9 @@
 // Copyright 2000-2026 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package com.intellij.openapi.editor.impl.view
 
+import com.intellij.openapi.editor.ex.DocumentText
+import com.intellij.openapi.editor.ex.util.EmptyEditorHighlighter
+import com.intellij.openapi.editor.markup.TextAttributes
 import com.intellij.testFramework.junit5.TestApplication
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -48,6 +51,9 @@ internal class EditorViewSnapshotMetricsTest {
   private fun snapshotWithoutMetrics(): EditorViewSnapshot {
     return EditorViewSnapshot(
       fontRenderContext = FontRenderContext(null, false, false),
+      document = DocumentText.createText(""),
+      highlighter = EmptyEditorHighlighter(TextAttributes()),
+      bidiTextFoundCallback = {},
       tabSize = 4,
       rtlEnabled = false,
       caretInsideTabs = false,

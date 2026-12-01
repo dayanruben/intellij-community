@@ -1,7 +1,7 @@
 // Copyright 2000-2021 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license that can be found in the LICENSE file.
 package com.intellij.openapi.externalSystem.service.execution
 
-import com.intellij.build.BuildProgressListener
+import com.intellij.build.BuildEventDispatcher.EventMulticaster
 import com.intellij.build.BuildViewSettingsProvider
 import com.intellij.build.events.BuildEvent
 import com.intellij.build.events.BuildId
@@ -23,13 +23,15 @@ import com.intellij.util.containers.ContainerUtil
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.annotations.ApiStatus.Internal
 import org.jetbrains.annotations.ApiStatus.OverrideOnly
+import java.util.concurrent.locks.ReentrantLock
 import java.util.function.Consumer
+import kotlin.concurrent.withLock
 
 @Internal
 @OverrideOnly
 abstract class AbstractExternalSystemOutputMessageDispatcher(
   protected val buildId: BuildId,
-  private val listener: BuildProgressListener,
+  private val multicaster: EventMulticaster,
   parsers: List<BuildOutputParser>,
   protected val consoleSettings: BuildViewSettingsProvider,
 ) : ExternalSystemOutputMessageDispatcher {
@@ -39,47 +41,59 @@ abstract class AbstractExternalSystemOutputMessageDispatcher(
 
   private val onCompletionHandlers = ContainerUtil.createConcurrentList<Consumer<in Throwable?>>()
 
-  private val multicaster = object : BuildOutputMulticaster {
+  private val buildEventLock = ReentrantLock()
+  private val parserTextLock = ReentrantLock()
+
+  private val parserMulticaster = object : BuildOutputMulticaster {
     override fun notifyBuildEvent(event: BuildEvent) {
-      notifyBuildEvent(buildId, event)
+      this@AbstractExternalSystemOutputMessageDispatcher.notifyBuildEvent(event)
     }
   }
 
   private val lineParsers = parsers.map { it.asLineParser(consoleSettings) }
 
-  protected fun createParserDispatcher(parentEventId: StartId): BuildOutputParserDispatcher {
-    return BuildOutputParserDispatcherImpl(parentEventId, lineParsers, multicaster)
-  }
+  protected fun createParserDispatcher(parentEventId: StartId): BuildOutputParserDispatcher =
+    BuildOutputParserDispatcherImpl(parentEventId, lineParsers, parserMulticaster)
 
-  abstract suspend fun notifyParserTextAvailable(text: BuildOutputText, outputType: ProcessOutputType)
+  abstract suspend fun notifyTextAvailableImpl(text: BuildOutputText, outputType: ProcessOutputType)
 
-  override fun notifyTextAvailable(text: @NlsSafe String, outputType: ProcessOutputType) {
+  final override fun notifyTextAvailable(text: @NlsSafe String, outputType: ProcessOutputType) {
     if (consoleSettings.isSingleBuildConsoleView) {
       val outputId = OutputId()
 
-      notifyBuildEvent(buildId, OutputBuildEvent.builder(text)
+      notifyBuildEvent(OutputBuildEvent.builder(text)
         .withId(outputId)
         .withOutputType(outputType)
         .build())
 
-      notifyParserTextAvailableImpl(BuildOutputText.createOutputText(outputId, text), outputType)
+      notifyTextAvailable(BuildOutputText.createOutputText(outputId, text), outputType)
     }
     else {
-      notifyParserTextAvailableImpl(BuildOutputText.createOutputText(text), outputType)
+      notifyTextAvailable(BuildOutputText.createOutputText(text), outputType)
     }
   }
 
-  private fun notifyParserTextAvailableImpl(text: BuildOutputText, outputType: ProcessOutputType) {
+  private fun notifyTextAvailable(text: BuildOutputText, outputType: ProcessOutputType) {
     if (outputType == ProcessOutputType.SYSTEM) return
-    @Suppress("RAW_RUN_BLOCKING") runBlocking {
-      notifyParserTextAvailable(text, outputType)
+    parserTextLock.withLock {
+      @Suppress("RAW_RUN_BLOCKING") runBlocking {
+        notifyTextAvailableImpl(text, outputType)
+      }
     }
   }
 
-  override fun notifyBuildEvent(buildId: BuildId, event: BuildEvent) {
+  final override fun notifyBuildEvent(event: BuildEvent) {
+    buildEventLock.withLock {
+      notifyBuildEventImpl(event)
+    }
+  }
+
+  protected open fun notifyBuildEventImpl(event: BuildEvent) {
     when (event) {
-      is FinishBuildEvent -> invokeOnCompletion(Consumer { listener.onEvent(buildId, event) })
-      else -> listener.onEvent(buildId, event)
+      is FinishBuildEvent -> invokeOnCompletion {
+        multicaster.notifyBuildEvent(event)
+      }
+      else -> multicaster.notifyBuildEvent(event)
     }
   }
 

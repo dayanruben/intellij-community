@@ -7,9 +7,7 @@
 
   <vendor>JetBrains</vendor>
   <category>Languages</category>
-  <resource-bundle>messages.JavaPluginBundle</resource-bundle>
-
-  <technology id="jvm"/>
+  <resource-bundle>messages.ActionsBundle</resource-bundle>
 
   <!--other dependencies inside java.backend plugin-->
   <dependencies>

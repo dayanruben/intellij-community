@@ -77,7 +77,6 @@ import java.lang.ref.Reference;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.Future;
@@ -159,7 +158,8 @@ public final class TestDaemonCodeAnalyzerImpl {
       dispatchAllInvocationEventsInIdeEventQueueReleasingWIL();
       // refresh will fire write actions interfering with highlighting
     }
-    while (RefreshQueueImpl.isRefreshInProgress() || DaemonCodeAnalyzerImpl.heavyProcessIsRunning() ||
+    while (RefreshQueueImpl.isRefreshInProgress() || RefreshQueueImpl.isEventProcessingInProgress() ||
+           DaemonCodeAnalyzerImpl.heavyProcessIsRunning() ||
            ContainerUtil.exists(TestDaemonStartWaiter.EP_NAME.getExtensionList(), waiter -> waiter.isBusy(myProject)));
     long deadline = System.currentTimeMillis() + timeoutMs;
     while (mustWaitForSmartMode && DumbService.getInstance(myProject).isDumb()) {
@@ -197,7 +197,7 @@ public final class TestDaemonCodeAnalyzerImpl {
       CodeInsightContext context = EditorContextManager.getEditorContext(editor, myProject);
       PsiFile psiFile = TextEditorBackgroundHighlighter.renewFile(myProject, document, context);
       FileASTNode fileNode = psiFile.getNode();
-      ProgressIndicator progress = daemonCodeAnalyzer.queuePassesCreation(textEditor, virtualFile, passesToIgnore, new ConcurrentHashMap<>(),
+      ProgressIndicator progress = daemonCodeAnalyzer.queuePassesCreation(textEditor, virtualFile, passesToIgnore,
                                                                           textEditor.getBackgroundHighlighter());
       if (progress == null) {
         DaemonCodeAnalyzerImpl.LOG.error("Can't create session for " + textEditor + " (" + textEditor.getClass() + ")," +

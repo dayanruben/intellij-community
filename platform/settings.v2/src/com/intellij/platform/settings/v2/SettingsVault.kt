@@ -29,7 +29,8 @@ interface SettingsVault {
    * The list skips a chain node that the [contextFilter][SettingsKey.contextFilter] of [key] rejects, and a locality
    * that its [locality][SettingsKey.locality] rejects. It also skips a provider that the
    * [layerFilter][SettingsKey.layerFilter] of [key] rejects, or whose [key filter][LayerProvider.acceptsKey] rejects
-   * [key].
+   * [key]. While [EDIT_TEAM_LAYER] resolves `true` at [context], the list of a shareable [key] skips every local layer
+   * of the chain.
    */
   fun snapshot(context: SettingsContext, key: SettingsKey<*>): List<SettingsValue.MapValue>
 
@@ -70,6 +71,9 @@ interface SettingsVault {
    * shutdown, a project close, a save before a commit or a branch switch. Only the persistence is forced. The model in
    * memory is already current, so a reader sees no change. The caller must stop the source of writes first, because a
    * write after the flush starts may not be included.
+   *
+   * First it waits for the asynchronous writes that were queued before the call (ADR 00O7S2). See
+   * [SettingsMutationBuilder.applyAsync].
    */
   suspend fun flush(scopeContext: SettingsContext)
 
@@ -77,14 +81,18 @@ interface SettingsVault {
   @Throws(ReadOnlySettingsException::class, SettingsValidationException::class)
   suspend fun <T> set(context: SettingsContext, key: SettingsKey<T>, value: T)
 
+  /** Queues the write of [set] and returns at once. Backs [SettingsKey.setAsync], which holds the contract. */
+  fun <T> setAsync(context: SettingsContext, key: SettingsKey<T>, value: T)
+
   /**
    * Copies the [from] slot of [mapKey] to [to] at [context]. It **broadcasts** the change to every provider and
    * locality that holds the slot there, and each one rewrites its own storage. A slot operation is an edit of the
    * whole scope, not a routed write. So it matches [context] **directly**, with no walk up the chain, and it reaches
    * all the layers, not one.
    *
-   * It skips a layer that cannot take it, such as a read-only layer. It leaves a layer without the [from] slot as it
-   * is, and it overwrites an existing [to] slot. It does nothing when no layer holds the [from] slot.
+   * It skips a layer that cannot take it, such as a read-only layer. While [EDIT_TEAM_LAYER] resolves `true` at
+   * [context], it also skips every local layer. It leaves a layer without the [from] slot as it is, and it overwrites
+   * an existing [to] slot. It does nothing when no layer holds the [from] slot.
    */
   suspend fun copySlot(context: SettingsContext, mapKey: SettingsMapKey, from: String, to: String)
 

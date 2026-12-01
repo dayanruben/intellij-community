@@ -89,6 +89,17 @@ not list, and records each migration that ends with success.
   start a check. See
   [ADR 0183](../adr/0183-the-platform-starts-no-migration-check-by-itself-in-the-unit-test-mode.md).
   [@test] ../test/src/com/intellij/platform/settings/v2/SettingsMigrationTest.kt
+- While the config import is pending, a check must launch no migration, of the application and of a project. This
+  requirement wins over the other requirements of this section that run a migration. See
+  [ADR 00MG3C](../adr/00MG3C-settings-v2-runs-no-migration-and-writes-no-application-config-file-while-the-config-import-is-pending.md).
+  [@test] ../test/src/com/intellij/platform/settings/v2/SettingsMigrationTest.kt
+- The config import must be pending in a headless process that skipped the config import, when the marker file
+  in its config directory asks to merge the config of the previous version at the end of the bootstrap. This
+  includes a marker that the bootstrap of a headless command writes itself. A marker file that the platform cannot
+  read counts as a request to merge. A marker file that asks for something else must not make it pending. It must
+  stay pending until the process ends. It must never be pending in a remote development host.
+  [@test] ../../../../tests/remote-driver-tests/settingsSmoke/testSrc/com/intellij/driver/tests/idea/platform/settings/PendingConfigImportTest.kt
+  [@test] ../../../../remote-dev/settings/v2/lambdaTests/src/com/intellij/platform/settings/v2/lambdaTests/SettingsMigrationStartTest.kt
 - A check must wait until its scope context is ready.
 - A reload of the application scope must also run the project migrations of each open project.
 - The migrations of a project must stop when the project closes.
@@ -108,6 +119,9 @@ not list, and records each migration that ends with success.
   them must count as run. See
   [ADR 0172](../adr/0172-a-check-merges-the-migration-ledgers-of-all-localities-and-an-update-writes-the-closest-one.md).
   [@test] ../test/src/com/intellij/platform/settings/v2/SettingsMigrationTest.kt
+- In the team-editing mode the check and the update must use no local ledger, as every read and write of a
+  shareable key. So a migration that only the local ledger lists runs again, and it writes into the team files.
+  See [ADR 00OB5G](../adr/00OB5G-the-team-editing-mode-turns-the-local-layers-off-for-reads-and-for-writes.md).
 - An update must read the closest ledger, local over team, add the id, and write it back by the usual write rules. It
   must not change the ledger of another locality. So the first update of a locality copies the entries of the
   closest ledger into it. See

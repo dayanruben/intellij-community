@@ -24,7 +24,7 @@ import com.intellij.psi.javadoc.PsiDocTag;
 import com.intellij.testFramework.EdtTestUtil;
 import com.intellij.testFramework.IdeaTestUtil;
 import com.intellij.testFramework.NeedsIndex;
-import com.intellij.testFramework.fixtures.LightJavaCodeInsightFixtureTestCase;
+import com.intellij.testFramework.fixtures.JavaLightProjectDescriptors;
 import com.intellij.testFramework.fixtures.LightJavaCodeInsightTestFixture;
 import com.intellij.testFramework.fixtures.LightJavaProject;
 import com.intellij.testFramework.junit5.TestApplication;
@@ -43,6 +43,7 @@ import java.util.Objects;
 
 import static com.intellij.codeInsight.completion.LightCompletionFixtureKt.lightCompletionFixture;
 import static com.intellij.codeInsight.completion.LightCompletionFixtureKt.lightCompletionProjectFixture;
+import static com.intellij.testFramework.UsefulTestCase.assertOneElement;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -53,7 +54,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @TestApplication
 @IndexingModeTemplate
 public class JavadocCompletionTest {
-  private static final TestFixture<LightJavaProject> projectFixture = lightCompletionProjectFixture(LightJavaCodeInsightFixtureTestCase.JAVA_LATEST);
+  private static final TestFixture<LightJavaProject> projectFixture = lightCompletionProjectFixture(JavaLightProjectDescriptors.JAVA_LATEST);
   private final TestFixture<LightCompletionFixture> completion =
     lightCompletionFixture(projectFixture, JavaTestUtil.getJavaTestDataPath() + "/codeInsight/completion/javadoc/");
 
@@ -941,9 +942,9 @@ public class JavadocCompletionTest {
   public void test_insert_link_to_imported_class() {
     LightJavaCodeInsightTestFixture myFixture = completion.get().getFixture();
     EdtTestUtil.runInEdtAndWait(() -> {
-      myFixture.configureByText("a.java", "import java.io.*; /** FileNotFoEx<caret> */ class A{}");
+      myFixture.configureByText("a.java", "import java.io.*; /** See FileNotFoEx<caret> */ class A{}");
       myFixture.completeBasic();
-      myFixture.checkResult("import java.io.*; /** {@link FileNotFoundException<caret>} */ class A{}");
+      myFixture.checkResult("import java.io.*; /** See {@link FileNotFoundException<caret>} */ class A{}");
     });
   }
 
@@ -954,7 +955,6 @@ public class JavadocCompletionTest {
     EdtTestUtil.runInEdtAndWait(() -> {
       myFixture.configureByText("a.java", "/** a. #fo<caret> */ interface Foo { void foo(int a); }}");
       myFixture.completeBasic();
-      myFixture.type("\n");
 
       myFixture.checkResult("/** a. {@link #foo<selection>(int)<caret></selection>} */ interface Foo { void foo(int a); }}");
       assertNotNull(TemplateManagerImpl.getTemplateState(myFixture.getEditor()));
@@ -1028,7 +1028,6 @@ public class JavadocCompletionTest {
     EdtTestUtil.runInEdtAndWait(() -> {
       myFixture.configureByText("a.java", "/// a. #fo<caret>\ninterface Foo { void foo(int a); }");
       myFixture.completeBasic();
-      myFixture.type("\n");
 
       myFixture.checkResult("/// a. [#foo<selection>(int)<caret></selection>]\ninterface Foo { void foo(int a); }");
       assertNotNull(TemplateManagerImpl.getTemplateState(myFixture.getEditor()));
@@ -1047,7 +1046,6 @@ public class JavadocCompletionTest {
     EdtTestUtil.runInEdtAndWait(() -> {
       myFixture.configureByText("a.java", "/// a. #fo<caret>\ninterface Foo { void foo(char[] a); }");
       myFixture.completeBasic();
-      myFixture.type("\n");
       myFixture.type("\t");
       myFixture.checkResult("/// a. [#foo(char\\[\\])]<caret>\ninterface Foo { void foo(char[] a); }");
     });
@@ -1127,6 +1125,21 @@ public class JavadocCompletionTest {
       myFixture.assertPreferredCompletionItems(0, "foo", "finalize");
     });
   }
+  
+  /// Verify that no external contributor brings a reference
+  /// This test indirectly verifies that method type arguments are not auto-completed
+  @Test
+  public void test_no_duplicate_when_completing_method_args() {
+    LightJavaCodeInsightTestFixture myFixture = completion.get().getFixture();
+    EdtTestUtil.runInEdtAndWait(() -> {
+    myFixture.configureByText("a.java", """
+      /// {@link #equals(Foo<caret>)}
+      class Foo {}""");
+    myFixture.completeBasic();
+    assertOneElement(myFixture.getLookupElements());
+    assertEquals("Foo", myFixture.getLookupElements()[0].getLookupString());
+    });
+  }
 
   @Test
   public void test_allow_to_easily_omit_method_parameters() {
@@ -1189,6 +1202,16 @@ public class JavadocCompletionTest {
       assert element.getLookupString().equals("{@link}");
       completion.get().selectItem(element);
       myFixture.checkResult("interface Foo { /** @return {@link <caret>} */int foo(int a); }");
+    });
+  }
+
+  @Test
+  public void test_no_tags_after_unknown_tag() {
+    LightJavaCodeInsightTestFixture myFixture = completion.get().getFixture();
+    EdtTestUtil.runInEdtAndWait(() -> {
+      myFixture.configureByText("a.java", "interface Foo { /** @unknown <caret> */int foo(int a); }");
+      myFixture.completeBasic();
+      assertEquals(List.of(), myFixture.getLookupElementStrings());
     });
   }
 

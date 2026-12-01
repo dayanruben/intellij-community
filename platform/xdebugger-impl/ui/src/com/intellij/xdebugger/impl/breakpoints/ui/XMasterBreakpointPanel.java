@@ -1,16 +1,21 @@
 // Copyright 2000-2025 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package com.intellij.xdebugger.impl.breakpoints.ui;
 
+import com.intellij.openapi.Disposable;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.util.Disposer;
 import com.intellij.platform.debugger.impl.shared.proxy.XBreakpointManagerProxy;
 import com.intellij.platform.debugger.impl.shared.proxy.XBreakpointProxy;
 import com.intellij.platform.debugger.impl.shared.proxy.XDebugManagerProxy;
 import com.intellij.platform.debugger.impl.shared.proxy.XDependentBreakpointManagerProxy;
 import com.intellij.ui.GuiUtils;
+import com.intellij.ui.components.JBLabel;
 import com.intellij.ui.popup.util.DetailView;
 import com.intellij.uiDesigner.core.GridConstraints;
 import com.intellij.uiDesigner.core.GridLayoutManager;
 import com.intellij.uiDesigner.core.Spacer;
+import com.intellij.util.ui.JBUI;
+import kotlin.Unit;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 
@@ -187,6 +192,9 @@ public class XMasterBreakpointPanel extends XBreakpointPropertiesSubPanel {
 
   private BreakpointChooser myMasterBreakpointChooser;
   private XDependentBreakpointManagerProxy myDependentBreakpointManager;
+  private boolean myDependencyDisabled;
+  private Disposable myDependencyListenerDisposable;
+  private final JBLabel myDependencyUnsupportedReason = new JBLabel().setAllowAutoWrapping(true);
 
   private static List<BreakpointItem> getBreakpointItemsExceptMy(
     XBreakpointManagerProxy breakpointManager,
@@ -217,6 +225,22 @@ public class XMasterBreakpointPanel extends XBreakpointPropertiesSubPanel {
     }, null, getBreakpointItemsExceptMy(breakpointManager, breakpoint));
 
     myMasterBreakpointComboBoxPanel.add(myMasterBreakpointChooser.getComponent(), BorderLayout.CENTER);
+    myDependencyUnsupportedReason.setBorder(JBUI.Borders.emptyTop(4));
+    myMasterBreakpointComboBoxPanel.add(myDependencyUnsupportedReason, BorderLayout.SOUTH);
+    updateAvailability();
+    myDependencyListenerDisposable = Disposer.newDisposable("XMasterBreakpointPanel");
+    myBreakpoint.subscribeOnDependencyUnsupportedReasonChanges(myDependencyListenerDisposable, () -> {
+      updateAvailability();
+      return Unit.INSTANCE;
+    });
+  }
+
+  @Override
+  public void dispose() {
+    if (myDependencyListenerDisposable != null) {
+      Disposer.dispose(myDependencyListenerDisposable);
+      myDependencyListenerDisposable = null;
+    }
   }
 
   @Override
@@ -230,7 +254,7 @@ public class XMasterBreakpointPanel extends XBreakpointPropertiesSubPanel {
   }
 
   private void updateAfterBreakpointHitPanel() {
-    boolean enable = myMasterBreakpointChooser.getSelectedBreakpoint() != null;
+    boolean enable = !myDependencyDisabled && myMasterBreakpointChooser.getSelectedBreakpoint() != null;
     GuiUtils.enableChildren(enable, myAfterBreakpointHitPanel);
   }
 
@@ -241,11 +265,22 @@ public class XMasterBreakpointPanel extends XBreakpointPropertiesSubPanel {
       myMasterBreakpointChooser.setSelectedBreakpoint(masterBreakpoint);
       myLeaveEnabledRadioButton.setSelected(myDependentBreakpointManager.isLeaveEnabled(myBreakpoint));
     }
+    updateAvailability();
+  }
+
+  private void updateAvailability() {
+    String reason = myBreakpoint.getDependencyUnsupportedReason();
+    myDependencyDisabled = reason != null;
+    myDependencyUnsupportedReason.setText(reason);
+    myDependencyUnsupportedReason.setVisible(myDependencyDisabled);
+    GuiUtils.enableChildren(!myDependencyDisabled, myMasterBreakpointChooser.getComponent());
     updateAfterBreakpointHitPanel();
   }
 
   @Override
   void saveProperties() {
+    updateAvailability();
+    if (myDependencyDisabled) return;
     XBreakpointProxy masterBreakpoint = myMasterBreakpointChooser.getSelectedBreakpoint();
     if (masterBreakpoint == null) {
       myDependentBreakpointManager.clearMasterBreakpoint(myBreakpoint);

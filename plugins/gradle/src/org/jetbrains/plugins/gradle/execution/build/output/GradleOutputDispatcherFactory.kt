@@ -1,7 +1,7 @@
 // Copyright 2000-2023 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package org.jetbrains.plugins.gradle.execution.build.output
 
-import com.intellij.build.BuildProgressListener
+import com.intellij.build.BuildEventDispatcher.EventMulticaster
 import com.intellij.build.BuildViewSettingsProvider
 import com.intellij.build.events.BuildEvent
 import com.intellij.build.events.BuildId
@@ -13,6 +13,7 @@ import com.intellij.build.output.BuildOutputLineProcessor
 import com.intellij.build.output.BuildOutputParser
 import com.intellij.build.output.BuildOutputParserDispatcher
 import com.intellij.build.output.BuildOutputText
+import com.intellij.build.output.BuildOutputTextDispatcher
 import com.intellij.execution.process.ProcessOutputType
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.externalSystem.model.ProjectSystemId
@@ -28,7 +29,6 @@ import org.jetbrains.plugins.gradle.util.GradleConstants
 import java.lang.reflect.InvocationHandler
 import java.lang.reflect.Method
 import java.lang.reflect.Proxy
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.enums.enumEntries
 
 @Internal
@@ -38,11 +38,11 @@ class GradleOutputDispatcherFactory : ExternalSystemOutputDispatcherFactory {
 
   override fun create(
     buildId: BuildId,
-    buildProgressListener: BuildProgressListener,
+    multicaster: EventMulticaster,
     parsers: List<BuildOutputParser>,
     consoleSettings: BuildViewSettingsProvider,
   ): ExternalSystemOutputMessageDispatcher {
-    return GradleOutputMessageDispatcher(buildId, buildProgressListener, parsers, consoleSettings)
+    return GradleOutputMessageDispatcher(buildId, multicaster, parsers, consoleSettings)
   }
 
   @Internal
@@ -51,22 +51,22 @@ class GradleOutputDispatcherFactory : ExternalSystemOutputDispatcherFactory {
   @VisibleForTesting
   class GradleOutputMessageDispatcher(
     buildId: BuildId,
-    listener: BuildProgressListener,
+    multicaster: EventMulticaster,
     parsers: List<BuildOutputParser>,
     consoleSettings: BuildViewSettingsProvider,
-  ) : AbstractExternalSystemOutputMessageDispatcher(buildId, listener, parsers, consoleSettings) {
+  ) : AbstractExternalSystemOutputMessageDispatcher(buildId, multicaster, parsers, consoleSettings) {
 
-    private val tasksEventIds: MutableMap<TaskNameId, StartId> = ConcurrentHashMap()
-    private val deferredTaskEvents: MutableMap<TaskNameId, MutableList<BuildEvent>> = ConcurrentHashMap()
-    private val lineProcessors: MutableMap<ProcessOutputType, GradleOutputLineProcessor> = ConcurrentHashMap()
+    private val tasksEventIds = HashMap<TaskNameId, StartId>()
+    private val deferredTaskEvents = HashMap<TaskNameId, MutableList<BuildEvent>>()
+    private val lineProcessors = HashMap<ProcessOutputType, GradleOutputLineProcessor>()
 
     private var currentTaskId: StartId = buildId
 
     private inner class GradleOutputLineProcessor(
       private val outputType: ProcessOutputType,
-    ) {
+    ) : BuildOutputTextDispatcher {
 
-      private val parserDispatchers: MutableMap<StartId, BuildOutputParserDispatcher> = ConcurrentHashMap()
+      private val parserDispatchers = HashMap<StartId, BuildOutputParserDispatcher>()
 
       private val delegate = BuildOutputLineProcessor { line ->
         val cleanLine = removeLoggerPrefix(line)
@@ -107,18 +107,18 @@ class GradleOutputDispatcherFactory : ExternalSystemOutputDispatcherFactory {
                 .withOutputType(outputType)
                 .build()
           }
-          notifyBuildEvent(buildId, outputEvent)
+          notifyBuildEvent(outputEvent)
         }
 
         parserDispatchers.getOrPut(taskId) { createParserDispatcher(taskId) }
           .notifyTextAvailable(cleanLine)
       }
 
-      suspend fun notifyTextAvailable(text: BuildOutputText) {
+      override suspend fun notifyTextAvailable(text: BuildOutputText) {
         delegate.notifyTextAvailable(text)
       }
 
-      suspend fun close() {
+      override suspend fun close() {
         delegate.close()
 
         for (parserDispatcher in parserDispatchers.values) {
@@ -127,7 +127,7 @@ class GradleOutputDispatcherFactory : ExternalSystemOutputDispatcherFactory {
       }
     }
 
-    override fun notifyBuildEvent(buildId: BuildId, event: BuildEvent) {
+    override fun notifyBuildEventImpl(event: BuildEvent) {
       val buildEvent = when (val parentId = event.parentId) {
         buildId -> event
         is TaskNameId -> {
@@ -154,7 +154,7 @@ class GradleOutputDispatcherFactory : ExternalSystemOutputDispatcherFactory {
         else -> event
       }
 
-      super.notifyBuildEvent(buildId, buildEvent)
+      super.notifyBuildEventImpl(buildEvent)
 
       if (event.parentId == buildId && event is StartEvent) {
         val taskEventId = event.id
@@ -163,7 +163,7 @@ class GradleOutputDispatcherFactory : ExternalSystemOutputDispatcherFactory {
 
         val deferredEvents = deferredTaskEvents.remove(taskNameId) ?: emptyList()
         for (deferredEvent in deferredEvents) {
-          notifyBuildEvent(buildId, deferredEvent)
+          notifyBuildEventImpl(deferredEvent)
         }
       }
     }
@@ -177,7 +177,7 @@ class GradleOutputDispatcherFactory : ExternalSystemOutputDispatcherFactory {
       }
     }
 
-    override suspend fun notifyParserTextAvailable(text: BuildOutputText, outputType: ProcessOutputType) {
+    override suspend fun notifyTextAvailableImpl(text: BuildOutputText, outputType: ProcessOutputType) {
       lineProcessors.getOrPut(outputType) { GradleOutputLineProcessor(outputType) }
         .notifyTextAvailable(text)
     }

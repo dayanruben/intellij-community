@@ -6,6 +6,7 @@ package com.intellij.platform.settings.v2.impl
 // @spec ../../../../../../../../spec/settings-migrations.spec.md
 
 import com.intellij.diagnostic.PluginException
+import com.intellij.idea.AppMode
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
@@ -35,11 +36,13 @@ import org.jetbrains.annotations.TestOnly
  * - A check reads only the ids of the extensions. It creates the instance of a migration only to run it (ADR 0168).
  * - Each migration runs in its own coroutine, with no order between them. A migration does not hold a reload, and a
  *   write does not wait for it (ADR 0171).
- * - A check merges the ledgers of all localities. An update writes the closest one (ADR 0172).
+ * - A check merges the ledgers of all localities. An update writes the closest one (ADR 0172). In the team-editing
+ *   mode both use no local ledger (ADR 00OB5G).
  * - Two checks close together can launch one migration twice at the same time, which is accepted: a migration is
  *   fast, and a repeated run gives a correct result.
  * - In the unit-test mode, a reload and a change of the extensions start no check. A unit test of the engine starts
  *   a check with [runMigrationCheck].
+ * - While the config import is pending ([AppMode.isConfigImportPending]), a check launches no migration (ADR 00MG3C).
  *
  * @param applicationCoroutineScope the coroutine scope of the application migrations and of the extension point listeners
  * @param vault the vault that owns this runner. The runner gets it directly, because the vault service is not
@@ -105,10 +108,12 @@ internal class SettingsMigrationRunner(private val applicationCoroutineScope: Co
   }
 
   /**
-   * Waits until [scopeContext] is ready, so the check reads a loaded ledger. Then launches the pending migrations of
-   * [migrationKind] in [migrationsCoroutineScope]. See [launchPendingMigrations].
+   * Waits until [scopeContext] is ready, so the check reads a loaded ledger. Then launches the migrations of
+   * [migrationKind] that no ledger lists, in [migrationsCoroutineScope]. See [launchPendingMigrations].
+   * While the config import is pending, it returns at once.
    */
   private suspend fun check(migrationKind: MigrationKind, scopeContext: SettingsContext, migrationsCoroutineScope: CoroutineScope) {
+    if (AppMode.isConfigImportPending()) return
     vault.awaitReady(scopeContext)
     launchPendingMigrations(migrationsCoroutineScope, migrationKind, scopeContext)
   }

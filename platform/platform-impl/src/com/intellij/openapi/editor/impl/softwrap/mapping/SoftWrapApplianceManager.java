@@ -21,6 +21,7 @@ import com.intellij.openapi.editor.impl.EditorImpl;
 import com.intellij.openapi.editor.impl.SoftWrapEngine;
 import com.intellij.openapi.editor.impl.TextChangeImpl;
 import com.intellij.openapi.editor.impl.softwrap.SoftWrapHelper;
+import com.intellij.openapi.editor.impl.softwrap.SoftWrapHelper.DocumentChange;
 import com.intellij.openapi.editor.impl.softwrap.SoftWrapImpl;
 import com.intellij.openapi.editor.impl.softwrap.SoftWrapNotifier;
 import com.intellij.openapi.editor.impl.softwrap.SoftWrapPainter;
@@ -97,6 +98,7 @@ public final class SoftWrapApplianceManager implements Dumpable {
   private boolean                        myIsDirty = true;
   private int                            myDocumentChangeStartOffset = -1;
   private int                            myDocumentChangeEndOffset = -1;
+  private @Nullable DocumentChange       myDocumentChange;
   private int                            myAvailableWidth = QUICK_DUMMY_WRAPPING;
   private @Nullable LineWrapPositionStrategy myLineWrapPositionStrategy;
 
@@ -391,7 +393,11 @@ public final class SoftWrapApplianceManager implements Dumpable {
 
   @ApiStatus.Internal
   public void beforeFoldRegionDisposed(FoldRegion region) {
-    myDocumentChangeEndOffset = Math.max(region.getEndOffset(), myDocumentChangeEndOffset);
+    DocumentChange change = myDocumentChange;
+    int endOffset = change == null
+                    ? region.getEndOffset()
+                    : SoftWrapHelper.getRangeAfterDocumentChange(myEditor.getFoldingModel(), region, change).getEndOffset();
+    myDocumentChangeEndOffset = Math.max(endOffset, myDocumentChangeEndOffset);
   }
 
   /**
@@ -409,6 +415,7 @@ public final class SoftWrapApplianceManager implements Dumpable {
     // and the expanded range would not be covered by soft-wrap recalculation.
     myDocumentChangeStartOffset = getIncrementalUpdateStartOffset(event.getOffset());
     myDocumentChangeEndOffset = event.getOffset() + event.getNewLength();
+    myDocumentChange = new DocumentChange(event);
   }
 
   @ApiStatus.Internal
@@ -428,6 +435,7 @@ public final class SoftWrapApplianceManager implements Dumpable {
     }
     myDocumentChangeStartOffset = -1;
     myDocumentChangeEndOffset = -1;
+    myDocumentChange = null;
   }
 
   //@ApiStatus.Internal

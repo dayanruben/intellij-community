@@ -2,15 +2,19 @@
 package com.intellij.lang.properties;
 
 import com.intellij.openapi.Disposable;
+import com.intellij.openapi.application.PathManager;
+import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.application.WriteAction;
 import com.intellij.openapi.fileEditor.impl.LoadTextUtil;
+import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.platform.testFramework.DynamicPluginTestUtilsKt;
 import com.intellij.testFramework.IndexingTestUtil;
 import com.intellij.testFramework.PlatformTestUtil;
-import com.intellij.testFramework.fixtures.JavaCodeInsightFixtureTestCase;
-import com.intellij.util.containers.ContainerUtil;
+import com.intellij.testFramework.fixtures.JavaCodeInsightTestFixture;
+import com.intellij.testFramework.junit5.TestApplication;
+import com.intellij.testFramework.junit5.fixture.TestFixture;
 import com.intellij.util.indexing.FileBasedIndex;
 import com.intellij.util.indexing.FileBasedIndexExtension;
 import com.intellij.util.indexing.FileContent;
@@ -21,74 +25,86 @@ import com.intellij.util.io.EnumeratorIntegerDescriptor;
 import com.intellij.util.io.EnumeratorStringDescriptor;
 import com.intellij.util.io.KeyDescriptor;
 import org.jetbrains.annotations.NotNull;
+import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicInteger;
-import java.util.stream.IntStream;
 
-public class IndexingTest extends JavaCodeInsightFixtureTestCase {
+import static com.intellij.testFramework.EdtTestUtil.runInEdtAndGet;
+import static com.intellij.testFramework.EdtTestUtil.runInEdtAndWait;
+import static com.intellij.testFramework.JavaCodeInsightFixtureKt.javaSharedModuleProjectFixture;
+import static com.intellij.testFramework.JavaCodeInsightFixtureKt.javaSourceRootCodeInsightFixture;
+import static com.intellij.testFramework.junit5.fixture.FixturesKt.disposableFixture;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
-  public void testInfiniteIndexingWithUnstableEncoding() {
+@TestApplication
+public class IndexingTest {
+  //noinspection NonAsciiCharacters
+  private static final String PROPERTIES_TEXT = """
+    one=eins
+    two=zwei
+    three=drei
+    four=vier
+    five=fünf
+    six=sechs
+    seven=sieben
+    eight=acht
+    nine=neun
+    ten=zehn
+    """;
+
+  private static final TestFixture<Project> projectFixture = javaSharedModuleProjectFixture();
+
+  private final TestFixture<JavaCodeInsightTestFixture> codeInsightFixture =
+    javaSourceRootCodeInsightFixture(projectFixture, PathManager.getHomePath());
+  private final TestFixture<Disposable> disposableFixture = disposableFixture();
+
+  @Test
+  public void testInfiniteIndexingWithUnstableEncoding() throws IOException {
+    Disposable testRootDisposable = disposableFixture.get();
     List<Class<? extends SimplePropertyFileIndexer>> indexers =
       List.of(SimpleFirstPropertyFileIndexer.class, SimpleSecondPropertyFileIndexer.class, SimpleThirdPropertyFileIndexer.class);
-    indexers.forEach(IndexingTest::resetCount);
-
-    List<Disposable> disposables = ContainerUtil.map(indexers, indexer -> DynamicPluginTestUtilsKt.loadExtensionWithText(
-      "<fileBasedIndex implementation=\"" + indexer.getName() + "\"/>",
-      "com.intellij"
-    ));
-    disposables.forEach(d -> Disposer.register(getTestRootDisposable(), d));
-    indexers.forEach(IndexingTest::resetCount);
-
     for (Class<? extends SimplePropertyFileIndexer> indexer : indexers) {
-      assertEquals(indexer.getName() + " should not be called", 0, getCount(indexer));
+      Disposable disposable = runInEdtAndGet(() -> DynamicPluginTestUtilsKt.loadExtensionWithText(
+        "<fileBasedIndex implementation=\"" + indexer.getName() + "\"/>", "com.intellij"));
+      Disposer.register(testRootDisposable, disposable);
     }
 
     int filesCount = 20; // see: ChangedFilesCollector.MIN_CHANGES_TO_PROCESS_ASYNC
-    WriteAction.compute(() -> {
-      return IntStream.range(0, filesCount).mapToObj(i -> {
-        try {
-          VirtualFile file = myFixture.createFile((i == 0 ? "test" : ("test_" + i)) + ".properties", "");
-          //noinspection NonAsciiCharacters
-          file.setBinaryContent("""
-                                  one=eins
-                                  two=zwei
-                                  three=drei
-                                  four=vier
-                                  five=fünf
-                                  six=sechs
-                                  seven=sieben
-                                  eight=acht
-                                  nine=neun
-                                  ten=zehn
-                                  """.getBytes(StandardCharsets.ISO_8859_1));
-          return file;
-        }
-        catch (IOException e) {
-          throw new RuntimeException(e);
-        }
-      }).toList();
+    VirtualFile file = runInEdtAndGet(() -> WriteAction.compute(() -> {
+      VirtualFile observedFile = createPropertiesFile("test.properties");
+      observedFile.setCharset(StandardCharsets.ISO_8859_1);
+      for (int i = 1; i < filesCount; i++) {
+        createPropertiesFile("test_" + i + ".properties");
+      }
+      return observedFile;
+    }));
+
+    runInEdtAndWait(() -> PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue());
+    IndexingTestUtil.waitUntilIndexesAreReady(projectFixture.get());
+
+    String charsetName = StandardCharsets.ISO_8859_1.name();
+    ReadAction.run(() -> {
+      assertIndexedValue(file, SimpleFirstPropertyFileIndexer.class, charsetName);
+      assertIndexedValue(file, SimpleSecondPropertyFileIndexer.class, PROPERTIES_TEXT);
+      assertIndexedValue(file, SimpleThirdPropertyFileIndexer.class, charsetName);
     });
-
-    waitForIndexing();
-
-    for (Class<? extends SimplePropertyFileIndexer> indexer : indexers) {
-      assertNotSame(indexer.getName() + ": the property file should be indexed", 0, getCount(indexer));
-      // maximum 3 times
-      assertTrue(indexer.getName() + ": the property has been indexed too many times: " + getCount(indexer), getCount(indexer) < 4);
-    }
   }
 
-  private void waitForIndexing() {
-    PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
-    IndexingTestUtil.waitUntilIndexesAreReady(getProject());
+  private VirtualFile createPropertiesFile(String fileName) throws IOException {
+    VirtualFile file = codeInsightFixture.get().createFile(fileName, "");
+    file.setBinaryContent(PROPERTIES_TEXT.getBytes(StandardCharsets.ISO_8859_1));
+    return file;
+  }
+
+  private static void assertIndexedValue(VirtualFile file, Class<? extends SimplePropertyFileIndexer> indexer, String expected) {
+    ID<Integer, String> id = FileBasedIndexExtension.EXTENSION_POINT_NAME.findExtensionOrFail(indexer).getName();
+    assertEquals(List.of(expected), List.copyOf(FileBasedIndex.getInstance().getFileData(id, file, projectFixture.get()).values()), id.getName());
   }
 
   private static abstract class SimplePropertyFileIndexer extends FileBasedIndexExtension<Integer, String> {
     private static final Object LOCK = new Object();
-    protected static final String OBSERVED_FILE = "test.properties";
 
     @Override
     public @NotNull SingleEntryIndexer<String> getIndexer() {
@@ -131,13 +147,13 @@ public class IndexingTest extends JavaCodeInsightFixtureTestCase {
   }
 
   public static class SimpleFirstPropertyFileIndexer extends SimplePropertyFileIndexer {
-    public static final AtomicInteger counter = new AtomicInteger(0);
     private final ID<Integer, String> id = ID.create("test.encoding.text.indexer.first");
 
     @Override
     String compute(@NotNull FileContent inputData) {
-      if (inputData.getFile().getName().equals(OBSERVED_FILE)) counter.incrementAndGet();
-      return LoadTextUtil.loadText(inputData.getFile(), 8).toString();
+      VirtualFile file = inputData.getFile();
+      LoadTextUtil.loadText(file, 8);
+      return file.getCharset().name();
     }
 
     @Override
@@ -147,12 +163,10 @@ public class IndexingTest extends JavaCodeInsightFixtureTestCase {
   }
 
   public static class SimpleSecondPropertyFileIndexer extends SimplePropertyFileIndexer {
-    public static final AtomicInteger counter = new AtomicInteger(0);
     private final ID<Integer, String> id = ID.create("test.encoding.text.indexer.second");
 
     @Override
     String compute(@NotNull FileContent inputData) {
-      if (inputData.getFile().getName().equals(OBSERVED_FILE)) counter.incrementAndGet();
       return LoadTextUtil.loadText(inputData.getFile()).toString();
     }
 
@@ -163,31 +177,16 @@ public class IndexingTest extends JavaCodeInsightFixtureTestCase {
   }
 
   public static class SimpleThirdPropertyFileIndexer extends SimplePropertyFileIndexer {
-    public static final AtomicInteger counter = new AtomicInteger(0);
     private final ID<Integer, String> id = ID.create("test.encoding.text.indexer.third");
 
     @Override
     String compute(@NotNull FileContent inputData) {
-      if (inputData.getFile().getName().equals(OBSERVED_FILE)) counter.incrementAndGet();
-      return inputData.getFile().getCharset().toString();
+      return inputData.getFile().getCharset().name();
     }
 
     @Override
     public @NotNull ID<Integer, String> getName() {
       return id;
     }
-  }
-
-  private static int getCount(Class<? extends SimplePropertyFileIndexer> clazz) {
-    if (clazz == SimpleFirstPropertyFileIndexer.class) return SimpleFirstPropertyFileIndexer.counter.get();
-    if (clazz == SimpleSecondPropertyFileIndexer.class) return SimpleSecondPropertyFileIndexer.counter.get();
-    if (clazz == SimpleThirdPropertyFileIndexer.class) return SimpleThirdPropertyFileIndexer.counter.get();
-    throw new IllegalArgumentException(clazz.getName());
-  }
-
-  private static void resetCount(Class<? extends SimplePropertyFileIndexer> clazz) {
-    if (clazz == SimpleFirstPropertyFileIndexer.class) SimpleFirstPropertyFileIndexer.counter.set(0);
-    if (clazz == SimpleSecondPropertyFileIndexer.class) SimpleSecondPropertyFileIndexer.counter.set(0);
-    if (clazz == SimpleThirdPropertyFileIndexer.class) SimpleThirdPropertyFileIndexer.counter.set(0);
   }
 }

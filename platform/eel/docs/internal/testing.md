@@ -9,8 +9,8 @@
 | `intellij.platform.eel.codegen` | `community/platform/eel/codegen/` | `BuildersGeneratorTest`. It regenerates the builders in `gen-builders/`. See [Module Layout](module-layout.md). |
 | `intellij.platform.testFramework.junit5.eel` | `community/platform/testFramework/junit5/eel/src/` | The framework for Eel API users, with `@TestApplicationWithEel` and `@EelSource` in `params/api/`. The deprecated `eelFixture()` and `IsolatedFileSystem` also live here. |
 | `intellij.platform.testFramework.junit5.eel.tests` | `community/platform/testFramework/junit5/eel/test/` | The tests of `@TestApplicationWithEel` and `@EelSource`. |
-| `intellij.platform.ijent.testFramework` | `platform/ijent/testFramework/src/` (ultimate) | `EelFixture`, `eelTestFactory`, and the fixture factories. |
-| `intellij.platform.ijent.testFramework.tests` | `platform/ijent/testFramework/tests/` (ultimate) | The remote Eel providers for `@TestApplicationWithEel`, registered via SPI. |
+| `intellij.platform.ijent.testFramework` | `platform/ijent/testFramework/src/` (ultimate) | `EelFixture`, `eelTestFactory`, and the fixture factories. The remote Eel providers for `@TestApplicationWithEel`, registered via SPI. |
+| `intellij.platform.ijent.testFramework.tests` | `platform/ijent/testFramework/tests/` (ultimate) | The tests of the test framework. |
 
 ## Run a Test
 
@@ -72,6 +72,10 @@ Facts about a run, taken from `runTest` in `ijentFixtureTestFactory.kt`:
 - On TeamCity the factory flattens the dynamic test tree, so the report shows one line per fixture.
 
 Integration tests that use `EelFixture` live in `intellij.platform.ijent.integrationTests`. See `EelExecuteProcessTest` and `EelFileSystemTest2` in `platform/ijent/integrationTests/testSrc/` for larger examples. Run them with `./tests.cmd --module intellij.platform.ijent.integrationTests --test <FQN or wildcard>`.
+
+## Testing the Rust Agent
+
+In general, do not write tests in Rust for IJent. Verify IJent behavior with Kotlin integration tests instead. See [Testing the Rust Agent](../../../../../platform/ijent/docs/internal/testing-in-rust.md) in an ultimate checkout.
 
 ## Regenerate Builders
 

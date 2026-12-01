@@ -22,18 +22,17 @@ import java.util.function.Consumer;
 sealed abstract class DocumentLineLayout implements DocumentLineState permits SingleChunkLayout, MultiChunkLayout {
 
   /**
-   * Creates the layout of a logical line of {@code document}.
+   * Creates the layout of a logical line of the document text of {@code viewSnapshot}.
    * It reads the highlighting lazily, when a chunk is laid out.
    * With {@code skipBidiLayout}, the line is one left-to-right run.
    */
   static @NotNull DocumentLineLayout create(
-    @NotNull EditorView view,
-    @NotNull DocumentText document,
+    @NotNull EditorViewSnapshot viewSnapshot,
     int line,
     boolean skipBidiLayout
   ) {
-    List<LineBidiRun> runs = createRunsForDocumentLine(view, document, line, skipBidiLayout);
-    return createLayout(runs, view.getLogicalPositionCache(), line);
+    List<LineBidiRun> runs = createRunsForDocumentLine(viewSnapshot, line, skipBidiLayout);
+    return createLayout(runs, viewSnapshot, line);
   }
 
   abstract void forEachChunk(@NotNull Consumer<? super LineChunk> action);
@@ -54,12 +53,16 @@ sealed abstract class DocumentLineLayout implements DocumentLineState permits Si
   abstract LineBidiRun @NotNull [] getRunsInLogicalOrder();
 
   /**
+   * Returns the fragments of the line from {@code startOffset} to {@code endOffset} in visual order.
+   * Both offsets count from the start of the line.
+   * The document text and the text layout values come from {@code viewSnapshot}.
+   * The snapshot must have metrics and a font resolver, see {@link EditorView#getSnapshotForTextLayout}.
    * If {@code quickEvaluationListener} is provided, quick approximate iteration becomes enabled, listener will be invoked
    * if approximation will in fact be used during width calculation.
    */
   Iterator<PositionedLineFragment> getFragmentsInVisualOrder(
     @NotNull EditorView view,
-    @NotNull DocumentText document,
+    @NotNull EditorViewSnapshot viewSnapshot,
     int line,
     int startOffset,
     int endOffset,
@@ -68,6 +71,7 @@ sealed abstract class DocumentLineLayout implements DocumentLineState permits Si
     @Nullable Runnable quickEvaluationListener
   ) {
     assert startOffset <= endOffset;
+    DocumentText document = viewSnapshot.document();
     int lineStartOffset = document.lineStartOffset(line);
     assert !DocumentTextUtil.isInsideSurrogatePair(document, lineStartOffset + startOffset);
     assert !DocumentTextUtil.isInsideSurrogatePair(document, lineStartOffset + endOffset);
@@ -83,21 +87,21 @@ sealed abstract class DocumentLineLayout implements DocumentLineState permits Si
         if (run.getStartOffset() >= endOffset) {
           break;
         }
-        LineBidiRun subRun = run.subRun(view, document, line, startOffset, endOffset, quickEvaluationListener);
+        LineBidiRun subRun = run.subRun(view, viewSnapshot, line, startOffset, endOffset, quickEvaluationListener);
         runList.add(subRun);
       }
       runs = runList.toArray(LineBidiRun.EMPTY_ARRAY);
     }
     reorderRunsVisually(runs);
-    return new VisualOrderIterator(view, document, line, startOffset, startVisualColumn, startX, runs);
+    return new VisualOrderIterator(view, viewSnapshot, line, startOffset, startVisualColumn, startX, runs);
   }
 
   private static List<LineBidiRun> createRunsForDocumentLine(
-    @NotNull EditorView view,
-    @NotNull DocumentText document,
+    @NotNull EditorViewSnapshot viewSnapshot,
     int line,
     boolean skipBidiLayout
   ) {
+    DocumentText document = viewSnapshot.document();
     int lineStartOffset = document.lineStartOffset(line);
     int lineEndOffset = document.lineEndOffset(line);
     if (lineEndOffset <= lineStartOffset) {
@@ -107,17 +111,16 @@ sealed abstract class DocumentLineLayout implements DocumentLineState permits Si
       return Collections.singletonList(new LineBidiRun(lineEndOffset - lineStartOffset));
     }
     char[] chars = CharArrayUtil.fromSequence(document.chars(), lineStartOffset, lineEndOffset);
-    EditorViewSnapshot viewSnapshot = view.getPublishedSnapshot();
-    return BidiRunUtil.createRuns(view, viewSnapshot.rtlEnabled(), viewSnapshot.bidiFlags(), chars, lineStartOffset);
+    return BidiRunUtil.createRuns(viewSnapshot, chars, lineStartOffset);
   }
 
   /**
    * Creates the layout of the runs of a document line.
-   * {@code logicalPositionCache} gives the logical column at the end of a run.
+   * {@code viewSnapshot} gives the logical column at the end of a run.
    */
   private static @NotNull DocumentLineLayout createLayout(
     @NotNull List<LineBidiRun> runs,
-    @NotNull LogicalPositionCache logicalPositionCache,
+    @NotNull EditorViewSnapshot viewSnapshot,
     int line
   ) {
     if (runs.isEmpty()) {
@@ -136,7 +139,7 @@ sealed abstract class DocumentLineLayout implements DocumentLineState permits Si
       assert i == 0 || run.getStartOffset() == runs.get(i - 1).getEndOffset();
       boolean endColumnNeeded = run.isRtl() || i < runs.size() - 1;
       if (endColumnNeeded) {
-        int endColumn = logicalPositionCache.offsetToLogicalColumn(line, run.getEndOffset());
+        int endColumn = viewSnapshot.offsetToLogicalColumn(line, run.getEndOffset());
         run.setVisualStartLogicalColumn(run.isRtl() ? endColumn : startColumn);
         startColumn = endColumn;
       } else {

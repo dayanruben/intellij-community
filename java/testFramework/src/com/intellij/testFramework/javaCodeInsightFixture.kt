@@ -1,24 +1,34 @@
-// Copyright 2000-2025 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
+// Copyright 2000-2026 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package com.intellij.testFramework
 
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.WriteAction
+import com.intellij.openapi.application.edtWriteAction
+import com.intellij.openapi.module.JavaModuleType
 import com.intellij.openapi.module.Module
+import com.intellij.openapi.module.ModuleManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.projectRoots.ProjectJdkTable
 import com.intellij.openapi.roots.ModuleRootModificationUtil
 import com.intellij.openapi.roots.ProjectRootManager
 import com.intellij.platform.testFramework.junit5.codeInsight.fixture.codeInsightFixture
+import com.intellij.platform.testFramework.junit5.codeInsight.indexing.IndexingModeTemplateProvider
 import com.intellij.pom.java.LanguageLevel
 import com.intellij.testFramework.builders.JavaModuleFixtureBuilder
 import com.intellij.testFramework.fixtures.IdeaProjectTestFixture
 import com.intellij.testFramework.fixtures.IdeaTestFixtureFactory
 import com.intellij.testFramework.fixtures.JavaCodeInsightTestFixture
+import com.intellij.testFramework.fixtures.JavaIndexingModeCodeInsightTestFixture
 import com.intellij.testFramework.fixtures.JavaTestFixtureFactory
 import com.intellij.testFramework.fixtures.TempDirTestFixture
 import com.intellij.testFramework.fixtures.TestFixtureBuilder
 import com.intellij.testFramework.fixtures.impl.JavaCodeInsightTestFixtureImpl
 import com.intellij.testFramework.junit5.fixture.TestFixture
+import com.intellij.testFramework.junit5.fixture.disposableFixture
+import com.intellij.testFramework.junit5.fixture.moduleFixture
+import com.intellij.testFramework.junit5.fixture.projectFixture
+import com.intellij.testFramework.junit5.fixture.sourceRootFixture
+import com.intellij.testFramework.junit5.fixture.tempPathFixture
 import com.intellij.testFramework.junit5.fixture.testFixture
 import com.intellij.util.concurrency.annotations.RequiresEdt
 import org.jetbrains.annotations.TestOnly
@@ -56,6 +66,7 @@ fun javaCodeInsightFixture(
  * [tune] gets the module builder before the project opens, as `tuneFixture` of the JUnit 3 base.
  * [testDataPath] is the absolute test data path.
  * After the setup, the project language level is 1.6, as in the JUnit 3 base.
+ * In a run of an `@IndexingModeTemplate` class, the fixture runs in the indexing mode of the run.
  */
 @TestOnly
 @JvmOverloads
@@ -85,6 +96,7 @@ fun javaModuleCodeInsightFixture(
  * It adds the modules with [TestFixtureBuilder.addModule] and tunes them.
  * Unlike [javaModuleCodeInsightFixture], the fixture adds no module and keeps the language level of the project.
  * [testDataPath] is the absolute test data path.
+ * In a run of an `@IndexingModeTemplate` class, the fixture runs in the indexing mode of the run.
  */
 @TestOnly
 fun javaProjectBuilderCodeInsightFixture(
@@ -101,7 +113,10 @@ private fun builderCodeInsightFixture(
   afterSetUp: (JavaCodeInsightTestFixture) -> Unit,
 ): TestFixture<JavaCodeInsightTestFixture> = testFixture(debugName) { context ->
   val projectBuilder = IdeaTestFixtureFactory.getFixtureFactory().createFixtureBuilder(context.extensionContext.requiredTestMethod.name)
-  val fixture = JavaTestFixtureFactory.getFixtureFactory().createCodeInsightFixture(projectBuilder.fixture)
+  val fixture = JavaIndexingModeCodeInsightTestFixture.wrapFixture(
+    JavaTestFixtureFactory.getFixtureFactory().createCodeInsightFixture(projectBuilder.fixture),
+    IndexingModeTemplateProvider.getIndexingMode(context.extensionContext),
+  )
   configure(projectBuilder, fixture)
   fixture.testDataPath = testDataPath
   try {
@@ -139,3 +154,53 @@ fun setUpJdk(level: LanguageLevel, project: Project, module: Module, disposable:
   }
   IndexingTestUtil.waitUntilIndexesAreReady(project)
 }
+
+/**
+ * Creates an opened heavy project with one Java module for all the tests of a class. Declare it in a static field.
+ *
+ * The module has the mock JDK of [jdkLevel], and the project language level is 1.6, as `JavaCodeInsightFixtureTestCase` sets them up.
+ * The module has no content root. [javaSourceRootCodeInsightFixture] adds one for each test.
+ * [tuneModule] sets up the module after the JDK, for example adds a library. A change of the module stays for all the tests of the class.
+ */
+@TestOnly
+@JvmOverloads
+fun javaSharedModuleProjectFixture(
+  jdkLevel: LanguageLevel = LanguageLevel.JDK_1_7,
+  tuneModule: Consumer<Module> = Consumer { },
+): TestFixture<Project> = testFixture("javaSharedModuleProjectFixture") {
+  val projectFixture = projectFixture(openAfterCreation = true)
+  val project = projectFixture.init()
+  val module = projectFixture.moduleFixture(tempPathFixture(), moduleTypeId = JavaModuleType.getModuleType().id).init()
+  val jdkDisposable = disposableFixture().init()
+  val jdk = IdeaTestUtil.getMockJdk(jdkLevel)
+  edtWriteAction {
+    ProjectJdkTable.getInstance().addJdk(jdk, jdkDisposable)
+    ModuleRootModificationUtil.setModuleSdk(module, jdk)
+  }
+  tuneModule.accept(module)
+  IdeaTestUtil.setProjectLanguageLevel(project, LanguageLevel.JDK_1_6)
+  IndexingTestUtil.waitUntilIndexesAreReady(project)
+  initialized(project) {}
+}
+
+/**
+ * Creates a [JavaCodeInsightTestFixture] on the module of [projectFixture] for each test. Declare it as an instance field.
+ * [projectFixture] must come from [javaSharedModuleProjectFixture].
+ *
+ * The temporary directory of the fixture is a new content root and source root of the module, as in `JavaCodeInsightFixtureTestCase`.
+ * After the test, the fixture removes the root and deletes its files. So a test does not see the files of an earlier test.
+ * [testDataPath] is the absolute test data path.
+ */
+@TestOnly
+fun javaSourceRootCodeInsightFixture(projectFixture: TestFixture<Project>, testDataPath: String): TestFixture<JavaCodeInsightTestFixture> =
+  testFixture("javaSourceRootCodeInsightFixture") {
+    val mainModuleFixture = testFixture("javaSharedModule") {
+      initialized(ModuleManager.getInstance(projectFixture.init()).modules.single()) {}
+    }
+    val pathFixture = tempPathFixture()
+    val sourceRootFixture = mainModuleFixture.sourceRootFixture(pathFixture = pathFixture)
+    // the editors of the test close before the root goes away
+    val fixture = javaCodeInsightFixture(projectFixture, pathFixture).dependsOn(sourceRootFixture).init()
+    fixture.testDataPath = testDataPath
+    initialized(fixture) {}
+  }

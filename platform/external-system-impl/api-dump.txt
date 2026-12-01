@@ -173,15 +173,6 @@ a:com.intellij.openapi.externalSystem.service.execution.AbstractExternalSystemTa
 - getIcon():javax.swing.Icon
 - getId():java.lang.String
 - p:isEditableInDumbMode():Z
-c:com.intellij.openapi.externalSystem.service.execution.DefaultExternalSystemExecutionConsoleManager
-- com.intellij.openapi.externalSystem.execution.ExternalSystemExecutionConsoleManager
-- <init>():V
-- attachExecutionConsole(com.intellij.openapi.project.Project,com.intellij.openapi.externalSystem.model.task.ExternalSystemTask,com.intellij.execution.runners.ExecutionEnvironment,com.intellij.execution.process.ProcessHandler):com.intellij.execution.ui.ExecutionConsole
-- p:createConsoleView(com.intellij.openapi.project.Project,com.intellij.openapi.externalSystem.model.task.ExternalSystemTask,com.intellij.execution.runners.ExecutionEnvironment):com.intellij.execution.ui.ConsoleView
-- getExternalSystemId():com.intellij.openapi.externalSystem.model.ProjectSystemId
-- getRestartActions(com.intellij.execution.ui.ExecutionConsole):com.intellij.openapi.actionSystem.AnAction[]
-- isApplicableFor(com.intellij.openapi.externalSystem.model.task.ExternalSystemTask):Z
-- onOutput(com.intellij.execution.ui.ExecutionConsole,com.intellij.execution.process.ProcessHandler,java.lang.String,com.intellij.openapi.util.Key):V
 c:com.intellij.openapi.externalSystem.service.execution.ExternalSystemBeforeRunTask
 - com.intellij.execution.BeforeRunTask
 - <init>(com.intellij.openapi.util.Key,com.intellij.openapi.externalSystem.model.ProjectSystemId):V
@@ -266,18 +257,15 @@ f:com.intellij.openapi.externalSystem.service.execution.ExternalSystemRunConfigu
 - com.intellij.build.BuildProgressListener
 - com.intellij.build.BuildProgressObservable
 - com.intellij.build.ViewManager
-- sf:Companion:com.intellij.openapi.externalSystem.service.execution.ExternalSystemRunConfigurationViewManager$Companion
 - <init>(com.intellij.openapi.project.Project):V
 - addListener(com.intellij.build.BuildProgressListener,com.intellij.openapi.Disposable):V
 - isBuildContentView():Z
 - isConsoleEnabledByDefault():Z
 - onEvent(java.lang.Object,com.intellij.build.events.BuildEvent):V
-f:com.intellij.openapi.externalSystem.service.execution.ExternalSystemRunConfigurationViewManager$Companion
 c:com.intellij.openapi.externalSystem.service.execution.ExternalSystemRunnableState
 - com.intellij.openapi.util.UserDataHolderBase
 - com.intellij.execution.configurations.RunProfileState
 - <init>(com.intellij.openapi.externalSystem.model.execution.ExternalSystemTaskExecutionSettings,com.intellij.openapi.project.Project,Z,com.intellij.openapi.externalSystem.service.execution.ExternalSystemRunConfiguration,com.intellij.execution.runners.ExecutionEnvironment):V
-- p:createBuildView(com.intellij.build.DefaultBuildDescriptor,com.intellij.execution.ui.ExecutionConsole):com.intellij.build.BuildView
 - execute(com.intellij.execution.Executor,com.intellij.execution.runners.ProgramRunner):com.intellij.execution.ExecutionResult
 - getDebugPort():I
 - getForkSocket():java.net.ServerSocket

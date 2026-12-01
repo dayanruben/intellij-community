@@ -85,6 +85,23 @@ A batch applies several writes and slot operations as one atomic change.
   [ADR 0063](../adr/0063-a-write-waits-for-its-scope-to-be-ready-and-a-read-never-waits.md).
   [@test] ../test/src/com/intellij/platform/settings/v2/SettingsReadinessGateTest.kt
 
+### Asynchronous writes
+
+- `SettingsKey.setAsync` and `SettingsMutationBuilder.applyAsync` must return at once, on any thread, also on the EDT. The vault applies the write later.
+  [@test] ../test/src/com/intellij/platform/settings/v2/SettingsAsyncWriteTest.kt
+- The asynchronous writes must land one by one, in the order of the calls. See
+  [ADR 00O7S2](../adr/00O7S2-the-asynchronous-writes-land-in-the-order-of-the-calls-through-one-queue-of-the-vault.md).
+  [@test] ../test/src/com/intellij/platform/settings/v2/SettingsAsyncWriteTest.kt
+- An asynchronous batch must stay one atomic change.
+  [@test] ../test/src/com/intellij/platform/settings/v2/SettingsAsyncWriteTest.kt
+- A failed asynchronous write must be logged. The writes after it must still apply.
+  [@test] ../test/src/com/intellij/platform/settings/v2/SettingsAsyncWriteTest.kt
+- A read right after an asynchronous write may return the old value. A consumer follows the key through a change
+  listener.
+- `flush(scope)` must first wait for the asynchronous writes that were queued before it, then save.
+  [@test] ../test/src/com/intellij/platform/settings/v2/SettingsAsyncWriteTest.kt
+- A suspend write has no order against the asynchronous writes.
+
 ### Batches
 
 - `context.mutate()` must start a batch. `apply()` commits it. A batch that is never applied writes nothing.
@@ -125,6 +142,11 @@ A batch applies several writes and slot operations as one atomic change.
 - `flush(scope)` must save every pending store that the scope covers, and return when they are on disk.
   See [ADR 0080](../adr/0080-flush-drains-a-scope-from-the-vault.md).
   [@test] ../test/src/com/intellij/platform/settings/v2/SettingsFlushTest.kt
+- While the config import is pending, a flush must return with no file of the application layer on disk. The
+  [file layers spec](./file-layers.spec.md) holds the rule. This requirement wins over the other requirements of
+  this section about a save of the application layer. See
+  [ADR 00MG3C](../adr/00MG3C-settings-v2-runs-no-migration-and-writes-no-application-config-file-while-the-config-import-is-pending.md).
+  [@test] ../test/src/com/intellij/platform/settings/v2/SettingsPendingConfigImportTest.kt
 - A flush of a project must also save the file configs under that project.
   [@test] ../test/src/com/intellij/platform/settings/v2/SettingsFlushTest.kt
 - The platform must flush the application scope before the application closes.
@@ -161,3 +183,4 @@ A batch applies several writes and slot operations as one atomic change.
 - An external edit of a config file while a save is pending is lost.
 - A caller cannot learn when its own write reaches the disk, other than through `flush`.
 - A write that reads a value and computes from it inside a batch is not supported.
+- An asynchronous write that waits for its context delays every asynchronous write behind it, and a flush too.

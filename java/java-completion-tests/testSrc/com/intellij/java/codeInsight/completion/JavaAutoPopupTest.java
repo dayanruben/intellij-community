@@ -67,6 +67,7 @@ import com.intellij.psi.PsiTypes;
 import com.intellij.psi.statistics.StatisticsManager;
 import com.intellij.psi.statistics.impl.StatisticsManagerImpl;
 import com.intellij.psi.util.InheritanceUtil;
+import com.intellij.refactoring.RefactorJBundle;
 import com.intellij.testFramework.IdeaTestUtil;
 import com.intellij.testFramework.LoggedErrorProcessor;
 import com.intellij.testFramework.NeedsIndex;
@@ -96,8 +97,8 @@ import java.util.function.BiConsumer;
 
 import static com.intellij.codeInsight.completion.JavaCompletionAutoPopupFixtureKt.javaCompletionAutoPopupFixture;
 import static com.intellij.testFramework.EdtTestUtil.runInEdtAndWait;
-import static com.intellij.testFramework.UsefulTestCase.assertSize;
 import static com.intellij.testFramework.fixtures.LightJavaFixturesKt.lightJavaProjectFixture;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -337,6 +338,18 @@ public class JavaAutoPopupTest {
       class Foo {}""");
     type("u");
     assertNotNull(getLookup());
+  }
+
+  @Test
+  public void test_autopopup_javadoc_stub_after_triple_slash() {
+    myFixture.configureByText("a.java", """
+      class Foo {
+        //<caret>
+        int foo(int a) { return a; }
+      }""");
+    type("/");
+    assertNotNull(getLookup());
+    assertEquals(List.of(RefactorJBundle.message("insert.javadoc.template")), myFixture.getLookupElementStrings());
   }
 
   @Test
@@ -956,7 +969,7 @@ public class JavaAutoPopupTest {
       assertSame(CompletionPhase.NoCompletion, CompletionServiceImpl.getCompletionPhase());
     }));
 
-    assertSize(1, loggedErrors);
+    assertThat(loggedErrors).hasSize(1);
     assertTrue(loggedErrors.getFirst().contains("null!=CompletionProgressIndicator"), loggedErrors.getFirst());
 
     // the completion machinery is still usable afterwards

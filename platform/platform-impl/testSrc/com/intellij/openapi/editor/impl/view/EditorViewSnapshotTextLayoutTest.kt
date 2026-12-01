@@ -2,6 +2,8 @@
 package com.intellij.openapi.editor.impl.view
 
 import com.intellij.openapi.editor.colors.impl.FontPreferencesImpl
+import com.intellij.openapi.editor.ex.DocumentText
+import com.intellij.openapi.editor.ex.util.EmptyEditorHighlighter
 import com.intellij.openapi.editor.markup.FontFamilies
 import com.intellij.openapi.editor.markup.TextAttributes
 import com.intellij.testFramework.junit5.TestApplication
@@ -128,6 +130,9 @@ internal class EditorViewSnapshotTextLayoutTest {
   private fun layoutSnapshot(): EditorViewSnapshot {
     return EditorViewSnapshot(
       fontRenderContext = FONT_RENDER_CONTEXT,
+      document = DocumentText.createText(""),
+      highlighter = EmptyEditorHighlighter(TextAttributes()),
+      bidiTextFoundCallback = {},
       tabSize = 4,
       rtlEnabled = false,
       caretInsideTabs = false,

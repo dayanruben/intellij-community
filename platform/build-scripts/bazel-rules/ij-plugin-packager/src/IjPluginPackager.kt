@@ -40,6 +40,9 @@ import kotlin.io.path.readText
  *   `--content_module` argument specifies it; the module is also removed from `plugin.xml`. Without this option, such a module causes an error;
  * * `--non_classpath_data relative_output_path:mode:input_path`: copies a file or directory to the relative path in the plugin distribution;
  *   `mode` is the octal mode of the copied file, or of each regular file of the copied directory, for example `0644`;
+ * * `--non_classpath_archive relative_output_path:strip_components:input_path`: extracts the entries of a TAR archive to the relative path
+ *   in the plugin distribution; `strip_components` is the number of leading path components to remove from each entry. The mode of
+ *   each extracted file comes from its entry, see [extractNonClasspathArchives];
  * * `--renamed_library_entry module_name:source_path:target_path:path_to_jar[,path_to_jar...]`: gives the entry `source_path` of the
  *   specified library JARs of the module the path `target_path` in the output JAR; the `packed_deps_entry_renaming` attribute of
  *   `ij_plugin_module` gives these arguments. The packager reports an error if none of the JARs contains `source_path`;
@@ -50,6 +53,9 @@ import kotlin.io.path.readText
  * * `--plugin_version version`: updates `<version>` tag in `plugin.xml` with the provided version;
  * * `--since_build build`: updates `since-build` attribute in `<idea-version>` tag in `plugin.xml` with the provided value;
  * * `--until_build build`: updates `until-build` attribute in `<idea-version>` tag in `plugin.xml` with the provided value;
+ * * `--target_platform os_arch`: builds the variant of a platform-specific plugin for an entry of `IJ_TARGET_PLATFORMS`, for example
+ *   `linux_x64`. The version gets the `-<os>-<arch>` suffix in the Marketplace names, for example `-linux-x86_64`, and `<dependencies>` in
+ *   `plugin.xml` gets the OS and architecture plugins, see [TargetPlatform];
  * * `--build_number_file path`: provides a path to a file with a build number that will be used as a value for `--plugin_version`, `--since_build` and `--until_build` if the
  *   corresponding arguments use `$build_number_from_file` placeholder. If it's used in `--plugin_version version`, `SNAPSHOT` text is replaced by a big number to follow SemVer
  *   format.
@@ -75,11 +81,13 @@ object IjPluginPackager {
     var fileAttributesPath: Path? = null
     val contentModuleArguments = HashMap<String, ModuleArgument>()
     val nonClasspathData = ArrayList<NonClasspathDataArgument>()
+    val nonClasspathArchives = ArrayList<NonClasspathArchiveArgument>()
     val libraryEntryRenamings = HashMap<String, LibraryEntryRenaming>()
     var pluginVersion: String? = null
     var sinceBuild: String? = null
     var untilBuild: String? = null
     var buildNumberFile: Path? = null
+    var targetPlatform: TargetPlatform? = null
     var skipUnresolvedOptionalModules = false
     var index = 1
     while (index < args.size) {
@@ -110,6 +118,7 @@ object IjPluginPackager {
           fileAttributesPath = baseDir.resolve(args[index + 1])
         }
         "--non_classpath_data" -> nonClasspathData.add(parseNonClasspathDataArgument(args[index + 1], baseDir))
+        "--non_classpath_archive" -> nonClasspathArchives.add(parseNonClasspathArchiveArgument(args[index + 1], baseDir))
         "--renamed_library_entry" -> addRenamedLibraryEntryRule(args[index + 1], libraryEntryRenamings, baseDir)
         "--skipped_library_entry" -> addSkippedLibraryEntryRule(args[index + 1], libraryEntryRenamings, baseDir)
         "--plugin_version" -> {
@@ -124,6 +133,10 @@ object IjPluginPackager {
           require(untilBuild == null) { "--until_build must be specified only once" }
           untilBuild = args[index + 1]
         }
+        "--target_platform" -> {
+          require(targetPlatform == null) { "--target_platform must be specified only once" }
+          targetPlatform = TargetPlatform.parse(args[index + 1])
+        }
         "--build_number_file" -> {
           require(buildNumberFile == null) { "--build_number_file must be specified only once" }
           buildNumberFile = baseDir.resolve(args[index + 1])
@@ -137,6 +150,7 @@ object IjPluginPackager {
     val libDirectory = outputDirectory.resolve("lib")
     Files.createDirectories(libDirectory)
     val descriptorModuleArgument = requireNotNull(descriptorModule) { "--descriptor_module must be specified" }
+    require(targetPlatform == null || pluginVersion != null) { "--target_platform requires --plugin_version" }
     for (moduleName in libraryEntryRenamings.keys) {
       require(moduleName == descriptorModuleArgument.name || contentModuleArguments.containsKey(moduleName)) {
         "--renamed_library_entry or --skipped_library_entry specifies an unknown module '$moduleName'"
@@ -183,12 +197,13 @@ object IjPluginPackager {
     PluginJarPackager(descriptorOutputJar).use { packager ->
       val patchedPluginXmlContent = patchPluginDescriptor(
         originalContent = originalPluginXmlContent,
-        pluginVersion = computePluginVersion(pluginVersion, buildNumberFromFile),
+        pluginVersion = computePluginVersion(pluginVersion, buildNumberFromFile)?.let { it + (targetPlatform?.versionSuffix ?: "") },
         sinceBuild = substituteBuildNumber(sinceBuild, buildNumberFromFile),
         untilBuild = substituteBuildNumber(untilBuild, buildNumberFromFile),
         contentModules = contentModules.associateBy { it.moduleElement.name },
         skippedContentModuleNames = skippedContentModuleNames,
         descriptorJar = descriptorJar,
+        targetPlatform = targetPlatform,
       )
       packager.addFile(PLUGIN_DESCRIPTOR_ENTRY_NAME, patchedPluginXmlContent, presentableOrigin = descriptorJar.pathString)
       packager.addEntriesFromJar(descriptorJar) { filePath, dataFetcher ->
@@ -212,7 +227,9 @@ object IjPluginPackager {
     contentModulesToMergeWithMainJar.forEach {
       packedModulesWriter?.addContentModule(descriptorOutputJar, it.moduleElement.name)
     }
-    val fileModes = copyNonClasspathData(nonClasspathData, outputDirectory)
+    // an archive entry whose output file exists already is refused, so the two maps have no common key
+    val fileModes = copyNonClasspathData(nonClasspathData, outputDirectory) +
+                    extractNonClasspathArchives(nonClasspathArchives, outputDirectory)
     if (fileAttributesPath != null) {
       writeFileAttributes(fileAttributesPath, fileModes)
     }
@@ -419,6 +436,26 @@ object IjPluginPackager {
       relativeOutputPath = relativeOutputPath,
       mode = mode,
       source = baseDir.resolve(inputPath),
+    )
+  }
+
+  private fun parseNonClasspathArchiveArgument(argument: String, baseDir: Path): NonClasspathArchiveArgument {
+    val match = requireNotNull(NON_CLASSPATH_DATA_ARGUMENT_PATTERN.matchEntire(argument)) {
+      "Expected a non-classpath archive argument in the form relative_output_path:strip_components:input_path. Got: $argument"
+    }
+    val (outputPath, stripComponentsText, inputPath) = match.destructured
+    val relativeOutputPath = Path.of(outputPath)
+    if (relativeOutputPath.isAbsolute) {
+      throw IjPluginPackagingException("$ARCHIVE_DATA_RULE: `destination` must be a relative path, but it is '$outputPath'")
+    }
+    val stripComponents = stripComponentsText.toIntOrNull()?.takeIf { it >= 0 }
+                          ?: throw IjPluginPackagingException(
+                            "$ARCHIVE_DATA_RULE: `strip_components` must be a non-negative integer, but it is '$stripComponentsText'"
+                          )
+    return NonClasspathArchiveArgument(
+      relativeOutputPath = relativeOutputPath,
+      stripComponents = stripComponents,
+      archive = baseDir.resolve(inputPath),
     )
   }
 

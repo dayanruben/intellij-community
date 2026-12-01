@@ -2,7 +2,6 @@
 package com.intellij.openapi.externalSystem.service.execution
 
 import com.intellij.build.events.BuildEvent
-import com.intellij.build.events.BuildId
 import com.intellij.execution.process.ProcessOutputType
 import org.jetbrains.annotations.ApiStatus.Internal
 import org.jetbrains.annotations.ApiStatus.OverrideOnly
@@ -22,11 +21,17 @@ interface ExternalSystemOutputMessageDispatcher : AutoCloseable {
 
   /**
    * Dispatches an event of the build process.
+   *
+   * The events of one build must not be reported concurrently: an event of a build happens before the next event of the same build.
+   * The events of different builds may be reported concurrently.
    */
-  fun notifyBuildEvent(buildId: BuildId, event: BuildEvent)
+  fun notifyBuildEvent(event: BuildEvent)
 
   /**
    * Dispatches a chunk of the build process output.
+   *
+   * The chunks of one output type must not be reported concurrently: a chunk happens before the next chunk of the same output type.
+   * The chunks of different output types may be reported concurrently.
    *
    * @param outputType the output stream that produced the `text`.
    */
@@ -39,6 +44,8 @@ interface ExternalSystemOutputMessageDispatcher : AutoCloseable {
 
   /**
    * Executes completion handlers and finalizes the build process orchestration.
+   *
+   * All the `notify*` calls must complete before the call of this function.
    */
   override fun close()
 }

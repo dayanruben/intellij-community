@@ -127,6 +127,7 @@ intellij.groovy.structuralSearch.tests
 intellij.groovy.tests
 intellij.groovy.uast.tests
 intellij.html.tools.tests.refactoring
+intellij.ide.starter.dockerized.tests
 intellij.ide.starter.extended.uiAgent.tests
 intellij.ide.startup.importSettings.tests
 intellij.idea.community.build.tasks.tests
@@ -304,6 +305,7 @@ intellij.platform.settings.v2.test
 intellij.platform.smRunner.tests
 intellij.platform.sqlite.tests
 intellij.platform.statistics.devkit.tests
+intellij.platform.statistics.envTests
 intellij.platform.statistics.tests
 intellij.platform.structuralSearch.tests
 intellij.platform.syntax.extensions.tests
@@ -455,3 +457,6 @@ intellij.kotlin.analysis.platform.tests
 intellij.kotlin.base.scripting.main.kts.tests
 intellij.kotlin.codeInsight.structuralSearch.tests
 intellij.kotlin.gradle.codeInsight.groovy.tests
+intellij.tasks.tests.integration
+intellij.junit.rt.tests.integration
+intellij.javaee.appServers.tomcat.tests

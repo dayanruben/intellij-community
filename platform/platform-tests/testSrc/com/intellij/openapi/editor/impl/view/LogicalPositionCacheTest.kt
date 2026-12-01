@@ -1,4 +1,6 @@
 // Copyright 2000-2026 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
+@file:Suppress("SuspiciousPackagePrivateAccess")
+
 package com.intellij.openapi.editor.impl.view
 
 import com.intellij.openapi.editor.EditorFactory
@@ -8,10 +10,13 @@ import com.intellij.openapi.editor.impl.EditorModelFixture.Companion.SURROGATE_P
 import com.intellij.openapi.editor.impl.EditorTextFieldRendererDocument
 import com.intellij.openapi.editor.impl.EditorViewAccessor
 import com.intellij.openapi.editor.impl.editorModelFixture
+import com.intellij.openapi.editor.impl.event.DocumentEventImpl
 import com.intellij.platform.testFramework.junit5.codeInsight.fixture.codeInsightModuleFixture
+import com.intellij.testFramework.LoggedErrorProcessor
 import com.intellij.testFramework.junit5.TestApplication
 import com.intellij.testFramework.junit5.fixture.projectFixture
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Test
 
 @TestApplication
@@ -337,17 +342,43 @@ class LogicalPositionCacheTest {
       rendererEditor.resetSizes()
       assertEquals(LogicalPosition(1, 2), rendererEditor.offsetToLogicalPosition(6))
       assertEquals(6, rendererEditor.logicalPositionToOffset(LogicalPosition(1, 2)))
-      EditorViewAccessor.getView(rendererEditor).logicalPositionCache.validateState()
+      assertLogicalPositionsMatchText(rendererEditor)
 
       document.setText("x")
       rendererEditor.resetSizes()
       assertEquals(LogicalPosition(0, 1), rendererEditor.offsetToLogicalPosition(1))
       assertEquals(1, rendererEditor.logicalPositionToOffset(LogicalPosition(1, 2)))
-      EditorViewAccessor.getView(rendererEditor).logicalPositionCache.validateState()
+      assertLogicalPositionsMatchText(rendererEditor)
     }
     finally {
       editorFactory.releaseEditor(rendererEditor)
     }
+  }
+
+  @Test
+  fun `a change that does not match the logical positions logs an error`(): Unit = fixture.runTest {
+    initText("a\tb\nplain")
+    editor.settings.setTabSize(4)
+    assertLogicalPosition(offset=2, expectedLine=0, expectedColumn=4)
+    val document = editor.document
+    val unappliedInsert = DocumentEventImpl(
+      document,
+      0,
+      "",
+      "xyz",
+      document.modificationStamp,
+      false,
+      0,
+      0,
+      0,
+      document.textLength,
+    )
+    val error = LoggedErrorProcessor.executeAndReturnLoggedError {
+      EditorViewAccessor.getView(editor).applyDocumentChange(unappliedInsert)
+    }
+    assertInstanceOf(IllegalArgumentException::class.java, error)
+    assertLogicalPosition(offset=2, expectedLine=0, expectedColumn=4)
+    checkConsistency()
   }
 
   private fun assertOffset(line: Int, column: Int, expectedOffset: Int) {
@@ -366,6 +397,6 @@ class LogicalPositionCacheTest {
   }
 
   private fun checkConsistency() {
-    EditorViewAccessor.getView(fixture.editor).logicalPositionCache.validateState()
+    assertLogicalPositionsMatchText(fixture.editor)
   }
 }

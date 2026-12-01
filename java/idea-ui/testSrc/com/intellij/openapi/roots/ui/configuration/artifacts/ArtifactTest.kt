@@ -15,26 +15,26 @@ import com.intellij.packaging.artifacts.ArtifactType
 import com.intellij.packaging.elements.CompositePackagingElement
 import com.intellij.packaging.elements.PackagingElementFactory
 import com.intellij.packaging.elements.PackagingElementOutputKind
-import com.intellij.testFramework.UsefulTestCase.assertContainsElements
 import com.intellij.testFramework.junit5.TestApplication
-import com.intellij.testFramework.rules.ProjectModelExtension
+import com.intellij.testFramework.junit5.fixture.projectFixture
+import com.intellij.testFramework.junit5.fixture.vfsDeletedTempPathFixture
 import com.intellij.util.ui.EmptyIcon
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.extension.RegisterExtension
 import java.util.function.Supplier
 import javax.swing.Icon
 
 @TestApplication
 class ArtifactTest {
-  @RegisterExtension
-  private val projectModel = ProjectModelExtension()
+  private val projectDirFixture = vfsDeletedTempPathFixture()
+  private val projectFixture = projectFixture(projectDirFixture, openAfterCreation = true)
+  private val project by projectFixture
   
   @Test
   fun `test rename`() = runBlocking(Dispatchers.EDT) {
     runWithRegisteredExtension(MockArtifactTypeForRename(), ArtifactType.EP_NAME) {
-      val project = projectModel.project
       ArtifactManager.getInstance(project).addArtifact("X", MockArtifactTypeForRename(), null)
       val artifact = ArtifactManager.getInstance(project).addArtifact("unnamed", MockArtifactTypeForRename(), null)
       val context = ArtifactsStructureConfigurableContextImpl(StructureConfigurableContext(project, ModulesConfigurator(project,
@@ -48,12 +48,12 @@ class ArtifactTest {
         configurable.displayName = "X"
 
         var artifacts = context.actualModifiableModel!!.artifacts.map { it.name }
-        assertContainsElements(artifacts, "unnamed")
+        assertThat(artifacts).contains("unnamed")
 
         configurable.displayName = "X2"
         artifacts = context.actualModifiableModel!!.artifacts.map { it.name }
-        assertContainsElements(artifacts, "X")
-        assertContainsElements(artifacts, "X2")
+        assertThat(artifacts).contains("X")
+        assertThat(artifacts).contains("X2")
       }
       finally {
         context.disposeUIResources()
