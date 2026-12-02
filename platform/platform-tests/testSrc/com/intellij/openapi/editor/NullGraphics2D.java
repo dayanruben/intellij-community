@@ -88,6 +88,15 @@ public class NullGraphics2D extends Graphics2D {
   }
 
   @Override
+  public void drawChars(char[] data, int offset, int length, int x, int y) {
+    int result = x + y;
+    for (int i = offset, end = offset + length; i < end; i++) {
+      result += data[i];
+    }
+    myResult += result;
+  }
+
+  @Override
   public void drawString(String str, float x, float y) {
     throw new UnsupportedOperationException();
   }
@@ -131,6 +140,15 @@ public class NullGraphics2D extends Graphics2D {
   @Override
   public void dispose() {
     throw new UnsupportedOperationException();
+  }
+
+  /**
+   * Does nothing, unlike {@link Graphics#finalize()}, which calls {@link #dispose()}.
+   * The JVM does not register an instance for finalization when its finalizer is empty.
+   */
+  @SuppressWarnings({"removal", "MethodDoesntCallSuperMethod"})
+  @Override
+  public void finalize() {
   }
 
   @Override

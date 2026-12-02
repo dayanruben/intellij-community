@@ -1009,7 +1009,20 @@ class PyInferenceMiscTypeTest : PyCodeInsightTestCase() {
           def __new__(cls, *args, **kwargs):
               expr = super().__new__(cls, *args, **kwargs)
               return expr
-      #              └ TYPE dict FIXME Self@Subclass
+      #              └ TYPE Self@Subclass
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-86287"])
+    fun `super __new__ result is the class of cls`() = test("""
+      class Name(str):
+          def __new__(cls, value):
+              expr = super().__new__(cls, value)
+              return expr
+      #              └ TYPE Self@Name
+
+      expr = Name("a")
+      #└ TYPE Name
       """.trimIndent())
 
     @Test
@@ -2130,6 +2143,105 @@ class PyInferenceMiscTypeTest : PyCodeInsightTestCase() {
       """.trimIndent())
 
     @Test
+    @TestFor(issues = ["PY-88927"])
+    fun `and and or with a literal left operand`() = test("""
+      def f(s: str):
+          expr = 0 or "foo"
+      #   └ TYPE Literal["foo"]
+          expr = "" and 1234
+      #   └ TYPE Literal[""]
+          expr = 1234 and s
+      #   └ TYPE str
+          expr = "bar" or 1234
+      #   └ TYPE Literal["bar"]
+          expr = 0 or s
+      #   └ TYPE str
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-88927"])
+    fun `or drops the zero of an empty sum`() = test("""
+      from decimal import Decimal
+
+      def f(prices: list[Decimal]):
+          expr = sum(p for p in prices) or Decimal("0.00")
+      #   └ TYPE Decimal
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-88927"])
+    fun `and then or drops the falsy part of an int`() = test("""
+      expr = int() and "value" or "other_value"
+      #└ TYPE Literal["value", "other_value"]
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-88927"])
+    fun `and keeps the falsy literal of int, str and bytes`() = test("""
+      def f(x: int, s: str, b: bytes):
+          expr = x and "value"
+      #   └ TYPE Literal[0, "value"]
+          expr = s and 1
+      #   └ TYPE Literal["", 1]
+          expr = b and 1
+      #   └ TYPE Literal[b"", 1]
+          expr = x or "value"
+      #   └ TYPE int | Literal["value"]
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-88927"])
+    fun `and keeps a subclass and a NewType of int`() = test("""
+      from typing import NewType
+
+      UserId = NewType("UserId", int)
+
+      class MyInt(int): ...
+
+      def f(m: MyInt, u: UserId):
+          expr = m and "value"
+      #   └ TYPE MyInt | Literal["value"]
+          expr = u and "value"
+      #   └ TYPE UserId | Literal["value"]
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-88927"])
+    fun `and drops the falsy literal next to its class`() = test("""
+      def f(x: int, y: int, s: str, t: str, b: bool, c: bool):
+          expr = x and y
+      #   └ TYPE int
+          expr = s and t
+      #   └ TYPE str
+          expr = (s and t) + "x"
+      #   └ TYPE str
+          expr = b and c
+      #   └ TYPE bool
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-88927"])
+    fun `and keeps the int of the numeric tower`() = test("""
+      def f(fl: float, g: float):
+          expr = fl
+      #   └ TYPE float | int
+          expr = fl and 1
+      #   └ TYPE float | int
+          expr = fl and g
+      #   └ TYPE float | int
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-88927"])
+    fun `and keeps int in a weak type`() = test("""
+      def f(x):
+          expr = 2 * x
+      #   └ TYPE UnsafeUnion[int, Unknown]
+          expr = 2 * x and "value"
+      #   └ TYPE UnsafeUnion[int, Unknown] | Literal["value"]
+      """.trimIndent())
+
+    @Test
     @TestFor(issues = ["PY-94326"])
     fun `and of comparisons with an unknown operand keeps the weak type`() = test("""
       def f(x):
@@ -2253,7 +2365,7 @@ class PyInferenceMiscTypeTest : PyCodeInsightTestCase() {
       """.trimIndent())
 
     @Test
-    @TestCaseOptions(languageLevel = LanguageLevel.PYTHON34)
+    @TestCaseOptions(languageLevel = LanguageLevel.PYTHON35)
     fun `type annotation on parameter`() = test("""
       def foo(x: str) -> list:
       #                  ^^^^ WARNING Expected type 'List[Unknown]', got 'None' instead
@@ -3256,12 +3368,12 @@ class PyInferenceMiscTypeTest : PyCodeInsightTestCase() {
       """.trimIndent())
 
     @Test
-    @TestFor(classes = [PyTypeChecker::class])
+    @TestFor(issues = ["PY-48296"])
     fun `classes with the same short name from two modules are not assignable`() = test("""
       from pkg_a import Foo as FooA
       from pkg_b import Foo as FooB
 
-      val: FooA = FooB() # WARNING FIXME Expected type 'Foo', got 'Foo' instead
+      val: FooA = FooB() # WARNING Expected type 'Foo', got 'Foo' instead
       """.trimIndent(),
       "pkg_a.py" to """
       class Foo:
@@ -3280,7 +3392,7 @@ class PyInferenceMiscTypeTest : PyCodeInsightTestCase() {
       """.trimIndent())
 
     @Test
-    @TestFor(classes = [PyTypeChecker::class])
+    @TestFor(issues = ["PY-48296"])
     fun `user class named Sequence is not a typing Sequence`() = test("""
       from typing import Sequence as TSeq
 
@@ -3288,15 +3400,51 @@ class PyInferenceMiscTypeTest : PyCodeInsightTestCase() {
           def __getitem__(self, i: int) -> int: ...
           def __len__(self) -> int: ...
 
-      val: TSeq[int] = Sequence() # WARNING FIXME Expected type 'Sequence[int]', got 'Sequence' instead
+      val: TSeq[int] = Sequence() # WARNING Expected type 'Sequence[int]', got 'Sequence' instead
       """.trimIndent())
 
     @Test
-    @TestFor(classes = [PyTypeChecker::class])
-    fun `bytearray is not assignable to bytes`() = test("""
-      def take(data: bytes) -> None: ...
+    @TestFor(issues = ["PY-32992"])
+    fun `inner classes with the same name in two classes are not assignable`() = test("""
+      class A:
+          class Inner:
+              ...
 
-      take(bytearray(b"x")) # WARNING FIXME Expected type 'bytes', got 'bytearray' instead
+          def __init__(self, props: Inner) -> None:
+              self.props = props
+
+
+      class AUser:
+          class Inner:
+              ...
+
+          def __init__(self, props: Inner) -> None:
+              self.a = A(props) # WARNING Expected type 'Inner', got 'Inner' instead
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-48296"])
+    fun `class in a function is assignable to itself`() = test("""
+      def f() -> None:
+          class Local:
+              pass
+
+          def take(x: Local) -> None: ...
+
+          take(Local())
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-48296"])
+    fun `user class with the name of a stdlib class is not assignable to it`() = test("""
+      import pathlib
+
+      class Path:
+          pass
+
+      def take(p: pathlib.Path) -> None: ...
+
+      take(Path()) # WARNING Expected type 'Path', got 'Path' instead
       """.trimIndent())
 
     @Test

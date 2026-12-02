@@ -21,6 +21,7 @@ import com.intellij.psi.PsiFileSystemItem
 import com.intellij.psi.PsiManager
 import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.psi.util.QualifiedName
+import com.intellij.python.community.PyPackageRootUtil
 import com.intellij.util.concurrency.annotations.RequiresBackgroundThread
 import com.intellij.util.concurrency.annotations.RequiresReadLock
 import com.jetbrains.python.codeInsight.typing.PyTypeShed
@@ -85,7 +86,7 @@ fun resolveQualifiedName(name: QualifiedName, context: PyQualifiedNameResolveCon
     }
   }
 
-  val allResults = if (relativeDirectory != null && PyUtil.isExplicitPackage(relativeDirectory)) {
+  val allResults = if (relativeDirectory != null && PyPackageRootUtil.isExplicitPackage(relativeDirectory)) {
     filterTopPriorityResultsWithFallback(notSameDirectoryPython3Results, sameDirectoryPython3Results, foreignResults, name, context)
   }
   else {
@@ -117,7 +118,7 @@ private fun PythonPathCache?.getOrPut(key: QualifiedName, compute: () -> List<Ps
 private fun resolveModuleFromRoots(name: QualifiedName, context: PyQualifiedNameResolveContext): List<PsiElement> {
   val head = name.removeTail(name.componentCount - 1)
   val nameNoHead = name.removeHead(1)
-  return nameNoHead.components.fold(resultsFromRoots(head, context).distinct()) { results, component ->
+  return nameNoHead.components.fold(resultsFromRoots(head, context, name).distinct()) { results, component ->
     filterTopPriorityResults(results, context.module, component)
       .asSequence()
       .filterIsInstance<PsiFileSystemItem>()
@@ -260,12 +261,15 @@ private fun resolveWithRelativeLevel(name: QualifiedName, context: PyQualifiedNa
 }
 
 /**
- * Collects resolve results from all roots available.
+ * Collects the resolve results from all available roots.
  *
- * The retuning {@code List<PsiElement>} contains all elements {@code name} references
- * and does not take into account root order.
+ * The result contains all elements that [name] references. It does not take the root order into account.
+ *
+ * @param completeName the complete qualified name when [name] is a prefix of a longer qualified name.
  */
-private fun resultsFromRoots(name: QualifiedName, context: PyQualifiedNameResolveContext): List<PsiElement> {
+private fun resultsFromRoots(name: QualifiedName, context: PyQualifiedNameResolveContext, completeName: QualifiedName = name): List<PsiElement> {
+  require(completeName.matchesPrefix(name)) { "$name must be a prefix of $completeName" }
+
   if (context.withoutRoots) {
     return emptyList()
   }
@@ -287,7 +291,7 @@ private fun resultsFromRoots(name: QualifiedName, context: PyQualifiedNameResolv
   val visitor = RootVisitor { root, _, isModuleSource ->
     val results = if (isModuleSource) moduleResults else sdkResults
     if (!root.isValid ||
-        languageLevel != null && PyTypeShed.isInside(root) && !PyTypeShed.maySearchForStubInRoot(name, root, languageLevel)
+        languageLevel != null && PyTypeShed.isInside(root) && !PyTypeShed.maySearchForStubInRoot(completeName, root, languageLevel)
     ) {
       return@RootVisitor true
     }
@@ -448,7 +452,8 @@ private fun shouldFallbackToNextPriority(priority: Priority, element: PsiElement
   return when (priority) {
     Priority.USER_STUB -> isUserFile(element, module) && isInPartialStub(element, nextComponent)
     Priority.STUB_PACKAGE -> isInPartialStub(element, nextComponent)
-    Priority.TYPESHED -> PyTypeShed.isInPartialThirdPartyStubPackage(element)
+    // A module of a partial stub covers the whole module. Only a package can lack a submodule.
+    Priority.TYPESHED -> element is PsiDirectory && PyTypeShed.isInPartialThirdPartyStubPackage(element)
     Priority.THIRD_PARTY_SDK -> true
     else -> false
   }

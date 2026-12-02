@@ -77,7 +77,9 @@ class ToolWindowEditorTabManager(
     return if (restoreEditorTabFileContent(file, state)) sessionByFile[file] else null
   }
 
-  internal fun getPendingState(file: ToolWindowEditorTabFile): ToolWindowEditorTabState? = pendingStateByFile[file]
+  /** Returns the stored state of [file] while its tool window content is not restored yet, or `null` if there is none. */
+  @ApiStatus.Internal
+  fun getPendingState(file: ToolWindowEditorTabFile): ToolWindowEditorTabState? = pendingStateByFile[file]
 
   /**
    * Keeps [state] to restore the content of [file] later. Does nothing if [file] already has a session or a pending state.
@@ -291,8 +293,11 @@ class ToolWindowEditorTabManager(
     }
 
     ToolWindowEditorTabFileRegistry.getInstance().removeFile(file)
-    pendingStateByFile.remove(file)
+    val pendingState = pendingStateByFile.remove(file)
     sessionByFile.remove(file)?.close(releaseContent)
+    if (pendingState != null) {
+      ToolWindowEditorTabPersistenceProviderUtil.getProvider(file.toolWindowId)?.releasePendingState(project, pendingState.contentState)
+    }
 
     // remove file from recent files
     EditorHistoryManager.getInstance(project).removeFile(file)

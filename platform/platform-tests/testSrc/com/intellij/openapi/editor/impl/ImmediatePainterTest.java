@@ -1,12 +1,15 @@
 // Copyright 2000-2023 JetBrains s.r.o. Use of this source code is governed by the Apache 2.0 license that can be found in the LICENSE file.
 package com.intellij.openapi.editor.impl;
 
+import com.intellij.ide.ui.AntialiasingType;
 import com.intellij.lexer.Lexer;
+import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.editor.colors.EditorColorsScheme;
 import com.intellij.openapi.editor.colors.TextAttributesKey;
 import com.intellij.openapi.editor.ex.EditorEx;
 import com.intellij.openapi.editor.ex.util.LexerEditorHighlighter;
 import com.intellij.openapi.editor.markup.HighlighterLayer;
+import com.intellij.openapi.editor.markup.TextAttributes;
 import com.intellij.openapi.fileTypes.PlainTextSyntaxHighlighterFactory;
 import com.intellij.openapi.fileTypes.SyntaxHighlighterBase;
 import com.intellij.psi.tree.IElementType;
@@ -15,9 +18,15 @@ import com.intellij.testFramework.junit5.TestApplication;
 import com.intellij.ui.JBColor;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.awt.Color;
 import java.awt.Font;
+import java.io.IOException;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
  * @author Pavel Fatin
@@ -269,6 +278,26 @@ public class ImmediatePainterTest extends ImmediatePainterTestCase {
     });
   }
 
+  @Test
+  public void testSyntaxBackgroundAboveLowerHighlighter() {
+    myFixture.runTest(() -> {
+      init("a");
+      setSyntaxBackground(JBColor.BLUE);
+      addLineHighlighter(0, 1, HighlighterLayer.SYNTAX - 1, background(JBColor.GREEN));
+      assertRenderedCorrectly(1, 'b');
+    });
+  }
+
+  @Test
+  public void testEraseMarkerRemovesSyntaxBackground() {
+    myFixture.runTest(() -> {
+      init("a");
+      setSyntaxBackground(JBColor.BLUE);
+      addLineHighlighter(0, 1, HighlighterLayer.ERROR, TextAttributes.ERASE_MARKER);
+      assertRenderedCorrectly(1, 'b');
+    });
+  }
+
   /**
    * Sets a plain text highlighter that gives every token the background {@code color}.
    */
@@ -333,6 +362,76 @@ public class ImmediatePainterTest extends ImmediatePainterTestCase {
       init("i");
       assertRenderedCorrectly(1, ' ');
     });
+  }
+
+  @ParameterizedTest
+  @ValueSource(doubles = {1.25, 1.5, 1.75, 2.5})
+  void testFractionalScale(double scale) {
+    myFixture.runTest(() -> {
+      init("a\nbc\ndef");
+      assertBufferedLikeDirectAtLineEnds(scale);
+    });
+  }
+
+  @ParameterizedTest
+  @ValueSource(doubles = {1.25, 1.5, 1.75, 2.5})
+  void testFractionalScaleWithSubpixelAntialiasing(double scale) {
+    myFixture.runTest(() -> {
+      setEditorAntialiasing(AntialiasingType.SUBPIXEL);
+      init("a\nbc\ndef");
+      assertBufferedLikeDirectAtLineEnds(scale);
+    });
+  }
+
+  @ParameterizedTest
+  @ValueSource(doubles = {1.25, 1.5, 1.75, 2.5})
+  void testFractionalScaleWithHighlighterBackground(double scale) {
+    myFixture.runTest(() -> {
+      init("a\nbc\ndef");
+      addLineHighlighter(0, 8, HighlighterLayer.ERROR, background(JBColor.GREEN));
+      assertBufferedLikeDirectAtLineEnds(scale);
+    });
+  }
+
+  @ParameterizedTest
+  @ValueSource(doubles = {1.25, 1.5, 1.75, 2.5})
+  void testFractionalScaleWithBlockCursor(double scale) {
+    myFixture.runTest(() -> {
+      init("a\nbc\ndef");
+      setBlockCursor(true);
+      assertBufferedLikeDirectAtLineEnds(scale);
+    });
+  }
+
+  /**
+   * A tab has no glyph width, so the background of the previous character is empty.
+   */
+  @ParameterizedTest
+  @ValueSource(doubles = {1.0, 1.25, 1.5, 1.75})
+  void testBufferedAfterTab(double scale) {
+    myFixture.runTest(() -> {
+      init("\t\nab\t\n\t\t");
+      assertBufferedLikeDirectAtLineEnds(scale);
+    });
+  }
+
+  @Test
+  void testFractionalScaleDrawsOnlyBufferOnSoftwarePipeline() {
+    myFixture.runTest(() -> {
+      init("a\nbc");
+      assertEquals(List.of("drawImage"), recordImmediateDraws(4, 'd', 1.25));
+    });
+  }
+
+  /**
+   * Types a character at once at the end of each line, and asserts each time that the buffer gives the pixels of the direct
+   * paint at the device scale {@code scale}.
+   */
+  private void assertBufferedLikeDirectAtLineEnds(double scale) throws IOException {
+    Document document = myFixture.getEditor().getDocument();
+    for (int line = 0; line < document.getLineCount(); line++) {
+      assertBufferedLikeDirect(document.getLineEndOffset(line), 'x', scale);
+    }
   }
 
   // TODO Can IDEA really disable syntax highlighting?

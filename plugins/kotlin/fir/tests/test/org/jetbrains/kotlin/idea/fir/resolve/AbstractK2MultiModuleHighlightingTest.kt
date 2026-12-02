@@ -31,12 +31,8 @@ abstract class AbstractK2MultiModuleHighlightingTest : AbstractMultiModuleTest()
         //do not create top level module
     }
 
-    @OptIn(KaPlatformInterface::class)
     override fun setUp() {
         super.setUp()
-
-        //TODO: MRI-5957 org.jetbrains.kotlin.idea.fir.resolve.K2MultiModuleHighlightingTestGenerated
-        VfsRootAccess.allowRootAccess(testRootDisposable, testDataPath)
 
         val stdLibrary = TestKotlinArtifacts.kotlinStdlib
         val dependencyModule = module("dependencyModule")
@@ -67,7 +63,8 @@ abstract class AbstractK2MultiModuleHighlightingTest : AbstractMultiModuleTest()
         assertNotNull(target)
         target as PsiNamedElement
 
-        val testFile = StandardFileSystems.local().refreshAndFindFileByPath("$filePath/sourceModule/test.txt")!!
+        val sourceModule = ModuleManager.getInstance(project).findModuleByName("sourceModule")!!
+        val testFile = sourceModule.sourceRoots[0].findChild("test.txt")!!
         val text = VfsUtilCore.loadText(testFile)
 
         assertEquals(findStringWithPrefixes(text, "// expected class:"), target.name)

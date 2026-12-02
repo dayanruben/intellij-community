@@ -111,10 +111,13 @@ class PyLiteralType private constructor(
   override fun toString(): String = "PyLiteralType: $expressionText"
 
   override fun equals(other: Any?): Boolean {
-    return this === other || javaClass == other?.javaClass && pyClass == (other as PyLiteralType).pyClass && value == other.value
+    if (this === other) return true
+    if (javaClass != other?.javaClass) return false
+    other as PyLiteralType
+    return myIsDefinition == other.myIsDefinition && pyClass == other.pyClass && value == other.value
   }
 
-  override fun hashCode(): Int = 31 * pyClass.hashCode() + value.hashCode()
+  override fun hashCode(): Int = 31 * (31 * pyClass.hashCode() + value.hashCode()) + if (myIsDefinition) 1 else 0
 
   override fun <T> acceptTypeVisitor(visitor: PyTypeVisitor<T>): T? {
     if (visitor is PyTypeVisitorExt) {
@@ -200,6 +203,17 @@ class PyLiteralType private constructor(
       PyLiteralKind.STRING -> stringLiteral(anchor, valueText)
       PyLiteralKind.BOOL -> boolLiteral(anchor, valueText.toBoolean())
       PyLiteralKind.FLOAT, PyLiteralKind.NONE -> null
+    }
+
+    /**
+     * Builds a `Literal[b"..."]` type from the decoded [value]. The builtin cache of [anchor] gives the `bytes` class.
+     * Returns `null` when `bytes` does not resolve.
+     */
+    @ApiStatus.Internal
+    @JvmStatic
+    fun bytesLiteral(anchor: PsiElement, value: String): PyLiteralType? {
+      val bytesClass = PyBuiltinCache.getInstance(anchor).getObjectType(PyNames.TYPE_BYTES)?.pyClass
+      return bytesClass?.let { PyLiteralType(it, PyLiteralValue.StringValue(value, "b\"$value\"")) }
     }
 
     @ApiStatus.Internal

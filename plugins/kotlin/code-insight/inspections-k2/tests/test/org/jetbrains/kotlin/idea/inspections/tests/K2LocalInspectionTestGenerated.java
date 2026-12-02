@@ -26947,6 +26947,26 @@ public abstract class K2LocalInspectionTestGenerated extends AbstractK2LocalInsp
             runTest("../../../idea/tests/testData/inspectionsLocal/nestedLambdaShadowedImplicitParameter/explicit.kt");
         }
 
+        @TestMetadata("explicitItParent.kt")
+        public void testExplicitItParent() throws Exception {
+            runTest("../../../idea/tests/testData/inspectionsLocal/nestedLambdaShadowedImplicitParameter/explicitItParent.kt");
+        }
+
+        @TestMetadata("explicitItParentNotUsed.kt")
+        public void testExplicitItParentNotUsed() throws Exception {
+            runTest("../../../idea/tests/testData/inspectionsLocal/nestedLambdaShadowedImplicitParameter/explicitItParentNotUsed.kt");
+        }
+
+        @TestMetadata("explicitItParentOuterFix.kt")
+        public void testExplicitItParentOuterFix() throws Exception {
+            runTest("../../../idea/tests/testData/inspectionsLocal/nestedLambdaShadowedImplicitParameter/explicitItParentOuterFix.kt");
+        }
+
+        @TestMetadata("explicitItParentScopeFunction.kt")
+        public void testExplicitItParentScopeFunction() throws Exception {
+            runTest("../../../idea/tests/testData/inspectionsLocal/nestedLambdaShadowedImplicitParameter/explicitItParentScopeFunction.kt");
+        }
+
         @TestMetadata("explicitParent.kt")
         public void testExplicitParent() throws Exception {
             runTest("../../../idea/tests/testData/inspectionsLocal/nestedLambdaShadowedImplicitParameter/explicitParent.kt");
@@ -27075,6 +27095,31 @@ public abstract class K2LocalInspectionTestGenerated extends AbstractK2LocalInsp
         @TestMetadata("scopeFunction5.kt")
         public void testScopeFunction5() throws Exception {
             runTest("../../../idea/tests/testData/inspectionsLocal/nestedLambdaShadowedImplicitParameter/scopeFunction5.kt");
+        }
+
+        @TestMetadata("typeBasedNameConflictInside.kt")
+        public void testTypeBasedNameConflictInside() throws Exception {
+            runTest("../../../idea/tests/testData/inspectionsLocal/nestedLambdaShadowedImplicitParameter/typeBasedNameConflictInside.kt");
+        }
+
+        @TestMetadata("typeBasedNameConflictOutside.kt")
+        public void testTypeBasedNameConflictOutside() throws Exception {
+            runTest("../../../idea/tests/testData/inspectionsLocal/nestedLambdaShadowedImplicitParameter/typeBasedNameConflictOutside.kt");
+        }
+
+        @TestMetadata("typeBasedNameInnerFix.kt")
+        public void testTypeBasedNameInnerFix() throws Exception {
+            runTest("../../../idea/tests/testData/inspectionsLocal/nestedLambdaShadowedImplicitParameter/typeBasedNameInnerFix.kt");
+        }
+
+        @TestMetadata("typeBasedNameOuterFix.kt")
+        public void testTypeBasedNameOuterFix() throws Exception {
+            runTest("../../../idea/tests/testData/inspectionsLocal/nestedLambdaShadowedImplicitParameter/typeBasedNameOuterFix.kt");
+        }
+
+        @TestMetadata("typeBasedNameStringTemplate.kt")
+        public void testTypeBasedNameStringTemplate() throws Exception {
+            runTest("../../../idea/tests/testData/inspectionsLocal/nestedLambdaShadowedImplicitParameter/typeBasedNameStringTemplate.kt");
         }
     }
 
@@ -32451,6 +32496,61 @@ public abstract class K2LocalInspectionTestGenerated extends AbstractK2LocalInsp
         @TestMetadata("redundantWasExperimental3.kt")
         public void testRedundantWasExperimental3() throws Exception {
             runTest("../../../idea/tests/testData/inspectionsLocal/unnecessaryOptInAnnotation/redundantWasExperimental3.kt");
+        }
+
+        @TestMetadata("secondaryConstructorArgumentNoWarn.kt")
+        public void testSecondaryConstructorArgumentNoWarn() throws Exception {
+            runTest("../../../idea/tests/testData/inspectionsLocal/unnecessaryOptInAnnotation/secondaryConstructorArgumentNoWarn.kt");
+        }
+
+        @TestMetadata("secondaryConstructorClassOptInNoWarn.kt")
+        public void testSecondaryConstructorClassOptInNoWarn() throws Exception {
+            runTest("../../../idea/tests/testData/inspectionsLocal/unnecessaryOptInAnnotation/secondaryConstructorClassOptInNoWarn.kt");
+        }
+
+        @TestMetadata("secondaryConstructorFileOptInNoWarn.kt")
+        public void testSecondaryConstructorFileOptInNoWarn() throws Exception {
+            runTest("../../../idea/tests/testData/inspectionsLocal/unnecessaryOptInAnnotation/secondaryConstructorFileOptInNoWarn.kt");
+        }
+
+        @TestMetadata("secondaryConstructorImplicitSuperCallNoWarn.kt")
+        public void testSecondaryConstructorImplicitSuperCallNoWarn() throws Exception {
+            runTest("../../../idea/tests/testData/inspectionsLocal/unnecessaryOptInAnnotation/secondaryConstructorImplicitSuperCallNoWarn.kt");
+        }
+
+        @TestMetadata("secondaryConstructorOverload.kt")
+        public void testSecondaryConstructorOverload() throws Exception {
+            runTest("../../../idea/tests/testData/inspectionsLocal/unnecessaryOptInAnnotation/secondaryConstructorOverload.kt");
+        }
+
+        @TestMetadata("secondaryConstructorPartialOptIn.kt")
+        public void testSecondaryConstructorPartialOptIn() throws Exception {
+            runTest("../../../idea/tests/testData/inspectionsLocal/unnecessaryOptInAnnotation/secondaryConstructorPartialOptIn.kt");
+        }
+
+        @TestMetadata("secondaryConstructorSuperCallNoWarn.kt")
+        public void testSecondaryConstructorSuperCallNoWarn() throws Exception {
+            runTest("../../../idea/tests/testData/inspectionsLocal/unnecessaryOptInAnnotation/secondaryConstructorSuperCallNoWarn.kt");
+        }
+
+        @TestMetadata("secondaryConstructorThisCallNoWarn.kt")
+        public void testSecondaryConstructorThisCallNoWarn() throws Exception {
+            runTest("../../../idea/tests/testData/inspectionsLocal/unnecessaryOptInAnnotation/secondaryConstructorThisCallNoWarn.kt");
+        }
+
+        @TestMetadata("secondaryConstructorToSecondarySuperCallNoWarn.kt")
+        public void testSecondaryConstructorToSecondarySuperCallNoWarn() throws Exception {
+            runTest("../../../idea/tests/testData/inspectionsLocal/unnecessaryOptInAnnotation/secondaryConstructorToSecondarySuperCallNoWarn.kt");
+        }
+
+        @TestMetadata("secondaryConstructorToSecondaryThisCallNoWarn.kt")
+        public void testSecondaryConstructorToSecondaryThisCallNoWarn() throws Exception {
+            runTest("../../../idea/tests/testData/inspectionsLocal/unnecessaryOptInAnnotation/secondaryConstructorToSecondaryThisCallNoWarn.kt");
+        }
+
+        @TestMetadata("secondaryConstructorUnresolvedCallNoWarn.kt")
+        public void testSecondaryConstructorUnresolvedCallNoWarn() throws Exception {
+            runTest("../../../idea/tests/testData/inspectionsLocal/unnecessaryOptInAnnotation/secondaryConstructorUnresolvedCallNoWarn.kt");
         }
 
         @TestMetadata("superConstructorUsage.kt")

@@ -692,7 +692,7 @@ class PyEnumTypeTest : PyCodeInsightTestCase() {
       """.trimIndent())
 
     @Test
-    @TestFor(classes = [PyStdlibTypeProvider::class])
+    @TestFor(classes = [PyStdlibTypeProvider::class], issues = ["PY-92660"])
     fun `Flag name is an optional str`() = test("""
       from enum import Flag
 
@@ -702,7 +702,58 @@ class PyEnumTypeTest : PyCodeInsightTestCase() {
 
       def func(perm: Perm) -> None:
           res = perm.name
-      #    └ TYPE str FIXME str | None
+      #    └ TYPE str | None
+      """.trimIndent())
+
+    @Test
+    @TestFor(classes = [PyStdlibTypeProvider::class], issues = ["PY-92660"])
+    fun `IntFlag name is an optional str`() = test("""
+      from enum import IntFlag
+
+      def func(perm: IntFlag) -> None:
+          res = perm.name
+      #    └ TYPE str | None
+      """.trimIndent())
+
+    @Test
+    @TestFor(classes = [PyStdlibTypeProvider::class], issues = ["PY-92660"])
+    fun `name of a combination of Flag members is an optional str`() = test("""
+      from enum import Flag
+
+      class Perm(Flag):
+          R = 1
+          W = 2
+
+      res = (Perm.R | Perm.W).name
+      # └ TYPE str | None
+      """.trimIndent())
+
+    @Test
+    @TestFor(classes = [PyStdlibTypeProvider::class], issues = ["PY-92660"])
+    fun `name of a Flag member is its literal name`() = test("""
+      from enum import Flag
+
+      class Perm(Flag):
+          R = 1
+          W = 2
+
+      res = Perm.R.name
+      # └ TYPE Literal["R"]
+      """.trimIndent())
+
+    @Test
+    @TestFor(classes = [PyStdlibTypeProvider::class], issues = ["PY-92660"])
+    fun `name of a union of Flag members is the union of their literal names`() = test("""
+      from enum import Flag
+      from typing import Literal
+
+      class Perm(Flag):
+          R = 1
+          W = 2
+
+      def func(perm: Literal[Perm.R, Perm.W]) -> None:
+          res = perm.name
+      #    └ TYPE Literal["R", "W"]
       """.trimIndent())
 
     @Test
@@ -1327,6 +1378,27 @@ class PyEnumTypeTest : PyCodeInsightTestCase() {
         class SimpleEnum(enum.Enum):
             FOO = "FOO"
         """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-94473"])
+    fun `enum is assignable to the union of its member literals`() = test("""
+      from enum import Enum, Flag
+      from typing import Literal
+
+      class Color(Enum):
+          RED = 1
+          GREEN = 2
+
+      class Permission(Flag):
+          READ = 1
+          WRITE = 2
+
+      def f(c: Color, p: Permission) -> None:
+          a: Literal[Color.RED, Color.GREEN] = c
+          b: Literal[Color.RED, Color.GREEN] | None = c
+          d: Literal[Color.RED] | str = c # WARNING Expected type 'Literal[Color.RED] | str', got 'Color' instead
+          e: Literal[Permission.READ, Permission.WRITE] = p # WARNING Expected type 'Literal[Permission.READ, Permission.WRITE]', got 'Permission' instead
+      """.trimIndent())
   }
 
   @Nested

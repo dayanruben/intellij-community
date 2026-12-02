@@ -43,17 +43,17 @@ object PyNames {
     const val ENUM_AUTO: String = "enum.auto"
     const val ENUM_MEMBER: String = "enum.member"
     const val ENUM_NONMEMBER: String = "enum.nonmember"
-    const val NONE_TYPE: String = "_typeshed.NoneType"
-    val NONES: List<String> = listOf("types.NoneType", NONE_TYPE)
+    const val NONE_TYPE: String = "types.NoneType"
     const val FUNCTION_TYPE: String = "types.FunctionType"
     const val COROUTINE_TYPE: String = "types.CoroutineType"
-    const val METHOD_TYPE: String = "types.UnboundMethodType"
+    const val METHOD_TYPE: String = "types.MethodType"
+    /** The Python 2 class of bound and unbound methods. */
+    const val UNBOUND_METHOD_TYPE: String = "types.UnboundMethodType"
     const val TEMPLATELIB_TEMPLATE: String = "string.templatelib.Template"
     const val ABC_META: String = "abc.ABCMeta"
     const val ABC: String = "abc.ABC"
     const val NAMEDTUPLE: String = "collections.namedtuple"
     const val COLLECTIONS_NAMEDTUPLE_PY2: String = NAMEDTUPLE
-    const val COLLECTIONS_NAMEDTUPLE_PY3: String = "collections.__init__.namedtuple"
 
     /**
      * If [qualifiedName] is the qualified name of a symbol defined in the builtins module
@@ -138,11 +138,6 @@ object PyNames {
   const val TYPE_ENUM_MEMBER: String = "enum.member"
   @Deprecated("use PyNames.FQN.ENUM_NONMEMBER", replaceWith = ReplaceWith("PyNames.FQN.ENUM_NONMEMBER"))
   const val TYPE_ENUM_NONMEMBER: String = "enum.nonmember"
-
-  @Deprecated("use PyNames.FQN.NONE_TYPE", replaceWith = ReplaceWith("PyNames.FQN.NONE_TYPE"))
-  const val TYPE_NONE: String = "_typeshed.NoneType"
-  @Deprecated("use PyNames.FQN.NONES", replaceWith = ReplaceWith("PyNames.FQN.NONES"))
-  val TYPE_NONE_NAMES: Set<String> = setOf("types.NoneType", FQN.NONE_TYPE)
 
   @JvmField
   val BUILTINS_MODULES: Set<String> = setOf("builtins.py", "__builtin__.py")
@@ -317,7 +312,6 @@ object PyNames {
   const val COLLECTIONS: String = "collections"
 
   const val COLLECTIONS_NAMEDTUPLE_PY2: String = "$COLLECTIONS.$NAMEDTUPLE"
-  const val COLLECTIONS_NAMEDTUPLE_PY3: String = "$COLLECTIONS.$INIT.$NAMEDTUPLE"
 
   const val FORMAT: String = "format"
 
@@ -834,41 +828,6 @@ object PyNames {
       else -> null
     }
   }
-
-  /**
-   * Available in Python 3 and Python 2 starting from 2.6.
-   *
-   *
-   * Attributes `__doc__`, `__dict__` and `__module__` should be inherited from object.
-   */
-  @JvmField
-  val FUNCTION_SPECIAL_ATTRIBUTES: Set<String> = setOf(
-    "__defaults__",
-    "__globals__",
-    "__closure__",
-    "__code__",
-    "__name__"
-  )
-
-  @JvmField
-  val LEGACY_FUNCTION_SPECIAL_ATTRIBUTES: Set<String> = setOf(
-    "func_defaults",
-    "func_globals",
-    "func_closure",
-    "func_code",
-    "func_name",
-    "func_doc",
-    "func_dict"
-  )
-
-  @JvmField
-  val PY3_ONLY_FUNCTION_SPECIAL_ATTRIBUTES: Set<String> = setOf("__annotations__", "__kwdefaults__")
-
-  @JvmField
-  val METHOD_SPECIAL_ATTRIBUTES: Set<String> = setOf("__func__", "__self__", "__name__")
-
-  @JvmField
-  val LEGACY_METHOD_SPECIAL_ATTRIBUTES: Set<String> = setOf("im_func", "im_self", "im_class")
 
   const val MRO: String = "mro"
 

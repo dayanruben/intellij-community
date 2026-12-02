@@ -30,6 +30,7 @@ import com.intellij.openapi.client.ClientSessionsManager
 import com.intellij.openapi.components.serviceAsync
 import com.intellij.openapi.components.serviceOrNull
 import com.intellij.openapi.diagnostic.debug
+import com.intellij.openapi.diagnostic.getOrLogException
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.diagnostic.runAndLogException
 import com.intellij.openapi.editor.colors.CodeInsightColors
@@ -122,17 +123,21 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
@@ -227,6 +232,9 @@ open class EditorsSplitters internal constructor(
     private set
 
   private var previousFocusGainedTime: Long = 0L
+
+  /** Emits after each write of [lastFocusGainedTime]. */
+  private val focusOrderChanges = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
   private val windows = CopyOnWriteArraySet<EditorWindow>()
   private val emptyStateComponentController = EditorEmptyStateComponentController(
@@ -575,6 +583,17 @@ open class EditorsSplitters internal constructor(
           // some providers depend on editor list (DiffEditorTabTitleProvider)
           composite?.waitForAvailableWithoutTriggeringInit()
           updateFrameTitle()
+        }
+    }
+
+    coroutineScope.launch(CoroutineName("EditorSplitters current window change")) {
+      val publisher = ApplicationManager.getApplication().messageBus.syncPublisher(EditorWindowListener.TOPIC)
+      merge(currentWindowFlow, currentCompositeFlow, focusOrderChanges)
+        .conflate()
+        .collect {
+          withContext(Dispatchers.EDT) {
+            runCatching { publisher.currentWindowChanged(manager) }.getOrLogException(LOG)
+          }
         }
     }
 
@@ -1119,26 +1138,38 @@ open class EditorsSplitters internal constructor(
     }
   }
 
+  /**
+   * Sets the window of [findCurrentWindow] as the current window, and returns it.
+   * Creates the current window when [findCurrentWindow] finds no window.
+   */
   internal fun getOrCreateCurrentWindow(file: VirtualFile): EditorWindow {
-    val windowsPerFile = findWindows(file)
-    if (currentWindow == null) {
-      if (!windowsPerFile.isEmpty()) {
-        setCurrentWindow(window = windowsPerFile[0])
-      }
-      else {
-        val anyWindow = windows.firstOrNull()
-        if (anyWindow == null) {
-          createCurrentWindow()
-        }
-        else {
-          setCurrentWindow(window = anyWindow)
-        }
-      }
+    val window = findCurrentWindow(file)
+    if (window == null) {
+      createCurrentWindow()
     }
-    else if (!windowsPerFile.isEmpty() && !windowsPerFile.contains(currentWindow)) {
-      setCurrentWindow(window = windowsPerFile[0])
+    else if (window !== currentWindow) {
+      setCurrentWindow(window = window)
     }
     return currentWindow!!
+  }
+
+  /**
+   * Finds the window for [file].
+   * Returns null when there is no window.
+   * Has no side effects.
+   */
+  internal fun findCurrentWindow(file: VirtualFile): EditorWindow? {
+    val windowsPerFile = findWindows(file)
+    fun fallbackWindow(): EditorWindow? = windowsPerFile.firstOrNull() ?: windows.firstOrNull()
+
+    val current = currentWindow ?: return fallbackWindow()
+    if (windowsPerFile.isEmpty()) {
+      return current
+    }
+    if (current in windowsPerFile) {
+      return current
+    }
+    return fallbackWindow()
   }
 
   internal fun createCurrentWindow() {
@@ -1295,6 +1326,7 @@ open class EditorsSplitters internal constructor(
         lastFocusGainedTime = System.currentTimeMillis()
         previousFocusGainedTime = 0L
       }
+      focusOrderChanges.tryEmit(Unit)
 
       // we must update the current selected editor composite because if an editor is split, no events like "tab changed"
       ComponentUtil.getParentOfType(EditorWindowHolder::class.java, component)?.editorWindow?.let {
@@ -1331,6 +1363,7 @@ open class EditorsSplitters internal constructor(
       if (ourWindow != newFocusedComponentWindow) return // We don't care about focus changes in other windows.
       lastFocusGainedTime = previousFocusGainedTime
       previousFocusGainedTime = 0L
+      focusOrderChanges.tryEmit(Unit)
     }
   }
 

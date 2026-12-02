@@ -469,7 +469,7 @@ class PyProtocolTypeTest : PyCodeInsightTestCase() {
       """.trimIndent())
 
     @Test
-    @TestFor(issues = ["PY-26628"])
+    @TestFor(issues = ["PY-26628", "PY-75477"])
     fun `against generic typing protocol`() = test("""
       from typing import Generic, Protocol, TypeVar
 
@@ -479,7 +479,6 @@ class PyProtocolTypeTest : PyCodeInsightTestCase() {
           attr: T
 
       class Box2(Protocol, Generic[T]):
-      #     ^^^^ WARNING All bases of a protocol must be protocols FIXME
           attr: T
 
       class BoxImpl(Generic[T]):
@@ -1273,6 +1272,49 @@ class PyProtocolTypeTest : PyCodeInsightTestCase() {
       use(Bad())
       #   ^^^^^ WARNING Expected type 'Mergeable', got 'Bad' instead
       """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-93247"])
+    fun `an attribute that a method of a base protocol assigns through self is not a protocol member`() = test("""
+      from typing import Protocol
+
+      class Base(Protocol):
+          def meth(self) -> None:
+              self.y = 1
+
+      class Derived(Base, Protocol):
+          def other(self) -> None: ...
+
+      class Impl:
+          def meth(self) -> None: ...
+          def other(self) -> None: ...
+
+      x: Derived = Impl()
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-93247"])
+    fun `a protocol declared in a method keeps its members`() = test("""
+      from typing import Protocol
+
+      class Outer:
+          def test_it(self) -> None:
+              class HasName(Protocol):
+                  name: str
+                  def meth(self) -> int: ...
+
+              class Impl:
+                  pass
+
+              class Wrong(HasName):
+                  name: int
+      #           │     ^^^ WARNING Type 'int' of the overridden attribute is not compatible with the inherited type 'str'
+      #           ^^^^ WARNING Type of 'name' is incompatible with 'HasName'
+                  def meth(self) -> int: ...
+
+              x: HasName = Impl()
+      #                    ^^^^^^ WARNING Expected type 'HasName', got 'Impl' instead
+      """.trimIndent())
   }
 
   @Nested
@@ -2016,8 +2058,8 @@ class PyProtocolTypeTest : PyCodeInsightTestCase() {
       """.trimIndent())
 
     @Test
-    @TestFor(issues = ["PY-87917"])
-    fun `attribute of a subclass of a frozen dataclass does not match a mutable attribute`() = test("""
+    @TestFor(issues = ["PY-87917", "PY-53995"])
+    fun `attribute of a plain subclass of a frozen dataclass matches a mutable attribute`() = test("""
       from dataclasses import dataclass
       from typing import Protocol
 
@@ -2030,6 +2072,25 @@ class PyProtocolTypeTest : PyCodeInsightTestCase() {
 
       class D(C):
           y: int
+
+      b: B = D(1)
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-87917", "PY-53995"])
+    fun `field of a frozen dataclass in a plain subclass does not match a mutable attribute`() = test("""
+      from dataclasses import dataclass
+      from typing import Protocol
+
+      class B(Protocol):
+          x: int
+
+      @dataclass(frozen=True)
+      class C:
+          x: int
+
+      class D(C):
+          pass
 
       b: B = D(1)
       #      ^^^^ WARNING Expected type 'B', got 'D' instead

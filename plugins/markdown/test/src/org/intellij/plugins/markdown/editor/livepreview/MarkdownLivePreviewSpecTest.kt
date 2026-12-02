@@ -206,6 +206,62 @@ class MarkdownLivePreviewSpecTest {
   }
 
   @Test
+  fun testHtmlImageLineConcealsItsCompleteLine() {
+    val content = """<img alt="Choose network storage subtype." width="1000" height="800" src="Images/HLD_WF-6_Image3.png" title="Select the network storage subtype."/>"""
+    (val range, val destination, val placeholderText) = images(content).single()
+
+    assertEquals(content, content.substring(range.startOffset, range.endOffset))
+    assertEquals("Images/HLD_WF-6_Image3.png", destination)
+    assertEquals("Choose network storage subtype.", placeholderText)
+  }
+
+  @Test
+  fun testInlineHtmlImageConcealsItsTag() {
+    val content = "Text <img src='a.png'> here"
+
+    assertEquals(listOf("<img src='a.png'>"), imageRanges(content))
+    assertEquals(MarkdownBundle.message("markdown.live.preview.image.placeholder"), images(content).single().placeholderText)
+  }
+
+  @Test
+  fun testHtmlImageLineInsideHtmlBlock() {
+    val content = "<p align=\"center\">\n  <img SRC=logo.png alt=\"A &amp;  B\">\n</p>"
+    (val destination, val placeholderText) = images(content).single()
+
+    assertEquals(listOf("  <img SRC=logo.png alt=\"A &amp;  B\">"), imageRanges(content))
+    assertEquals("logo.png", destination)
+    assertEquals("A & B", placeholderText)
+  }
+
+  @Test
+  fun testRemoteHtmlImageIsBrowserOwned() {
+    (val isBrowserOwned, val source) = images("<img src=\"https://example.org/a.png\">").single()
+
+    assertTrue(isBrowserOwned)
+    assertNull(source)
+  }
+
+  @Test
+  fun testHtmlImagesBetweenOtherTagsConcealTheirTags() {
+    assertEquals(listOf("<img src=\"a.png\">", "<img src=\"b.png\">"), imageRanges("<p><img src=\"a.png\"><img src=\"b.png\"></p>"))
+    assertEquals(listOf("<img src=\"a.png\">"), imageRanges("Text <a href=\"x\"><img src=\"a.png\"></a>"))
+  }
+
+  @Test
+  fun testHtmlWithoutImageHasNoImageSpecs() {
+    assertThat(images("<image src=\"a.png\">")).isEmpty()
+    assertThat(images("<img alt=\"x\">")).isEmpty()
+    assertThat(images("<!-- <img src=\"a.png\"> -->")).isEmpty()
+    assertThat(images("<!--\n<img src=\"a.png\">\n-->")).isEmpty()
+    assertThat(images("| a |\n|---|\n| <img src=\"a.png\"> |")).isEmpty()
+    assertThat(images("# <img src=\"a.png\"> Title")).isEmpty()
+    val noImages = MarkdownLivePreviewConfiguration.DEFAULT_LIVE_PREVIEW_CONFIGURATION.copy(
+      prohibited = setOf(MarkdownLivePreviewConfiguration.IMAGES)
+    )
+    assertThat(images("<img src=\"a.png\">\n\nText <img src=\"a.png\">", noImages)).isEmpty()
+  }
+
+  @Test
   fun testReferenceLinksAreConcealed() {
     val content = """
       |[Markdown Guide][docs] [IntelliJ IDEA][] [GitHub]
@@ -236,19 +292,18 @@ class MarkdownLivePreviewSpecTest {
   }
 
   @Test
-  fun testCodeFenceLayoutHasTheStartOfTheLanguageAndOfEachCodeLine() {
+  fun testCodeFenceLayoutHasTheOpeningMarkerAndTheStartOfEachCodeLine() {
     val content = "- item\n\n  ```bash\n  echo one\n\n    echo two\n  ```"
     val layout = elements(content).filterIsInstance<MarkdownLivePreviewSpec.CodeFenceLayout>().single()
 
-    assertEquals(content.indexOf("```"), layout.markerStart)
-    assertEquals(content.indexOf("bash"), layout.languageStart)
+    assertEquals(MarkdownLivePreviewRange(content.indexOf("```"), content.indexOf("bash")), layout.openingMarker)
     assertEquals(listOf(content.indexOf("echo one"), content.indexOf("  echo two")), layout.codeStarts)
   }
 
   @Test
   fun testUnclosedCodeFenceHasNoLayout() {
     assertTrue(elements("```bash\necho one\n\ntext").none { it is MarkdownLivePreviewSpec.CodeFenceLayout })
-    assertNull(elements("```\necho one\n```").filterIsInstance<MarkdownLivePreviewSpec.CodeFenceLayout>().single().languageStart)
+    assertEquals(MarkdownLivePreviewRange(0, 3), elements("```\necho one\n```").filterIsInstance<MarkdownLivePreviewSpec.CodeFenceLayout>().single().openingMarker)
   }
 
   @Test
@@ -928,7 +983,7 @@ class MarkdownLivePreviewSpecTest {
     is MarkdownLivePreviewSpec.Heading -> listOf(range)
     is MarkdownLivePreviewSpec.Image -> listOf(range)
     is MarkdownLivePreviewSpec.CodeFence -> emptyList()
-    is MarkdownLivePreviewSpec.CodeFenceLayout -> emptyList()
+    is MarkdownLivePreviewSpec.CodeFenceLayout -> listOf(openingMarker)
     is MarkdownLivePreviewSpec.CodeFont -> emptyList()
     is MarkdownLivePreviewSpec.Bullet -> listOf(range)
     is MarkdownLivePreviewSpec.TaskCheckbox -> listOf(range)

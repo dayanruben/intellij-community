@@ -1,11 +1,10 @@
 // Copyright 2000-2026 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package com.jetbrains.python.codeInsight.typing
 
-import com.intellij.psi.util.contextOfType
 import com.jetbrains.python.PyNames
+import com.jetbrains.python.codeInsight.dataflow.scope.ScopeUtil
 import com.jetbrains.python.psi.PyClass
 import com.jetbrains.python.psi.PyFunction
-import com.jetbrains.python.psi.PyKnownDecorator.TYPING_RUNTIME
 import com.jetbrains.python.psi.PyKnownDecorator.TYPING_RUNTIME_CHECKABLE
 import com.jetbrains.python.psi.PyKnownDecorator.TYPING_RUNTIME_CHECKABLE_EXT
 import com.jetbrains.python.psi.PyKnownDecorator.TYPING_RUNTIME_EXT
@@ -34,13 +33,17 @@ fun PyClass.isProtocol(context: TypeEvalContext): Boolean = containsProtocol(get
 
 /** Whether this type is a callback protocol: a protocol whose only member is `__call__`. */
 @ApiStatus.Internal
-fun PyClassLikeType.isCallbackProtocol(context: TypeEvalContext): Boolean {
-  if (!isProtocol(context)) return false
+fun PyClassLikeType.isCallbackProtocol(context: TypeEvalContext): Boolean =
+  isProtocol(context) && getAllProtocolMembers(context).map { it.name }.toSet() == setOf(PyNames.CALL)
+
+/** The protocol members of this protocol and of each protocol ancestor, one member for each name. */
+internal fun PyClassLikeType.getAllProtocolMembers(context: TypeEvalContext): List<PyTypeMember> =
   // getProtocolMembers looks only one level up, so read the members of each protocol ancestor too
-  val protocols = sequenceOf(this) + getAncestorTypes(context).asSequence().filterNotNull().filter { it.isProtocol(context) }
-  val memberNames = protocols.flatMap { it.getProtocolMembers(context) }.map { it.name }.toSet()
-  return memberNames == setOf(PyNames.CALL)
-}
+  getProtocolChain(context).flatMap { it.getProtocolMembers(context) }.distinctBy { it.name }.toList()
+
+/** This type and each of its ancestors that is a protocol. */
+internal fun PyClassLikeType.getProtocolChain(context: TypeEvalContext): Sequence<PyClassLikeType> =
+  sequenceOf(this) + getAncestorTypes(context).asSequence().filterNotNull().filter { it.isProtocol(context) }
 
 /**
  * Whether this type is an instance of a [callback protocol][isCallbackProtocol] with one signature. An overloaded
@@ -53,7 +56,7 @@ fun PyClassType.isCallbackProtocolInstance(context: TypeEvalContext): Boolean =
 @ApiStatus.Internal
 fun PyClassType.isRuntimeCheckable(context: TypeEvalContext): Boolean =
   PyKnownDecoratorUtil.knownDecoratorsOf(pyClass, context)
-    .containsAny(TYPING_RUNTIME_CHECKABLE, TYPING_RUNTIME_CHECKABLE_EXT, TYPING_RUNTIME, TYPING_RUNTIME_EXT)
+    .containsAny(TYPING_RUNTIME_CHECKABLE, TYPING_RUNTIME_CHECKABLE_EXT, TYPING_RUNTIME_EXT)
 
 fun matchingProtocolDefinitions(expected: PyType?, actual: PyType?, context: TypeEvalContext): Boolean = expected is PyClassLikeType &&
                                                                                                          actual is PyClassLikeType &&
@@ -84,11 +87,6 @@ private fun computeProtocolSubclass(
   val protocolMembers = protocol.getProtocolMembers(context)
 
   for (protocolMember in protocolMembers) {
-    val protocolElement = protocolMember.element ?: continue
-    if (protocolElement.contextOfType<PyFunction>()?.containingClass == protocol.pyClass) {
-      continue
-    }
-
     when (val name = protocolMember.name) {
       null -> continue
       PyNames.CALL -> {
@@ -163,6 +161,10 @@ fun PyClassLikeType.getProtocolMembers(context: TypeEvalContext): List<PyTypeMem
       }
     }
     if (protocolElement is PyTypeParameter) {
+      continue
+    }
+    // An attribute that a method assigns through `self` is not a protocol member
+    if (ScopeUtil.getScopeOwner(protocolElement) is PyFunction) {
       continue
     }
 

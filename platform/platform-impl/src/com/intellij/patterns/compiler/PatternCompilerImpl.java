@@ -2,8 +2,10 @@
 
 package com.intellij.patterns.compiler;
 
+import com.intellij.diagnostic.ControlFlowExceptionsKt;
 import com.intellij.openapi.application.Application;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.diagnostic.ControlFlowException;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.util.NotNullLazyValue;
 import com.intellij.openapi.util.Ref;
@@ -34,13 +36,13 @@ import java.lang.reflect.Type;
 import java.lang.reflect.TypeVariable;
 import java.lang.reflect.WildcardType;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -81,21 +83,6 @@ public final class PatternCompilerImpl<T> implements PatternCompiler<T> {
     }
   }
 
-  //@Override
-  //public ElementPattern<T> compileElementPattern(final String text) {
-  //  return processElementPatternText(text, new Function<Frame, Object>() {
-  //    public Object fun(final Frame frame) {
-  //      try {
-  //        final Object[] args = frame.params.toArray();
-  //        preInvoke(frame.target, frame.methodName, args);
-  //        return invokeMethod(frame.target, frame.methodName, args, myStaticMethods);
-  //      }
-  //      catch (Throwable throwable) {
-  //        throw new IllegalArgumentException(text, throwable);
-  //      }
-  //    }
-  //  });
-  //}
 
   @Override
   public synchronized ElementPattern<T> compileElementPattern(final String text) {
@@ -145,6 +132,7 @@ public final class PatternCompilerImpl<T> implements PatternCompiler<T> {
       switch (curFrame.state) {
         case init -> {
           if (Character.isWhitespace(ch)) {
+            // skip the whitespace
           }
           else if (Character.isJavaIdentifierStart(ch)) {
             curString.append(ch);
@@ -177,6 +165,7 @@ public final class PatternCompilerImpl<T> implements PatternCompiler<T> {
         }
         case param_start -> {
           if (Character.isWhitespace(ch)) {
+            // skip the whitespace
           }
           else if (Character.isDigit(ch) || ch == '-' || ch == '\"') {
             curFrame.state = State.literal;
@@ -307,9 +296,19 @@ public final class PatternCompilerImpl<T> implements PatternCompiler<T> {
     return s;
   }
 
-  private static Object invokeMethod(final @Nullable Object target, final String methodName, final Object[] arguments, final Collection<Method> staticMethods) throws Throwable {
+  /**
+   * Gives the public instance methods of {@code type} that return an {@link ElementPattern}.
+   * The compiler resolves a call after the first one only among these methods.
+   * So each step of a chain is a pattern, and a place cannot leave the pattern types, for example through {@code getClass()}.
+   */
+  private static @NotNull List<Method> getPatternMethods(@NotNull Class<?> type) {
+    return ContainerUtil.filter(type.getMethods(), method -> !Modifier.isStatic(method.getModifiers()) &&
+                                                             ElementPattern.class.isAssignableFrom(method.getReturnType()));
+  }
+
+  private static Object invokeMethod(final @Nullable Object target, final @NotNull String methodName, final Object @NotNull [] arguments, final @NotNull Collection<Method> staticMethods) throws Throwable {
     final Ref<Boolean> convertVarArgs = Ref.create(Boolean.FALSE);
-    final Collection<Method> methods = target == null ? staticMethods : Arrays.asList(target.getClass().getMethods());
+    final Collection<Method> methods = target == null ? staticMethods : getPatternMethods(target.getClass());
     final Method method = findMethod(methodName, arguments, methods, convertVarArgs);
     if (method != null) {
       try {
@@ -405,14 +404,14 @@ public final class PatternCompilerImpl<T> implements PatternCompiler<T> {
     sb.append(isInterface ? "interface ": "class ");
     dumpType(aClass, aClass, sb, classes);
     final Type superClass = aClass.getGenericSuperclass();
-    final Class<?> rawSuperClass = (Class<?>)(superClass instanceof ParameterizedType ? ((ParameterizedType)superClass).getRawType() : superClass);
+    final Class<?> rawSuperClass = (Class<?>)(superClass instanceof ParameterizedType parameterizedSuperClass ? parameterizedSuperClass.getRawType() : superClass);
     if (superClass != null && classes.containsKey(rawSuperClass)) {
       sb.append(" extends ");
       dumpType(null, superClass, sb, classes);
     }
     int implementsIdx = 1;
     for (Type superInterface : aClass.getGenericInterfaces()) {
-      final Class<?> rawSuperInterface = (Class<?>)(superInterface instanceof ParameterizedType ? ((ParameterizedType)superInterface).getRawType() : superInterface);
+      final Class<?> rawSuperInterface = (Class<?>)(superInterface instanceof ParameterizedType parameterizedSuperInterface ? parameterizedSuperInterface.getRawType() : superInterface);
       if (classes.containsKey(rawSuperInterface)) {
         if (implementsIdx++ == 1) sb.append(isInterface? " extends " : " implements ");
         else sb.append(", ");
@@ -465,8 +464,8 @@ public final class PatternCompilerImpl<T> implements PatternCompiler<T> {
       dumpType(null, raw, sb, classes);
       dumpTypeParametersArray(owner, parameterizedType.getActualTypeArguments(), sb, "<", ">", classes);
     }
-    else if (type instanceof GenericArrayType) {
-      dumpType(owner, ((GenericArrayType)type).getGenericComponentType(), sb, classes);
+    else if (type instanceof GenericArrayType genericArrayType) {
+      dumpType(owner, genericArrayType.getGenericComponentType(), sb, classes);
       sb.append("[]");
     }
   }
@@ -502,32 +501,6 @@ public final class PatternCompilerImpl<T> implements PatternCompiler<T> {
     sb.append("\n");
   }
 
-  //@Nullable
-  //public static ElementPattern<PsiElement> createElementPatternGroovy(final String text, final String displayName, final String supportId) {
-  //  final Binding binding = new Binding();
-  //  final ArrayList<MetaMethod> metaMethods = new ArrayList<MetaMethod>();
-  //  for (Class aClass : getPatternClasses(supportId)) {
-  //    // walk super classes as well?
-  //    for (CachedMethod method : ReflectionCache.getCachedClass(aClass).getMethods()) {
-  //      if (!Modifier.isStatic(method.getModifiers()) || !Modifier.isPublic(method.getModifiers()) || Modifier.isAbstract(method.getModifiers())) continue;
-  //      metaMethods.add(method);
-  //    }
-  //  }
-  //
-  //  final ExpandoMetaClass metaClass = new ExpandoMetaClass(Object.class, false, metaMethods.toArray(new MetaMethod[metaMethods.size()]));
-  //  final GroovyShell shell = new GroovyShell(binding);
-  //  try {
-  //    final Script script = shell.parse("return " + text);
-  //    metaClass.initialize();
-  //    script.setMetaClass(metaClass);
-  //    final Object value = script.run();
-  //    return value instanceof ElementPattern ? (ElementPattern<PsiElement>)value : null;
-  //  }
-  //  catch (GroovyRuntimeException ex) {
-  //    Configuration.LOG.warn("error processing place: "+displayName+" ["+text+"]", ex);
-  //  }
-  //  return null;
-  //}
 
   private static final ElementPattern<?> ALWAYS_FALSE = new FalsePattern();
 
@@ -566,7 +539,7 @@ public final class PatternCompilerImpl<T> implements PatternCompiler<T> {
 
     private final NotNullLazyValue<ElementPattern<T>> myCompiledPattern = NotNullLazyValue.atomicLazy(this::compileOrFalse);
 
-    public LazyPresentablePattern(@NotNull Node node, @NotNull Set<Method> staticMethods) {
+    private LazyPresentablePattern(@NotNull Node node, @NotNull Set<Method> staticMethods) {
       myNode = node;
       myStaticMethods = staticMethods;
       myHashCode = StringHash.buz(toString());
@@ -590,7 +563,7 @@ public final class PatternCompilerImpl<T> implements PatternCompiler<T> {
     /**
      * Compiled form of this pattern, built once on first use; concurrent callers wait until it is built.
      * When the compilation throws, the failure is logged, and the returned pattern accepts nothing and is not
-     * compiled again.
+     * compiled again. A {@link ControlFlowException} passes through, and the next call compiles again.
      */
     public ElementPattern<T> getCompiledPattern() {
       return myCompiledPattern.getValue();
@@ -602,6 +575,7 @@ public final class PatternCompilerImpl<T> implements PatternCompiler<T> {
         result = compile();
       }
       catch (Throwable throwable) {
+        ControlFlowExceptionsKt.rethrowControlFlowException(throwable);
         onCompilationFailed(null, toString(), throwable);
         result = ALWAYS_FALSE;
       }
@@ -637,11 +611,11 @@ public final class PatternCompilerImpl<T> implements PatternCompiler<T> {
       for (Object arg : (node.args == null ? ArrayUtilRt.EMPTY_OBJECT_ARRAY : node.args)) {
         if (first) first = false;
         else sb.append(',').append(' ');
-        if (arg instanceof Node) {
-          appendNode((Node)arg, sb);
+        if (arg instanceof Node argNode) {
+          appendNode(argNode, sb);
         }
-        else if (arg instanceof String) {
-          sb.append('\"').append(StringUtil.escapeStringCharacters((String)arg)).append('\"');
+        else if (arg instanceof String argString) {
+          sb.append('\"').append(StringUtil.escapeStringCharacters(argString)).append('\"');
         }
         else if (arg instanceof Number) {
           sb.append(arg);
@@ -652,15 +626,17 @@ public final class PatternCompilerImpl<T> implements PatternCompiler<T> {
 
     private Object execute(final Node node) throws Throwable {
       final Object target = node.target != null? execute(node.target) : null;
-      final String methodName = node.method;
+      // Only an error node has a null method and null arguments, and compile() never executes an error node.
+      final String methodName = Objects.requireNonNull(node.method, "an error node must not be executed");
+      final Object[] nodeArgs = Objects.requireNonNull(node.args, "an error node must not be executed");
       final Object[] args;
-      if (node.args.length == 0) {
-        args = node.args;
+      if (nodeArgs.length == 0) {
+        args = nodeArgs;
       }
       else {
-        args = new Object[node.args.length];
-        for (int i = 0, len = node.args.length; i < len; i++) {
-          args[i] = node.args[i] instanceof Node? execute((Node)node.args[i]) : node.args[i];
+        args = new Object[nodeArgs.length];
+        for (int i = 0, len = nodeArgs.length; i < len; i++) {
+          args[i] = nodeArgs[i] instanceof Node argNode ? execute(argNode) : nodeArgs[i];
         }
       }
       return invokeMethod(target, methodName, args, myStaticMethods);
@@ -673,8 +649,8 @@ public final class PatternCompilerImpl<T> implements PatternCompiler<T> {
 
     @Override
     public boolean equals(final Object obj) {
-      return obj instanceof LazyPresentablePattern &&
-             ((LazyPresentablePattern<?>)obj).myHashCode == myHashCode;
+      return obj instanceof LazyPresentablePattern<?> pattern &&
+             pattern.myHashCode == myHashCode;
     }
   }
 }

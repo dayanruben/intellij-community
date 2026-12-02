@@ -25,6 +25,7 @@ import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
 import java.util.NoSuchElementException;
+import java.util.function.Supplier;
 
 /**
  * Iterator over visual line's fragments. Fragment's text has the same font and directionality. Collapsed fold regions are also represented
@@ -40,7 +41,14 @@ final class VisualLineFragmentsIterator implements Iterator<VisualLineFragment> 
     int offset,
     boolean beforeSoftWrap
   ) {
-    return () -> new VisualLineFragmentsIterator(view, document, offset, beforeSoftWrap, view.getInsets().left);
+    return () -> new VisualLineFragmentsIterator(
+      view,
+      document,
+      offset,
+      beforeSoftWrap,
+      view.getInsets().left,
+      componentScaleContext(view)
+    );
   }
 
   /**
@@ -56,7 +64,14 @@ final class VisualLineFragmentsIterator implements Iterator<VisualLineFragment> 
   ) {
     return () -> {
       float xOffset = alignedXOffset(view, state, offset, beforeSoftWrap);
-      return new VisualLineFragmentsIterator(view, document, offset, beforeSoftWrap, xOffset);
+      return new VisualLineFragmentsIterator(
+        view,
+        document,
+        offset,
+        beforeSoftWrap,
+        xOffset,
+        componentScaleContext(view)
+      );
     };
   }
 
@@ -73,24 +88,49 @@ final class VisualLineFragmentsIterator implements Iterator<VisualLineFragment> 
   ) {
     return () -> {
       float xOffset = view.getInsets().left;
-      return new VisualLineFragmentsIterator(view, document, visualLinesIterator, quickEvaluationListener, xOffset);
+      return new VisualLineFragmentsIterator(
+        view,
+        document,
+        visualLinesIterator,
+        quickEvaluationListener,
+        xOffset,
+        componentScaleContext(view)
+      );
     };
   }
 
   /**
    * Iterates over the fragments of the current line of {@code visualLinesIterator}. The line starts where the text
    * alignment of {@code state} puts it.
+   * The iteration aligns the inlay widths and the soft wrap indents with the scale context of
+   * {@code scaleContextSupplier}. It asks {@code scaleContextSupplier} only when the line has such a width,
+   * and at most once.
    */
   static @NotNull Iterable<VisualLineFragment> createAligned(
     @NotNull EditorView view,
     @NotNull DocumentText document,
     @NotNull VisualLinesIterator visualLinesIterator,
-    @NotNull EditorStateSnapshot state
+    @NotNull EditorStateSnapshot state,
+    Supplier<ScaleContext> scaleContextSupplier
   ) {
     return () -> {
       float xOffset = alignedXOffset(view, state, visualLinesIterator.getVisualLine());
-      return new VisualLineFragmentsIterator(view, document, visualLinesIterator, null, xOffset);
+      return new VisualLineFragmentsIterator(
+        view,
+        document,
+        visualLinesIterator,
+        null,
+        xOffset,
+        scaleContextSupplier
+      );
     };
+  }
+
+  /**
+   * Gives a supplier that creates a new scale context of the editor component on each call.
+   */
+  private static Supplier<ScaleContext> componentScaleContext(EditorView view) {
+    return () -> ScaleContext.create(view.getEditor().getContentComponent());
   }
 
   private static float alignedXOffset(
@@ -117,14 +157,17 @@ final class VisualLineFragmentsIterator implements Iterator<VisualLineFragment> 
   private final EditorViewSnapshot myViewSnapshot;
   private final DocumentText myDocument;
   private final InlayModelEx myInlayModel;
-  private final ScaleContext myScaleContext;
   private final TextLayoutCache myTextLayoutCache;
   private final FoldRegion[] myRegions;
   private final @Nullable SoftWrapEx myNextWrap;
   private final @Nullable Runnable myQuickEvaluationListener;
+  private final int myVisualLineStartOffset;
+  private final float myXOffset;
   private final TextFragment myTextFragment;
-  private final InlayFragment myInlayFragment;
-  private final FoldRegionFragment myFoldRegionFragment;
+  private final Supplier<ScaleContext> myScaleContextSupplier; // asked at the first alignment of a width
+  private @Nullable ScaleContext myScaleContext; // null before the first alignment of a width
+  private @Nullable InlayFragment myInlayFragment; // null before the first inlay
+  private @Nullable FoldRegionFragment myFoldRegionFragment; // null before the first fold region
 
   private int mySegmentStartOffset;
   private int mySegmentEndOffset;
@@ -142,7 +185,8 @@ final class VisualLineFragmentsIterator implements Iterator<VisualLineFragment> 
     @NotNull DocumentText document,
     int offset,
     boolean beforeSoftWrap,
-    float xOffset
+    float xOffset,
+    Supplier<ScaleContext> scaleContextSupplier
   ) {
     FoldingModelEx foldingModel = view.getFoldingModel();
     SoftWrapModelImpl softWrapModel = view.getSoftWrapModel();
@@ -164,7 +208,8 @@ final class VisualLineFragmentsIterator implements Iterator<VisualLineFragment> 
       startOrPrevWrapIndex,
       startFoldingIndex,
       null,
-      xOffset
+      xOffset,
+      scaleContextSupplier
     );
   }
 
@@ -173,7 +218,8 @@ final class VisualLineFragmentsIterator implements Iterator<VisualLineFragment> 
     @NotNull DocumentText document,
     @NotNull VisualLinesIterator visualLinesIterator,
     @Nullable Runnable quickEvaluationListener,
-    float xOffset
+    float xOffset,
+    Supplier<ScaleContext> scaleContextSupplier
   ) {
     assert !visualLinesIterator.atEnd();
     this(
@@ -184,7 +230,8 @@ final class VisualLineFragmentsIterator implements Iterator<VisualLineFragment> 
       visualLinesIterator.getStartOrPrevWrapIndex(),
       visualLinesIterator.getStartFoldingIndex(),
       quickEvaluationListener,
-      xOffset
+      xOffset,
+      scaleContextSupplier
     );
   }
 
@@ -196,7 +243,8 @@ final class VisualLineFragmentsIterator implements Iterator<VisualLineFragment> 
     int startOrPrevWrapIndex,
     int startFoldingIndex,
     @Nullable Runnable quickEvaluationListener,
-    float xOffset
+    float xOffset,
+    Supplier<ScaleContext> scaleContextSupplier
   ) {
     myView = view;
     myViewSnapshot = view.getSnapshotForTextLayout();
@@ -204,10 +252,10 @@ final class VisualLineFragmentsIterator implements Iterator<VisualLineFragment> 
     myInlayModel = view.getInlayModel();
     myTextLayoutCache = view.getTextLayoutCache();
     myQuickEvaluationListener = quickEvaluationListener;
-    myScaleContext = ScaleContext.create(view.getEditor().getContentComponent());
+    myVisualLineStartOffset = visualLineStartOffset;
+    myXOffset = xOffset;
+    myScaleContextSupplier = scaleContextSupplier;
     myTextFragment = new TextFragment(view, visualLineStartOffset, xOffset);
-    myInlayFragment = new InlayFragment(view, visualLineStartOffset, xOffset);
-    myFoldRegionFragment = new FoldRegionFragment(view, visualLineStartOffset, xOffset);
     myRegions = fetchTopLevelFoldings(view);
     var softWraps = view.getSoftWrapModel().getRegisteredSoftWrapsEx();
     myNextWrap = getSoftWrap(softWraps, startOrPrevWrapIndex + 1);
@@ -265,8 +313,18 @@ final class VisualLineFragmentsIterator implements Iterator<VisualLineFragment> 
         null
       );
     }
-    myFoldRegionFragment.set(foldRegion, foldRegionColumns);
-    return myFoldRegionFragment;
+    FoldRegionFragment fragment = foldRegionFragment();
+    fragment.set(foldRegion, foldRegionColumns);
+    return fragment;
+  }
+
+  private @NotNull FoldRegionFragment foldRegionFragment() {
+    FoldRegionFragment fragment = myFoldRegionFragment;
+    if (fragment == null) {
+      fragment = new FoldRegionFragment(myView, myVisualLineStartOffset, myXOffset);
+      myFoldRegionFragment = fragment;
+    }
+    return fragment;
   }
 
   private void endVisualLine(int logicalLine, int visualColumn, float x) {
@@ -302,8 +360,18 @@ final class VisualLineFragmentsIterator implements Iterator<VisualLineFragment> 
     myCurrentInlayIndex = inlayIndex;
     myFragmentIterator = fragmentIterator;
     myNextStep = nextStep;
-    myInlayFragment.set(inlay);
-    return myInlayFragment;
+    InlayFragment fragment = inlayFragment();
+    fragment.set(inlay);
+    return fragment;
+  }
+
+  private @NotNull InlayFragment inlayFragment() {
+    InlayFragment fragment = myInlayFragment;
+    if (fragment == null) {
+      fragment = new InlayFragment(myView, myVisualLineStartOffset, myXOffset);
+      myInlayFragment = fragment;
+    }
+    return fragment;
   }
 
   private @NotNull VisualLineFragment moveToText() {
@@ -496,7 +564,12 @@ final class VisualLineFragmentsIterator implements Iterator<VisualLineFragment> 
   }
 
   private double alignToInt(int width) {
-    return PaintUtil.alignToInt(width, myScaleContext);
+    ScaleContext context = myScaleContext;
+    if (context == null) {
+      context = myScaleContextSupplier.get();
+      myScaleContext = context;
+    }
+    return PaintUtil.alignToInt(width, context);
   }
 
   private int getNextWrapOffset() {

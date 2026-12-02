@@ -931,8 +931,8 @@ platform/libraries/cglib intellij.libraries.cglib
 platform/locking-impl intellij.platform.locking.impl
 platform/lsp intellij.platform.lsp
 platform/lsp-impl intellij.platform.lsp.impl
-platform/lsp-impl/integrationTests intellij.platform.lsp.impl.integrationTests
-platform/lsp-impl/integrationTests/idePlugin intellij.platform.lsp.impl.integrationTests.idePlugin
+platform/lsp-impl/functionalTests intellij.platform.lsp.impl.functionalTests
+platform/lsp-impl/functionalTests/idePlugin intellij.platform.lsp.impl.functionalTests.idePlugin
 platform/lsp-impl/problems intellij.platform.lsp.impl.problems
 platform/lsp-impl/problems/tests intellij.platform.lsp.impl.problems.tests
 platform/lsp-impl/structureView intellij.platform.lsp.impl.structureView
@@ -1082,22 +1082,11 @@ platform/remote-driver/client intellij.driver.client intellij.driver.client.test
 platform/remote-driver/core intellij.driver.impl
 platform/remote-driver/model intellij.driver.model
 platform/remote-driver/test-sdk intellij.driver.sdk
-platform/remote-driver/test-sdk-clion intellij.driver.sdk.clion
-platform/remote-driver/test-sdk-database intellij.driver.sdk.database
 platform/remote-driver/test-sdk-git4idea intellij.driver.sdk.git4idea
-platform/remote-driver/test-sdk-go intellij.driver.sdk.go
 platform/remote-driver/test-sdk-gradle intellij.driver.sdk.gradle
 platform/remote-driver/test-sdk-idea intellij.driver.sdk.idea
-platform/remote-driver/test-sdk-jbacademy intellij.driver.sdk.jbacademy
-platform/remote-driver/test-sdk-kubernetes intellij.driver.sdk.kubernetes
-platform/remote-driver/test-sdk-license intellij.driver.sdk.license
 platform/remote-driver/test-sdk-maven intellij.driver.sdk.maven
-platform/remote-driver/test-sdk-microservices intellij.driver.sdk.microservices
-platform/remote-driver/test-sdk-notebooks intellij.driver.sdk.notebooks
 platform/remote-driver/test-sdk-python intellij.driver.sdk.python
-platform/remote-driver/test-sdk-qodana intellij.driver.sdk.qodana
-platform/remote-driver/test-sdk-rust intellij.driver.sdk.rust
-platform/remote-driver/test-sdk-ultimate intellij.driver.sdk.ultimate
 platform/remote-servers/agent-rt intellij.platform.remoteServers.agent.rt
 platform/remote-servers/api intellij.platform.remoteServers
 platform/remote-servers/clouds intellij.platform.clouds
@@ -1163,6 +1152,7 @@ platform/structure-view-impl/backend intellij.platform.structureView.backend
 platform/structure-view-impl/frontend intellij.platform.structureView.frontend
 platform/structure-view-impl/intellij.platform.structureView.impl intellij.platform.structureView.impl
 platform/structure-view-impl/plugin intellij.platform.structureView.plugin
+platform/structure-view-impl/rpc.backend intellij.platform.structureView.rpc.backend
 platform/syntax/syntax-api intellij.platform.syntax intellij.platform.syntax.tests
 platform/syntax/syntax-extensions intellij.platform.syntax.extensions intellij.platform.syntax.extensions.tests
 platform/syntax/syntax-i18n intellij.platform.syntax.i18n intellij.platform.syntax.i18n.tests
@@ -1504,6 +1494,8 @@ plugins/gradle/tooling-extension-impl/tests/integration intellij.gradle.toolingE
 plugins/gradle/tooling-extension-impl/tests/util intellij.gradle.toolingExtension.tests.util
 plugins/gradle/tooling-proxy intellij.gradle.toolingProxy intellij.gradle.toolingProxy.tests
 plugins/grazie intellij.grazie
+plugins/grazie/backend-baseline intellij.grazie.backend.baseline
+plugins/grazie/frontend intellij.grazie.frontend
 plugins/grazie/java intellij.grazie.java
 plugins/grazie/json intellij.grazie.json
 plugins/grazie/markdown intellij.grazie.markdown
@@ -1862,7 +1854,6 @@ plugins/markdown/test/testFramework intellij.markdown.testFramework
 plugins/markdown/textMate intellij.markdown.fenceInjector.textMate
 plugins/markdown/vcs intellij.markdown.vcs
 plugins/markdown/xml intellij.markdown.xml
-plugins/marketplace-ml intellij.marketplaceMl
 plugins/maven intellij.maven
 plugins/maven-server-api intellij.maven.server
 plugins/maven-server-api/test intellij.maven.server.tests
@@ -2025,8 +2016,22 @@ plugins/textmate/plugin intellij.textmate.plugin
 plugins/textmate/tests intellij.textmate.tests
 plugins/tips-of-the-day intellij.tips
 plugins/tips-of-the-day/plugin intellij.tipsOfTheDay.plugin
+plugins/tips-of-the-day/products/appcode intellij.tips.appcode
+plugins/tips-of-the-day/products/big-data-tools intellij.tips.bigDataTools
+plugins/tips-of-the-day/products/clion intellij.tips.clion
+plugins/tips-of-the-day/products/database-plugin intellij.tips.databasePlugin
+plugins/tips-of-the-day/products/datagrip intellij.tips.datagrip
+plugins/tips-of-the-day/products/goland intellij.tips.goland
+plugins/tips-of-the-day/products/idea intellij.tips.idea
+plugins/tips-of-the-day/products/idea-community intellij.tips.ideaCommunity
+plugins/tips-of-the-day/products/phpstorm intellij.tips.phpstorm
+plugins/tips-of-the-day/products/pycharm intellij.tips.pycharm
+plugins/tips-of-the-day/products/pycharm-community intellij.tips.pycharmCommunity
+plugins/tips-of-the-day/products/rubymine intellij.tips.rubymine
+plugins/tips-of-the-day/products/webstorm intellij.tips.webstorm
 plugins/toml intellij.toml
 plugins/toml/backend intellij.toml.backend
+plugins/toml/basic-plugin intellij.toml.basic.plugin
 plugins/toml/core intellij.toml.core
 plugins/toml/frontend intellij.toml.frontend
 plugins/toml/grazie intellij.toml.grazie
@@ -2237,7 +2242,6 @@ standalone-analysis/platform-smoke intellij.standaloneAnalysis.platform.smoke
 tools/apiDump intellij.tools.apiDump
 tools/apiDump/testData intellij.tools.apiDump.testData
 tools/intellij.ide.starter.allure.annotations.scanner intellij.ide.starter.allure.annotations.scanner
-tools/intellij.ide.starter.dockerized intellij.ide.starter.dockerized intellij.ide.starter.dockerized.tests
 tools/intellij.lambda.sampleTests intellij.lambda.sampleTests
 tools/intellij.lambda.sampleTestsWithFixtures intellij.lambda.sampleTestsWithFixtures
 tools/intellij.lambda.sampleTestsWithFixtures/intellij.lambda.sampleTestsWithFixtures.plugin intellij.lambda.sampleTestsWithFixtures.plugin
@@ -2252,6 +2256,7 @@ tools/intellij.tools.ide.metrics.statistics intellij.tools.ide.metrics.statistic
 tools/intellij.tools.ide.starter intellij.tools.ide.starter
 tools/intellij.tools.ide.starter.bazel intellij.tools.ide.starter.bazel
 tools/intellij.tools.ide.starter.build.server intellij.tools.ide.starter.build.server intellij.tools.ide.starter.build.server.tests
+tools/intellij.tools.ide.starter.dockerized intellij.tools.ide.starter.dockerized intellij.tools.ide.starter.dockerized.tests
 tools/intellij.tools.ide.starter.driver intellij.tools.ide.starter.driver intellij.tools.ide.starter.driver.tests
 tools/intellij.tools.ide.starter.driver/testFramework intellij.tools.ide.starter.driver.testFramework
 tools/intellij.tools.ide.starter.junit5 intellij.tools.ide.starter.junit5 intellij.tools.ide.starter.junit5.tests
@@ -2277,7 +2282,6 @@ tools/launcher-generator intellij.tools.launcherGenerator
 tools/psi-scip intellij.tools.psiScip
 tools/reproducibleBuilds.diff intellij.tools.reproducibleBuilds.diff
 tools/testUtil/debugger.ui.test.util intellij.debugger.ui.test.util
-tools/testUtil/jupyter.ui.test.util intellij.jupyter.ui.test.util
 tools/tests intellij.tools.cmd.tests
 uast/testFramework intellij.platform.uast.testFramework
 uast/uast-common intellij.platform.uast

@@ -1,5 +1,6 @@
 package com.intellij.terminal.frontend.session
 
+import com.intellij.openapi.Disposable
 import com.intellij.openapi.diagnostic.fileLogger
 import com.intellij.platform.eel.path.EelPath
 import com.intellij.platform.eel.path.EelPathException
@@ -13,11 +14,9 @@ import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.launch
-import org.jetbrains.plugins.terminal.LocalTerminalTtyConnector
 import org.jetbrains.plugins.terminal.ShellStartupOptions
-import org.jetbrains.plugins.terminal.arrangement.ProcessInfoUtil
+import org.jetbrains.plugins.terminal.TerminalProcessInfo
 import org.jetbrains.plugins.terminal.block.reworked.TerminalShellIntegrationEventsListener
-import org.jetbrains.plugins.terminal.original
 import org.jetbrains.plugins.terminal.startup.TerminalProcessType
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -40,20 +39,17 @@ internal fun getInitialWorkingDirectory(options: ShellStartupOptions): EelPath? 
 /**
  * Reports the working directory of the process to [listener] as a path in the Eel environment of the process.
  * Reports null if we fail to parse the directory path, so that no feature uses a stale directory.
- * Reports nothing if [ttyConnector] does not wrap a [LocalTerminalTtyConnector],
- * because only this connector knows the Eel environment of the process.
+ *
+ * [addBytesWrittenListener] gives the bytes that the session writes to the process, and [processInfo] gives the facts of the process.
  */
 internal fun addWorkingDirectoryListener(
-  ttyConnector: ObservableTtyConnector,
+  addBytesWrittenListener: (parentDisposable: Disposable, listener: (ByteArray) -> Unit) -> Unit,
+  processInfo: TerminalProcessInfo,
   shellIntegrationController: TerminalShellIntegrationController,
   coroutineScope: CoroutineScope,
   listener: (EelPath?) -> Unit,
 ) {
-  val localTtyConnector = ttyConnector.original as? LocalTerminalTtyConnector ?: run {
-    LOG.info("Failed to get local TTY connector: $ttyConnector. Working directory won't be updated.")
-    return
-  }
-  val eelDescriptor = localTtyConnector.eelDescriptor
+  val eelDescriptor = processInfo.eelDescriptor
   val reportDirectory = { directory: String? ->
     val path = try {
       directory?.let { EelPath.parse(it, eelDescriptor) }
@@ -66,7 +62,7 @@ internal fun addWorkingDirectoryListener(
   }
 
   val heuristicBasedTrackerScope = coroutineScope.childScope("Heuristic based working directory tracker")
-  addHeuristicBasedCwdListener(ttyConnector, localTtyConnector, heuristicBasedTrackerScope, reportDirectory)
+  addHeuristicBasedCwdListener(addBytesWrittenListener, processInfo, heuristicBasedTrackerScope, reportDirectory)
 
   shellIntegrationController.addListener(object : TerminalShellIntegrationEventsListener {
     override fun initialized(currentDirectory: String?, historyPath: String?) {
@@ -89,27 +85,25 @@ internal fun addWorkingDirectoryListener(
  */
 @OptIn(FlowPreview::class)
 private fun addHeuristicBasedCwdListener(
-  ttyConnector: ObservableTtyConnector,
-  localTtyConnector: LocalTerminalTtyConnector,
+  addBytesWrittenListener: (parentDisposable: Disposable, listener: (ByteArray) -> Unit) -> Unit,
+  processInfo: TerminalProcessInfo,
   coroutineScope: CoroutineScope,
   listener: (String?) -> Unit,
 ) {
   val workingDirectoryUpdateRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
-  ttyConnector.addListener(coroutineScope.asDisposable(), object : TtyConnectorListener {
-    override fun bytesWritten(bytes: ByteArray) {
-      // Trigger working directory updating after pressing user press Enter.
-      if (bytes.firstOrNull()?.toInt() == '\r'.code) {
-        workingDirectoryUpdateRequests.tryEmit(Unit)
-      }
+  addBytesWrittenListener(coroutineScope.asDisposable()) { bytes ->
+    // Trigger working directory updating after pressing user press Enter.
+    if (bytes.firstOrNull()?.toInt() == '\r'.code) {
+      workingDirectoryUpdateRequests.tryEmit(Unit)
     }
-  })
+  }
 
   coroutineScope.launch {
     workingDirectoryUpdateRequests
       .debounce(500.milliseconds)
       .collect {
-        listener(doCalculateCurrentDirectory(localTtyConnector))
+        listener(doCalculateCurrentDirectory(processInfo))
       }
   }
 
@@ -121,10 +115,10 @@ private fun addHeuristicBasedCwdListener(
   //}
 }
 
-private suspend fun doCalculateCurrentDirectory(processTtyConnector: LocalTerminalTtyConnector): String? {
+private suspend fun doCalculateCurrentDirectory(processInfo: TerminalProcessInfo): String? {
   return try {
-    ProcessInfoUtil.getInstance().getCurrentWorkingDirectory(processTtyConnector.process) ?: run {
-      LOG.warn("Failed to get current working directory: $processTtyConnector")
+    processInfo.currentWorkingDirectory() ?: run {
+      LOG.warn("Failed to get current working directory: $processInfo")
       null
     }
   }
@@ -132,7 +126,7 @@ private suspend fun doCalculateCurrentDirectory(processTtyConnector: LocalTermin
     throw e
   }
   catch (e: Exception) {
-    LOG.warn("Failed to get current working directory: $processTtyConnector", e)
+    LOG.warn("Failed to get current working directory: $processInfo", e)
     null
   }
 }

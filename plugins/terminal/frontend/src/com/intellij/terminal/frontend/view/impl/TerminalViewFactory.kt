@@ -102,6 +102,7 @@ private suspend fun prepareStartupOptions(
     .envVariables(processOptions.envVariables)
     .processType(processOptions.processType)
     .emulatorType(processOptions.emulatorType)
+    .persistentSessionId(processOptions.persistentSessionId)
 
   return if (calculateSizeFromComponent) {
     baseOptions.initialGridGeometry(terminal.awaitLaidOutGridGeometry()).build()

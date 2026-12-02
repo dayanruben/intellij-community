@@ -9,10 +9,7 @@ import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.components.serviceAsync
 import com.intellij.openapi.diagnostic.thisLogger
-import com.intellij.openapi.module.Module
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.roots.ModuleRootEvent
-import com.intellij.openapi.roots.ModuleRootListener
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vfs.VirtualFileManager
@@ -22,7 +19,9 @@ import com.intellij.python.pyproject.model.evolution.currentPythonInterpreter
 import com.intellij.python.pyproject.model.evolution.evoPyProjects
 import com.intellij.python.requirements.pyRequirement
 import com.intellij.python.sdk.backend.PythonInterpreter
+import com.intellij.python.sdk.backend.PythonInterpreterDetails
 import com.intellij.python.sdk.backend.asItem
+import com.intellij.python.sdk.backend.key
 import com.jetbrains.python.NON_INTERACTIVE_ROOT_TRACE_CONTEXT
 import com.jetbrains.python.PyBundle.message
 import com.jetbrains.python.TraceContext
@@ -57,6 +56,7 @@ import com.jetbrains.python.packaging.toolwindow.model.UndeclaredPackagesGroup
 import com.jetbrains.python.packaging.toolwindow.model.WorkspaceMember
 import com.jetbrains.python.packaging.toolwindow.packages.PackagesUnavailableAction
 import com.jetbrains.python.packaging.utils.PyPIPackageRanking
+import com.jetbrains.python.project.PyProject
 import com.jetbrains.python.sdk.ModuleOrProject
 import com.jetbrains.python.showProcessExecutionErrorDialog
 import com.jetbrains.python.statistics.PythonPackagesIdsHolder.Companion.PYTHON_PACKAGE_DELETED
@@ -163,14 +163,14 @@ internal class PyPackagingToolWindowService(val project: Project, val serviceSco
     get() = interpreterContext?.manager
 
   /**
-   * The module of the first Python project that uses [currentInterpreter], or `null` when none does.
+   * The first Python project that uses [currentInterpreter], or `null` when none does.
    *
    * An interpreter can serve several projects. The install dialog then targets the first one, unless the user picks
    * a module.
    */
-  internal suspend fun findCurrentInterpreterModule(): Module? {
+  internal suspend fun findCurrentInterpreterPyProject(): PyProject? {
     val interpreter = currentInterpreter ?: return null
-    return project.evoPyProjects().firstOrNull { it.interpreter == interpreter }?.pyProject?.residesOnModule
+    return project.evoPyProjects().firstOrNull { it.interpreter == interpreter }?.pyProject
   }
 
 
@@ -377,11 +377,11 @@ internal class PyPackagingToolWindowService(val project: Project, val serviceSco
   ) {
     val context = interpreterContext ?: return
     val managerUI = context.managerUI
-    val module = workspaceMember?.let { context.manager.workspaceSupport?.resolveModule(it) }
+    val pyProject = workspaceMember?.let { context.manager.workspaceSupport?.resolvePyProject(it) }
 
     withContext(trace ?: TraceContext(message("trace.context.packaging.tool.window.install"))) {
       PythonPackagesToolwindowStatisticsCollector.installPackageEvent.log(project)
-      managerUI.installPackagesRequestBackground(installRequest, options, module, dependencyGroup)?.let {
+      managerUI.installPackagesRequestBackground(installRequest, options, pyProject, dependencyGroup)?.let {
         handleActionCompleted(
           text = message("python.packaging.notification.installed", installRequest.title),
           displayId = PYTHON_PACKAGE_INSTALLED
@@ -550,17 +550,17 @@ internal class PyPackagingToolWindowService(val project: Project, val serviceSco
 
   /**
    * Rebinds this view when the bound manager no longer [PythonPackageManager.matchesInterpreter] its interpreter.
-   * The commit that changes the root dependency file of the interpreter fires [ModuleRootListener.rootsChanged].
-   * The rebind runs off the event thread.
+   * A manager answers from the stored dependency file of the interpreter, and [PythonInterpreterDetails.changes] reports
+   * each write of that file. The rebind runs off the event thread.
    */
   private fun followPackageManager() {
-    project.messageBus.connect(serviceScope).subscribe(ModuleRootListener.TOPIC, object : ModuleRootListener {
-      override fun rootsChanged(event: ModuleRootEvent) {
-        val context = interpreterContext ?: return
-        if (context.manager.matchesInterpreter()) return
-        serviceScope.launch(Dispatchers.IO + NON_INTERACTIVE_ROOT_TRACE_CONTEXT) { rebind(context) }
+    serviceScope.launch(Dispatchers.IO + NON_INTERACTIVE_ROOT_TRACE_CONTEXT) {
+      PythonInterpreterDetails.getInstance(project).changes.collect { key ->
+        val context = interpreterContext ?: return@collect
+        if (key != null && key != context.interpreter.key) return@collect
+        if (!context.manager.matchesInterpreter()) rebind(context)
       }
-    })
+    }
   }
 
   /** Binds this view to the current manager of the interpreter of [context], while [context] is still the bound one. */

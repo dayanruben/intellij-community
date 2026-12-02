@@ -2,9 +2,12 @@
 package com.intellij.platform.structureView.impl
 
 import com.intellij.ide.rpc.FileEditorId
+import com.intellij.ide.rpc.awaitWithOptionalLocalFallback
 import com.intellij.ide.vfs.VirtualFileId
+import com.intellij.openapi.components.serviceOrNull
+import com.intellij.platform.ide.productMode.IdeProductMode
 import com.intellij.platform.project.ProjectId
-import com.intellij.platform.rpc.RemoteApiProviderService
+import com.intellij.platform.rpc.lite.LiteRemoteApiProviderService
 import com.intellij.platform.structureView.impl.dto.StructureViewDtoId
 import com.intellij.platform.structureView.impl.dto.StructureViewModelDto
 import fleet.rpc.RemoteApi
@@ -32,8 +35,17 @@ interface StructureTreeApi : RemoteApi<Unit> {
   suspend fun navigateToElement(projectId: ProjectId, id: StructureViewDtoId, elementId: Int): Boolean
 
   companion object {
+    /**
+     * The remote API of the backend, or the local service of the backend module in a monolith and in JetBrains Light.
+     * A monolith takes the local service when no RPC provider is loaded.
+     */
     suspend fun getInstance(): StructureTreeApi {
-      return RemoteApiProviderService.resolve(remoteApiDescriptor<StructureTreeApi>())
+      val descriptor = remoteApiDescriptor<StructureTreeApi>()
+      if (IdeProductMode.isMonolith) {
+        LiteRemoteApiProviderService.tryResolve(descriptor)?.let { return it }
+        serviceOrNull<StructureTreeApi>()?.let { return it }
+      }
+      return LiteRemoteApiProviderService.awaitWithOptionalLocalFallback(descriptor) { serviceOrNull<StructureTreeApi>() }
     }
 
     suspend fun callDisposeModel(projectId: ProjectId, id: StructureViewDtoId) {

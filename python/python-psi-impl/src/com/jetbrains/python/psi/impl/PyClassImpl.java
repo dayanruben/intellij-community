@@ -17,6 +17,8 @@ import com.intellij.psi.scope.PsiScopeProcessor;
 import com.intellij.psi.search.LocalSearchScope;
 import com.intellij.psi.search.SearchScope;
 import com.intellij.psi.stubs.IStubElementType;
+import com.intellij.psi.stubs.StubBuildCachedValuesManager;
+import com.intellij.psi.stubs.StubBuildCachedValuesManager.StubBuildCachedValueProvider;
 import com.intellij.psi.stubs.StubElement;
 import com.intellij.psi.tree.IElementType;
 import com.intellij.psi.tree.TokenSet;
@@ -41,6 +43,7 @@ import com.jetbrains.python.PyNames;
 import com.jetbrains.python.PythonDialectsTokenSetProvider;
 import com.jetbrains.python.ast.PyAstFunction.Modifier;
 import com.jetbrains.python.ast.impl.PyUtilCore;
+import com.jetbrains.python.codeInsight.PyCodeInsightCounters;
 import com.jetbrains.python.codeInsight.PyDataclassParameters;
 import com.jetbrains.python.codeInsight.controlflow.ControlFlowCache;
 import com.jetbrains.python.codeInsight.controlflow.ScopeOwner;
@@ -86,6 +89,7 @@ import com.jetbrains.python.psi.StructuredDocString;
 import com.jetbrains.python.psi.impl.stubs.PyClassElementType;
 import com.jetbrains.python.psi.impl.stubs.PyVersionSpecificStubBaseKt;
 import com.jetbrains.python.psi.resolve.PyResolveContext;
+import com.jetbrains.python.psi.resolve.PyResolveProcessor;
 import com.jetbrains.python.psi.resolve.PyResolveUtil;
 import com.jetbrains.python.psi.resolve.QualifiedNameFinder;
 import com.jetbrains.python.psi.resolve.RatedResolveResult;
@@ -153,6 +157,10 @@ public class PyClassImpl extends PyBaseElementImpl<PyClassStub> implements PyCla
 
   /** The methods of this class for the language level that selected its version-specific children. */
   private record MethodsAtLevel(@NotNull LanguageLevel level, @NotNull List<PyFunction> methods) {}
+
+  private volatile @Nullable OwnMemberNames myOwnMemberNames;
+
+  private record OwnMemberNames(@NotNull LanguageLevel level, boolean fromStub, @NotNull Set<String> names) {}
 
   @Override
   public PyType getType(@NotNull TypeEvalContext context, @NotNull TypeEvalContext.Key key) {
@@ -247,15 +255,13 @@ public class PyClassImpl extends PyBaseElementImpl<PyClassStub> implements PyCla
   }
 
   public static boolean isSixWithMetaclassCall(@NotNull PyExpression expression) {
-    if (expression instanceof PyCallExpression) {
-      final PyExpression callee = ((PyCallExpression)expression).getCallee();
+    if (expression instanceof PyCallExpression callExpression) {
+      final PyExpression callee = callExpression.getCallee();
 
-      if (callee instanceof PyReferenceExpression) {
+      if (callee instanceof PyReferenceExpression referenceExpression) {
         final QualifiedName sixWithMetaclass = QualifiedName.fromComponents("six", "with_metaclass");
-        final QualifiedName djangoWithMetaclass = QualifiedName.fromDottedString("django.utils.six.with_metaclass");
 
-        return ContainerUtil.exists(PyResolveUtil.resolveImportedElementQNameLocally((PyReferenceExpression)callee),
-                                    name -> name.equals(sixWithMetaclass) || name.equals(djangoWithMetaclass));
+        return PyResolveUtil.resolveImportedElementQNameLocally(referenceExpression).contains(sixWithMetaclass);
       }
     }
 
@@ -266,8 +272,8 @@ public class PyClassImpl extends PyBaseElementImpl<PyClassStub> implements PyCla
   public final @NotNull List<PyClass> getAncestorClasses(final @Nullable TypeEvalContext context) {
     final List<PyClass> results = new ArrayList<>();
     for (final PyClassLikeType type : getAncestorTypes(notNullizeContext(context))) {
-      if (type instanceof PyClassType) {
-        results.add(((PyClassType)type).getPyClass());
+      if (type instanceof PyClassType classType) {
+        results.add(classType.getPyClass());
       }
     }
     return results;
@@ -311,9 +317,9 @@ public class PyClassImpl extends PyBaseElementImpl<PyClassStub> implements PyCla
 
     List<PyClassLikeType> meAndAncestors = ContainerUtil.concat(Collections.singletonList(currentType), getAncestorTypes(contextToUse));
     for (PyClassLikeType type : ContainerUtil.reverse(meAndAncestors)) {
-      if (!(type instanceof PyClassType)) return null;
+      if (!(type instanceof PyClassType classType)) return null;
 
-      final PyClass cls = ((PyClassType)type).getPyClass();
+      final PyClass cls = classType.getPyClass();
       if (PyUtil.isObjectClass(cls)) {
         continue;
       }
@@ -351,8 +357,8 @@ public class PyClassImpl extends PyBaseElementImpl<PyClassStub> implements PyCla
     if (slotsTargetExpr != null) {
       final PyExpression slotsValue = slotsTargetExpr.findAssignedValue();
       final LinkedHashSet<String> slots = new LinkedHashSet<>();
-      if (slotsValue instanceof PyStringLiteralExpression) {
-        slots.add(((PyStringLiteralExpression)slotsValue).getStringValue());
+      if (slotsValue instanceof PyStringLiteralExpression stringLiteralExpression) {
+        slots.add(stringLiteralExpression.getStringValue());
       }
       else {
         List<@NotNull String> slotsValues = PyUtilCore.strListValue(slotsValue);
@@ -433,8 +439,8 @@ public class PyClassImpl extends PyBaseElementImpl<PyClassStub> implements PyCla
     }
     final List<PyClass> result = new ArrayList<>();
     for (PyClassLikeType type : superTypes) {
-      if (type instanceof PyClassType) {
-        result.add(((PyClassType)type).getPyClass());
+      if (type instanceof PyClassType classType) {
+        result.add(classType.getPyClass());
       }
     }
     return result.toArray(PyClass.EMPTY_ARRAY);
@@ -549,8 +555,8 @@ public class PyClassImpl extends PyBaseElementImpl<PyClassStub> implements PyCla
           // Don't include ancestors of a metaclass instance
           List<PyClassLikeType> metaclassInstanceMro = new ArrayList<>();
           metaclassInstanceMro.add(base);
-          if (base instanceof PyClassType) {
-            final PyClassImpl pyClass = as(((PyClassType)base).getPyClass(), PyClassImpl.class);
+          if (base instanceof PyClassType classType) {
+            final PyClassImpl pyClass = as(classType.getPyClass(), PyClassImpl.class);
             if (pyClass != null) {
               ContainerUtil.addIfNotNull(metaclassInstanceMro, pyClass.getImplicitSuper());
             }
@@ -759,7 +765,9 @@ public class PyClassImpl extends PyBaseElementImpl<PyClassStub> implements PyCla
 
     @Override
     public boolean process(T t) {
-      final PyClass currentClass = t instanceof PyPossibleClassMember ? ((PyPossibleClassMember)t).getContainingClass() : null;
+      final PyClass currentClass = t instanceof PyPossibleClassMember classMember
+                                   ? classMember.getContainingClass()
+                                   : null;
       // Stop when the current class changes and there was a result
       if (myLastVisitedClass != null && currentClass != myLastVisitedClass && !myResult.isEmpty()) {
         return false;
@@ -956,9 +964,7 @@ public class PyClassImpl extends PyBaseElementImpl<PyClassStub> implements PyCla
       return property;
     }
 
-    if (findMethodByName(name, false, context) != null ||
-        findClassAttribute(name, false, context) != null ||
-        ContainerUtil.notNullize(getOwnSlots()).contains(name)) {
+    if (getOwnMemberNames().contains(name)) {
       return null;
     }
 
@@ -972,6 +978,28 @@ public class PyClassImpl extends PyBaseElementImpl<PyClassStub> implements PyCla
     }
 
     return null;
+  }
+
+  /** Own method, class attribute and slot names. Such a name hides a property of an ancestor. */
+  private @NotNull Set<String> getOwnMemberNames() {
+    // A level change and the load of the tree change the names without actual PSI change
+    LanguageLevel level = getEffectiveLanguageLevelOfFile();
+    boolean fromStub = getStub() != null;
+    OwnMemberNames ownMemberNames = myOwnMemberNames;
+    if (ownMemberNames == null || ownMemberNames.level() != level ||
+        ownMemberNames.fromStub() != fromStub) {
+      Set<String> names = new HashSet<>();
+      for (PyFunction method : getMethods()) {
+        ContainerUtil.addIfNotNull(names, method.getName());
+      }
+      for (PyTargetExpression attribute : getClassAttributes()) {
+        ContainerUtil.addIfNotNull(names, attribute.getName());
+      }
+      names.addAll(ContainerUtil.notNullize(getOwnSlots()));
+      ownMemberNames = new OwnMemberNames(level, fromStub, names);
+      myOwnMemberNames = ownMemberNames;
+    }
+    return ownMemberNames.names();
   }
 
   @Override
@@ -1083,8 +1111,8 @@ public class PyClassImpl extends PyBaseElementImpl<PyClassStub> implements PyCla
 
     @Override
     public @Nullable PyType getType(@NotNull PyClassType receiverType, @NotNull TypeEvalContext context) {
-      if (mySite instanceof PyTargetExpressionImpl) {
-        final PyType targetDocStringType = ((PyTargetExpressionImpl)mySite).getTypeFromDocString();
+      if (mySite instanceof PyTargetExpressionImpl targetExpression) {
+        final PyType targetDocStringType = targetExpression.getTypeFromDocString();
         if (targetDocStringType != null) {
           return targetDocStringType;
         }
@@ -1110,14 +1138,14 @@ public class PyClassImpl extends PyBaseElementImpl<PyClassStub> implements PyCla
       if (expr == null || expr instanceof PyNoneLiteralExpression) {
         return NONE;
       }
-      if (expr instanceof PyCallable) {
-        return new Maybe<>((PyCallable)expr);
+      if (expr instanceof PyCallable callable) {
+        return new Maybe<>(callable);
       }
       final PsiReference ref = expr.getReference();
       if (ref != null) {
         PsiElement something = ref.resolve();
-        if (something instanceof PyCallable) {
-          return new Maybe<>((PyCallable)something);
+        if (something instanceof PyCallable callable) {
+          return new Maybe<>(callable);
         }
       }
       return NONE;
@@ -1226,15 +1254,15 @@ public class PyClassImpl extends PyBaseElementImpl<PyClassStub> implements PyCla
             if (psiElement instanceof PyAssignmentStatement assignmentStatement) {
               final PyExpression[] targets = assignmentStatement.getTargets();
               for (PyExpression target : targets) {
-                if (target instanceof PyTargetExpression) {
-                  result.add((PyTargetExpression)target);
+                if (target instanceof PyTargetExpression targetExpression) {
+                  result.add(targetExpression);
                 }
               }
             }
-            else if (psiElement instanceof PyTypeDeclarationStatement) {
-              final PyExpression target = ((PyTypeDeclarationStatement)psiElement).getTarget();
-              if (target instanceof PyTargetExpression) {
-                result.add((PyTargetExpression)target);
+            else if (psiElement instanceof PyTypeDeclarationStatement statement) {
+              final PyExpression target = statement.getTarget();
+              if (target instanceof PyTargetExpression targetExpression) {
+                result.add(targetExpression);
               }
             }
           }
@@ -1372,8 +1400,8 @@ public class PyClassImpl extends PyBaseElementImpl<PyClassStub> implements PyCla
         @Override
         public void visitPyAssignmentStatement(final @NotNull PyAssignmentStatement node) {
           for (PyExpression expression : node.getTargets()) {
-            if (expression instanceof PyTargetExpression) {
-              result.add((PyTargetExpression)expression);
+            if (expression instanceof PyTargetExpression targetExpression) {
+              result.add(targetExpression);
             }
           }
         }
@@ -1381,8 +1409,8 @@ public class PyClassImpl extends PyBaseElementImpl<PyClassStub> implements PyCla
         @Override
         public void visitPyTypeDeclarationStatement(@NotNull PyTypeDeclarationStatement node) {
           final PyExpression target = node.getTarget();
-          if (target instanceof PyTargetExpression) {
-            result.add((PyTargetExpression)target);
+          if (target instanceof PyTargetExpression expression) {
+            result.add(expression);
           }
         }
 
@@ -1412,7 +1440,7 @@ public class PyClassImpl extends PyBaseElementImpl<PyClassStub> implements PyCla
 
   private boolean calculateNewStyleClass(@Nullable TypeEvalContext context) {
     final PsiFile containingFile = getContainingFile();
-    if (containingFile instanceof PyFile && ((PyFile)containingFile).getLanguageLevel().isPy3K()) {
+    if (containingFile instanceof PyFile pyFile && pyFile.getLanguageLevel().isPy3K()) {
       return true;
     }
     final PyClass objClass = PyBuiltinCache.getInstance(this).getClass(PyNames.OBJECT);
@@ -1423,8 +1451,8 @@ public class PyClassImpl extends PyBaseElementImpl<PyClassStub> implements PyCla
         // unknown, assume new-style class
         return true;
       }
-      if (type instanceof PyClassType) {
-        final PyClass pyClass = ((PyClassType)type).getPyClass();
+      if (type instanceof PyClassType classType) {
+        final PyClass pyClass = classType.getPyClass();
         if (pyClass == objClass || hasNewStyleMetaClass(pyClass)) {
           return true;
         }
@@ -1435,10 +1463,10 @@ public class PyClassImpl extends PyBaseElementImpl<PyClassStub> implements PyCla
 
   private static boolean hasNewStyleMetaClass(PyClass pyClass) {
     final PsiFile containingFile = pyClass.getContainingFile();
-    if (containingFile instanceof PyFile) {
-      final PsiElement element = ((PyFile)containingFile).getElementNamed(PyNames.DUNDER_METACLASS);
-      if (element instanceof PyTargetExpression) {
-        final QualifiedName qName = ((PyTargetExpression)element).getAssignedQName();
+    if (containingFile instanceof PyFile pyFile) {
+      final PsiElement element = findFileLevelMetaclass(pyFile);
+      if (element instanceof PyTargetExpression targetExpression) {
+        final QualifiedName qName = targetExpression.getAssignedQName();
         if (qName != null && qName.matches("type")) {
           return true;
         }
@@ -1461,7 +1489,11 @@ public class PyClassImpl extends PyBaseElementImpl<PyClassStub> implements PyCla
       }
     }
     else {
-      PyResolveUtil.scopeCrawlUp(processor, this, null, this);
+      // A processor with an owner stops at the first element of another owner, so it needs the full walk
+      String name = processor instanceof PyResolveProcessor resolveProcessor && resolveProcessor.getOwner() == null
+                          ? resolveProcessor.getName()
+                          : null;
+      PyResolveUtil.scopeCrawlUp(processor, this, name, this);
     }
     return true;
   }
@@ -1573,6 +1605,7 @@ public class PyClassImpl extends PyBaseElementImpl<PyClassStub> implements PyCla
     myClassAttributesFromClassMethods = null;
     myLocalPropertyCache = null;
     myMethods = null;
+    myOwnMemberNames = null;
   }
 
   @Override
@@ -1615,8 +1648,8 @@ public class PyClassImpl extends PyBaseElementImpl<PyClassStub> implements PyCla
     for (PyExpression expression : getUnfoldedSuperClassExpressions(this)) {
       final PyType type = context.getType(expression);
       PyClassLikeType classLikeType = null;
-      if (type instanceof PyClassLikeType) {
-        classLikeType = (PyClassLikeType)type;
+      if (type instanceof PyClassLikeType clt) {
+        classLikeType = clt;
       }
       else {
         final PyReferenceExpression referenceExpr = as(expression, PyReferenceExpression.class);
@@ -1628,10 +1661,10 @@ public class PyClassImpl extends PyBaseElementImpl<PyClassStub> implements PyCla
           final PsiReference ref = expression.getReference();
           resolved = ref != null ? ref.resolve() : null;
         }
-        if (resolved instanceof PyClass) {
-          final PyType resolvedType = context.getType((PyClass)resolved);
-          if (resolvedType instanceof PyClassLikeType) {
-            classLikeType = (PyClassLikeType)resolvedType;
+        if (resolved instanceof PyClass resolvedClass) {
+          final PyType resolvedType = context.getType(resolvedClass);
+          if (resolvedType instanceof PyClassLikeType resolvedClassType) {
+            classLikeType = resolvedClassType;
           }
         }
       }
@@ -1647,9 +1680,9 @@ public class PyClassImpl extends PyBaseElementImpl<PyClassStub> implements PyCla
                                                            : PyClassElementType.getSuperClassQNames(this);
 
     final PsiFile file = getContainingFile();
-    if (file instanceof PyFile) {
+    if (file instanceof PyFile pyFile) {
       for (QualifiedName name : superClasses.keySet()) {
-        result.add(name != null ? classTypeFromQName(name, (PyFile)file, context) : null);
+        result.add(name != null ? classTypeFromQName(name, pyFile, context) : null);
       }
     }
   }
@@ -1706,6 +1739,10 @@ public class PyClassImpl extends PyBaseElementImpl<PyClassStub> implements PyCla
 
   @Override
   public @Nullable PyType getMetaClassType(@NotNull TypeEvalContext context) {
+    return getOwnMetaClassType(context);
+  }
+
+  private @Nullable PyType getOwnMetaClassType(@NotNull TypeEvalContext context) {
     PyPsiUtils.assertValid(this);
     if (context.maySwitchToAST(this)) {
       final PyExpression expression = getMetaClassExpression();
@@ -1729,19 +1766,23 @@ public class PyClassImpl extends PyBaseElementImpl<PyClassStub> implements PyCla
     if (level.isPython2()) {
       final PsiFile file = getContainingFile();
       if (file instanceof PyFile pyFile) {
-        final PsiElement element = pyFile.getElementNamed(PyNames.DUNDER_METACLASS);
-        if (element instanceof PyTypedElement) {
-          return context.getType((PyTypedElement)element);
+        final PsiElement element = findFileLevelMetaclass(pyFile);
+        if (element instanceof PyTypedElement typedElement) {
+          return context.getType(typedElement);
         }
       }
     }
     return null;
   }
 
+  private static @Nullable PsiElement findFileLevelMetaclass(@NotNull PyFile file) {
+    return ContainerUtil.getLastItem(PyUtil.filterTopPriorityElements(file.multiResolveName(PyNames.DUNDER_METACLASS)));
+  }
+
   @Override
   public @Nullable PyClassLikeType getMetaClassType(boolean inherited, @NotNull TypeEvalContext context) {
     if (!inherited) {
-      return as(getMetaClassType(context), PyClassLikeType.class);
+      return as(getOwnMetaClassType(context), PyClassLikeType.class);
     }
     final List<PyClassLikeType> metaClassTypes = getAllPossibleMetaClassTypes(context);
     final PyClassLikeType mostDerivedMeta = getMostDerivedClassType(metaClassTypes, context);
@@ -1902,15 +1943,25 @@ public class PyClassImpl extends PyBaseElementImpl<PyClassStub> implements PyCla
     return null;
   }
 
+  // The stub keeps the metaclass name, so the stub builder asks for it too
+  private static final StubBuildCachedValueProvider<Boolean, PyDecorator> IS_SIX_ADD_METACLASS_PROVIDER =
+    new StubBuildCachedValueProvider<>("python.isSixAddMetaclass", decorator -> Result.create(
+      resolvesToSixAddMetaclass(decorator),
+      PsiModificationTracker.MODIFICATION_COUNT,
+      PythonLanguageLevelPusher.getLevelModificationTracker()));
+
   private static boolean isSixAddMetaclass(@NotNull PyDecorator decorator) {
+    return StubBuildCachedValuesManager.getCachedValueStubBuildOptimized(decorator, IS_SIX_ADD_METACLASS_PROVIDER);
+  }
+
+  private static boolean resolvesToSixAddMetaclass(@NotNull PyDecorator decorator) {
+    PyCodeInsightCounters.inc(PyCodeInsightCounters.Counter.CLASS_DECORATOR_METACLASS_RESOLVES);
     final PyExpression callee = decorator.getCallee();
 
-    if (callee instanceof PyReferenceExpression) {
+    if (callee instanceof PyReferenceExpression referenceExpression) {
       final QualifiedName sixAddMetaclass = QualifiedName.fromComponents("six", "add_metaclass");
-      final QualifiedName djangoAddMetaclass = QualifiedName.fromDottedString("django.utils.six.add_metaclass");
 
-      return ContainerUtil.exists(PyResolveUtil.resolveImportedElementQNameLocally((PyReferenceExpression)callee),
-                                  name -> name.equals(sixAddMetaclass) || name.equals(djangoAddMetaclass));
+      return PyResolveUtil.resolveImportedElementQNameLocally(referenceExpression).contains(sixAddMetaclass);
     }
 
     return false;
@@ -1919,8 +1970,8 @@ public class PyClassImpl extends PyBaseElementImpl<PyClassStub> implements PyCla
   private @NotNull List<PyClassLikeType> getMROAncestorTypes(@NotNull TypeEvalContext context) throws MROException {
     PyPsiUtils.assertValid(this);
     final PyType thisType = context.getType(this);
-    if (thisType instanceof PyClassLikeType) {
-      final List<PyClassLikeType> ancestorTypes = mroLinearize((PyClassLikeType)thisType, false, context, new HashMap<>());
+    if (thisType instanceof PyClassLikeType classLikeType) {
+      final List<PyClassLikeType> ancestorTypes = mroLinearize(classLikeType, false, context, new HashMap<>());
       if (isOverriddenMRO(ancestorTypes, context)) {
         final ArrayList<PyClassLikeType> withNull = new ArrayList<>(ancestorTypes);
         withNull.add(null);
@@ -1945,9 +1996,9 @@ public class PyClassImpl extends PyBaseElementImpl<PyClassStub> implements PyCla
     final PyClass typeClass = PyBuiltinCache.getInstance(this).getClass("type");
 
     for (PyClass cls : classes) {
-      final PyType metaClassType = cls.getMetaClassType(context);
-      if (metaClassType instanceof PyClassType) {
-        final PyClass metaClass = ((PyClassType)metaClassType).getPyClass();
+      final PyType metaClassType = cls.getMetaClassType(false, context);
+      if (metaClassType instanceof PyClassType classType) {
+        final PyClass metaClass = classType.getPyClass();
         if (cls == metaClass) {
           return false;
         }
@@ -1970,8 +2021,8 @@ public class PyClassImpl extends PyBaseElementImpl<PyClassStub> implements PyCla
     final Set<PyClassLikeType> seen = new HashSet<>();
     final Set<PyClassLikeType> visited = new HashSet<>();
     final PyType thisType = context.getType(this);
-    if (thisType instanceof PyClassLikeType) {
-      toProcess.add((PyClassLikeType)thisType);
+    if (thisType instanceof PyClassLikeType classLikeType) {
+      toProcess.add(classLikeType);
     }
     while (!toProcess.isEmpty()) {
       final PyClassLikeType currentType = toProcess.pollFirst();
@@ -1995,10 +2046,10 @@ public class PyClassImpl extends PyBaseElementImpl<PyClassStub> implements PyCla
                                                               @NotNull TypeEvalContext context) {
     final PsiElement element =
       ContainerUtil.getFirstItem(PyResolveUtil.resolveQualifiedNameInScope(qualifiedName, containingFile, context));
-    if (element instanceof PyTypedElement) {
-      final PyType type = context.getType((PyTypedElement)element);
-      if (type instanceof PyClassLikeType) {
-        return (PyClassLikeType)type;
+    if (element instanceof PyTypedElement typedElement) {
+      final PyType type = context.getType(typedElement);
+      if (type instanceof PyClassLikeType classLikeType) {
+        return classLikeType;
       }
     }
     return null;
@@ -2022,7 +2073,7 @@ public class PyClassImpl extends PyBaseElementImpl<PyClassStub> implements PyCla
   @ApiStatus.Experimental
   public static boolean canHaveAbstractMethods(@NotNull PyClass pyClass, @NotNull TypeEvalContext context) {
     PyClassLikeType metaClassType = pyClass.getMetaClassType(true, context);
-    if (metaClassType != null && PyNames.ABC_META.equals(metaClassType.getClassQName())) {
+    if (metaClassType != null && PyNames.FQN.ABC_META.equals(metaClassType.getClassQName())) {
       return true;
     }
     return pyClass.getAncestorTypes(context).stream()

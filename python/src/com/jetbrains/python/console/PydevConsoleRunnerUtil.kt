@@ -86,6 +86,10 @@ internal suspend fun findPythonSdkAndModule(moduleOrProject: ModuleOrProject): P
 internal fun toModuleOrProject(project: Project, module: Module?): ModuleOrProject =
   module?.asModuleOrProject ?: project.asModuleOrProject
 
+/** [ModuleOrProject] for [pyProject] when it is not `null`, and for [project] otherwise. */
+internal fun consoleTargetOf(project: Project, pyProject: PyProject?): ModuleOrProject =
+  pyProject?.let { ModuleOrProject.ModuleAndProject(it) } ?: project.asModuleOrProject
+
 @ApiStatus.Internal
 fun constructPyPathAndWorkingDirCommand(pythonPath: MutableCollection<Function<TargetEnvironment, String>>,
                                         workingDirFunction: TargetEnvironmentFunction<String>?,

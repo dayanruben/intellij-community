@@ -17,6 +17,7 @@ import com.intellij.collaboration.ui.icon.IconsProvider
 import com.intellij.collaboration.util.HashingUtil
 import com.intellij.collaboration.util.getOrNull
 import com.intellij.openapi.actionSystem.ActionManager
+import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.components.serviceAsync
@@ -75,7 +76,7 @@ internal class GitLabMergeRequestEditorReviewController(private val project: Pro
       EditorUtil.disposeWithEditor(editor, it)
     }
 
-    cs.launchNow(Dispatchers.Main) {
+    cs.launchNow(Dispatchers.EDT) {
       project.service<GitLabProjectViewModel>().connectedProjectVm
         .flatMapLatest {
           it?.currentMergeRequestReviewVm ?: flowOf(null)
@@ -138,7 +139,7 @@ internal class GitLabMergeRequestEditorReviewController(private val project: Pro
     fileVm: GitLabMergeRequestEditorReviewFileViewModel,
     editor: EditorEx,
   ): Nothing {
-    withContext(Dispatchers.Main) {
+    withContext(Dispatchers.EDT) {
       val settings = project.serviceAsync<GitLabReviewSettings>()
       val reviewHeadContent = fileVm.headContent.mapNotNull { it?.result?.getOrThrow() }.first()
 

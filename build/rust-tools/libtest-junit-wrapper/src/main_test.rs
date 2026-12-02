@@ -1,10 +1,11 @@
 // Copyright 2000-2026 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 
 use super::{
-    check_case_names, crash_message, filters, is_jvm_flag, parse_shard, select, split_event,
-    test_names, LibtestFilters, ModuleSplit, Shard,
+    batches, check_case_names, crash_message, failed, filters, is_jvm_flag, parse_shard,
+    record_crash, select, split_event, test_names, LibtestFilters, ModuleSplit, Shard,
 };
-use crate::event::Event;
+use crate::event::{Event, Outcome, TestResult};
+use crate::report::Report;
 use std::ffi::{OsStr, OsString};
 
 /// The Air CI build passes `--test_arg=--jvm_flag=-Didea.test.runner.index=0` to every target of
@@ -345,4 +346,63 @@ fn a_positional_filter_of_a_split_target_selects_within_its_part() {
         select(names(&SPLIT_TESTS), &[], &libtest, &split),
         names(&["a::tests::reads", "a::real_git_cache::reads"])
     );
+}
+
+/// A command line ends at 32 767 characters on Windows, so a crate with many tests runs in more than one batch.
+#[test]
+fn keeps_every_name_in_one_batch_under_the_limit() {
+    assert_eq!(batches(names(&["a", "bb"]), 100), vec![names(&["a", "bb"])]);
+}
+
+/// Each name takes its length and one separator: 2, 3, 3 and 2 bytes.
+#[test]
+fn starts_a_batch_when_the_next_name_does_not_fit() {
+    assert_eq!(
+        batches(names(&["a", "bb", "cc", "d"]), 5),
+        vec![names(&["a", "bb"]), names(&["cc", "d"])]
+    );
+}
+
+#[test]
+fn gives_a_name_longer_than_the_limit_a_batch_of_its_own() {
+    assert_eq!(
+        batches(names(&["a", "long_name", "b"]), 3),
+        vec![names(&["a"]), names(&["long_name"]), names(&["b"])]
+    );
+}
+
+#[test]
+fn makes_no_batch_for_no_name() {
+    assert_eq!(batches(Vec::new(), 10), Vec::<Vec<String>>::new());
+}
+
+fn finished(name: &str, outcome: Outcome) -> Event {
+    Event::TestFinished(TestResult {
+        name: name.to_owned(),
+        outcome,
+        seconds: None,
+        message: None,
+        stdout: None,
+    })
+}
+
+/// The first batch aborts, and the second reports an ordinary failure. Each batch gets its own verdict.
+#[test]
+fn a_crash_of_one_batch_stays_in_the_report_beside_a_failure_of_the_next() {
+    let mut report = Report::new("suite".to_owned());
+    report.record(Event::SuiteStarted { test_count: 1 });
+    report.record(Event::TestStarted { name: "a".to_owned() });
+    let before = failed(&report);
+    record_crash(&mut report, "crash_1".to_owned(), 134, before);
+
+    let before = failed(&report);
+    report.record(Event::SuiteStarted { test_count: 1 });
+    report.record(Event::TestStarted { name: "b".to_owned() });
+    report.record(finished("b", Outcome::Failed));
+    record_crash(&mut report, "crash_2".to_owned(), 101, before);
+
+    let names: Vec<&str> = report.results().iter().map(|result| result.name.as_str()).collect();
+    assert_eq!(names, vec!["crash_1", "b"]);
+    let message = report.results()[0].message.as_deref().unwrap_or_default();
+    assert!(message.contains("The test which still ran is a."), "{message}");
 }

@@ -2,14 +2,18 @@
 package com.intellij.platform.ide.navigation.impl
 
 import com.intellij.openapi.application.EDT
-import com.intellij.openapi.application.WriteIntentReadAction
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.components.serviceAsync
+import com.intellij.openapi.fileEditor.FileNavigator
+import com.intellij.openapi.fileEditor.OpenFileDescriptor
+import com.intellij.openapi.fileEditor.contextNavigationEditor
 import com.intellij.openapi.fileEditor.ex.IdeDocumentHistory
 import com.intellij.openapi.fileEditor.impl.NavigationHistoryContext
 import com.intellij.openapi.project.Project
 import com.intellij.platform.backend.navigation.impl.RawNavigationRequest
+import com.intellij.platform.ide.navigation.NavigationOptions
+import com.intellij.platform.ide.navigation.RequestedEditor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
@@ -19,18 +23,28 @@ import org.jetbrains.annotations.ApiStatus
 class IdeNavigationServiceExecutor {
   companion object {
     fun getInstance(project: Project): IdeNavigationServiceExecutor = project.service<IdeNavigationServiceExecutor>()
+    suspend fun getInstanceAsync(project: Project): IdeNavigationServiceExecutor = project.serviceAsync<IdeNavigationServiceExecutor>()
   }
 
-  suspend fun navigate(request: RawNavigationRequest, requestFocus: Boolean) {
+  suspend fun navigate(request: RawNavigationRequest, options: NavigationOptions.Impl) {
     val navigatable = request.navigatable
-    if (navigatable is AsyncNavigatable) {
-      navigatable.navigateAsync(requestFocus)
-    }
-    else {
-      withContext(Dispatchers.EDT) {
-        //readaction is not enough
-        WriteIntentReadAction.run {
-          navigatable.navigate(requestFocus)
+    when (navigatable) {
+      is OpenFileDescriptor if navigatable.keepsBaseNavigation() -> {
+        val editor = when (val requestedEditor = options.requestedEditor) {
+          is RequestedEditor.Specific -> requestedEditor.editor
+          RequestedEditor.Unspecified -> withContext(Dispatchers.EDT) {
+            contextNavigationEditor()
+          }
+          RequestedEditor.None -> null
+        }
+        serviceAsync<FileNavigator>().navigate(navigatable, options.requestFocus, editor)
+      }
+      is AsyncNavigatable -> {
+        navigatable.navigateAsync(options.requestFocus)
+      }
+      else -> {
+        withContext(Dispatchers.EDT) {
+          navigatable.navigate(options.requestFocus)
         }
       }
     }

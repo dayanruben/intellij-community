@@ -9,8 +9,8 @@ import java.util.concurrent.atomic.LongAdder
 
 /**
  * Counts the work of the Python code insight. For the native Python support, it counts type evaluations, type contexts,
- * type matches, type walks, overload checks, control flow builds, the scopes visited for `global` names, completion
- * lookup items and resolve path cache clears.
+ * type matches, type walks, overload checks, control flow builds, the reachability results that the data flow keeps,
+ * the scopes visited for `global` names, completion lookup items and resolve path cache clears.
  * For the Django template support of the Django plugin, it counts the scans of the tag libraries and of the `{% load %}`
  * tags of a template, and the scans for the calls that get the value of an assignment. For the constraint solver of the
  * native type inference, it counts the constraint problems built and the inference variables added to them, which tell
@@ -38,14 +38,25 @@ object PyCodeInsightCounters {
     OVERLOAD_CANDIDATES_CHECKED("overload.candidatesChecked"),
     CFG_BUILDS("cfg.builds"),
     CFG_INSTRUCTIONS("cfg.instructions"),
+    /** The reachability results that a cache of the data flow keeps. */
+    REACHABILITY_ENTRIES("cfg.reachability.entries"),
     SCOPE_GLOBALS_VISITS("scope.globals.visits"),
     COMPLETION_LOOKUP_ITEMS("completion.lookupItems"),
     PATH_CACHE_CLEARS("resolve.pathCache.clears"),
     DJANGO_TAG_LIBRARY_SCANS("django.tagLibrary.scans"),
     DJANGO_TEMPLATE_LOAD_SCANS("django.template.loadScans"),
     DJANGO_ASSIGNMENT_CALL_SCANS("django.assignment.callScans"),
+    DJANGO_SETTINGS_FILE_SCANS("django.settings.fileScans"),
     CSP_PROBLEMS_BUILT("csp.problemsBuilt"),
     CSP_INFERENCE_VARIABLES("csp.inferenceVariables"),
+    FUNCTION_MODIFIER_SIBLING_VISITS("psi.function.modifier.siblingVisits"),
+    /** The parses of the default and the bound of a PEP 695 type parameter from their text. */
+    TYPE_PARAMETER_FRAGMENT_PARSES("type.typeParameter.fragmentParses"),
+    DEFINED_BEFORE_INSTRUCTION_VISITS("flow.definedBefore.instructionVisits"),
+    CLASS_DECORATOR_METACLASS_RESOLVES("psi.class.decoratorMetaclass.resolves"),
+    PYTEST_FIXTURE_SCANS("testing.pytest.fixtureScans"),
+    /** The computations of [com.jetbrains.python.psi.resolve.isPackageKnownMissing] for one file and one spec. */
+    PACKAGE_MISSING_COMPUTATIONS("packaging.missing.computations"),
   }
 
   /** The counter values at one moment. */

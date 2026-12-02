@@ -20,7 +20,6 @@ load("//build:dist_plugin_components.bzl", "plugin_components")
 _LABELS = {
     "intellij.android.design-plugin.descriptor": "//android/design-plugin/descriptor:intellij.android.design-plugin.descriptor_dev_plugin",
     "intellij.android.gradle.declarative.lang.ide": "//android/gradle-declarative-lang-ide:intellij.android.gradle.declarative.lang.ide_dev_plugin",
-    "intellij.android.gradle.dsl": "//android/gradle-dsl:intellij.android.gradle.dsl_dev_plugin",
     "intellij.compose.ide.plugin": "//build/dist-descriptors/intellij.compose.ide.plugin:intellij.compose.ide.plugin_dev_plugin",
     "intellij.dev": "//build/dist-descriptors/intellij.dev:intellij.dev_dev_plugin",
     "intellij.devkit": "//build/dist-descriptors/intellij.devkit:intellij.devkit_dev_plugin",
@@ -45,6 +44,7 @@ _LABELS = {
     "intellij.sh.plugin": "//build/dist-descriptors/intellij.sh.plugin:intellij.sh.plugin_dev_plugin",
     "intellij.textmate.plugin": "//build/dist-descriptors/intellij.textmate.plugin:intellij.textmate.plugin_dev_plugin",
     "intellij.toml": "//build/dist-descriptors/intellij.toml:intellij.toml_dev_plugin",
+    "intellij.toml.basic.plugin": "//plugins/toml/basic-plugin:intellij.toml.basic.plugin_dev_plugin",
     "intellij.vcs.git": "//build/dist-descriptors/intellij.vcs.git:intellij.vcs.git_dev_plugin",
     "intellij.vcs.github.plugin": "//build/dist-descriptors/intellij.vcs.github.plugin:intellij.vcs.github.plugin_dev_plugin",
     "intellij.vcs.gitlab": "//build/dist-descriptors/intellij.vcs.gitlab:intellij.vcs.gitlab_dev_plugin",
@@ -66,6 +66,7 @@ _PLATFORM_STEMS = {
 # The `ij_plugin` target of each plugin whose component in every product is that target, keyed by main module.
 _IJ_PLUGIN_LABELS = {
     "intellij.android.compose-ide-plugin": "//android/compose-ide-plugin:compose-ide-plugin_plugin",
+    "intellij.android.gradle.dsl": "//android/gradle-dsl:gradle-dsl_plugin",
     "intellij.android.smali": "//android/smali:smali_plugin",
     "intellij.configurationScript": "//plugins/configuration-script:configuration-script_plugin",
     "intellij.copyright": "//plugins/copyright:copyright_plugin",
@@ -167,6 +168,7 @@ _PRODUCTS = {
             "intellij.grazie",
             "intellij.featuresTrainer",
             "intellij.toml",
+            "intellij.toml.basic.plugin",
             "intellij.kotlin.plugin",
             "intellij.keymap.eclipse",
             "intellij.keymap.visualStudio",
@@ -241,6 +243,7 @@ _PRODUCTS = {
             "intellij.webp",
             "intellij.grazie",
             "intellij.toml",
+            "intellij.toml.basic.plugin",
             "intellij.kotlin.plugin",
             "intellij.keymap.eclipse",
             "intellij.keymap.visualStudio",

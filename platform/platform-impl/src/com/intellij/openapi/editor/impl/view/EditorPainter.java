@@ -24,6 +24,7 @@ import com.intellij.openapi.editor.colors.FontPreferences;
 import com.intellij.openapi.editor.ex.DocumentText;
 import com.intellij.openapi.editor.ex.DocumentTextUtil;
 import com.intellij.openapi.editor.ex.FoldingModelEx;
+import com.intellij.openapi.editor.ex.MarkupIterator;
 import com.intellij.openapi.editor.ex.MarkupModelEx;
 import com.intellij.openapi.editor.ex.RangeHighlighterEx;
 import com.intellij.openapi.editor.ex.util.EditorUtil;
@@ -31,6 +32,7 @@ import com.intellij.openapi.editor.highlighter.EditorHighlighter;
 import com.intellij.openapi.editor.highlighter.HighlighterIterator;
 import com.intellij.openapi.editor.impl.ClipDetector;
 import com.intellij.openapi.editor.impl.EditorComponentImpl;
+import com.intellij.openapi.editor.impl.EditorFilteringMarkupModelEx;
 import com.intellij.openapi.editor.impl.EditorImpl;
 import com.intellij.openapi.editor.impl.EditorStateSnapshot;
 import com.intellij.openapi.editor.impl.FocusModeModel;
@@ -65,6 +67,7 @@ import com.intellij.openapi.util.TextRange;
 import com.intellij.ui.CachingPainter;
 import com.intellij.ui.ColorUtil;
 import com.intellij.ui.JBColor;
+import com.intellij.ui.JreHiDpiUtil;
 import com.intellij.ui.paint.EffectPainter;
 import com.intellij.ui.paint.LinePainter2D;
 import com.intellij.ui.paint.PaintUtil;
@@ -109,11 +112,18 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
+
+import static com.intellij.diagnostic.ControlFlowExceptionsKt.rethrowControlFlowException;
 
 public final class EditorPainter implements TextDrawingCallback {
 
   private static final Logger LOG = Logger.getInstance(EditorPainter.class);
   private static final Object ourCachedDot = ObjectUtils.sentinel("space symbol");
+  /**
+   * Limits the first capacity of the list of text tasks. A larger paint grows its list as usual.
+   */
+  private static final int MAX_TEXT_TASKS_CAPACITY = 1 << 16;
 
   @ApiStatus.Internal
   public static final Stroke IME_COMPOSED_TEXT_UNDERLINE_STROKE = new BasicStroke(1, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 0, new float[]{0, 2, 0, 2}, 0);
@@ -184,6 +194,19 @@ public final class EditorPainter implements TextDrawingCallback {
   private final EditorView myView;
   private final EditorCaretPainter myCaretPainter;
   private final EditorPainterCache myCache;
+  /**
+   * Shares the attributes of equal steps across the iterations of one paint. Each paint clears it at its end.
+   */
+  private final IterationState.AttributesCache myAttributesCache = new IterationState.AttributesCache();
+  /**
+   * Gives the text tasks for each visual line of the last wide paint, rounded up, or zero before the first one.
+   * The next wide paint sizes its list of text tasks with it.
+   * <p>
+   * A wide paint has a clip at least half as wide as the viewport. A paint of the viewport is wide, and so is a paint of
+   * the lines that scrolling shows. A narrow paint, such as a caret repaint, queues only the fragments near its clip.
+   * So it neither changes nor uses this value, and its list starts empty.
+   */
+  private int myTextTasksPerLine;
 
   EditorPainter(
     @NotNull EditorView view,
@@ -200,7 +223,14 @@ public final class EditorPainter implements TextDrawingCallback {
     if (painted) {
       myCaretPainter.paintCaret(g, 0);
     } else {
-      new Session(myView, myCache, myCaretPainter, g).paint();
+      try {
+        Session session = new Session(myView, myCache, myCaretPainter, myAttributesCache, myTextTasksPerLine, g);
+        session.paint();
+        myTextTasksPerLine = session.myTextTasksPerLine;
+      }
+      finally {
+        myAttributesCache.clear();
+      }
     }
   }
 
@@ -253,6 +283,10 @@ public final class EditorPainter implements TextDrawingCallback {
     private final FocusModeModel myFocusModeModel;
     private final XCorrector myCorrector;
     private final Graphics2D myGraphics;
+    /**
+     * The graphics that draws the text of the fragments, see {@link LcdFallback#textGraphics}.
+     */
+    private final Graphics2D myTextGraphics;
     private final Rectangle myClip;
     private final Insets myInsets;
     private final int myYShift;
@@ -260,8 +294,6 @@ public final class EditorPainter implements TextDrawingCallback {
     private final int myEndVisualLine;
     private final int myStartOffset;
     private final int myEndOffset;
-    private final int mySeparatorHighlightersStartOffset;
-    private final int mySeparatorHighlightersEndOffset;
     private final ClipDetector myClipDetector;
     private final CaretData myCaretData;
     /**
@@ -282,7 +314,9 @@ public final class EditorPainter implements TextDrawingCallback {
     private final DefaultBackgrounds myDefaultBackgrounds;
     private final Color myBackgroundColor;
     private final int myMarginColumns;
-    private final ScaleContext myScaleContext;
+    private @Nullable ScaleContext myScaleContext; // null before the first pixel rounding
+    private @Nullable ScaleContext myComponentScaleContext; // null before the first alignment of a width in a line
+    private final Supplier<ScaleContext> myComponentScaleContextSupplier = this::componentScaleContext;
     private final CaretDataInView myCaretDataInView;
     private final boolean myRoundedHighlighting;
     /**
@@ -309,12 +343,26 @@ public final class EditorPainter implements TextDrawingCallback {
      */
     private final int myVisitMargin;
     private final boolean myHuggingHighlighting;
+    /**
+     * Gives the values of the editor that each iteration of this paint reads, see {@link #iterationState}.
+     */
+    private final IterationState.Appearance myIterationAppearance;
+    /**
+     * Shares the attributes of equal steps across the iterations of this paint, see {@link #iterationState}.
+     */
+    private final IterationState.AttributesCache myIterationAttributesCache;
+    /**
+     * Gives the text tasks for each visual line of the last wide paint, see {@link EditorPainter#myTextTasksPerLine}.
+     * A wide paint changes it in {@link #paintBackgroundsAndQueueText}.
+     */
+    private int myTextTasksPerLine;
     private final int myFillStartX;
     private final int myFillEndX;
     /**
      * Gives the width of the stub. The stub shows that a hugging background covers a line break.
+     * It is NaN before the first stub, see {@link #stubWidth}.
      */
-    private final float myStubWidth;
+    private float myStubWidth = Float.NaN;
     private final BackgroundFill myBackgroundFill;
     /**
      * Gives the background of the selection, or null when the selection sets no background.
@@ -331,10 +379,19 @@ public final class EditorPainter implements TextDrawingCallback {
     private @Nullable IterationState myFullLineState;
     private boolean myBrokenFragmentRangeReported;
 
-    Session(EditorView view, EditorPainterCache cache, EditorCaretPainter caretPainter, Graphics2D g) {
+    Session(
+      EditorView view,
+      EditorPainterCache cache,
+      EditorCaretPainter caretPainter,
+      IterationState.AttributesCache attributesCache,
+      int textTasksPerLine,
+      Graphics2D g
+    ) {
       myView = view;
       myCache = cache;
       myCaretPainter = caretPainter;
+      myIterationAttributesCache = attributesCache;
+      myTextTasksPerLine = textTasksPerLine;
       myEditor = myView.getEditor();
       myViewSnapshot = myView.getSnapshot();
       myRegistry = EditorRegistry.current();
@@ -352,14 +409,13 @@ public final class EditorPainter implements TextDrawingCallback {
       myInsets = myViewSnapshot.insets().toInsets();
       myCorrector = XCorrector.create(myView, myViewSnapshot, myState, myInsets, mySettings, myRegistry);
       myGraphics = g;
+      myTextGraphics = LcdFallback.textGraphics(g);
       myClip = myGraphics.getClipBounds();
       myYShift = -myClip.y;
       myStartVisualLine = myView.yToVisualLine(myClip.y);
       myEndVisualLine = myView.yToVisualLine(myClip.y + myClip.height - 1);
       myStartOffset = myView.visualLineToOffset(myStartVisualLine);
       myEndOffset = myView.visualLineToOffset(myEndVisualLine + 1);
-      mySeparatorHighlightersStartOffset = DocumentTextUtil.getLineStartOffsetAt(myDocument, myView.visualLineToOffset(myStartVisualLine - 1));
-      mySeparatorHighlightersEndOffset = DocumentTextUtil.getLineEndOffsetAt(myDocument, myView.visualLineToOffset(myEndVisualLine + 2));
       myClipDetector = new ClipDetector(myView, myDocument, myFoldingModel, myClip, ClipDetector.isDisabled(myEditor));
       boolean selectionPainted = myEditor.isPaintSelection(myState);
       myCaretData = selectionPainted ? CaretData.createCaretData(myDocument, myCaretModel) : null;
@@ -370,7 +426,6 @@ public final class EditorPainter implements TextDrawingCallback {
       myBackgroundColor = myEditor.getBackgroundColor(myState);
       myDefaultBackgrounds = DefaultBackgrounds.of(myEditor, myBackgroundColor);
       myMarginColumns = mySettings.getRightMargin();
-      myScaleContext = ScaleContext.create(myGraphics);
       myCaretDataInView = selectionPainted ? new CaretDataInView(myCaretModel, myStartOffset, myEndOffset) : null;
       myRoundedHighlighting = myEditor.isRoundedHighlighting();
       myDryRunRows = myRoundedHighlighting && !myEditor.isStickyLinePainting();
@@ -387,15 +442,16 @@ public final class EditorPainter implements TextDrawingCallback {
       }
       myVirtualSelectionMap = createVirtualSelectionMap(myFirstVisitedLine, myLastVisitedLine, currentCaret);
       myHuggingHighlighting = myEditor.isHuggingHighlighting(myRegistry);
+      myIterationAppearance = IterationState.Appearance.of(myEditor);
       myFillStartX = fillStartX();
       myFillEndX = fillEndX();
-      myStubWidth = stubWidth();
       if (myRoundedHighlighting) {
         myBackgroundFill = new HighlighterVisualModel(myYShift);
       } else {
         myBackgroundFill = new DirectBackgroundFill(myGraphics, myDefaultBackgrounds);
       }
-      Color selectionColor = mySelectionModel.getTextAttributes().getBackgroundColor();
+      TextAttributes selectionAttributes = myIterationAppearance.selectionAttributes();
+      Color selectionColor = selectionAttributes != null ? selectionAttributes.getBackgroundColor() : null;
       if (selectionColor != null) {
         mySelectionLayer = BackgroundLayer.selection(selectionColor, myRoundedHighlighting, myHuggingHighlighting);
       } else {
@@ -420,18 +476,16 @@ public final class EditorPainter implements TextDrawingCallback {
         return;
       }
 
-      LaterCustomRenderers laterCustomRenderers = paintCustomRenderersBeforeBackground();
+      HighlighterPass highlighterPass = paintHighlightersBeforeBackground();
       BackgroundPass backgroundPass = paintBackgroundsAndQueueText();
       paintRightMargin(backgroundPass.marginPositions());
-      paintCustomRenderers(laterCustomRenderers.afterBackground());
-      paintLineMarkersSeparators(myDocMarkup);
-      paintLineMarkersSeparators(myEditorMarkup);
+      paintCustomRenderers(highlighterPass.afterBackground());
+      paintLineMarkersSeparators();
       paintTextWithEffects(backgroundPass.textTasks());
       backgroundPass.afterLineEndEffects().forEach(Runnable::run);
       paintBorderEffect(myView.getHighlighter());
-      paintBorderEffect(myDocMarkup);
-      paintBorderEffect(myEditorMarkup);
-      paintCustomRenderers(laterCustomRenderers.afterText());
+      paintBorderEffects(highlighterPass.borderEffects());
+      paintCustomRenderers(highlighterPass.afterText());
       paintBlockInlays(backgroundPass.betweenLinesAttributes());
       paintCaret();
       paintComposedTextDecoration();
@@ -456,9 +510,23 @@ public final class EditorPainter implements TextDrawingCallback {
     }
 
     /**
-     * The custom renderers that paint after the backgrounds, and the ones that paint after the text.
+     * What the pass over the highlighters of the clip gives the later steps of the paint.
+     *
+     * @param afterBackground the highlighters whose custom renderers paint after the backgrounds
+     * @param afterText the highlighters whose custom renderers paint after the text
+     * @param borderEffects the border effects of the highlighters, in the order of their markup models and of the highlighters
      */
-    private record LaterCustomRenderers(List<RangeHighlighter> afterBackground, List<RangeHighlighter> afterText) {
+    private record HighlighterPass(
+      List<RangeHighlighter> afterBackground,
+      List<RangeHighlighter> afterText,
+      List<BorderEffect> borderEffects
+    ) {
+    }
+
+    /**
+     * The border effect of a highlighter over its affected area.
+     */
+    private record BorderEffect(int startOffset, int endOffset, EffectDescriptor descriptor) {
     }
 
     private boolean paintPlaceholderText() {
@@ -496,6 +564,26 @@ public final class EditorPainter implements TextDrawingCallback {
       return true;
     }
 
+    /**
+     * Tells whether the vertical line of {@link LinePainter2D#paint(Graphics2D, double, double, double, double)} at {@code x}
+     * paints no pixel of the clip. The line stays within the stroke width and one more pixel on either side of {@code x}.
+     * That pixel is the larger of a user pixel and a device pixel.
+     */
+    private boolean isVerticalLineOutsideClip(int x) {
+      if (!(myGraphics.getStroke() instanceof BasicStroke stroke)) {
+        return false;
+      }
+      double reach = Math.ceil(stroke.getLineWidth()) + Math.max(1, devicePixel());
+      return x + reach <= myClip.x || x - reach >= myClip.x + myClip.width;
+    }
+
+    /**
+     * Gives the size of a device pixel in the user space. It is the value of {@link PaintUtil#devPixel}.
+     */
+    private double devicePixel() {
+      return JreHiDpiUtil.isJreHiDPIEnabled() ? 1.0 / JBUIScale.sysScale(myGraphics) : 1;
+    }
+
     private void paintRightMargin(@Nullable MarginPositions marginPositions) {
       if (myEditor.isStickyLinePainting()) {
         // suppress hard wrap and visual guides vertical lines on sticky lines panel
@@ -506,7 +594,9 @@ public final class EditorPainter implements TextDrawingCallback {
         if (visualGuidesColor != null) {
           myGraphics.setColor(visualGuidesColor);
           for (Integer marginX : myCorrector.softMarginsX()) {
-            LinePainter2D.paint(myGraphics, marginX, 0, marginX, myClip.height);
+            if (!isVerticalLineOutsideClip(marginX)) {
+              LinePainter2D.paint(myGraphics, marginX, 0, marginX, myClip.height);
+            }
           }
         }
       }
@@ -516,7 +606,9 @@ public final class EditorPainter implements TextDrawingCallback {
       float baseMarginWidth = getBaseMarginWidth(myViewSnapshot, mySettings);
       int baseMarginX = myCorrector.marginX(baseMarginWidth);
       if (marginPositions == null) {
-        LinePainter2D.paint(myGraphics, baseMarginX, 0, baseMarginX, myClip.height);
+        if (!isVerticalLineOutsideClip(baseMarginX)) {
+          LinePainter2D.paint(myGraphics, baseMarginX, 0, baseMarginX, myClip.height);
+        }
       }
       else {
         int displayedLinesCount = marginPositions.x().length - 1;
@@ -574,13 +666,16 @@ public final class EditorPainter implements TextDrawingCallback {
     }
 
     private float stubWidth() {
-      // We need a singular width since otherwise end-of-line selections don't align
-      // Choose `M` as it is generally considered the widest letter of the font
-      // https://en.wikipedia.org/wiki/Em_(typography)
-      return FontLayoutService.getInstance().charWidth2D(
-        myEditor.getFontMetrics(Font.PLAIN),
-        'M'
-      );
+      if (Float.isNaN(myStubWidth)) {
+        // We need a singular width since otherwise end-of-line selections don't align
+        // Choose `M` as it is generally considered the widest letter of the font
+        // https://en.wikipedia.org/wiki/Em_(typography)
+        myStubWidth = FontLayoutService.getInstance().charWidth2D(
+          myEditor.getFontMetrics(Font.PLAIN),
+          'M'
+        );
+      }
+      return myStubWidth;
     }
 
     /**
@@ -596,7 +691,10 @@ public final class EditorPainter implements TextDrawingCallback {
       MarginPositions marginPositions = calculateMarginWidths
                                         ? new MarginPositions(Math.min(myEndVisualLine, lineCount - 1) - myStartVisualLine + 2)
                                         : null;
-      List<Consumer<Graphics2D>> textTasks = new ArrayList<>();
+      int clipLines = Math.max(1, myEndVisualLine - myStartVisualLine + 1);
+      boolean widePaint = 2 * myClip.width >= myEditor.getScrollPane().getViewport().getWidth();
+      int expectedTextTasks = widePaint ? (int)Math.min(MAX_TEXT_TASKS_CAPACITY, (long)clipLines * myTextTasksPerLine) : 0;
+      List<Consumer<Graphics2D>> textTasks = expectedTextTasks > 10 ? new ArrayList<>(expectedTextTasks) : new ArrayList<>();
       List<Runnable> afterLineEndEffects = new ArrayList<>();
       Int2ObjectMap<TextAttributes> betweenLinesAttributes = new Int2ObjectOpenHashMap<>();
       LineWhitespacePaintingStrategy whitespacePaintingStrategy = new LineWhitespacePaintingStrategy(mySettings);
@@ -711,7 +809,7 @@ public final class EditorPainter implements TextDrawingCallback {
                   }
                   Color color = foregroundColor;
                   textTasks.add(g -> g.setColor(color));
-                  textTasks.add(fragment.draw(xStart, y + myAscent, start, end));
+                  textTasks.add(textGraphicsTask(fragment.draw(xStart, y + myAscent, start, end)));
                 }
               }
             }
@@ -734,19 +832,30 @@ public final class EditorPainter implements TextDrawingCallback {
             if (!collectBackgrounds) {
               return;
             }
-            List<BackgroundLayer> layers = it.getPastLineEndBackgroundLayers();
+            SoftWrapEx softWrap = visLinesIterator.getEndSoftWrap();
+            boolean endsWithSoftWrap = softWrap != null;
+            List<BackgroundLayer> breakLayers = it.getLineBreakLayers(endsWithSoftWrap);
+            List<BackgroundLayer> layers = it.getPastLineEndBackgroundLayers(endsWithSoftWrap);
             TextAttributes backgroundAttributes = it.getPastLineEndBackgroundAttributes(layers).clone();
             CustomFoldRegion cfr = visLinesIterator.getCustomFoldRegion();
             if (cfr != null) {
-              paintCustomFoldRegion(cfr, backgroundAttributes, layers, it.getLineBreakLayers(), x, y, dryRun, textTasks);
+              paintCustomFoldRegion(
+                cfr,
+                backgroundAttributes,
+                layers,
+                breakLayers,
+                x,
+                y,
+                dryRun,
+                textTasks
+              );
               return;
             }
             paintLayeredBackground(layers, x, y, myFillEndX - x);
             int offset = it.getEndOffset();
-            SoftWrapEx softWrap = visLinesIterator.getEndSoftWrap();
             if (softWrap == null) {
               if (dryRun) {
-                paintStubPastLineEnd(it, x, y);
+                paintStubPastLineEnd(breakLayers, x, y);
                 paintVirtualSelectionIfNecessary(visualLine, columnStart, x, y);
                 return;
               }
@@ -755,7 +864,7 @@ public final class EditorPainter implements TextDrawingCallback {
               float extensionsStartX = getExtensionsStartX(x, inlays);
               List<LineExtensionLayout> lineExtensions = myEditor.getLineExtensions().getLayout(logicalLine);
               paintLineExtensionsBackground(lineExtensions, extensionsStartX, y);
-              paintStubPastLineEnd(it, x, y);
+              paintStubPastLineEnd(breakLayers, x, y);
               paintVirtualSelectionIfNecessary(visualLine, columnStart, x, y);
               textTasks.add(g -> {
                 paintAfterLineEndInlays(x, y, g, inlays, backgroundAttributes);
@@ -763,7 +872,7 @@ public final class EditorPainter implements TextDrawingCallback {
               });
             }
             else {
-              paintStubPastLineEnd(it, x, y);
+              paintStubPastLineEnd(breakLayers, x, y);
               paintSelectionOnFirstSoftWrapLineIfNecessary(visualLine, columnStart, x, y, myCurrentSelectionStart, myCurrentSelectionEnd);
               if (!dryRun && paintSoftWraps && softWrap.isPaintable()) {
                 textTasks.add(g -> {
@@ -777,12 +886,17 @@ public final class EditorPainter implements TextDrawingCallback {
         prevY = y + visLinesIterator.getLineHeight();
         visLinesIterator.advance();
       }
-      addHighlightersAfterEndOfLine(myDocMarkup, afterLineEndEffects);
-      addHighlightersAfterEndOfLine(myEditorMarkup, afterLineEndEffects);
+      int visitedStartOffset = myFirstVisitedLine == myStartVisualLine ? myStartOffset : myView.visualLineToOffset(myFirstVisitedLine);
+      int visitedEndOffset = myLastVisitedLine == myEndVisualLine ? myEndOffset : myView.visualLineToOffset(myLastVisitedLine + 1);
+      addHighlightersAfterEndOfLine(myDocMarkup, visitedStartOffset, visitedEndOffset, afterLineEndEffects);
+      addHighlightersAfterEndOfLine(myEditorMarkup, visitedStartOffset, visitedEndOffset, afterLineEndEffects);
       myBackgroundFill.paintCollected(myGraphics, myLineHeight);
       if (calculateMarginWidths && myEndVisualLine >= lineCount - 1) {
         int length = marginPositions.y().length;
         marginPositions.y()[length - 1] = marginPositions.y()[length - 2] + myLineHeight;
+      }
+      if (widePaint) {
+        myTextTasksPerLine = (textTasks.size() + clipLines - 1) / clipLines;
       }
       return new BackgroundPass(textTasks, afterLineEndEffects, betweenLinesAttributes, marginPositions);
     }
@@ -1018,10 +1132,11 @@ public final class EditorPainter implements TextDrawingCallback {
     /**
      * Paints the stub past the line end of a left-aligned editor, where a hugging background covers the line break.
      * The caller paints it after the backgrounds of the line extensions, so the stub covers them.
+     * {@code breakLayers} are the layers of the line break, see {@link IterationState#getLineBreakLayers(boolean)}.
      */
-    private void paintStubPastLineEnd(IterationState it, float x, int y) {
+    private void paintStubPastLineEnd(List<BackgroundLayer> breakLayers, float x, int y) {
       if (myHuggingHighlighting && !myState.isRightAligned()) {
-        paintStub(it.getLineBreakLayers(), x, x, y, myLineHeight);
+        paintStub(breakLayers, x, x, y, myLineHeight);
       }
     }
 
@@ -1053,8 +1168,9 @@ public final class EditorPainter implements TextDrawingCallback {
      * In a right-aligned editor, that side is the left one.
      */
     private @NotNull Rectangle2D withStub(float start, float end, int y, int height) {
-      float left = myState.isRightAligned() ? start - myStubWidth : start;
-      return new Rectangle2D.Double(left, y, end - start + myStubWidth, height);
+      float stubWidth = stubWidth();
+      float left = myState.isRightAligned() ? start - stubWidth : start;
+      return new Rectangle2D.Double(left, y, end - start + stubWidth, height);
     }
 
     private void paintVirtualSelectionIfNecessary(int visualLine, int columnStart, float xStart, int y) {
@@ -1153,27 +1269,34 @@ public final class EditorPainter implements TextDrawingCallback {
     }
 
     /**
-     * Paints the custom renderers of the clip that paint before the background, and gives the other ones.
+     * Paints the custom renderers of the clip that paint before the background.
+     * Gives the other custom renderers and the border effects of the highlighters.
      */
-    private @NotNull LaterCustomRenderers paintCustomRenderersBeforeBackground() {
-      LaterCustomRenderers later = new LaterCustomRenderers(new SmartList<>(), new SmartList<>());
-      paintCustomRenderersBeforeBackground(myDocMarkup, later);
-      paintCustomRenderersBeforeBackground(myEditorMarkup, later);
-      return later;
+    private @NotNull HighlighterPass paintHighlightersBeforeBackground() {
+      HighlighterPass pass = new HighlighterPass(new SmartList<>(), new SmartList<>(), new SmartList<>());
+      paintHighlightersBeforeBackground(myDocMarkup, pass);
+      paintHighlightersBeforeBackground(myEditorMarkup, pass);
+      return pass;
     }
 
-    private void paintCustomRenderersBeforeBackground(MarkupModelEx markupModel, LaterCustomRenderers later) {
+    private void paintHighlightersBeforeBackground(MarkupModelEx markupModel, HighlighterPass pass) {
       myGraphics.translate(0, myYShift);
       markupModel.processRangeHighlightersOverlappingWith(myStartOffset, myEndOffset, highlighter -> {
         CustomHighlighterRenderer customRenderer = highlighter.getCustomRenderer();
         if (customRenderer != null) {
           if (myClipDetector.rangeCanBeVisible(highlighter.getStartOffset(), highlighter.getEndOffset())) {
             switch (customRenderer.getOrder()) {
-              case BEFORE_BACKGROUND -> customRenderer.paint(myEditor, highlighter, myGraphics);
-              case AFTER_BACKGROUND -> later.afterBackground().add(highlighter);
-              case AFTER_TEXT -> later.afterText().add(highlighter);
+              case BEFORE_BACKGROUND -> paintCustomRenderer(highlighter, customRenderer);
+              case AFTER_BACKGROUND -> pass.afterBackground().add(highlighter);
+              case AFTER_TEXT -> pass.afterText().add(highlighter);
             }
           }
+        }
+        EffectDescriptor borderDescriptor = getBorderDescriptor(highlighter.getTextAttributes(myColorsScheme));
+        if (borderDescriptor != null) {
+          int start = highlighter.getAffectedAreaStartOffset();
+          int end = highlighter.getAffectedAreaEndOffset();
+          pass.borderEffects().add(new BorderEffect(start, end, borderDescriptor));
         }
         return true;
       });
@@ -1185,28 +1308,64 @@ public final class EditorPainter implements TextDrawingCallback {
         myGraphics.translate(0, myYShift);
         for (RangeHighlighter highlighter : highlighters) {
           CustomHighlighterRenderer customRenderer = highlighter.getCustomRenderer();
-          if (customRenderer == null) continue;
-          try (AccessToken ignore = SlowOperations.reportOnceIfViolatedFor(customRenderer)) {
-            PluginDescriptor descriptor = PluginManager.getPluginByClass(customRenderer.getClass());
-            try {
-              EditorComponentImpl.withStoredDescriptor(descriptor, () -> {
-                customRenderer.paint(myEditor, highlighter, myGraphics);
-              });
-            } catch (Exception e) {
-              LOG.error(new PluginException("Failed to perform custom painting", e, descriptor != null ? descriptor.getPluginId() : null));
-            }
+          if (customRenderer != null) {
+            paintCustomRenderer(highlighter, customRenderer);
           }
         }
         myGraphics.translate(0, -myYShift);
       }
     }
 
-    private void paintLineMarkersSeparators(MarkupModelEx markupModel) {
-      markupModel.processRangeHighlightersOverlappingWith(mySeparatorHighlightersStartOffset, mySeparatorHighlightersEndOffset,
-                                                          highlighter -> {
-                                                            paintLineMarkerSeparator(highlighter);
-                                                            return true;
-                                                          });
+    /**
+     * Paints the custom renderer of a highlighter on the graphics that the Y shift moves.
+     * It logs an exception of the renderer as an error of the plugin of the renderer.
+     */
+    private void paintCustomRenderer(RangeHighlighter highlighter, CustomHighlighterRenderer customRenderer) {
+      try (AccessToken ignore = SlowOperations.reportOnceIfViolatedFor(customRenderer)) {
+        PluginDescriptor descriptor = PluginManager.getPluginByClass(customRenderer.getClass());
+        try {
+          EditorComponentImpl.withStoredDescriptor(descriptor, () -> {
+            customRenderer.paint(myEditor, highlighter, myGraphics);
+          });
+        }
+        catch (Exception e) {
+          rethrowControlFlowException(e);
+          LOG.error(new PluginException("Failed to perform custom painting", e, descriptor != null ? descriptor.getPluginId() : null));
+        }
+      }
+    }
+
+    /**
+     * Paints the line separators of the document markup, then the ones of the editor markup.
+     * It finds the offsets around the clip only when a markup model has a line separator.
+     */
+    private void paintLineMarkersSeparators() {
+      if (!hasLineSeparators(myDocMarkup) && !hasLineSeparators(myEditorMarkup)) {
+        return;
+      }
+      int startOffset = DocumentTextUtil.getLineStartOffsetAt(myDocument, myView.visualLineToOffset(myStartVisualLine - 1));
+      int endOffset = DocumentTextUtil.getLineEndOffsetAt(myDocument, myView.visualLineToOffset(myEndVisualLine + 2));
+      paintLineMarkersSeparators(myDocMarkup, startOffset, endOffset);
+      paintLineMarkersSeparators(myEditorMarkup, startOffset, endOffset);
+    }
+
+    /**
+     * Says whether a markup model has a line separator.
+     * For a filtered markup model, it also counts the line separators that the filter hides.
+     */
+    private static boolean hasLineSeparators(MarkupModelEx markupModel) {
+      MarkupModelEx model = markupModel instanceof EditorFilteringMarkupModelEx filtering ? filtering.getDelegate() : markupModel;
+      try (MarkupIterator<RangeHighlighterEx> iterator = model.overlappingLineSeparatorIterator(0, Integer.MAX_VALUE)) {
+        return iterator.hasNext();
+      }
+    }
+
+    private void paintLineMarkersSeparators(MarkupModelEx markupModel, int startOffset, int endOffset) {
+      try (MarkupIterator<RangeHighlighterEx> iterator = markupModel.overlappingLineSeparatorIterator(startOffset, endOffset)) {
+        while (iterator.hasNext()) {
+          paintLineMarkerSeparator(iterator.next());
+        }
+      }
     }
 
     private void paintLineMarkerSeparator(RangeHighlighter marker) {
@@ -1245,6 +1404,20 @@ public final class EditorPainter implements TextDrawingCallback {
         tasks.get(i).accept(myGraphics);
       }
       ComplexGlyphFragment.flushDrawingCache(myGraphics);
+    }
+
+    /**
+     * Returns a task that runs {@code drawTask} with {@link #myTextGraphics}. The task replaces the graphics that it gets,
+     * because {@link #paintTextWithEffects} runs each text task with {@link #myGraphics}, and {@link #myTextGraphics} wraps it.
+     */
+    private Consumer<Graphics2D> textGraphicsTask(Consumer<Graphics2D> drawTask) {
+      if (myTextGraphics == myGraphics) {
+        return drawTask;
+      }
+      return g -> {
+        assert g == myGraphics;
+        drawTask.accept(myTextGraphics);
+      };
     }
 
     private @Nullable TextAttributes getInnerHighlighterAttributes(@NotNull FoldRegion region) {
@@ -1295,7 +1468,7 @@ public final class EditorPainter implements TextDrawingCallback {
       paintTextEffect(x, x + layout.getWidth(), (int)y, effectColor, effectType, false);
       myGraphics.setColor(color);
       for (PositionedLineFragment fragment : layout.getFragmentsInVisualOrder(x)) {
-        fragment.draw(myGraphics, fragment.getStartX(), y);
+        fragment.draw(myTextGraphics, fragment.getStartX(), y);
         x = fragment.getEndX();
       }
       return x;
@@ -1339,8 +1512,30 @@ public final class EditorPainter implements TextDrawingCallback {
     }
 
     private float roundToPixelCenter(double value) {
-      double devPixel = 1 / PaintUtil.devValue(1, myScaleContext);
-      return (float)(PaintUtil.alignToInt(value, myScaleContext, PaintUtil.RoundingMode.FLOOR, null) + devPixel / 2);
+      ScaleContext scaleContext = scaleContext();
+      double devPixel = 1 / PaintUtil.devValue(1, scaleContext);
+      return (float)(PaintUtil.alignToInt(value, scaleContext, PaintUtil.RoundingMode.FLOOR, null) + devPixel / 2);
+    }
+
+    private @NotNull ScaleContext scaleContext() {
+      ScaleContext scaleContext = myScaleContext;
+      if (scaleContext == null) {
+        scaleContext = ScaleContext.create(myGraphics);
+        myScaleContext = scaleContext;
+      }
+      return scaleContext;
+    }
+
+    /**
+     * Gives the scale context of the editor component, which the line fragments of all visual lines of the paint share.
+     */
+    private ScaleContext componentScaleContext() {
+      ScaleContext scaleContext = myComponentScaleContext;
+      if (scaleContext == null) {
+        scaleContext = ScaleContext.create(myEditor.getContentComponent());
+        myComponentScaleContext = scaleContext;
+      }
+      return scaleContext;
     }
 
     private void paintWhitespace(
@@ -1501,10 +1696,14 @@ public final class EditorPainter implements TextDrawingCallback {
      * Without rounding, it paints each background at once. While the editor rounds, the model fills each one as a box of
      * its own. {@code effects} gets the effects of the highlighters that start in the clip.
      * It also takes the backgrounds of the highlighters that start on the dry-run rows.
+     * The offsets are the start of the first visited line and the start of the line after the last visited line.
      */
-    private void addHighlightersAfterEndOfLine(MarkupModelEx markupModel, List<Runnable> effects) {
-      int startOffset = myView.visualLineToOffset(myFirstVisitedLine);
-      int endOffset = myView.visualLineToOffset(myLastVisitedLine + 1);
+    private void addHighlightersAfterEndOfLine(
+      MarkupModelEx markupModel,
+      int startOffset,
+      int endOffset,
+      List<Runnable> effects
+    ) {
       markupModel.processRangeHighlightersOverlappingWith(startOffset, endOffset, highlighter -> {
         addHighlighterAfterEndOfLine(highlighter, startOffset, effects);
         return true;
@@ -1560,15 +1759,10 @@ public final class EditorPainter implements TextDrawingCallback {
       }
     }
 
-    private void paintBorderEffect(MarkupModelEx markupModel) {
-      markupModel.processRangeHighlightersOverlappingWith(myStartOffset, myEndOffset, rangeHighlighter -> {
-        TextAttributes attributes = rangeHighlighter.getTextAttributes(myColorsScheme);
-        EffectDescriptor borderDescriptor = getBorderDescriptor(attributes);
-        if (borderDescriptor != null) {
-          paintBorderEffect(rangeHighlighter.getAffectedAreaStartOffset(), rangeHighlighter.getAffectedAreaEndOffset(), borderDescriptor);
-        }
-        return true;
-      });
+    private void paintBorderEffects(List<BorderEffect> effects) {
+      for (BorderEffect effect : effects) {
+        paintBorderEffect(effect.startOffset(), effect.endOffset(), effect.descriptor());
+      }
     }
 
     /**
@@ -1952,7 +2146,20 @@ public final class EditorPainter implements TextDrawingCallback {
      * Gives an iteration over the attributes from {@code start} to {@code end}, with all highlighters and no fold region.
      */
     private @NotNull IterationState iterationState(int start, int end, @Nullable CaretData caretData, boolean backwards) {
-      return new IterationState(myEditor, start, end, caretData, false, false, false, backwards);
+      return new IterationState(
+        myEditor,
+        myDocument,
+        myView.getHighlighter(),
+        start,
+        end,
+        caretData,
+        false,
+        false,
+        false,
+        backwards,
+        myIterationAppearance,
+        myIterationAttributesCache
+      );
     }
 
     private void paintLineFragments(VisualLinesIterator visLineIterator,
@@ -1971,7 +2178,14 @@ public final class EditorPainter implements TextDrawingCallback {
       boolean marginReached = false;
       double visitStartX = myClip.getMinX() - myVisitMargin;
       double visitEndX = myClip.getMaxX() + myVisitMargin;
-      for (var fragment : VisualLineFragmentsIterator.createAligned(myView, myDocument, visLineIterator, myState)) {
+      var fragments = VisualLineFragmentsIterator.createAligned(
+        myView,
+        myDocument,
+        visLineIterator,
+        myState,
+        myComponentScaleContextSupplier
+      );
+      for (var fragment : fragments) {
         int fragmentStartOffset = fragment.getStartOffset();
         int start = fragmentStartOffset;
         int end = fragment.getEndOffset();
@@ -2149,12 +2363,12 @@ public final class EditorPainter implements TextDrawingCallback {
       if (myFocusModeModel.isInFocusMode(foldRegion)) {
         return ObjectUtils.notNull(myEditor.getUserData(FocusModeModel.FOCUS_MODE_ATTRIBUTES), getDefaultAttributes());
       }
-      TextAttributes foldAttributes = myFoldingModel.getPlaceholderAttributes();
+      TextAttributes foldAttributes = myView.getPlaceholderAttributes(foldRegion);
       if (foldAttributes != null) {
         foldAttributes = debugZombieFoldRegion(foldRegion, foldAttributes);
       }
       TextAttributes result = mergeAttributes(mergeAttributes(selectionAttributes, foldAttributes), defaultAttributes);
-      if (selectionAttributes == null && FoldingKeys.HIDE_PLACEHOLDER_BACKGROUND.isIn(foldRegion)) {
+      if (selectionAttributes == null && FoldingKeys.PLACEHOLDER_ATTRIBUTES.isIn(foldRegion)) {
         result = result.clone();
         result.setBackgroundColor(ObjectUtils.notNull(getFoldedTextBackground(foldRegion), defaultAttributes.getBackgroundColor()));
       }
@@ -2175,8 +2389,8 @@ public final class EditorPainter implements TextDrawingCallback {
         layers.add(mySelectionLayer);
       }
       Color placeholderColor;
-      if (!selected && FoldingKeys.HIDE_PLACEHOLDER_BACKGROUND.isIn(foldRegion)) {
-        placeholderColor = getFoldedTextBackground(foldRegion);
+      if (FoldingKeys.PLACEHOLDER_ATTRIBUTES.isIn(foldRegion)) {
+        placeholderColor = selected ? null : getFoldedTextBackground(foldRegion);
       }
       else {
         TextAttributes placeholderAttributes = myFoldingModel.getPlaceholderAttributes();
@@ -2213,7 +2427,20 @@ public final class EditorPainter implements TextDrawingCallback {
       IterationState state = myFullLineState;
       if (state == null || offset < state.getStartOffset() || state.atEnd()) {
         int end = Math.max(offset, myView.visualLineToOffset(myLastVisitedLine + 1));
-        state = new IterationState(myEditor, offset, end, myCaretData, true, false, false, false);
+        state = new IterationState(
+          myEditor,
+          myDocument,
+          myView.getHighlighter(),
+          offset,
+          end,
+          myCaretData,
+          true,
+          false,
+          false,
+          false,
+          myIterationAppearance,
+          myIterationAttributesCache
+        );
         myFullLineState = state;
       }
       while (state.getEndOffset() <= offset && !state.atEnd()) {

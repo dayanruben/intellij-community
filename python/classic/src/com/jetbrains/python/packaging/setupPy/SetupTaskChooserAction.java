@@ -9,13 +9,13 @@ import com.intellij.ide.util.gotoByName.ListChooseByNameModel;
 import com.intellij.openapi.actionSystem.ActionUpdateThread;
 import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
-import com.intellij.openapi.actionSystem.PlatformCoreDataKeys;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.module.Module;
 import com.intellij.python.pyproject.model.evolution.EvoPyProjectModelKt;
 import com.intellij.python.pyproject.model.api.PyProjectDataKeys;
 import com.jetbrains.python.project.PyProject;
+import com.jetbrains.python.project.PyProjectKt;
 import com.jetbrains.python.project.PyProjectRootsKt;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.Messages;
@@ -39,9 +39,11 @@ public class SetupTaskChooserAction extends AnAction {
 
   @Override
   public void actionPerformed(@NotNull AnActionEvent e) {
-    final Module module = e.getData(PlatformCoreDataKeys.MODULE);
-    if (module == null) return;
-    final Project project = module.getProject();
+    final PyProject pyProject = e.getData(PyProjectDataKeys.PY_PROJECT);
+    if (pyProject == null) return;
+    // The setup.py tasks are read from the module, see SetupTaskIntrospector.
+    @SuppressWarnings("deprecation") final Module module = pyProject.getResidesOnModule();
+    final Project project = PyProjectKt.getProject(pyProject);
     final ListChooseByNameModel<SetupTask> model = new ListChooseByNameModel<>(project,
                                                                                PyBundle.message("python.packaging.enter.setup.py.task"),
                                                                                PyBundle.message("python.packaging.no.tasks.found"),

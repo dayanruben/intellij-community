@@ -6,12 +6,15 @@ import com.intellij.ide.IdeView;
 import com.intellij.ide.actions.CreateDirectoryOrPackageHandler;
 import com.intellij.ide.actions.CreateFileFromTemplateDialog;
 import com.intellij.ide.actions.NewFileActionWithCategory;
+import com.intellij.ide.fileTemplates.FileTemplate;
+import com.intellij.ide.fileTemplates.FileTemplateManager;
+import com.intellij.ide.fileTemplates.FileTemplateUtil;
 import com.intellij.ide.util.DirectoryChooserUtil;
 import com.intellij.openapi.actionSystem.ActionUpdateThread;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.actionSystem.CommonDataKeys;
 import com.intellij.openapi.actionSystem.LangDataKeys;
-import com.intellij.openapi.actionSystem.PlatformCoreDataKeys;
+import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.module.Module;
 import com.intellij.openapi.project.DumbAwareAction;
 import com.intellij.openapi.project.Project;
@@ -22,14 +25,17 @@ import com.intellij.psi.PsiDirectory;
 import com.intellij.psi.PsiFileSystemItem;
 import com.intellij.psi.SmartPointerManager;
 import com.intellij.psi.SmartPsiElementPointer;
+import com.intellij.python.pyproject.model.api.PyProjectDataKeys;
 import com.intellij.util.EmptyConsumer;
+import com.jetbrains.python.PyNames;
 import com.jetbrains.python.namespacePackages.PyNamespacePackagesService;
 import com.jetbrains.python.namespacePackages.PyNamespacePackagesStatisticsCollector;
-import com.jetbrains.python.refactoring.move.PyMoveRefactoringUtil;
+import com.jetbrains.python.project.PyProject;
 import com.jetbrains.python.sourceRoots.PySourceRootsBundle;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NonNls;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.function.Consumer;
 
@@ -37,6 +43,7 @@ import java.util.function.Consumer;
 public final class CreatePackageAction extends DumbAwareAction implements NewFileActionWithCategory {
   private static final @NonNls String NAMESPACE_PACKAGE_TYPE = "Namespace Package";
   private static final @NonNls String ORDINARY_PACKAGE_TYPE = "Package";
+  private static final Logger LOG = Logger.getInstance(CreatePackageAction.class);
 
   @Override
   public void actionPerformed(@NotNull AnActionEvent e) {
@@ -51,8 +58,10 @@ public final class CreatePackageAction extends DumbAwareAction implements NewFil
     final PsiDirectory directory = DirectoryChooserUtil.getOrChooseDirectory(view);
     if (directory == null) return;
 
-    Module module = e.getData(PlatformCoreDataKeys.MODULE);
-    if (module == null) return;
+    // A directory outside of a Python project still gets an ordinary package. A namespace package is marked in the
+    // module service of its Python project, so it needs one.
+    final PyProject pyProject = e.getData(PyProjectDataKeys.PY_PROJECT);
+    @SuppressWarnings("deprecation") final Module module = pyProject == null ? null : pyProject.getResidesOnModule();
 
     final CreateFileFromTemplateDialog.Builder builder = createDialogBuilder(project);
 
@@ -110,7 +119,7 @@ public final class CreatePackageAction extends DumbAwareAction implements NewFil
         PsiFileSystemItem element = getCreatedElement();
         final PsiDirectory restoredDirectory = directoryPointer.getElement();
         if (element instanceof PsiDirectory && restoredDirectory != null) {
-          PyMoveRefactoringUtil.createInitPyInHierarchy((PsiDirectory)element, restoredDirectory);
+          createInitPyInHierarchy((PsiDirectory)element, restoredDirectory);
         }
       }
     };
@@ -119,7 +128,7 @@ public final class CreatePackageAction extends DumbAwareAction implements NewFil
   private static CreateDirectoryOrPackageHandler getNewNamespacePackageHandler(@NotNull Project project,
                                                                                @NotNull PsiDirectory directory,
                                                                                @NotNull SmartPsiElementPointer<PsiDirectory> directoryPointer,
-                                                                               @NotNull Module module) {
+                                                                               @Nullable Module module) {
     return new CreateDirectoryOrPackageHandler(project, directory, false, ".") {
       @Override
       protected void createDirectories(String subDirName) {
@@ -136,7 +145,7 @@ public final class CreatePackageAction extends DumbAwareAction implements NewFil
         if (element == null) return;
 
         VirtualFile topmostCreatedDirectory = lastElement.getVirtualFile();
-        if (topmostCreatedDirectory == null) return;
+        if (topmostCreatedDirectory == null || module == null) return;
         PyNamespacePackagesService.getInstance(module).toggleMarkingAsNamespacePackage(topmostCreatedDirectory);
       }
     };
@@ -190,5 +199,32 @@ public final class CreatePackageAction extends DumbAwareAction implements NewFil
       return false;
     }
     return true;
+  }
+
+  public static void createInitPyInHierarchy(@NotNull PsiDirectory created, @NotNull PsiDirectory ancestor) {
+    if (created.equals(ancestor)) {
+      createInitPy(created);
+      return;
+    }
+    do {
+      createInitPy(created);
+      created = created.getParent();
+    }
+    while (created != null && !created.equals(ancestor));
+  }
+
+  private static void createInitPy(@NotNull PsiDirectory directory) {
+    final FileTemplateManager fileTemplateManager = FileTemplateManager.getInstance(directory.getProject());
+    final FileTemplate template = fileTemplateManager.getInternalTemplate("Python Script");
+    if (directory.findFile(PyNames.INIT_DOT_PY) != null) {
+      return;
+    }
+
+    try {
+      FileTemplateUtil.createFromTemplate(template, PyNames.INIT_DOT_PY, fileTemplateManager.getDefaultProperties(), directory);
+    }
+    catch (Exception e) {
+      LOG.error(e);
+    }
   }
 }

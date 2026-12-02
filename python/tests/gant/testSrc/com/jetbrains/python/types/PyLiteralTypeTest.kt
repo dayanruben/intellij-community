@@ -8,7 +8,6 @@ import com.intellij.idea.TestFor
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.runReadActionBlocking
 import com.intellij.openapi.util.registry.Registry
-import com.intellij.python.community.testFramework.fixme
 import com.intellij.testFramework.junit5.TestDisposable
 import com.jetbrains.python.codeInsight.controlflow.PyTypeAssertionEvaluator
 import com.jetbrains.python.fixtures.PyCodeInsightTestCase
@@ -16,6 +15,7 @@ import com.jetbrains.python.inspections.PyUnreachableCodeInspection
 import com.jetbrains.python.psi.LanguageLevel
 import com.jetbrains.python.psi.PyFile
 import com.jetbrains.python.psi.types.PyLiteralType
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Nested
@@ -307,6 +307,18 @@ class PyLiteralTypeTest : PyCodeInsightTestCase() {
       #│     ^^^^^^^^^ ERROR Unresolved reference 'undefined'
       #└ TYPE Literal[1, 2, "foo", 5] | None
       """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-94473"])
+    fun `bool is assignable to the union of its two literals`() = test("""
+      from typing import Literal
+
+      def f(b: bool, o: bool | None) -> None:
+          x: Literal[True, False] = b
+          y: Literal[True, False] | None = o
+          z: Literal[True] = b # WARNING Expected type 'Literal[True]', got 'bool' instead
+          w: Literal[True, 1] = b # WARNING Expected type 'Literal[True, 1]', got 'bool' instead
+      """.trimIndent())
   }
 
   @Nested
@@ -545,6 +557,15 @@ class PyLiteralTypeTest : PyCodeInsightTestCase() {
 
   @Nested
   inner class LiteralNarrowingViaMembership {
+    @Test
+    @TestFor(issues = ["PY-94473"])
+    fun `optional bool outside both bool literals is None`() = test("""
+      def f(a: bool | None):
+          if a not in (True, False):
+              expr = a
+      #       └ TYPE None
+      """.trimIndent())
+
     @Test
     fun `narrow int by membership in tuple`() = test("""
       def f(a: int):
@@ -1490,6 +1511,24 @@ class PyLiteralTypeTest : PyCodeInsightTestCase() {
   }
 
   @Test
+  @TestFor(issues = ["PY-92769"])
+  fun `union of a literal type and its class form keeps both forms`() = test("""
+    from typing import Literal
+
+    def f(res: Literal[1] | type[Literal[1]]): ...
+    #     └ TYPE Literal[1] | type[Literal[1]]
+    """.trimIndent())
+
+  @Test
+  @TestFor(issues = ["PY-92769"])
+  fun `union of class forms of literal types`() = test("""
+    from typing import Literal
+
+    def f(res: type[Literal[1]] | type[Literal[2]]): ...
+    #     └ TYPE type[Literal[1, 2]]
+    """.trimIndent())
+
+  @Test
   @TestFor(issues = ["PY-92769"], classes = [PyLiteralType::class])
   fun `class form of a literal type is not equal to its instance form`() {
     val file = myFixture.configureByText("a.py", "") as PyFile
@@ -1497,9 +1536,9 @@ class PyLiteralTypeTest : PyCodeInsightTestCase() {
       val instanceForm = PyLiteralType.intLiteral(file, BigInteger.ONE)!!
       val classForm = instanceForm.toClass()
       assertTrue(classForm.isDefinition)
-      fixme<AssertionError>("PY-92769 PyLiteralType.equals ignores isDefinition", "expected: not equal but was: <PyLiteralType: 1>") {
-        assertNotEquals(instanceForm, classForm)
-      }
+      assertNotEquals(instanceForm, classForm)
+      assertEquals(instanceForm, classForm.toInstance())
+      assertEquals(instanceForm.hashCode(), classForm.toInstance().hashCode())
     }
   }
 }

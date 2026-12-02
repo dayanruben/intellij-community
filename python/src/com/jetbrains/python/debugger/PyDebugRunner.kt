@@ -37,11 +37,9 @@ import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.module.Module
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.roots.ModuleRootManager
 import com.intellij.openapi.util.Key
 import com.intellij.openapi.util.registry.Registry
 import com.intellij.openapi.util.text.StringUtil
-import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.python.sdk.backend.NativePythonInterpreter
 import com.intellij.python.sdk.backend.PythonInterpreterDetails
 import com.intellij.python.sdk.backend.TargetPythonInterpreter
@@ -66,6 +64,9 @@ import com.jetbrains.python.console.PythonDebugConsoleCommunication
 import com.jetbrains.python.console.PythonDebugLanguageConsoleView
 import com.jetbrains.python.console.pydev.ConsoleCommunicationListener
 import com.jetbrains.python.debugger.settings.PyDebuggerSettings
+import com.jetbrains.python.project.pyProject
+import com.jetbrains.python.project.contentRoots
+import com.jetbrains.python.project.dependencies
 import com.jetbrains.python.psi.LanguageLevel
 import com.jetbrains.python.run.AbstractPythonRunConfiguration
 import com.jetbrains.python.run.CommandLinePatcher
@@ -626,14 +627,9 @@ open class PyDebugRunner : AsyncProgramRunner<RunnerSettings>() {
     }
 
     private fun addProjectRootsToEnv(module: Module, environment: EnvironmentController) {
-      val moduleRootManager = ModuleRootManager.getInstance(module)
-      val contentRoots = moduleRootManager.contentRoots.asSequence() + getDependenciesContentRoots(module)
-      environment.putTargetPathsValue(IDE_PROJECT_ROOTS, contentRoots.map { it.path }.toList())
-    }
-
-    private fun getDependenciesContentRoots(module: Module): Sequence<VirtualFile> {
-      val moduleRootManager = ModuleRootManager.getInstance(module)
-      return moduleRootManager.dependencies.asSequence().flatMap { ModuleRootManager.getInstance(it).contentRoots.asSequence() }
+      val pyProject = module.pyProject
+      val contentRoots = pyProject?.contentRoots.orEmpty() + pyProject?.dependencies.orEmpty().flatMap { it.contentRoots }
+      environment.putTargetPathsValue(IDE_PROJECT_ROOTS, contentRoots.map { it.path })
     }
 
     private fun addSdkRootsToEnv(environmentController: EnvironmentController, runConfiguration: AbstractPythonRunConfiguration<*>) {

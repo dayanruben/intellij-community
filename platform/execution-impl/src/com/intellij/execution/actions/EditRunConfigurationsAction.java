@@ -5,7 +5,8 @@ package com.intellij.execution.actions;
 import com.intellij.execution.ExecutionBundle;
 import com.intellij.execution.RunnerAndConfigurationSettings;
 import com.intellij.execution.impl.EditConfigurationsDialog;
-import com.intellij.execution.impl.ProjectRunConfigurationConfigurable;
+import com.intellij.execution.impl.RunConfigurableKt;
+import com.intellij.execution.ui.FrameRunConfigurations;
 import com.intellij.execution.ui.RunToolbarPopupKt;
 import com.intellij.icons.AllIcons;
 import com.intellij.openapi.actionSystem.ActionPlaces;
@@ -34,12 +35,9 @@ public final class EditRunConfigurationsAction extends DumbAwareAction {
     }
     RunnerAndConfigurationSettings configurationSettings = e.getData(RunToolbarPopupKt.RUN_CONFIGURATION_KEY);
     if (configurationSettings != null) {
-      new EditConfigurationsDialog(project, new ProjectRunConfigurationConfigurable(project) {
-        @Override
-        protected RunnerAndConfigurationSettings getInitialSelectedConfiguration() {
-          return configurationSettings;
-        }
-      }, e.getDataContext()).show();
+      // the configuration can belong to another run project of the frame than the project of the event
+      new EditConfigurationsDialog(project, RunConfigurableKt.createRunConfigurationConfigurable(project, configurationSettings),
+                                   e.getDataContext()).show();
     }
     else {
       new EditConfigurationsDialog(project, e.getDataContext()).show();
@@ -52,7 +50,10 @@ public final class EditRunConfigurationsAction extends DumbAwareAction {
     // we always show it enabled even in DumbMode,
     // 99% chances there will be some editable run configuration inside
     // and we don't want to check heavy conditions here
-    presentation.setEnabled(true);
+    // without a project, the action opens the templates of the default project
+    Project project = e.getProject();
+    // a frame without a run project has only the configurations of its frame owner, and they are not for the user
+    presentation.setEnabled(project == null || (!project.isDisposed() && !FrameRunConfigurations.runProjectsOf(project).isEmpty()));
 
     if (e.getData(RunToolbarPopupKt.RUN_CONFIGURATION_KEY) != null) {
       presentation.setText(ExecutionBundle.message("choose.run.popup.edit"));

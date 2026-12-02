@@ -378,6 +378,14 @@
                      groupPathKey="INSP.GROUP.python" groupKey="INSP.GROUP.python.general" key="INSP.NAME.lazy.import"
                      enabledByDefault="true" level="ERROR"
                      implementationClass="com.jetbrains.python.inspections.PyLazyImportInspection"/>
+    <localInspection language="Python" shortName="PyRedundantLazyImportInspection" suppressId="PyRedundantLazyImport" bundle="messages.PyPsiBundle"
+                     groupPathKey="INSP.GROUP.python" groupKey="INSP.GROUP.python.general" key="INSP.NAME.redundant.lazy.import"
+                     enabledByDefault="true" level="WEAK WARNING"
+                     implementationClass="com.jetbrains.python.inspections.PyRedundantLazyImportInspection"/>
+    <localInspection language="Python" shortName="PyLazyImportIntrospectionInspection" suppressId="PyLazyImportIntrospection" bundle="messages.PyPsiBundle"
+                     groupPathKey="INSP.GROUP.python" groupKey="INSP.GROUP.python.general" key="INSP.NAME.lazy.import.introspection"
+                     enabledByDefault="true" level="WARNING"
+                     implementationClass="com.jetbrains.python.inspections.PyLazyImportIntrospectionInspection"/>
     <localInspection language="Python" shortName="PyGlobalUndefinedInspection" suppressId="PyGlobalUndefined" bundle="messages.PyPsiBundle"
                      groupPathKey="INSP.GROUP.python" groupKey="INSP.GROUP.python.general"
                      key="INSP.NAME.global.undefined" enabledByDefault="true" level="WEAK WARNING"
@@ -969,14 +977,9 @@
     <registryKey defaultValue="8"
                  description="Maximum nesting depth of control-flow type assumptions (AssumptionContext). Beyond it, type inference falls back to the un-narrowed context to avoid StackOverflowError/heap exhaustion on pathological def-use/operator chains."
                  key="python.control.flow.assumption.max.depth"/>
-    <registryKey defaultValue="true"
-                 description="Enable pyi stubs distributed with numpy (see https://github.com/numpy/numpy/issues/18565)"
-                 key="enable.numpy.pyi.stubs"/>
     <registryKey defaultValue="false"
                  description="Enable pyi tensorflow stubs in Typeshed"
                  key="enable.tensorflow.pyi.stubs"/>
-    <registryKey key="python.explicit.namespace.packages" defaultValue="true" restartRequired="true"
-                 description="Require marking namespace packages explicitly, treat regular directories as implicit source roots"/>
     <registryKey key="python.type.hints.literal.string" defaultValue="true"
                  description="When enabled, activates LiteralString inference for Python string literals" />
     <registryKey key="python.optimized.type.eval.context" defaultValue="true"
@@ -1009,7 +1012,6 @@
     <virtualFileCustomDataProvider implementation="com.jetbrains.python.formatter.PyCodeStyleSettingsProvider"/>
     <projectSettings service="com.jetbrains.python.findUsages.PyFindUsagesOptions"/>
     <applicationSettings service="com.jetbrains.python.documentation.PythonDocumentationMap"/>
-    <internalFileTemplate name="Python Script"/>
   </extensions>
 
   <extensionPoints>
@@ -1091,7 +1093,6 @@
     <pyReferenceResolveProvider implementation="com.jetbrains.python.psi.resolve.PyForwardReferenceResolveProvider"/>
     <inspectionExtension implementation="com.jetbrains.python.pyi.PyiInspectionExtension"/>
     <inspectionExtension implementation="com.jetbrains.python.codeInsight.typing.PyTypingInspectionExtension"/>
-    <customPackageIdentifier implementation="com.jetbrains.python.pyi.PyiCustomPackageIdentifier"/>
     <knownDecoratorProvider implementation="com.jetbrains.python.psi.PyStdKnownDecoratorProvider"/>
     <pyClassMembersProvider implementation="com.jetbrains.python.codeInsight.stdlib.PyDataclassClassMembersProvider"/>
 
@@ -1112,9 +1113,6 @@
     <!-- NumPy -->
     <typeProvider id="numpyDocStringTypeProvider" implementation="com.jetbrains.python.numpy.codeInsight.NumpyDocStringTypeProvider"
                   order="before pythonDocstringTypeProvider, after pyTypingTypeProvider"/>
-    <pyClassMembersProvider implementation="com.jetbrains.python.numpy.codeInsight.NumpyClassMembersProvider"/>
-    <resolveResultRater implementation="com.jetbrains.python.numpy.codeInsight.NumpyResolveRater"/>
-    <pyiStubSuppressor implementation="com.jetbrains.python.numpy.codeInsight.NumpyPyiStubsSuppressor"/>
 
     <!--stdlib-->
     <canonicalPathProvider implementation="com.jetbrains.python.codeInsight.stdlib.PyStdlibCanonicalPathProvider"/>
@@ -1132,8 +1130,6 @@
     <!-- This provider should be able to override the results on anything else, including types coming from .pyi stubs -->
     <typeProvider id="pyStdlibTypeProvider" implementation="com.jetbrains.python.codeInsight.stdlib.PyStdlibTypeProvider" order="first"/>
     <pyClassMembersProvider implementation="com.jetbrains.python.codeInsight.stdlib.PyOverridingClassDunderMembersProvider"/>
-    <pyClassMembersProvider implementation="com.jetbrains.python.codeInsight.stdlib.PyStdlibClassMembersProvider"/>
-    <pyModuleMembersProvider implementation="com.jetbrains.python.codeInsight.stdlib.PyStdlibOverridingModuleMembersProvider"/>
     <typeCheckerExtension implementation="com.jetbrains.python.codeInsight.stdlib.PyDataclassInstanceProtocolTypeCheckerExtension"/>
     <typeCheckerExtension implementation="com.jetbrains.python.codeInsight.stdlib.PyDataclassInitVarTypeCheckerExtension"/>
 

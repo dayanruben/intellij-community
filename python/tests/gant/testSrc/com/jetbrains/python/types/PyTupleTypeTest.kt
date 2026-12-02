@@ -306,6 +306,257 @@ class PyTupleTypeTest : PyCodeInsightTestCase() {
   }
 
   @Nested
+  inner class TupleFromComprehension {
+    @Test
+    @TestFor(issues = ["PY-51542"])
+    fun `generator over a tuple keeps the item types`() = test("""
+      expr = tuple(v for v in (1, 2))
+      #└ TYPE tuple[Literal[1], Literal[2]]
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-51542"])
+    fun `list comprehension over a tuple keeps the item types`() = test("""
+      expr = tuple([v for v in (1, 2)])
+      #└ TYPE tuple[Literal[1], Literal[2]]
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-51542"])
+    fun `generator over a tuple parameter keeps the item types`() = test("""
+      def f(t: tuple[int, str]):
+          expr = tuple(v for v in t)
+      #   └ TYPE tuple[int, str]
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-51542"])
+    fun `generator over a tuple matches a tuple annotation of the same length`() = test("""
+      t: tuple[int, int] = tuple(v for v in (1, 2))
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-51542"])
+    fun `generator over an empty tuple gives an empty tuple`() = test("""
+      expr = tuple(v for v in ())
+      #└ TYPE tuple[()]
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-51542"])
+    fun `generator over a named tuple gives a plain tuple`() = test("""
+      from typing import NamedTuple
+
+      class P(NamedTuple):
+          x: int
+          y: str
+
+      def f(p: P):
+          expr = tuple(v for v in p)
+      #   └ TYPE tuple[int, str]
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-51542"])
+    fun `builtin tuple called through an alias`() = test("""
+      make = tuple
+      expr = make(v for v in (1, 2))
+      #└ TYPE tuple[Literal[1], Literal[2]]
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-51542"])
+    fun `condition on the target keeps the truthy items`() = test("""
+      expr = tuple(v for v in (0, 1, "") if v)
+      #└ TYPE tuple[Literal[1]]
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-51542"])
+    fun `negated condition on the target keeps the falsy items`() = test("""
+      expr = tuple(v for v in (0, 1, "") if not v)
+      #└ TYPE tuple[Literal[0], Literal[""]]
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-51542"])
+    fun `always false condition keeps no item`() = test("""
+      from typing import Final
+
+      DEBUG: Final = False
+      expr = tuple(v for v in (1, 2) if DEBUG)
+      #└ TYPE tuple[()]
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-51542"])
+    fun `always true condition keeps every item`() = test("""
+      expr = tuple(v for v in (1, 2) if True)
+      #└ TYPE tuple[Literal[1], Literal[2]]
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-51542"])
+    fun `unknown condition gives the union of the ordered subsequences`() = test("""
+      def f(c: bool):
+          expr = tuple(v for v in (1, 2) if c)
+      #   └ TYPE tuple[()] | tuple[Literal[1]] | tuple[Literal[2]] | tuple[Literal[1], Literal[2]]
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-51542"])
+    fun `only items with an unknown condition are optional`() = test("""
+      def f(x: int):
+          expr = tuple(v for v in (0, 1, x) if v)
+      #   └ TYPE tuple[Literal[1]] | tuple[Literal[1], int]
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-51542"])
+    fun `an item that one if clause drops is not in the result`() = test("""
+      def f(c: bool):
+          expr = tuple(v for v in (0, 1, 2) if v if c)
+      #   └ TYPE tuple[()] | tuple[Literal[1]] | tuple[Literal[2]] | tuple[Literal[1], Literal[2]]
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-51542"])
+    fun `more than six unknown items give a tuple of variable length`() = test("""
+      def f(c: bool, t: tuple[int, int, int, int, int, int, int]):
+          expr = tuple(v for v in t if c)
+      #   └ TYPE tuple[int, ...]
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-51542"])
+    fun `generator over a tuple of variable length gives a tuple of variable length`() = test("""
+      def f(t: tuple[int, ...]):
+          expr = tuple(v for v in t)
+      #   └ TYPE tuple[int, ...]
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-51542"])
+    fun `condition that uses the target in an expression keeps the items optional`() = test("""
+      expr = tuple(v for v in (1, 2) if v > 1)
+      #└ TYPE tuple[()] | tuple[Literal[1]] | tuple[Literal[2]] | tuple[Literal[1], Literal[2]]
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-51542"])
+    fun `element other than the target gives a tuple of variable length`() = test("""
+      expr = tuple(str(v) for v in (1, 2))
+      #└ TYPE tuple[str, ...]
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-51542"])
+    fun `two for clauses give the product of the items`() = test("""
+      expr = tuple(v for v in (1, 2) for w in (3, 4))
+      #└ TYPE tuple[Literal[1], Literal[1], Literal[2], Literal[2]]
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-51542"])
+    fun `element of the inner for clause`() = test("""
+      expr = tuple(w for v in (1, 2) for w in (3, 4))
+      #└ TYPE tuple[Literal[3], Literal[4], Literal[3], Literal[4]]
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-51542"])
+    fun `condition between the for clauses filters the outer items`() = test("""
+      expr = tuple(w for v in (0, 1) if v for w in ("a", "b"))
+      #└ TYPE tuple[Literal["a"], Literal["b"]]
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-51542"])
+    fun `inner iterable from the outer target of one tuple type`() = test("""
+      expr = tuple(w for v in ((1, 2), (1, 2)) for w in v)
+      #└ TYPE tuple[Literal[1], Literal[2], Literal[1], Literal[2]]
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-51542"])
+    fun `inner iterable from the outer target of different lengths gives a tuple of variable length`() = test("""
+      expr = tuple(w for v in ((1, 2), (3,)) for w in v)
+      #└ TYPE tuple[Literal[1, 2, 3], ...]
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-51542"])
+    fun `two for clauses with the same target name give a tuple of variable length`() = test("""
+      expr = tuple(v for v in (1, 2) for v in (3, 4))
+      #└ TYPE tuple[Literal[3, 4], ...]
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-51542"])
+    fun `condition after the inner for clause on the inner target`() = test("""
+      expr = tuple(w for v in (1, 2) for w in (0, 3) if w)
+      #└ TYPE tuple[Literal[3], Literal[3]]
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-51542"])
+    fun `condition after the inner for clause on the outer target`() = test("""
+      expr = tuple(w for v in (0, 1) for w in (5, 6) if v)
+      #└ TYPE tuple[Literal[5], Literal[6]]
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-51542"])
+    fun `empty inner loop gives an empty tuple`() = test("""
+      expr = tuple(v for v in (1, 2) for w in ())
+      #└ TYPE tuple[()]
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-51542"])
+    fun `three for clauses give the items in the order of the nested loops`() = test("""
+      expr = tuple((u) for u in (1, 2) for v in (3,) for w in ("a", "b"))
+      #└ TYPE tuple[Literal[1], Literal[1], Literal[2], Literal[2]]
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-51542"])
+    fun `unknown condition between the for clauses decides once for each outer item`() = test("""
+      def f(c: bool):
+          expr = tuple(w for v in (1, 2, 3, 4) if c for w in (5, 6))
+      #   └ TYPE tuple[()] | tuple[Literal[5], Literal[6]] | tuple[Literal[5], Literal[6], Literal[5], Literal[6]] | tuple[Literal[5], Literal[6], Literal[5], Literal[6], Literal[5], Literal[6]] | tuple[Literal[5], Literal[6], Literal[5], Literal[6], Literal[5], Literal[6], Literal[5], Literal[6]]
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-51542"])
+    fun `first iterable with the name of a later target is the outer variable`() = test("""
+      w = (1, 2)
+      expr = tuple(v for v in w for w in (3, 4))
+      #└ TYPE tuple[Literal[1], Literal[1], Literal[2], Literal[2]]
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-51542"])
+    fun `product of more than 256 items gives a tuple of variable length`() = test("""
+      def f(t: tuple[int, int, int, int, int, int, int, int, int, int, int, int, int, int, int, int, int]):
+          expr = tuple(v for v in t for w in t)
+      #   └ TYPE tuple[int, ...]
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-51542"])
+    fun `qualified target does not bind the name in the element`() = test("""
+      class X:
+          v: int
+
+      x = X()
+      v = "s"
+      expr = tuple(v for x.v in (1, 2))
+      #└ TYPE tuple[Literal["s"], ...]
+      """.trimIndent())
+  }
+
+  @Nested
   inner class Iteration {
     @Test
     fun `tuple iteration type`() = test("""

@@ -7,6 +7,7 @@ import com.intellij.util.concurrency.annotations.RequiresEdt
 import org.jetbrains.annotations.ApiStatus
 import org.jetbrains.plugins.terminal.TerminalEmulatorType
 import org.jetbrains.plugins.terminal.fus.TerminalStartupFusInfo
+import org.jetbrains.plugins.terminal.persistentSessions.TerminalPersistentSessionId
 import org.jetbrains.plugins.terminal.startup.TerminalProcessType
 import java.util.concurrent.CompletableFuture
 
@@ -111,6 +112,15 @@ interface TerminalToolWindowTabBuilder {
    * Such a tab is restored as a command re-run with nothing waiting for its result.
    */
   fun restoreOnProjectReopen(restore: Boolean): TerminalToolWindowTabBuilder
+
+  /**
+   * The id of the persistent session of a restored tab, from its stored state.
+   * Without it, the builder makes a new id.
+   * A tab gets no id when [restoreOnProjectReopen] is `false`. It gets no new id when the persistent sessions are not allowed.
+   * Then it keeps a stored id only while a backend runs persistent sessions, and its start ends the session of the id.
+   */
+  @ApiStatus.Internal
+  fun persistentSessionId(id: TerminalPersistentSessionId): TerminalToolWindowTabBuilder
 
   /**
    * Whether to add the tab to the Terminal tool window or create the detached tab.

@@ -3,13 +3,19 @@ package com.intellij.openapi.fileEditor
 
 import com.intellij.ide.IdeBundle
 import com.intellij.ide.IdeEventQueue
+import com.intellij.ide.SelectInContext
+import com.intellij.ide.SelectInTarget
 import com.intellij.ide.actions.OpenInRightSplitAction
 import com.intellij.ide.actions.Switcher
 import com.intellij.ide.dnd.LinuxDragAndDropSupport.uriListFlavor
 import com.intellij.ide.impl.OpenProjectTask
+import com.intellij.ide.projectView.impl.nodes.PsiFileNode
 import com.intellij.ide.ui.UISettings
 import com.intellij.ide.ui.UISettingsState
+import com.intellij.injected.editor.DocumentWindow
+import com.intellij.injected.editor.VirtualFileWindow
 import com.intellij.mock.Mock
+import com.intellij.notebook.editor.BackedVirtualFile
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.DataContext
 import com.intellij.openapi.actionSystem.IdeActions
@@ -93,7 +99,9 @@ import com.intellij.openapi.wm.IdeFocusManager
 import com.intellij.openapi.wm.IdeFrame
 import com.intellij.platform.backend.navigation.NavigationRequest
 import com.intellij.platform.fileEditor.FileEntry
+import com.intellij.platform.ide.navigation.NavigationOptions
 import com.intellij.platform.ide.navigation.NavigationService
+import com.intellij.platform.ide.navigation.RequestedEditor
 import com.intellij.platform.ide.progress.BackgroundTaskOwner
 import com.intellij.platform.ide.progress.TaskCancellation
 import com.intellij.platform.ide.progress.TaskSupport
@@ -913,6 +921,321 @@ class FileEditorManagerTest {
     }
     finally {
       withContext(Dispatchers.EDT) { manager.closeFile(file) }
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = [false, true])
+  fun testOpenFileDescriptorNavigationDoesNotBlockEdt(subclass: Boolean): Unit = timeoutRunBlocking {
+    val file = getSourceFile("1.txt")
+    val started = CompletableDeferred<Unit>()
+    val proceed = CompletableDeferred<Unit>()
+    registerGatedProvider(file, started, proceed)
+    // a subclass that keeps `navigate` navigates the same way as the base class
+    val descriptor = if (subclass) object : OpenFileDescriptor(project, file) {} else OpenFileDescriptor(project, file)
+    val request = readAction {
+      assertThatNotNull(descriptor.navigationRequest())
+    }
+    val navigation = async {
+      NavigationService.getInstance(project).navigate(request)
+    }
+    try {
+      started.await()
+      withContext(Dispatchers.EDT) {
+        assertThat(navigation.isCompleted).isFalse()
+        assertThat(Thread.currentThread().stackTrace.map { it.methodName }).doesNotContain(::blockingWaitForCompositeFileOpen.name)
+      }
+      proceed.complete(Unit)
+      navigation.await()
+      withContext(Dispatchers.EDT) {
+        assertThat(manager.isFileOpen(file)).isTrue()
+      }
+    }
+    finally {
+      proceed.complete(Unit)
+      navigation.cancelAndJoin()
+    }
+  }
+
+  @ParameterizedTest
+  @CsvSource("false,false", "false,true", "true,false", "true,true")
+  fun testProjectViewFileNodeNavigationDoesNotBlockEdt(subclass: Boolean, requestFocus: Boolean): Unit = timeoutRunBlocking {
+    val file = getSourceFile("1.txt")
+    val started = CompletableDeferred<Unit>()
+    val proceed = CompletableDeferred<Unit>()
+    registerGatedProvider(file, started, proceed)
+    val node = readAction {
+      val psiFile = assertThatNotNull(PsiManager.getInstance(project).findFile(file))
+      // a subclass that keeps `navigate` navigates the same way as the base class
+      if (subclass) object : PsiFileNode(project, psiFile, null) {} else PsiFileNode(project, psiFile, null)
+    }
+    val navigation = launch {
+      node.navigateAsync(requestFocus)
+    }
+    try {
+      started.await()
+      withContext(Dispatchers.EDT) {
+        assertThat(navigation.isCompleted).isFalse()
+        assertThat(Thread.currentThread().stackTrace.map { it.methodName }).doesNotContain(::blockingWaitForCompositeFileOpen.name)
+      }
+      proceed.complete(Unit)
+      navigation.join()
+      withContext(Dispatchers.EDT) {
+        assertThat(manager.isFileOpen(file)).isTrue()
+      }
+    }
+    finally {
+      proceed.complete(Unit)
+      navigation.cancelAndJoin()
+    }
+  }
+
+  @Test
+  fun testProjectViewFileNodeKeepsNavigationOfSubclass(): Unit = timeoutRunBlocking {
+    val file = getSourceFile("1.txt")
+    val navigatedOnEdt = CompletableDeferred<Boolean>()
+    val node = readAction {
+      val psiFile = assertThatNotNull(PsiManager.getInstance(project).findFile(file))
+      object : PsiFileNode(project, psiFile, null) {
+        override fun navigate(requestFocus: Boolean, preserveState: Boolean) {
+          navigatedOnEdt.complete(ApplicationManager.getApplication().isDispatchThread)
+        }
+      }
+    }
+
+    node.navigateAsync(true)
+    assertThat(navigatedOnEdt.await()).isTrue()
+    withContext(Dispatchers.EDT) {
+      assertThat(manager.isFileOpen(file)).isFalse()
+    }
+  }
+
+  @Test
+  fun testEmptyTabClosesAfterDescriptorNavigation(): Unit = timeoutRunBlocking {
+    val target = getSourceFile("1.txt")
+    val started = CompletableDeferred<Unit>()
+    val publish = CompletableDeferred<Unit>()
+    val closed = CompletableDeferred<Unit>()
+    val selected = CompletableDeferred<Unit>()
+    val scope = childScope("Empty editor composite")
+    ExtensionPointName.create<EditorCompositeProvider>("com.intellij.editorCompositeProvider").point.registerExtension(
+      object : EditorCompositeProvider {
+        override fun createComposite(
+          project: Project, file: VirtualFile, window: EditorWindow, fileEntry: FileEntry?, hint: FileEditorOpenOptionsHint?,
+        ): EditorComposite? {
+          if (file != target) return null
+          val model = flow {
+            started.complete(Unit)
+            publish.await()
+            emit(EditorCompositeModel(emptyList()))
+          }
+          return EditorWithProviderComposite(file, model, project, scope).also {
+            Disposer.register(it, Disposable { closed.complete(Unit) })
+          }
+        }
+      }, disposable,
+    )
+    SelectInTarget.EP_NAME.getPoint(project).registerExtension(object : SelectInTarget, DumbAware {
+      override fun canSelect(context: SelectInContext): Boolean = context.virtualFile == target
+      override fun getWeight(): Float = -Float.MAX_VALUE
+      override fun selectIn(context: SelectInContext, requestFocus: Boolean) {
+        selected.complete(Unit)
+      }
+    }, disposable)
+
+    val request = readAction { assertThatNotNull(OpenFileDescriptor(project, target).navigationRequest()) }
+    val navigation = async { NavigationService.getInstance(project).navigate(request) }
+    try {
+      started.await()
+      publish.complete(Unit)
+      closed.await()
+      assertThat(navigation.await()).isTrue()
+      selected.await()
+      withContext(Dispatchers.EDT) { assertThat(manager.isFileOpen(target)).isFalse() }
+    }
+    finally {
+      publish.complete(Unit)
+      navigation.cancelAndJoin()
+      withContext(Dispatchers.EDT) { manager.closeFile(target) }
+    }
+  }
+
+  @Test
+  fun testDescriptorOpensOriginalFile(): Unit = timeoutRunBlocking {
+    val original = getSourceFile("1.txt")
+    val wrapper = object : LightVirtualFile("wrapper.txt"), BackedVirtualFile {
+      override fun getOriginFile(): VirtualFile = original
+    }
+    val request = readAction { assertThatNotNull(OpenFileDescriptor(project, wrapper).navigationRequest()) }
+
+    assertThat(NavigationService.getInstance(project).navigate(request)).isTrue()
+    withContext(Dispatchers.EDT) {
+      assertThat(manager.openFiles).containsExactly(original)
+    }
+  }
+
+  @Test
+  fun testDescriptorNavigatesInRequestedEditor(): Unit = timeoutRunBlocking {
+    val target = LightVirtualFile("target.txt", PlainTextFileType.INSTANCE, "target")
+    val other = LightVirtualFile("other.txt", PlainTextFileType.INSTANCE, "other")
+    try {
+      val composite = manager.openFile(target, FileEditorOpenOptions())
+      manager.openFile(other, FileEditorOpenOptions())
+      val editor = withContext(Dispatchers.EDT) {
+        composite.allEditors.filterIsInstance<TextEditor>().single().editor.also { EditorTestUtil.waitForLoading(it) }
+      }
+      val request = readAction { assertThatNotNull(OpenFileDescriptor(project, target, 3).navigationRequest()) }
+      val options = NavigationOptions.defaultOptions().requestFocus(false).requestedEditor(RequestedEditor.Specific(editor))
+
+      assertThat(NavigationService.getInstance(project).navigate(request, options)).isTrue()
+      withContext(Dispatchers.EDT) {
+        assertThat(editor.caretModel.offset).isEqualTo(3)
+        // the requested editor shows the file, so the navigation does not select its tab
+        assertThat(manager.selectedFiles).containsExactly(other)
+      }
+    }
+    finally {
+      withContext(Dispatchers.EDT) {
+        manager.closeFile(target)
+        manager.closeFile(other)
+      }
+    }
+  }
+
+  @Test
+  fun testRequestNavigateDoesNotWaitForEditors(): Unit = timeoutRunBlocking {
+    val file = LightVirtualFile("request.txt", PlainTextFileType.INSTANCE, "abcdef")
+    try {
+      val navigation = withContext(Dispatchers.EDT) {
+        OpenFileDescriptor(project, file, 3).requestNavigate(true).also {
+          // the open needs the EDT, which this block still holds
+          assertThat(it.isDone).isFalse()
+        }
+      }
+      navigation.await()
+      withContext(Dispatchers.EDT) {
+        val editor = assertThatNotNull(manager.selectedTextEditor)
+        EditorTestUtil.waitForLoading(editor)
+        assertThat(manager.selectedFiles).containsExactly(file)
+        assertThat(editor.caretModel.offset).isEqualTo(3)
+      }
+    }
+    finally {
+      withContext(Dispatchers.EDT) { manager.closeFile(file) }
+    }
+  }
+
+  @Test
+  fun testRequestNavigateKeepsNavigationOfDescriptorSubclass(): Unit = timeoutRunBlocking {
+    val file = getSourceFile("1.txt")
+    val navigatedOnEdt = CompletableDeferred<Boolean>()
+    val descriptor = object : OpenFileDescriptor(project, file) {
+      override fun navigate(requestFocus: Boolean) {
+        navigatedOnEdt.complete(ApplicationManager.getApplication().isDispatchThread)
+      }
+    }
+
+    descriptor.requestNavigate(true).await()
+    assertThat(navigatedOnEdt.await()).isTrue()
+    withContext(Dispatchers.EDT) {
+      assertThat(manager.isFileOpen(file)).isFalse()
+    }
+  }
+
+  @Test
+  fun testRequestNavigateUsesBlockingNavigateByDefault(): Unit = timeoutRunBlocking {
+    val descriptor = OpenFileDescriptor(project, getSourceFile("1.txt"))
+    val calledOnEdt = mutableListOf<Boolean>()
+    val navigator = object : FileNavigator {
+      override fun navigate(descriptor: OpenFileDescriptor, requestFocus: Boolean) {
+        calledOnEdt.add(ApplicationManager.getApplication().isDispatchThread)
+      }
+
+      override fun navigateInEditor(descriptor: OpenFileDescriptor, requestFocus: Boolean): Boolean = false
+    }
+
+    navigator.requestNavigate(descriptor, true).await()
+    assertThat(calledOnEdt).containsExactly(true)
+  }
+
+  @Test
+  fun testDescriptorUsesCustomFileNavigator(): Unit = timeoutRunBlocking {
+    val file = getSourceFile("1.txt")
+    val descriptor = OpenFileDescriptor(project, file)
+    val calls = mutableListOf<OpenFileDescriptor>()
+    val navigator = object : FileNavigatorImpl() {
+      override suspend fun navigate(descriptor: OpenFileDescriptor, requestFocus: Boolean, requestedEditor: Editor?) {
+        calls.add(descriptor)
+      }
+    }
+    ApplicationManager.getApplication().replaceService(FileNavigator::class.java, navigator, disposable)
+    val request = readAction { assertThatNotNull(descriptor.navigationRequest()) }
+
+    assertThat(NavigationService.getInstance(project).navigate(request)).isTrue()
+    assertThat(calls).containsExactly(descriptor)
+    withContext(Dispatchers.EDT) {
+      assertThat(manager.isFileOpen(file)).isFalse()
+    }
+  }
+
+  @Test
+  fun testCustomOpenFileDescriptorKeepsItsNavigation(): Unit = timeoutRunBlocking {
+    val file = getSourceFile("1.txt")
+    val navigated = CompletableDeferred<Boolean>()
+    val descriptor = object : OpenFileDescriptor(project, file) {
+      override fun navigate(requestFocus: Boolean) {
+        navigated.complete(requestFocus)
+      }
+    }
+    val request = readAction {
+      assertThatNotNull(descriptor.navigationRequest())
+    }
+
+    assertThat(NavigationService.getInstance(project).navigate(request)).isTrue()
+    assertThat(navigated.await()).isTrue()
+    withContext(Dispatchers.EDT) {
+      assertThat(manager.isFileOpen(file)).isFalse()
+    }
+  }
+
+  @Test
+  @RegistryKey(key = "hyperlink.ide.decompiler.open.file", value = "true")
+  fun testDescriptorNavigationDecompilesInBackground(): Unit = timeoutRunBlocking {
+    val fileType = object : UserBinaryFileType() {}
+    val file = BinaryLightVirtualFile("descriptor.bin", fileType, byteArrayOf(0))
+    val decompiledOnEdt = CompletableDeferred<Boolean>()
+    val decompiler = BinaryFileDecompiler {
+      decompiledOnEdt.complete(ApplicationManager.getApplication().isDispatchThread)
+      "before target after"
+    }
+    BinaryFileTypeDecompilers.getInstance().addExplicitExtension(fileType, decompiler, disposable)
+    val request = readAction { assertThatNotNull(OpenFileDescriptor(project, file).navigationRequest()) }
+    try {
+      assertThat(NavigationService.getInstance(project).navigate(request)).isTrue()
+      assertThat(decompiledOnEdt.await()).isFalse()
+      withContext(Dispatchers.EDT) {
+        val editor = assertThatNotNull(manager.selectedTextEditor)
+        EditorTestUtil.waitForLoading(editor)
+        assertThat(editor.document.text).isEqualTo("before target after")
+      }
+    }
+    finally {
+      withContext(Dispatchers.EDT) {
+        manager.closeFile(file)
+      }
+    }
+  }
+
+  @Test
+  fun testSuspendingOpenUsesOriginalFile(): Unit = timeoutRunBlocking {
+    val original = getSourceFile("1.txt")
+    val wrapper = object : LightVirtualFile("wrapper.txt"), BackedVirtualFile {
+      override fun getOriginFile(): VirtualFile = original
+    }
+
+    assertThat(manager.openFile(wrapper, FileEditorOpenOptions()).allEditors).isNotEmpty()
+    withContext(Dispatchers.EDT) {
+      assertThat(manager.openFiles).containsExactly(original)
     }
   }
 
@@ -1759,6 +2082,32 @@ class FileEditorManagerTest {
       .apply { if (useCurrentWindow) setUseCurrentWindow(true) }
       .navigate(true)
     assertThat(secondaryWindow.tabCount).describedAs(caseName).isEqualTo(expectedTabCount)
+  }
+
+  /**
+   * Checks that `findWindowToReuse` returns the window where `openFile` reuses the editor tab of the file.
+   * The file is open only in the other window of a split.
+   * The query must not change the current window.
+   */
+  @Test
+  fun testFindWindowToReuseMatchesOpenFile(): Unit = timeoutRunBlocking {
+    withContext(Dispatchers.EDT) {
+      val file = openSourceFile("1.txt", focusEditor = false)
+      val currentWindow = currentWindow()
+      val otherWindow = createVerticalSplitter(currentWindow)
+      manager.currentWindow = currentWindow
+      openSourceFile("2.txt", focusEditor = false)
+      manager.closeFile(file, currentWindow)
+      assertThat(manager.windows.single { it.isFileOpen(file) }).isSameAs(otherWindow)
+
+      val expectedComposite = assertThatNotNull(otherWindow.getComposite(file))
+      val options = FileEditorOpenOptions(reuseOpen = false, openMode = FileEditorManagerImpl.OpenMode.DEFAULT)
+      assertThat(manager.findWindowToReuse(file, options)).isSameAs(otherWindow)
+      assertThat(manager.currentWindow).isSameAs(currentWindow)
+
+      val composite = manager.openFile(file, null, options)
+      assertThat(composite).isSameAs(expectedComposite)
+    }
   }
 
   @Test
@@ -2764,6 +3113,30 @@ class FileEditorManagerTest {
   }
 
   /**
+   * [FileEditorManagerImpl.findWindowToReuse] returns the window where both `openFile` overloads reuse the editor tab of a file.
+   * The query rejects a wrapper of the file.
+   * Synchronous opening of the wrapper reuses the editor tab of the file.
+   */
+  @Test
+  fun testFindWindowToReuseRequiresOriginalFile(): Unit = timeoutRunBlocking(context = Dispatchers.UiWithModelAccess) {
+    val file = openSourceFile("1.txt", focusEditor = false)
+    val window = currentWindow()
+    val composite = assertThatNotNull(window.getComposite(file))
+    val options = FileEditorOpenOptions(openMode = FileEditorManagerImpl.OpenMode.DEFAULT)
+    assertThat(manager.findWindowToReuse(file, options)).isSameAs(window)
+    assertThat(manager.openFile(file, null, options)).isSameAs(composite)
+    assertThat(manager.openFile(file, options)).isSameAs(composite)
+
+    val virtualFiles = listOf(FakeVirtualFileWindow(file), FakeBackedVirtualFile(file))
+    for (wrapper in virtualFiles) {
+      assertFailsWith<IllegalArgumentException>(wrapper.javaClass.simpleName) {
+        manager.findWindowToReuse(wrapper, options)
+      }
+      assertThat(manager.openFile(wrapper, null, options)).describedAs(wrapper.javaClass.simpleName).isSameAs(composite)
+    }
+  }
+
+  /**
    * An editor a deferred selection notification can still reference after the file has been closed:
    * unlike a real text editor, [Mock.MyFileEditor] never becomes invalid.
    */
@@ -2790,6 +3163,24 @@ class FileEditorManagerTest {
       bean.pluginDescriptor = module
     }
     FileEditorProviderBean.EP_NAME.point.registerExtension(bean, providerDisposable)
+  }
+
+  /** Registers the only editor provider of [file]. It completes [started], then waits for [proceed] before it creates the editor. */
+  private fun registerGatedProvider(file: VirtualFile, started: CompletableDeferred<Unit>, proceed: CompletableDeferred<Unit>) {
+    registerProvider(object : MockFileEditorProvider(policy = FileEditorPolicy.HIDE_DEFAULT_EDITOR), AsyncFileEditorProvider {
+      override fun accept(project: Project, candidate: VirtualFile): Boolean = candidate == file
+
+      override suspend fun createFileEditor(
+        project: Project,
+        file: VirtualFile,
+        document: Document?,
+        editorCoroutineScope: CoroutineScope,
+      ): FileEditor {
+        started.complete(Unit)
+        proceed.await()
+        return createEditor(project, file)
+      }
+    })
   }
 
   /** Replaces the technology filter until the end of the test, see [TechnologyFilterForTest]. */
@@ -2926,6 +3317,21 @@ class FileEditorManagerTest {
     val file: VirtualFile,
     val secondaryWindow: EditorWindow,
   )
+
+  /**
+   * A [VirtualFileWindow] of [original], as for injected code.
+   * The test reads no document of it.
+   */
+  private class FakeVirtualFileWindow(private val original: VirtualFile) : LightVirtualFile(original.name), VirtualFileWindow {
+    override fun getDelegate(): VirtualFile = original
+
+    override fun getDocumentWindow(): DocumentWindow = throw UnsupportedOperationException()
+  }
+
+  /** A [BackedVirtualFile] of [original], as for a notebook. */
+  private class FakeBackedVirtualFile(private val original: VirtualFile) : LightVirtualFile(original.name), BackedVirtualFile {
+    override fun getOriginFile(): VirtualFile = original
+  }
 
   private class MyDumbAwareProvider : MockFileEditorProvider, DumbAware {
     constructor() : super("dumbAware")

@@ -46,12 +46,12 @@ public final class TerminalUtil {
     if (!connector.isConnected()) return false;
     var processTtyConnector = ShellTerminalWidget.getProcessTtyConnector(connector);
     if (processTtyConnector == null) return true;
+    if (processTtyConnector instanceof LocalTerminalTtyConnector localConnector) {
+      return hasRunningCommands(localConnector.getProcessHolder());
+    }
     var javaProcess = processTtyConnector.getProcess();
     var localResult = localProcessHasRunningCommands(javaProcess);
     if (localResult != null) return localResult;
-    if (processTtyConnector instanceof LocalTerminalTtyConnector localConnector) {
-      return TerminalEelProcessesKt.hasRunningCommandsBlocking(localConnector.getShellEelProcess());
-    }
     if (javaProcess instanceof RemoteSshProcess) {
       // No way to determine if `RemoteSshProcess` has child processes.
       // However, SSH processes spawned via EelApi are covered by
@@ -60,6 +60,16 @@ public final class TerminalUtil {
     }
     LOG.warn("Cannot determine if there are running processes: " + OS.CURRENT + ", " + javaProcess.getClass().getName());
     return false;
+  }
+
+  /// Determines if any command is running in the shell process, as [#hasRunningCommands(TtyConnector)] does.
+  /// That method calls this one after its soft thread assertions, so the annotations generate no assertion.
+  @RequiresReadLockAbsence(generateAssertion = false)
+  @RequiresBackgroundThread(generateAssertion = false)
+  private static boolean hasRunningCommands(@NotNull TerminalProcessHolder shellProcess) throws IllegalStateException {
+    var localResult = localProcessHasRunningCommands(shellProcess.getPtyProcess());
+    if (localResult != null) return localResult;
+    return TerminalEelProcessesKt.hasRunningCommandsBlocking(shellProcess);
   }
 
   /// Replace with [TerminalEelProcessesKt#hasRunningCommands] once it supports Windows.

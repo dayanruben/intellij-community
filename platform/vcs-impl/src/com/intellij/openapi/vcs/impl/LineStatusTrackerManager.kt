@@ -1,6 +1,4 @@
 // Copyright 2000-2025 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
-@file:Suppress("ReplacePutWithAssignment")
-
 package com.intellij.openapi.vcs.impl
 
 import com.google.common.collect.ConcurrentHashMultiset
@@ -16,18 +14,18 @@ import com.intellij.notification.NotificationAction
 import com.intellij.notification.NotificationType
 import com.intellij.notification.NotificationsManager
 import com.intellij.openapi.Disposable
-import com.intellij.openapi.application.ApplicationListener
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.ModalityState
+import com.intellij.openapi.application.WriteActionListener
 import com.intellij.openapi.application.asContextElement
+import com.intellij.openapi.application.ex.ApplicationManagerEx
 import com.intellij.openapi.application.impl.TestOnlyThreading
 import com.intellij.openapi.application.runInEdt
 import com.intellij.openapi.application.runReadActionBlocking
 import com.intellij.openapi.command.CommandEvent
 import com.intellij.openapi.command.CommandListener
 import com.intellij.openapi.command.CommandProcessor
-import com.intellij.openapi.components.ComponentManagerEx
 import com.intellij.openapi.components.service
 import com.intellij.openapi.components.serviceAsync
 import com.intellij.openapi.diagnostic.logger
@@ -48,6 +46,7 @@ import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.project.ProjectManager
 import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.util.Key
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vcs.CheckinProjectPanel
 import com.intellij.openapi.vcs.FileStatus
@@ -160,6 +159,8 @@ class LineStatusTrackerManager(
   companion object {
     private val LOG = logger<LineStatusTrackerManager>()
 
+    private val EDITOR_RELEASED_KEY = Key.create<Boolean>("LineStatusTrackerManager.EditorReleased")
+
     @ProjectLevel
     val TOPIC: Topic<Listener> = Topic(Listener::class.java, Topic.BroadcastDirection.NONE)
 
@@ -200,7 +201,7 @@ class LineStatusTrackerManager(
     updatePartialChangeListsAvailability()
 
     coroutineScope.launch(Dispatchers.EDT) {
-      ApplicationManager.getApplication().addApplicationListener(MyApplicationListener(), this@LineStatusTrackerManager)
+      ApplicationManagerEx.getApplicationEx().addWriteActionListener(MyWriteActionListener(), this@LineStatusTrackerManager)
 
       EditorFactory.getInstance().eventMulticaster.addDocumentListener(MyDocumentListener(), this@LineStatusTrackerManager)
 
@@ -215,7 +216,7 @@ class LineStatusTrackerManager(
     isDisposed = true
     Disposer.dispose(loader)
 
-    for ((document, multiset) in forcedDocuments) {
+    for ([document, multiset] in forcedDocuments) {
       for (requester in multiset.elementSet()) {
         warn("Tracker is being held on dispose by $requester", document)
       }
@@ -597,7 +598,7 @@ class LineStatusTrackerManager(
     log("Refresh queued", tracker.virtualFile)
   }
 
-  private inner class MyBaseRevisionLoader : SingleThreadLoader<RefreshRequest, RefreshData>() {
+  private inner class MyBaseRevisionLoader : SingleThreadLoader<RefreshRequest, RefreshData>(coroutineScope) {
     fun hasRequestFor(document: Document): Boolean {
       return hasRequest { it.document == document }
     }
@@ -719,7 +720,7 @@ class LineStatusTrackerManager(
   }
 
   /**
-   * We can speedup initial content loading if it was already loaded by someone.
+   * We can speed up initial content loading if it was already loaded by someone.
    * We do not set 'contentInfo' here to ensure, that following refresh will fix potential inconsistency.
    *
    * A partial tracker takes the read lock to apply the content.
@@ -786,7 +787,7 @@ class LineStatusTrackerManager(
       val editorFactory = EditorFactory.getInstance()
       for (editor in editorFactory.editorList) {
         if (isTrackedEditor(editor)) {
-          requestTrackerFor(editor.document, editor)
+          requestTrackerFor(editor.document, EditorRequester(editor))
         }
       }
       editorFactory.addEditorFactoryListener(this, disposable)
@@ -798,26 +799,37 @@ class LineStatusTrackerManager(
       val modalityState = ModalityState.current()
       coroutineScope.launch(Dispatchers.EDT + modalityState.asContextElement()) {
         if (isTrackedEditor(editor)) {
-          requestTrackerFor(editor.document, editor)
+          requestTrackerFor(editor.document, EditorRequester(editor))
         }
       }
     }
 
     override fun editorReleased(event: EditorFactoryEvent) {
       val editor = event.editor
-      if (isTrackedEditor(editor)) {
-        releaseTrackerFor(editor.document, editor)
+      // Editor.isDisposed stays false until each listener gets this event.
+      editor.putUserData(EDITOR_RELEASED_KEY, true)
+
+      // The file of the document can be gone by now, so the release does not check isTrackedEditor.
+      val document = editor.document
+      val requester = EditorRequester(editor)
+      if (forcedDocuments[document]?.contains(requester) == true) {
+        releaseTrackerFor(document, requester)
       }
     }
 
     private fun isTrackedEditor(editor: Editor): Boolean {
       // can't filter out "!isInLocalFileSystem" files, custom VcsBaseContentProvider can handle them
       // check for isDisposed - light project in tests
-      return !project.isDisposed && !editor.isDisposed &&
+      return !project.isDisposed && !editor.isDisposed && editor.getUserData(EDITOR_RELEASED_KEY) != true &&
              (editor.project == null || editor.project == project) &&
              FileDocumentManager.getInstance().getFile(editor.document) != null
     }
   }
+
+  /**
+   * The requester of [MyEditorFactoryListener] for [editor]. No external requester is equal to it.
+   */
+  private data class EditorRequester(val editor: Editor)
 
   private inner class MyVirtualFileListener : BulkFileListenerBackgroundable {
     override fun before(events: List<VFileEvent>) {
@@ -941,13 +953,13 @@ class LineStatusTrackerManager(
     }
   }
 
-  private inner class MyApplicationListener : ApplicationListener {
-    override fun writeActionFinished(action: Any) {
+  private inner class MyWriteActionListener : WriteActionListener {
+    override fun writeActionFinished(action: Class<*>) {
       // The write lock is still held here, so the next write action cannot see an old answer.
       documentsInDefaultChangeList.clear()
     }
 
-    override fun afterWriteActionFinished(action: Any) {
+    override fun afterWriteActionFinished(action: Class<*>) {
       // The event comes on the thread of the write action. For a background write action, this is not the EDT.
       if (ApplicationManager.getApplication().isDispatchThread) {
         releaseUnneededTrackers()
@@ -1177,7 +1189,7 @@ class LineStatusTrackerManager(
 
       val isLoading = loader.hasRequestFor(document)
       if (isLoading) {
-        fileStatesAwaitingRefresh.put(state.virtualFile, state)
+        fileStatesAwaitingRefresh[state.virtualFile] = state
         log("State restoration scheduled", virtualFile)
       }
       else {
@@ -1280,6 +1292,13 @@ class LineStatusTrackerManager(
   }
 
   @TestOnly
+  @ApiStatus.Internal
+  @RequiresEdt
+  fun getTrackerRequesters(document: Document): List<Any> {
+    return forcedDocuments[document]?.toList().orEmpty()
+  }
+
+  @TestOnly
   fun releaseAllTrackers() {
     forcedDocuments.clear()
     releaseAllTrackersSilently()
@@ -1293,7 +1312,7 @@ class LineStatusTrackerManager(
  * - Allows to check whether request is scheduled or is waiting for completion.
  * - Notifies callbacks when queue is exhausted.
  */
-private abstract class SingleThreadLoader<Request, T> : Disposable {
+private abstract class SingleThreadLoader<Request : Any, T>(parentScope: CoroutineScope) : Disposable {
   companion object {
     private val LOG = logger<SingleThreadLoader<*, *>>()
   }
@@ -1308,8 +1327,7 @@ private abstract class SingleThreadLoader<Request, T> : Disposable {
   private var isScheduled: Boolean = false
   private var isDisposed: Boolean = false
 
-  @Suppress("DEPRECATION")
-  private val scope = (ApplicationManager.getApplication() as ComponentManagerEx).getCoroutineScope().childScope()
+  private val scope = parentScope.childScope(this::class.java.name)
 
   @RequiresBackgroundThread(generateAssertion = false /* IJPL-115548 */)
   protected abstract fun loadRequest(request: Request): Result<T>
@@ -1583,7 +1601,7 @@ abstract class BaseRevisionStatusTrackerContentLoader : LineStatusTrackerContent
 }
 
 /**
- * Allows overriding created trackers for partucular files.
+ * Allows overriding created trackers for particular files.
  *
  * Trackers are created on EDT on request (ex: when [Editor] is opened).
  * Providers may implement [LineStatusTrackerContentLoader] to use [LineStatusTrackerManager] mechanism for loading necessary

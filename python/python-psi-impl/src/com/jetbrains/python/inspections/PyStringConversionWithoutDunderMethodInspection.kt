@@ -1,14 +1,13 @@
 // Copyright 2000-2026 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package com.jetbrains.python.inspections
 
-import com.intellij.codeInsight.intention.preview.IntentionPreviewInfo
 import com.intellij.codeInspection.LocalInspectionToolSession
-import com.intellij.codeInspection.LocalQuickFix
 import com.intellij.codeInspection.ProblemDescriptor
 import com.intellij.codeInspection.ProblemHighlightType
 import com.intellij.codeInspection.ProblemsHolder
-import com.intellij.codeInspection.ex.modifyAndCommitProjectProfile
 import com.intellij.codeInspection.options.OptPane
+import com.intellij.modcommand.ModCommand
+import com.intellij.modcommand.ModCommandQuickFix
 import com.intellij.openapi.project.Project
 import com.intellij.psi.PsiElementVisitor
 import com.intellij.psi.util.elementType
@@ -162,7 +161,7 @@ class PyStringConversionWithoutDunderMethodInspection : PyInspection() {
         }
         type !is PyClassType -> return
         type.classQName in inspection.reportedTypes -> {
-          val classQName = PyNames.FQN.unqualifyBuiltinName(type.classQName) ?: return
+          val classQName = type.classQName ?: return
           val typeName = type.name ?: return
           registerProblem(this, PyPsiBundle.problemMessage("INSP.string.not.helpful", CodifiedParam.ofReference(type.pyClass, typeName)),
                           ProblemHighlightType.GENERIC_ERROR_OR_WARNING,
@@ -186,10 +185,10 @@ class PyStringConversionWithoutDunderMethodInspection : PyInspection() {
         else -> return
       }
       if (type is PyClassType) {
-        val classQName = PyNames.FQN.unqualifyBuiltinName(type.classQName) ?: return
+        val classQName = type.classQName ?: return
         registerProblem(this, message,
                         ProblemHighlightType.GENERIC_ERROR_OR_WARNING,
-                        AddToIgnoredTypesQuickFix(classQName, classQName.split(".").last()), PyAddDunderMethodQuickFix(type.pyClass, requiredMethod))
+                        AddToIgnoredTypesQuickFix(classQName, classQName.substringAfterLast(".")), PyAddDunderMethodQuickFix(type.pyClass, requiredMethod))
       }
       else registerProblem(this, message)
     }
@@ -228,7 +227,7 @@ class PyStringConversionWithoutDunderMethodInspection : PyInspection() {
 
     private fun PyClassType.presenceOfDunderMethod(methodName: String): DunderMethodPresence {
       // special case: no skeleton and no stubs
-      if (classQName in PyNames.FQN.NONES) return DunderMethodPresence.DEFINED
+      if (classQName == PyNames.FQN.NONE_TYPE) return DunderMethodPresence.DEFINED
 
       val objectMethodQName = "${PyNames.FQN.OBJECT}.$methodName"
 
@@ -290,42 +289,26 @@ private enum class DunderMethodPresence {
   val isAbsent: Boolean get() = this == NOT_DEFINED
 }
 
-private class RemoveFromReportedTypesQuickFix(private val key: String, private val displayName: String) : LocalQuickFix {
+private class RemoveFromReportedTypesQuickFix(private val key: String, private val displayName: String) : ModCommandQuickFix() {
   override fun getFamilyName(): String =
     PyPsiBundle.message("INSP.string.conversion.remove.from.reported.types", displayName)
 
-  override fun startInWriteAction(): Boolean = false
-
-  override fun applyFix(project: Project, descriptor: ProblemDescriptor) {
-    modifyAndCommitProjectProfile(project) {
-      val inspection = it.getUnwrappedTool(
-        PyStringConversionWithoutDunderMethodInspection::class.java.simpleName,
-        descriptor.psiElement
-      ) as? PyStringConversionWithoutDunderMethodInspection ?: return@modifyAndCommitProjectProfile
-      inspection.reportedTypes.remove(key)
+  override fun perform(project: Project, descriptor: ProblemDescriptor): ModCommand =
+    updateProfileInspectionOption(descriptor.startElement, PyStringConversionWithoutDunderMethodInspection()) {
+      it.reportedTypes.remove(key)
     }
-  }
 
-  override fun generatePreview(project: Project, previewDescriptor: ProblemDescriptor): IntentionPreviewInfo =
-    IntentionPreviewInfo.EMPTY
+  override fun availableInBatchMode(): Boolean = false
 }
 
-private class AddToIgnoredTypesQuickFix(private val key: String, private val displayName: String) : LocalQuickFix {
+private class AddToIgnoredTypesQuickFix(private val key: String, private val displayName: String) : ModCommandQuickFix() {
   override fun getFamilyName(): String =
     PyPsiBundle.message("INSP.string.conversion.add.to.ignored.types", displayName)
 
-  override fun startInWriteAction(): Boolean = false
-
-  override fun applyFix(project: Project, descriptor: ProblemDescriptor) {
-    modifyAndCommitProjectProfile(project) {
-      val inspection = it.getUnwrappedTool(
-        PyStringConversionWithoutDunderMethodInspection::class.java.simpleName,
-        descriptor.psiElement
-      ) as? PyStringConversionWithoutDunderMethodInspection ?: return@modifyAndCommitProjectProfile
-      inspection.ignoredTypes.add(key)
+  override fun perform(project: Project, descriptor: ProblemDescriptor): ModCommand =
+    updateProfileInspectionOption(descriptor.startElement, PyStringConversionWithoutDunderMethodInspection()) {
+      if (key !in it.ignoredTypes) it.ignoredTypes.add(key)
     }
-  }
 
-  override fun generatePreview(project: Project, previewDescriptor: ProblemDescriptor): IntentionPreviewInfo =
-    IntentionPreviewInfo.EMPTY
+  override fun availableInBatchMode(): Boolean = false
 }

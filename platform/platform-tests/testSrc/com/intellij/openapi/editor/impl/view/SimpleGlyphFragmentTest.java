@@ -15,6 +15,7 @@ import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.font.FontRenderContext;
 import java.awt.font.GlyphVector;
+import java.awt.geom.RoundRectangle2D;
 import java.awt.image.BufferedImage;
 import java.util.ArrayList;
 import java.util.List;
@@ -27,6 +28,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertSame;
 
+/// @noinspection SuspiciousPackagePrivateAccess
 public class SimpleGlyphFragmentTest {
   private final BufferedImage image = new BufferedImage(200, 20, BufferedImage.TYPE_INT_RGB);
   private Graphics2D graphics;
@@ -48,6 +50,32 @@ public class SimpleGlyphFragmentTest {
     SimpleGlyphFragment fragment = new SimpleGlyphFragment("abc".toCharArray(), 0, 3, createFontInfo(2));
     assertEquals(12, fragment.visualColumnToX(0, 1), 0);
     assertEquals(36, fragment.visualColumnToX(0, 3), 0);
+  }
+
+  @Test
+  public void testFragmentOfInnerRangeDrawsItsOwnChars() {
+    char[] lineChars = "xyabcd".toCharArray();
+    SimpleGlyphFragment plain = new SimpleGlyphFragment(lineChars, 2, 6, createFontInfo(0));
+    SimpleGlyphFragment spaced = new SimpleGlyphFragment(lineChars, 2, 6, createFontInfo(2));
+    List<String> drawn = new ArrayList<>();
+    Graphics2DDelegate recorder = new Graphics2DDelegate(graphics) {
+      @Override
+      public void drawChars(char[] data, int offset, int length, int x, int y) {
+        drawn.add(new String(data, offset, length));
+      }
+
+      @Override
+      public void drawGlyphVector(GlyphVector glyphVector, float x, float y) {
+        StringBuilder glyphs = new StringBuilder();
+        for (int i = 0; i < glyphVector.getNumGlyphs(); i++) {
+          glyphs.append((char)glyphVector.getGlyphCode(i));
+        }
+        drawn.add(glyphs.toString());
+      }
+    };
+    plain.draw(0, 15, 1, 3).accept(recorder);
+    spaced.draw(0, 15, 1, 3).accept(recorder);
+    assertEquals(List.of("bc", "bc"), drawn);
   }
 
   @Test
@@ -82,6 +110,55 @@ public class SimpleGlyphFragmentTest {
     assertSame(drawn.get(0), drawn.get(1));
     assertNotSame(drawn.get(1), drawn.get(2));
     assertEquals(3, drawn.get(2).getNumGlyphs());
+  }
+
+  @Test
+  public void testRepaintOfSeveralRangesReusesTheirGlyphs() {
+    SimpleGlyphFragment fragment = new SimpleGlyphFragment("abcd".toCharArray(), 0, 4, createFontInfo(2));
+    List<GlyphVector> drawn = new ArrayList<>();
+    Graphics2D capturing = capturing(graphics, drawn);
+    for (int paint = 0; paint < 2; paint++) {
+      fragment.draw(0, 15, 0, 1).accept(capturing);
+      fragment.draw(12, 15, 1, 3).accept(capturing);
+      fragment.draw(36, 15, 3, 4).accept(capturing);
+    }
+    assertSame(drawn.get(0), drawn.get(3));
+    assertSame(drawn.get(1), drawn.get(4));
+    assertSame(drawn.get(2), drawn.get(5));
+  }
+
+  @Test
+  public void testMoreThanEightRangesDropTheGlyphsOfTheOldest() {
+    SimpleGlyphFragment fragment = new SimpleGlyphFragment("abcdefghi".toCharArray(), 0, 9, createFontInfo(2));
+    List<GlyphVector> drawn = new ArrayList<>();
+    Graphics2D capturing = capturing(graphics, drawn);
+    for (int i = 0; i < 9; i++) {
+      fragment.draw(0, 15, i, i + 1).accept(capturing);
+    }
+    fragment.draw(0, 15, 8, 9).accept(capturing);
+    fragment.draw(0, 15, 1, 2).accept(capturing);
+    fragment.draw(0, 15, 0, 1).accept(capturing);
+    assertSame(drawn.get(8), drawn.get(9));
+    assertSame(drawn.get(1), drawn.get(10));
+    assertNotSame(drawn.get(0), drawn.get(11));
+  }
+
+  @Test
+  public void testAnotherRenderContextDropsTheGlyphsOfTheOldOne() {
+    SimpleGlyphFragment fragment = new SimpleGlyphFragment("abcd".toCharArray(), 0, 4, createFontInfo(2));
+    List<GlyphVector> drawn = new ArrayList<>();
+    Graphics2D scaled = image.createGraphics();
+    try {
+      scaled.scale(2, 2);
+      fragment.draw(0, 15, 0, 4).accept(capturing(graphics, drawn));
+      fragment.draw(0, 15, 0, 4).accept(capturing(scaled, drawn));
+      fragment.draw(0, 15, 0, 4).accept(capturing(graphics, drawn));
+    }
+    finally {
+      scaled.dispose();
+    }
+    assertNotSame(drawn.get(0), drawn.get(1));
+    assertNotSame(drawn.get(0), drawn.get(2));
   }
 
   @Test
@@ -139,6 +216,38 @@ public class SimpleGlyphFragmentTest {
       }
     });
     assertEquals(List.of("abc"), drawn);
+  }
+
+  @Test
+  public void testLcdTextUnderRoundedClipDrawsEachGlyphAtItsPosition() {
+    var fragment = new SimpleGlyphFragment("abcd".toCharArray(), 0, 4, createFontInfo(0));
+    var positions = new ArrayList<Double>();
+    graphics.setColor(Color.BLACK);
+    graphics.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_LCD_HRGB);
+    graphics.clip(new RoundRectangle2D.Double(0, 0, 200, 20, 8, 8));
+    var recorder = new Graphics2DDelegate(graphics) {
+      @Override
+      public void drawGlyphVector(GlyphVector glyphVector, float x, float y) {
+        assertEquals(5, x, 0);
+        for (int i = 0; i < glyphVector.getNumGlyphs(); i++) {
+          positions.add(glyphVector.getGlyphPosition(i).getX());
+        }
+      }
+    };
+    fragment.draw(5, 15, 1, 4).accept(LcdFallback.textGraphics(recorder));
+    assertEquals(List.of(0.0, 10.0, 20.0), positions);
+  }
+
+  /**
+   * Returns a graphics that adds each glyph vector that it draws to {@code drawn}, and draws nothing.
+   */
+  private static @NotNull Graphics2D capturing(@NotNull Graphics2D g, @NotNull List<GlyphVector> drawn) {
+    return new Graphics2DDelegate(g) {
+      @Override
+      public void drawGlyphVector(GlyphVector glyphVector, float x, float y) {
+        drawn.add(glyphVector);
+      }
+    };
   }
 
   /**

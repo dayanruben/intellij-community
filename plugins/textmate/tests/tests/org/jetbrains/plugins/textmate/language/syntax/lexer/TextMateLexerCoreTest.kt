@@ -505,4 +505,129 @@ class TextMateLexerCoreTest {
     """.trimIndent())
   }
 
+  @Test
+  fun `an empty match inside a grouping rule does not hide a later match of the group`() {
+    // the group picks its own best match first: the empty match at 5 beats `z` at 7 inside the group,
+    // and then the earlier non-empty match `k` of the parent wins over the empty one
+    val grammar = """
+      {
+        "scopeName": "source.test",
+        "patterns": [
+          { "match": "k", "name": "m.k" },
+          { "include": "#group" }
+        ],
+        "repository": {
+          "group": { "patterns": [ { "match": "(?=b)" }, { "match": "z", "name": "m.z" } ] }
+        }
+      }
+    """.trimIndent()
+    assertTokenize(grammar, "aaaaabbzzk", """
+      source.test: [0, 9], {aaaaabbzz}
+      source.test m.k: [9, 10], {k}
+    """.trimIndent())
+  }
+
+  @Test
+  fun `a match start reset does not give a match to a later step`() {
+    // `a\Kb` matches `b` from 0, but a search from 1 can not consume `a`
+    val grammar = """
+      {
+        "scopeName": "source.test",
+        "patterns": [
+          { "match": "a\\Kb", "name": "m.b" },
+          { "match": "a", "name": "m.a" }
+        ]
+      }
+    """.trimIndent()
+    assertTokenize(grammar, "ab", """
+      source.test m.a: [0, 1], {a}
+      source.test: [1, 2], {b}
+    """.trimIndent())
+  }
+
+  @Test
+  fun `a rule matches again on a later line that holds its first character`() {
+    val grammar = """
+      {
+        "scopeName": "source.test",
+        "patterns": [
+          { "match": "#\\w+", "name": "tag" },
+          { "match": "(?<=x)y", "name": "after.x" }
+        ]
+      }
+    """.trimIndent()
+    assertTokenize(grammar, "plain\nsome #tag xy\n", """
+      source.test: [0, 6], {plain
+      }
+      source.test: [6, 11], {some }
+      source.test tag: [11, 15], {#tag}
+      source.test: [15, 17], { x}
+      source.test after.x: [17, 18], {y}
+      source.test: [18, 19], {
+      }
+    """.trimIndent())
+  }
+
+  @Test
+  fun `a lone surrogate in a pattern matches a question mark`() {
+    // a lone surrogate encodes to `?` in UTF-8, so the regex matches `?` and the first bytes of the pattern are unknown
+    val grammar = """
+      {
+        "scopeName": "source.test",
+        "patterns": [ { "match": "[\uD800]", "name": "lone" } ]
+      }
+    """.trimIndent()
+    assertTokenize(grammar, "a?b", """
+      source.test: [0, 1], {a}
+      source.test lone: [1, 2], {?}
+      source.test: [2, 3], {b}
+    """.trimIndent())
+  }
+
+  @Test
+  fun `a keyword alternation matches only whole words`() {
+    val grammar = """
+      {
+        "scopeName": "source.test",
+        "patterns": [ { "match": "\\b(in|init)\\b", "name": "keyword" } ]
+      }
+    """.trimIndent()
+    assertTokenize(grammar, "init in initx _in in_", """
+      source.test keyword: [0, 4], {init}
+      source.test: [4, 5], { }
+      source.test keyword: [5, 7], {in}
+      source.test: [7, 21], { initx _in in_}
+    """.trimIndent())
+  }
+
+  @Test
+  fun `a non-ASCII letter after a keyword is a part of the word`() {
+    val grammar = """
+      {
+        "scopeName": "source.test",
+        "patterns": [ { "match": "\\b(in)\\b", "name": "keyword" } ]
+      }
+    """.trimIndent()
+    assertTokenize(grammar, "inö éin in", """
+      source.test: [0, 8], {inö éin }
+      source.test keyword: [8, 10], {in}
+    """.trimIndent())
+  }
+
+  @Test
+  fun `the first literal of an alternation wins over a longer later one`() {
+    val grammar = """
+      {
+        "scopeName": "source.test",
+        "patterns": [ { "match": "(=|==|\\+)", "name": "operator" } ]
+      }
+    """.trimIndent()
+    assertTokenize(grammar, "a==b+", """
+      source.test: [0, 1], {a}
+      source.test operator: [1, 2], {=}
+      source.test operator: [2, 3], {=}
+      source.test: [3, 4], {b}
+      source.test operator: [4, 5], {+}
+    """.trimIndent())
+  }
 }

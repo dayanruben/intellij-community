@@ -194,16 +194,13 @@ fun getCommunityRepositoryPlugins(): PersistentList<PluginLayout> {
       spec.withBundledPyrefly()
       spec.withBundledPydevdNativeDeps()
     }.toTypedArray(),
+    TomlPluginLayout.tomlBasicPlugin(),
     androidDesignPlugin(),
     pluginAuto("intellij.completionMlRankingModels") { spec ->
       spec.bundlingRestrictions.includeInDistribution = PluginDistribution.NOT_FOR_RELEASE
     },
     pluginAuto("intellij.statsCollector") { spec ->
       spec.bundlingRestrictions.includeInDistribution = PluginDistribution.NOT_FOR_RELEASE
-    },
-    pluginAuto("intellij.tipsOfTheDay.plugin") { spec ->
-      //workaround for IJPL-263462: otherwise build scripts will fail to resolve xi:include directives in intellij.tips
-      spec.withModule("intellij.tips")
     },
     pluginAuto("intellij.findUsagesMl") { spec ->
       spec.bundlingRestrictions.includeInDistribution = PluginDistribution.NOT_FOR_RELEASE

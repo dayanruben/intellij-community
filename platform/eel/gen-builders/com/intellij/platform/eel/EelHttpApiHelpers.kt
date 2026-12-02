@@ -4,21 +4,25 @@
  */
 package com.intellij.platform.eel
 
+import com.intellij.platform.eel.EelHttpApi.DownloadError
 import com.intellij.platform.eel.EelHttpApi.DownloadOptions
+import com.intellij.platform.eel.EelHttpApi.Proxy
 import com.intellij.platform.eel.path.EelPath
 import org.jetbrains.annotations.ApiStatus
-import java.io.IOException
 
 
 /**
  * Downloads [DownloadOptions.url] into the file [DownloadOptions.target] inside the environment.
  *
- * Redirects are followed. An HTTP status of 400 or above is a failure.
+ * The download follows a redirect to an `http` or an `https` URL. A redirect to another scheme fails.
+ * An HTTP status that is not a success is a failure.
  * The parent directory of the target must exist. An existing target is overwritten.
  * A failed download can leave a partial file at the target.
  *
- * @throws IOException when the environment has no HTTP client, the host is unreachable, the server answers with an error status,
- *  or the target cannot be written.
+ * The download uses [DownloadOptions.proxy]. The default is the proxy of the environment, see [Proxy.System].
+ *
+ * @throws DownloadError with the typed cause. A failed connection also implements [EelNetworkError], see [DownloadError].
+ *  Any other failure is [DownloadError.Other], for example a timeout. An implementation that cannot find the cause also throws it.
  *
  * @param target The file to write inside the environment.
  * @param url An absolute `http` or `https` URL.
@@ -47,7 +51,14 @@ object EelHttpApiHelpers {
     private var target: EelPath,
     private var url: String,
   ) : EelOwnedBuilder<Unit> {
+    private var proxy: Proxy = Proxy.System
 
+    /**
+     * The proxy that the download uses. The default is [Proxy.System].
+     */
+    fun proxy(arg: Proxy): Download = apply {
+      this.proxy = arg
+    }
 
     /**
      * The file to write inside the environment.
@@ -67,10 +78,12 @@ object EelHttpApiHelpers {
      * Complete the builder and call [com.intellij.platform.eel.EelHttpApi.download]
      * with an instance of [com.intellij.platform.eel.EelHttpApi.DownloadOptions].
      */
-    @Throws(IOException::class)
+    @Throws(DownloadError::class)
+    @ThrowsChecked(DownloadError::class)
     override suspend fun eelIt(): Unit =
       owner.download(
         DownloadOptionsImpl(
+          proxy = proxy,
           target = target,
           url = url,
         )

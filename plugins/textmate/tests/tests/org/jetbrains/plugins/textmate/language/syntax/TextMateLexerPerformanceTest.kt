@@ -76,19 +76,17 @@ class TextMateLexerPerformanceTest : UsefulTestCase() {
   fun testPerformancePowerShell() {
     val regexProvider = CaffeineCachingRegexProvider(RememberingLastMatchRegexFactory(JoniRegexFactory()))
     TextMateSelectorWeigherImpl().caching().use { weigher ->
-      TextMateSyntaxMatcherImpl(regexProvider, weigher).caching().use { syntaxMatcher ->
-        doPerformanceTest(syntaxMatcher = syntaxMatcher,
-                          bundleName = TestUtil.POWERSHELL,
-                          fileName = "demo.ps1",
-                          text = powerShellSingleScriptBlock())
-      }
+      doPerformanceTest(syntaxMatcher = TextMateSyntaxMatcherImpl(regexProvider, weigher),
+                        bundleName = TestUtil.POWERSHELL,
+                        fileName = "demo.ps1",
+                        text = powerShellSingleScriptBlock())
     }
   }
 
   /**
    * The minified-file shape: a few long lines, each of thousands of short statements.
    * The case is sensitive to the per-step costs that grow with the line length.
-   * The match-rule cache key hashes the whole line on every step.
+   * The match-rule cache key hashed the whole line on every step.
    * Every token converts a byte range to char offsets with a scan from the line start.
    *
    * The matcher is wired as `TextMateSyntaxHighlighterFactory` wires it, like [testPerformancePowerShell].
@@ -96,13 +94,38 @@ class TextMateLexerPerformanceTest : UsefulTestCase() {
   fun testPerformanceLongLines() {
     val regexProvider = CaffeineCachingRegexProvider(RememberingLastMatchRegexFactory(JoniRegexFactory()))
     TextMateSelectorWeigherImpl().caching().use { weigher ->
-      TextMateSyntaxMatcherImpl(regexProvider, weigher).caching().use { syntaxMatcher ->
-        doPerformanceTest(syntaxMatcher = syntaxMatcher,
-                          bundleName = TestUtil.POWERSHELL,
-                          fileName = "demo.ps1",
-                          text = powerShellLongLines())
-      }
+      doPerformanceTest(syntaxMatcher = TextMateSyntaxMatcherImpl(regexProvider, weigher),
+                        bundleName = TestUtil.POWERSHELL,
+                        fileName = "demo.ps1",
+                        text = powerShellLongLines())
     }
+  }
+
+  /**
+   * The lex of a large Kotlin file with empty caches, the case of IJPL-263626.
+   * JetBrains Light highlights Kotlin with the bundled grammar. The editor waits for this lex before it shows the file.
+   *
+   * Each attempt wires a new matcher as `TextMateSyntaxHighlighterFactory` wires it, so the regex cache starts empty.
+   * The editor shares one matcher across all files, so the cache is empty only at the first TextMate lex after the start.
+   */
+  fun testPerformanceKotlinFirstLex() {
+    val file = File(PlatformTestUtil.getCommunityPath() + "/platform/platform-impl/src/com/intellij/openapi/fileEditor/impl/FileEditorManagerImpl.kt")
+    val text = StringUtil.convertLineSeparators(FileUtil.loadFile(file, StandardCharsets.UTF_8))
+    val builder = TextMateSyntaxTableBuilder(TextMateConcurrentMapInterner())
+    val matchers = builder.loadBundle(TestUtil.KOTLIN)
+    val syntaxTable = builder.build()
+    val languageDescriptor = syntaxTable.getLanguageDescriptor(findScopeByFileName(matchers, file.name))
+
+    Benchmark.newBenchmark(getTestName(true)) {
+      val regexProvider = CaffeineCachingRegexProvider(RememberingLastMatchRegexFactory(JoniRegexFactory()))
+      TextMateSelectorWeigherImpl().caching().use { weigher ->
+        val lexer = TextMateHighlightingLexer(languageDescriptor, TextMateSyntaxMatcherImpl(regexProvider, weigher), -1)
+        lexer.start(text)
+        while (lexer.tokenType != null) {
+          lexer.advance()
+        }
+      }
+    }.start()
   }
 
   private fun doPerformanceTest(syntaxMatcher: TextMateSyntaxMatcher) {

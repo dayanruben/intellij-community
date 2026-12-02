@@ -508,7 +508,7 @@ class PyAttributeAndDescriptorTypeTest : PyCodeInsightTestCase() {
 
           def doit(self, x: str):
               expr = self.x and x
-      #       └ TYPE int | str
+      #       └ TYPE Literal[0] | str
       """.trimIndent())
 
     @Test
@@ -1823,6 +1823,29 @@ class PyAttributeAndDescriptorTypeTest : PyCodeInsightTestCase() {
       Node[int].m # WARNING Access to generic instance variables via class is ambiguous
       Node.m # WARNING Access to generic instance variables via class is ambiguous
       Node.m # WARNING Access to generic instance variables via class is ambiguous
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-85185"])
+    fun `generic ClassVar access via class is reported only at the declaration`() = test("""
+      from typing import ClassVar
+
+      class A[T]:
+          a: ClassVar[list[T]] = []
+      #                    └ WARNING 'ClassVar' parameter cannot include type variables
+
+          @classmethod
+          def get(cls):
+              cls.a
+      #           └ TYPE list[T]
+
+      class B(A[int]):
+          pass
+
+      A.a
+      A[int].a
+      B.a
+      A[int]().a
       """.trimIndent())
 
     @Test

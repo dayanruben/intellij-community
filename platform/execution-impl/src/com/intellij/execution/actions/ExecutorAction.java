@@ -18,6 +18,7 @@ import com.intellij.execution.impl.ExecutionManagerImplKt;
 import com.intellij.execution.impl.RunnerAndConfigurationSettingsImpl;
 import com.intellij.execution.runners.ExecutionUtil;
 import com.intellij.execution.runners.ProgramRunner;
+import com.intellij.execution.ui.FrameRunConfigurations;
 import com.intellij.execution.ui.RunContentDescriptor;
 import com.intellij.execution.ui.RunState;
 import com.intellij.execution.ui.RunStatusHistory;
@@ -104,19 +105,23 @@ public class ExecutorAction extends AnAction implements DumbAware, ActionIdProvi
 
     Presentation presentation = e.getPresentation();
     presentation.putClientProperty(ExecutorActionStatus.KEY, null); // by default
-    Project project = e.getProject();
-    if (project == null || !project.isInitialized() || project.isDisposed()) {
-      presentation.setEnabled(false);
-      return;
-    }
-
-    RunManager runManager = RunManager.getInstanceIfCreated(project);
-    if (runManager == null) {
+    Project eventProject = e.getProject();
+    if (eventProject == null || !eventProject.isInitialized() || eventProject.isDisposed()) {
       presentation.setEnabled(false);
       return;
     }
 
     RunnerAndConfigurationSettings selectedSettings = getSelectedConfiguration(e);
+    // the current run configuration of a frame with several run projects can belong to another project than the event,
+    // and so can the current file
+    Project project = selectedSettings == null
+                      ? FrameRunConfigurations.currentFileProjectOf(eventProject)
+                      : FrameRunConfigurations.projectOf(selectedSettings, eventProject);
+    if (RunManager.getInstanceIfCreated(project) == null) {
+      presentation.setEnabled(false);
+      return;
+    }
+
     boolean enabled = false;
     ExecutorActionStatus actionStatus = null;
     boolean runConfigAsksToHideDisabledExecutorButtons = false;
@@ -166,7 +171,7 @@ public class ExecutorAction extends AnAction implements DumbAware, ActionIdProvi
           return;
         }
 
-        RunCurrentFileActionStatus status = getRunCurrentFileActionStatus(e, false);
+        RunCurrentFileActionStatus status = getRunCurrentFileActionStatus(e, project, false);
         for (RunnerAndConfigurationSettings config : status.myRunConfigs) {
           actionStatus = setupActionStatus(e, project, config, presentation);
           if (actionStatus != ExecutorActionStatus.NORMAL) {
@@ -228,10 +233,10 @@ public class ExecutorAction extends AnAction implements DumbAware, ActionIdProvi
     return status;
   }
 
+  /** The status for the current file of {@code project}, the project of the current file of the frame of the event. */
   private @NotNull RunCurrentFileActionStatus getRunCurrentFileActionStatus(@NotNull AnActionEvent e,
-                                                                                                 boolean resetCache) {
-    Project project = Objects.requireNonNull(e.getProject());
-
+                                                                            @NotNull Project project,
+                                                                            boolean resetCache) {
     VirtualFile[] files = FileEditorManager.getInstance(project).getSelectedFiles();
     VirtualFile[] validFiles = Arrays.stream(files).filter(f -> f.isValid()).toArray(VirtualFile[]::new);
     if (validFiles.length == 1) {
@@ -410,8 +415,7 @@ public class ExecutorAction extends AnAction implements DumbAware, ActionIdProvi
 
   protected @Nullable RunnerAndConfigurationSettings getSelectedConfiguration(@NotNull AnActionEvent e) {
     Project project = e.getProject();
-    RunManager runManager = project == null ? null : RunManager.getInstanceIfCreated(project);
-    return runManager == null ? null : runManager.getSelectedConfiguration();
+    return project == null ? null : FrameRunConfigurations.currentConfigurationOf(project);
   }
 
   protected void run(@NotNull Project project, @NotNull RunnerAndConfigurationSettings settings, @NotNull DataContext dataContext) {
@@ -427,7 +431,7 @@ public class ExecutorAction extends AnAction implements DumbAware, ActionIdProvi
 
     RunnerAndConfigurationSettings selectedConfiguration = getSelectedConfiguration(e);
     if (selectedConfiguration != null) {
-      run(project, selectedConfiguration, e.getDataContext());
+      run(FrameRunConfigurations.projectOf(selectedConfiguration, project), selectedConfiguration, e.getDataContext());
     }
     else if (RunConfigurationsComboBoxAction.hasRunCurrentFileItem(project)) {
       runCurrentFile(e);
@@ -435,8 +439,9 @@ public class ExecutorAction extends AnAction implements DumbAware, ActionIdProvi
   }
 
   private void runCurrentFile(@NotNull AnActionEvent e) {
-    Project project = Objects.requireNonNull(e.getProject());
-    List<RunnerAndConfigurationSettings> runConfigs = getRunCurrentFileActionStatus(e, true).myRunConfigs;
+    // the frame runs the file of its selected editor, in the project of that file
+    Project project = FrameRunConfigurations.currentFileProjectOf(Objects.requireNonNull(e.getProject()));
+    List<RunnerAndConfigurationSettings> runConfigs = getRunCurrentFileActionStatus(e, project, true).myRunConfigs;
     if (runConfigs.isEmpty()) {
       return;
     }

@@ -2,9 +2,9 @@
 package com.jetbrains.python.codeInsight.typing
 
 import com.intellij.openapi.application.PathManager
+import com.intellij.openapi.diagnostic.thisLogger
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.projectRoots.Sdk
 import com.intellij.openapi.util.Key
 import com.intellij.openapi.vfs.StandardFileSystems
 import com.intellij.openapi.vfs.VfsUtilCore
@@ -20,8 +20,9 @@ import com.intellij.psi.util.CachedValuesManager
 import com.intellij.psi.util.QualifiedName
 import com.intellij.python.community.helpersLocator.PythonBundledPyiStubsLocator
 import com.jetbrains.python.PyNames
-import com.jetbrains.python.PythonRuntimeService
 import com.jetbrains.python.psi.LanguageLevel
+import org.jetbrains.annotations.ApiStatus
+import org.jetbrains.annotations.VisibleForTesting
 import org.toml.lang.psi.TomlFile
 import org.toml.lang.psi.TomlFileType
 import org.toml.lang.psi.TomlKeyValue
@@ -32,92 +33,26 @@ import java.io.File
 import kotlin.io.path.absolutePathString
 
 /**
- * Utilities for managing the local copy of the typeshed repository.
+ * Utilities for managing the bundled copy of the typeshed stubs: `stdlib` and `stubs`.
  *
- * The original Git repo is located [here](https://github.com/JetBrains/typeshed).
- *
+ * The original Git repo is located [here](https://github.com/python/typeshed).
  */
 object PyTypeShed {
   private const val METADATA_TOML = "METADATA.toml"
-  private const val PARTIAL_STUB_KEY = "partial_stub"
+  private const val PARTIAL_STUB_KEY = "partial-stub"
   private val PARTIAL_THIRD_PARTY_STUB_PACKAGE_KEY =
     Key.create<CachedValue<Boolean>>("PyTypeShed.partialThirdPartyStubPackage")
 
-  private val stdlibNamesAvailableOnlyInSubsetOfSupportedLanguageLevels = mapOf(
-    // name to python versions when this name was introduced and removed
-    "_bootlocale" to (LanguageLevel.PYTHON36 to LanguageLevel.PYTHON39),
-    "_dummy_thread" to (LanguageLevel.PYTHON36 to LanguageLevel.PYTHON38),
-    "_dummy_threading" to (LanguageLevel.PYTHON27 to LanguageLevel.PYTHON38),
-    "_interpchannels" to (LanguageLevel.PYTHON313 to null),
-    "_interpqueues" to (LanguageLevel.PYTHON313 to null),
-    "_interpreters" to (LanguageLevel.PYTHON313 to null),
-    "_py_abc" to (LanguageLevel.PYTHON37 to null),
-    "aifc" to (LanguageLevel.PYTHON30 to LanguageLevel.PYTHON312),
-    "asynchat" to (LanguageLevel.PYTHON27 to LanguageLevel.PYTHON311),
-    "asyncio.exceptions" to (LanguageLevel.PYTHON38 to null),  // likely it is ignored now
-    "asyncio.format_helpers" to (LanguageLevel.PYTHON37 to null),  // likely it is ignored now
-    "asyncio.mixins" to (LanguageLevel.PYTHON310 to null),  // likely it is ignored now
-    "asyncio.runners" to (LanguageLevel.PYTHON37 to null),  // likely it is ignored now
-    "asyncio.staggered" to (LanguageLevel.PYTHON38 to null),  // likely it is ignored now
-    "asyncio.taskgroups" to (LanguageLevel.PYTHON311 to null),  // likely it is ignored now
-    "asyncio.threads" to (LanguageLevel.PYTHON39 to null),  // likely it is ignored now
-    "asyncio.timeouts" to (LanguageLevel.PYTHON311 to null),  // likely it is ignored now
-    "asyncio.trsock" to (LanguageLevel.PYTHON38 to null),  // likely it is ignored now
-    "asyncore" to (LanguageLevel.PYTHON27 to LanguageLevel.PYTHON311),
-    "audioop" to (LanguageLevel.PYTHON30 to LanguageLevel.PYTHON312),
-    "binhex" to (LanguageLevel.PYTHON27 to LanguageLevel.PYTHON310),
-    "cgi" to (LanguageLevel.PYTHON30 to LanguageLevel.PYTHON312),
-    "cgitb" to (LanguageLevel.PYTHON30 to LanguageLevel.PYTHON312),
-    "chunk" to (LanguageLevel.PYTHON30 to LanguageLevel.PYTHON312),
-    "contextvars" to (LanguageLevel.PYTHON37 to null),
-    "crypt" to (LanguageLevel.PYTHON30 to LanguageLevel.PYTHON312),
-    "dataclasses" to (LanguageLevel.PYTHON37 to null),
-    "dbm.sqlite3" to (LanguageLevel.PYTHON313 to null),
-    "distutils" to (LanguageLevel.PYTHON27 to LanguageLevel.PYTHON311),
-    "distutils.command.bdist_msi" to (LanguageLevel.PYTHON27 to LanguageLevel.PYTHON310),  // likely it is ignored now
-    "distutils.command.bdist_wininst" to (LanguageLevel.PYTHON27 to LanguageLevel.PYTHON39),  // likely it is ignored now
-    "dummy_threading" to (LanguageLevel.PYTHON27 to LanguageLevel.PYTHON38),
-    "formatter" to (LanguageLevel.PYTHON27 to LanguageLevel.PYTHON39),
-    "graphlib" to (LanguageLevel.PYTHON39 to null),
-    "imghdr" to (LanguageLevel.PYTHON30 to LanguageLevel.PYTHON312),
-    "imp" to (LanguageLevel.PYTHON27 to LanguageLevel.PYTHON311),
-    "importlib._abc" to (LanguageLevel.PYTHON310 to null),
-    "importlib.metadata" to (LanguageLevel.PYTHON38 to null),  // likely it is ignored now
-    "importlib.metadata._meta" to (LanguageLevel.PYTHON310 to null),  // likely it is ignored now
-    "importlib.metadata.diagnose" to (LanguageLevel.PYTHON313 to null),
-    "importlib.readers" to (LanguageLevel.PYTHON310 to null),
-    "importlib.resources" to (LanguageLevel.PYTHON37 to null),  // likely it is ignored now
-    "importlib.resources.abc" to (LanguageLevel.PYTHON311 to null),
-    "importlib.resources.readers" to (LanguageLevel.PYTHON311 to null),
-    "importlib.resources.simple" to (LanguageLevel.PYTHON311 to null),
-    "importlib.simple" to (LanguageLevel.PYTHON311 to null),
-    "lib2to3" to (LanguageLevel.PYTHON30 to LanguageLevel.PYTHON312),
-    "mailcap" to (LanguageLevel.PYTHON30 to LanguageLevel.PYTHON312),
-    "msilib" to (LanguageLevel.PYTHON30 to LanguageLevel.PYTHON312),
-    "multiprocessing.resource_tracker" to (LanguageLevel.PYTHON38 to null), // likely it is ignored now
-    "multiprocessing.shared_memory" to (LanguageLevel.PYTHON38 to null),  // likely it is ignored now
-    "nis" to (LanguageLevel.PYTHON30 to LanguageLevel.PYTHON312),
-    "nntplib" to (LanguageLevel.PYTHON30 to LanguageLevel.PYTHON312),
-    "ossaudiodev" to (LanguageLevel.PYTHON30 to LanguageLevel.PYTHON312),
-    "parser" to (LanguageLevel.PYTHON27 to LanguageLevel.PYTHON39),
-    "pipes" to (LanguageLevel.PYTHON30 to LanguageLevel.PYTHON312),
-    "smtpd" to (LanguageLevel.PYTHON27 to LanguageLevel.PYTHON311),
-    "sndhdr" to (LanguageLevel.PYTHON30 to LanguageLevel.PYTHON312),
-    "spwd" to (LanguageLevel.PYTHON30 to LanguageLevel.PYTHON312),
-    "sunau" to (LanguageLevel.PYTHON30 to LanguageLevel.PYTHON312),
-    "symbol" to (LanguageLevel.PYTHON27 to LanguageLevel.PYTHON39),
-    "sys._monitoring" to (LanguageLevel.PYTHON312 to null),
-    "telnetlib" to (LanguageLevel.PYTHON30 to LanguageLevel.PYTHON312),
-    "tkinter.tix" to (LanguageLevel.PYTHON30 to LanguageLevel.PYTHON312),
-    "tomllib" to (LanguageLevel.PYTHON311 to null),
-    "unittest._log" to (LanguageLevel.PYTHON39 to null),  // likely it is ignored now
-    "unittest.async_case" to (LanguageLevel.PYTHON38 to null),  // likely it is ignored now
-    "uu" to (LanguageLevel.PYTHON30 to LanguageLevel.PYTHON312),
-    "wsgiref.types" to (LanguageLevel.PYTHON311 to null),  // likely it is ignored now
-    "xdrlib" to (LanguageLevel.PYTHON30 to LanguageLevel.PYTHON312),
-    "zipfile._path" to (LanguageLevel.PYTHON312 to null),
-    "zoneinfo" to (LanguageLevel.PYTHON39 to null)
-  ) // Modified by script 2024-07-31 07:30:25
+  private const val STDLIB_VERSIONS = "VERSIONS"
+  private val STDLIB_VERSIONS_LINE = Regex("""([\w.]+)\s*:\s*(\d+\.\d+)\s*-\s*(\d+\.\d+)?""")
+
+  /**
+   * The language levels from [min] to [max], both included. A `null` [max] means no upper bound.
+   */
+  @ApiStatus.Internal
+  data class VersionRange(val min: LanguageLevel, val max: LanguageLevel?) {
+    operator fun contains(level: LanguageLevel): Boolean = level.isAtLeast(min) && (max == null || max.isAtLeast(level))
+  }
 
   // mapping of definitions that are in the incorrect place in typeshed
   val typingRedirections: Map<String, String> = mapOf(
@@ -159,23 +94,17 @@ object PyTypeShed {
    */
   fun maySearchForStubInRoot(name: QualifiedName, root: VirtualFile, currentLanguageLevel: LanguageLevel): Boolean {
     if (isInStandardLibrary(root)) {
-      val head = name.firstComponent ?: return true
-      val languageLevels = stdlibNamesAvailableOnlyInSubsetOfSupportedLanguageLevels[head] ?: return true
-      val maxLanguageLevel = languageLevels.second
-      return currentLanguageLevel.isAtLeast(languageLevels.first) &&
-             (maxLanguageLevel == null || maxLanguageLevel.isAtLeast(currentLanguageLevel))
+      if (name.componentCount == 0) return true
+      // Every stub in stdlib/@python2 is for Python 2. The shared stdlib stubs follow the VERSIONS of typeshed before it dropped Python 2.
+      if (currentLanguageLevel.isPython2 && isInPython2StandardLibrary(root)) return true
+      val versionRanges = if (currentLanguageLevel.isPython2) python2StdlibModuleVersionRanges else stdlibModuleVersionRanges
+      // VERSIONS can list a submodule separately from its package, e.g. `asyncio.taskgroups`. The longest listed prefix wins.
+      val moduleAvailability = versionRanges ?: return true
+      val mostSpecificVersionRange = generateSequence(name) { prefix -> prefix.removeLastComponent().takeIf { it.componentCount > 0 } }
+                                       .firstNotNullOfOrNull { moduleAvailability[it] } ?: return false
+      return currentLanguageLevel in mostSpecificVersionRange
     }
     return isInThirdPartyLibraries(root)
-  }
-
-  /**
-   * Returns the stdlib roots in Typeshed for the Python language level of [sdk].
-   *
-   * For Python 2, there are two entries: typeshed/stdlib and typeshed/stdlib/@python2.
-   */
-  fun findStdlibRootsForSdk(sdk: Sdk): List<VirtualFile> {
-    val level = PythonRuntimeService.getInstance().getLanguageLevelForSdk(sdk)
-    return findStdlibRootsForLanguageLevel(level)
   }
 
   /**
@@ -187,23 +116,26 @@ object PyTypeShed {
     val dir = directory ?: return emptyList()
 
     val stdlib = stdlibRoot ?: return emptyList()
-    return if (level.isPython2) listOfNotNull(stdlib.findChild("@python2"), stdlib) else listOf(stdlib)
+    return if (level.isPython2) listOfNotNull(python2StdlibRoot, stdlib) else listOf(stdlib)
   }
 
   /**
    * Returns the names of the top-level stdlib modules that Typeshed has stubs for at the Python language [level].
    */
   fun findStdlibModuleNames(level: LanguageLevel): List<String> {
-    val stdlib = stdlibRoot ?: return emptyList()
-    return stdlib.children
-      .mapNotNull { child ->
-        when {
-          child.isDirectory -> child.name.takeIf { child.findChild(PyNames.INIT_DOT_PYI) != null }
-          child.extension == "pyi" -> child.nameWithoutExtension
-          else -> null
-        }
+    return findStdlibRootsForLanguageLevel(level)
+      .flatMap { root ->
+        root.children
+          .mapNotNull { child ->
+            when {
+              child.isDirectory -> child.name.takeIf { child.findChild(PyNames.INIT_DOT_PYI) != null }
+              child.extension == "pyi" -> child.nameWithoutExtension
+              else -> null
+            }
+          }
+          .filter { maySearchForStubInRoot(QualifiedName.fromComponents(it), root, level) }
       }
-      .filter { maySearchForStubInRoot(QualifiedName.fromComponents(it), stdlib, level) }
+      .distinct()
       .sorted()
   }
 
@@ -239,6 +171,10 @@ object PyTypeShed {
     directory?.findChild("stdlib")
   }
 
+  private val python2StdlibRoot: VirtualFile? by lazy {
+    stdlibRoot?.findChild("@python2")
+  }
+
   private val directoryPath: String?
     get() {
       val paths = listOf("${PathManager.getConfigPath()}/typeshed",
@@ -254,6 +190,9 @@ object PyTypeShed {
 
   fun isInStandardLibrary(file: VirtualFile): Boolean =
     stdlibRoot?.let { VfsUtilCore.isAncestor(it, file, false) } == true
+
+  private fun isInPython2StandardLibrary(file: VirtualFile): Boolean =
+    python2StdlibRoot?.let { VfsUtilCore.isAncestor(it, file, false) } == true
 
   fun isInPartialThirdPartyStubPackage(element: PsiElement): Boolean {
     val file = (element as? PsiFileSystemItem)?.virtualFile ?: element.containingFile?.virtualFile ?: return false
@@ -300,6 +239,54 @@ object PyTypeShed {
     }, false)
   }
 
+  /**
+   * The version ranges of the modules and packages in the stdlib of Python 3, or `null` if `stdlib/VERSIONS` is not available.
+   */
+  private val stdlibModuleVersionRanges: Map<QualifiedName, VersionRange>? by lazy(LazyThreadSafetyMode.PUBLICATION) {
+    stdlibRoot?.findChild(STDLIB_VERSIONS)?.let(::parseStdlibVersions)
+  }
+
+  /**
+   * The version ranges of the shared stdlib stubs for Python 2, or `null` if `stdlib/@python2/VERSIONS` is not available.
+   *
+   * The file is the `stdlib/VERSIONS` of typeshed at 4e0aaccdabffdf717d45113bbd7eddc2484c56ea, the last commit with Python 2 support.
+   */
+  private val python2StdlibModuleVersionRanges: Map<QualifiedName, VersionRange>? by lazy(LazyThreadSafetyMode.PUBLICATION) {
+    python2StdlibRoot?.findChild(STDLIB_VERSIONS)?.let(::parseStdlibVersions)
+  }
+
+  /**
+   * Parses the lines of the form `module: 3.7-` or `module: 2.7-3.12` in `stdlib/VERSIONS` or `stdlib/@python2/VERSIONS`.
+   */
+  @ApiStatus.Internal
+  @VisibleForTesting
+  fun parseStdlibVersions(versionsFile: VirtualFile): Map<QualifiedName, VersionRange> {
+    val text = FileDocumentManager.getInstance().getCachedDocument(versionsFile)?.text ?: VfsUtilCore.loadText(versionsFile)
+    return text.lineSequence()
+      .map { it.substringBefore('#').trim() }
+      .filter { it.isNotEmpty() }
+      .mapNotNull { line ->
+        val match = STDLIB_VERSIONS_LINE.matchEntire(line)
+        if (match == null) {
+          thisLogger().warn("Unexpected line '$line' in typeshed stdlib/$STDLIB_VERSIONS")
+          return@mapNotNull null
+        }
+        val [module, minVersion, maxVersion] = match.destructured
+        val min = findLanguageLevel(minVersion) ?: return@mapNotNull null
+        val max = if (maxVersion.isEmpty()) null else (findLanguageLevel(maxVersion) ?: return@mapNotNull null)
+        QualifiedName.fromDottedString(module) to VersionRange(min, max)
+      }
+      .toMap()
+  }
+
+  private fun findLanguageLevel(version: String): LanguageLevel? {
+    val level = LanguageLevel.fromPythonVersionSafe(version)?.takeIf { it.toPythonVersion() == version }
+    if (level == null) {
+      thisLogger().warn("No LanguageLevel for Python $version in typeshed stdlib/$STDLIB_VERSIONS")
+    }
+    return level
+  }
+
   private fun readPartialStubMarker(project: Project, metadataFile: VirtualFile): Boolean {
     val metadataText = FileDocumentManager.getInstance().getCachedDocument(metadataFile)?.text ?: VfsUtilCore.loadText(metadataFile)
     val psiFile =
@@ -310,7 +297,7 @@ object PyTypeShed {
   private fun hasPartialStubMarker(metadataFile: TomlFile): Boolean {
     val partialStubEntry = metadataFile.children
                              .filterIsInstance<TomlKeyValue>()
-                             .firstOrNull { it.key.text == PARTIAL_STUB_KEY } ?: return false
+                             .firstOrNull { it.key.segments.singleOrNull()?.name == PARTIAL_STUB_KEY } ?: return false
     val literal = partialStubEntry.value as? TomlLiteral ?: return false
 
     return literal.kind is TomlLiteralKind.Boolean && literal.text == "true"

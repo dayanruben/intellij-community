@@ -6,7 +6,7 @@ import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.CommonDataKeys
-import com.intellij.openapi.actionSystem.PlatformCoreDataKeys
+import com.intellij.python.pyproject.model.api.PyProjectDataKeys
 import com.intellij.util.PlatformUtils
 import com.jetbrains.python.PyLanguageFacade
 import com.jetbrains.python.psi.LanguageLevel
@@ -29,8 +29,8 @@ class PyMarkAsNamespacePackageAction : AnAction() {
       return
     }
 
-    val module = e.getData(PlatformCoreDataKeys.MODULE) ?: return
-    val service = PyNamespacePackagesService.getInstance(module)
+    val pyProject = e.getData(PyProjectDataKeys.PY_PROJECT) ?: return
+    val service = PyNamespacePackagesService.getInstance(pyProject)
     if (!PyNamespacePackagesService.isEnabled()) return
     presentation.isVisible = true
 
@@ -67,9 +67,9 @@ class PyMarkAsNamespacePackageAction : AnAction() {
   }
 
   override fun actionPerformed(e: AnActionEvent) {
-    val module = e.getData(PlatformCoreDataKeys.MODULE) ?: return
+    val pyProject = e.getData(PyProjectDataKeys.PY_PROJECT) ?: return
     val virtualFiles = e.getData(CommonDataKeys.VIRTUAL_FILE_ARRAY) ?: return
-    val service = PyNamespacePackagesService.getInstance(module)
+    val service = PyNamespacePackagesService.getInstance(pyProject)
     virtualFiles.forEach { service.toggleMarkingAsNamespacePackage(it) }
   }
 }

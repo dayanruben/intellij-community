@@ -22,6 +22,8 @@ import com.intellij.openapi.components.service
 import com.intellij.openapi.components.serviceAsync
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.editor.Editor
+import com.intellij.openapi.extensions.ExtensionPointListener
+import com.intellij.openapi.extensions.PluginDescriptor
 import com.intellij.openapi.fileEditor.impl.text.AsyncEditorLoader
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
@@ -74,6 +76,8 @@ internal class TypingWarmUp(private val coroutineScope: CoroutineScope) {
       }
       writingAccess.warmUpOnce()
       if (actionExtensionsStarted.compareAndSet(false, true)) {
+        // the listener starts first, so a template that a plugin adds during the warm-up is not lost
+        warmUpAddedCustomLiveTemplates()
         warmUpActionExtensions()
       }
     }
@@ -93,6 +97,17 @@ internal class TypingWarmUp(private val coroutineScope: CoroutineScope) {
         CompletionContributor.forLanguage(language, null)
       }
     }
+  }
+
+  /** Loads the settings of each custom live template that a plugin adds after the warm-up. */
+  private fun warmUpAddedCustomLiveTemplates() {
+    CustomLiveTemplate.EP_NAME.addExtensionPointListener(coroutineScope, object : ExtensionPointListener<CustomLiveTemplate> {
+      override fun extensionAdded(extension: CustomLiveTemplate, pluginDescriptor: PluginDescriptor) {
+        coroutineScope.launch(Dispatchers.IO) {
+          warmUpShortcut(extension)
+        }
+      }
+    })
   }
 
   companion object {
@@ -134,18 +149,28 @@ private suspend fun warmUpHandlerDelegates() {
   }
 }
 
-/** Creates the extensions of the first copy, paste and template expansion. */
+/** Creates the extensions and loads the settings of the first copy, paste and template expansion. */
 private suspend fun warmUpActionExtensions() {
   span("typing warm-up: copy-paste processors") {
     warmUp("copy-paste pre-processors") { CopyPastePreProcessor.EP_NAME.extensionList }
     warmUp("copy-paste post-processors") { CopyPastePostProcessor.EP_NAME.extensionList }
   }
   span("typing warm-up: live template extensions") {
-    warmUp("custom live templates") { CustomLiveTemplate.EP_NAME.extensionList }
+    val customLiveTemplates = warmUp("custom live templates") { CustomLiveTemplate.EP_NAME.extensionList }.orEmpty()
+    for (customLiveTemplate in customLiveTemplates) {
+      launch(Dispatchers.IO) {
+        warmUpShortcut(customLiveTemplate)
+      }
+    }
     warmUp("template substitutors") { TemplateSubstitutor.EP_NAME.extensionList }
     warmUp("template context types") { TemplateManagerImpl.getAllContextTypes() }
     warmUp("live template settings") { serviceAsync<TemplateSettings>() }
   }
+}
+
+// a custom live template reads its settings service for the shortcut, see `TemplateManagerImpl.prepareTemplate`
+private fun warmUpShortcut(customLiveTemplate: CustomLiveTemplate) {
+  warmUp("shortcut of ${customLiveTemplate.javaClass.name}") { customLiveTemplate.shortcut }
 }
 
 /** Waits until the [editor] is loaded. Returns false when the loading fails. A disposed editor cancels the warm-up. */

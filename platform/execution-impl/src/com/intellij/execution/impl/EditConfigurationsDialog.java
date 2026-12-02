@@ -11,13 +11,13 @@ import com.intellij.execution.actions.RunConfigurationsComboBoxAction;
 import com.intellij.execution.configurations.ConfigurationFactory;
 import com.intellij.execution.configurations.RunConfiguration;
 import com.intellij.execution.executors.DefaultRunExecutor;
+import com.intellij.execution.ui.FrameRunConfigurations;
 import com.intellij.openapi.actionSystem.ActionManager;
 import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.actionSystem.DataContext;
 import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.application.ReadAction;
-import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.keymap.KeymapUtil;
 import com.intellij.openapi.options.ex.SingleConfigurableEditor;
 import com.intellij.openapi.project.Project;
@@ -48,7 +48,6 @@ import java.util.Objects;
 import static com.intellij.ui.components.JBOptionButton.getDefaultTooltip;
 
 public class EditConfigurationsDialog extends SingleConfigurableEditor {
-  private static final Logger LOG = Logger.getInstance(EditConfigurationsDialog.class);
   protected Executor myExecutor;
   private final @NotNull Project myProject;
   private @Nullable Action myRunAction;
@@ -118,6 +117,13 @@ public class EditConfigurationsDialog extends SingleConfigurableEditor {
   @Override
   protected void doOKAction() {
     RunConfigurable configurable = getConfigurable();
+    if (isForOneExecutor()) {
+      // OK starts the selected configuration, and the right panel follows the selection of the tree with a delay
+      configurable.showSelectedNode();
+      if (configurable.getSelectedConfiguration() == null) {
+        return;
+      }
+    }
     super.doOKAction();
     if (isOK()) {
       // if configurable was not modified, apply was not called and Run Configurable has not called 'updateActiveConfigurationFromSelected'
@@ -140,9 +146,11 @@ public class EditConfigurationsDialog extends SingleConfigurableEditor {
       @Override
       public void actionPerformed(ActionEvent e) {
         SingleConfigurationConfigurable<RunConfiguration> selected = getConfigurable().getSelectedConfiguration();
-        LOG.assertTrue(selected != null, "No configuration selected");
-        LOG.assertTrue(myExecutor != null, "No executor selected");
-        ExecutorRegistryImpl.RunnerHelper.run(myProject, selected.getConfiguration(), selected.getSettings(),
+        // the button follows the selection of the tree with a delay, so a click can come for a node that is not a configuration
+        if (selected == null || myExecutor == null) {
+          return;
+        }
+        ExecutorRegistryImpl.RunnerHelper.run(projectOf(selected.getSettings()), selected.getConfiguration(), selected.getSettings(),
                                               Objects.requireNonNull(myDataContext), myExecutor);
         doOKAction();
       }
@@ -168,7 +176,7 @@ public class EditConfigurationsDialog extends SingleConfigurableEditor {
     if (myRunAction == null) return;
     Executor executor = null;
     if (selected != null) {
-      executor = ExecutionManagerImpl.getInstance(myProject).getRecentExecutor(selected);
+      executor = ExecutionManagerImpl.getInstance(projectOf(selected)).getRecentExecutor(selected);
     }
     if (executor == null) {
       executor = ExecutorRegistry.getInstance().getExecutorById(DefaultRunExecutor.EXECUTOR_ID);
@@ -183,14 +191,20 @@ public class EditConfigurationsDialog extends SingleConfigurableEditor {
   }
 
   private boolean canRun(@Nullable RunnerAndConfigurationSettings settings, Executor executor) {
-    return settings != null && ExecutorRegistryImpl.RunnerHelper.canRun(myProject, executor, settings.getConfiguration());
+    return settings != null && ExecutorRegistryImpl.RunnerHelper.canRun(projectOf(settings), executor, settings.getConfiguration());
+  }
+
+  /** The project of {@code settings}. The dialog of a frame with several run projects shows the configurations of all of them. */
+  private @NotNull Project projectOf(@NotNull RunnerAndConfigurationSettings settings) {
+    return FrameRunConfigurations.projectOf(settings, myProject);
   }
 
   private void updateRunButton(@Nullable Executor executor, @Nullable RunnerAndConfigurationSettings selected) {
     myExecutor = executor;
     JBOptionButton button = (JBOptionButton)Objects.requireNonNull(getButton(Objects.requireNonNull(myRunAction)));
     button.setVisible(executor != null && myDataContext != null);
-    button.setEnabled(executor != null && myDataContext != null);
+    // a directory, a folder or a type has no configuration to start
+    button.setEnabled(executor != null && myDataContext != null && selected != null);
     if (executor != null) {
       myRunAction.putValue(Action.NAME, executor.getActionName());
       button.setText(executor.getActionName());
@@ -198,6 +212,8 @@ public class EditConfigurationsDialog extends SingleConfigurableEditor {
       myExecutorActions.forEach(action -> action.unregisterCustomShortcutSet(getContentPanel()));
       myExecutorActions.clear();
       if (selected == null) {
+        button.setOptions((Action[])null);
+        button.setToolTipText(null);
         return;
       }
       List<AnAction> actions = new ArrayList<>();
@@ -231,7 +247,7 @@ public class EditConfigurationsDialog extends SingleConfigurableEditor {
 
       @Override
       public void actionPerformed(@NotNull AnActionEvent e) {
-        run(myProject, selected, Objects.requireNonNull(myDataContext));
+        run(projectOf(selected), selected, Objects.requireNonNull(myDataContext));
         doOKAction();
       }
 
@@ -242,8 +258,13 @@ public class EditConfigurationsDialog extends SingleConfigurableEditor {
     };
   }
 
+  /** Tells if the dialog has no Run button, and OK starts the selected configuration with {@link #myExecutor}. */
+  private boolean isForOneExecutor() {
+    return myExecutor != null && myRunAction == null;
+  }
+
   private void updateDialog() {
-    if (myExecutor != null && myRunAction == null) {
+    if (isForOneExecutor()) {
       updateDialogForSingleExecutor();
     }
     else {
@@ -256,12 +277,21 @@ public class EditConfigurationsDialog extends SingleConfigurableEditor {
     @Nls StringBuilder buffer = new StringBuilder();
     buffer.append(myExecutor.getId());
     SingleConfigurationConfigurable<RunConfiguration> configuration = getConfigurable().getSelectedConfiguration();
-    if (configuration != null) {
+    if (configuration == null) {
+      // a directory, a folder or a type has no configuration to start
+      setOKActionEnabled(false);
+    }
+    else {
       buffer.append(" - ");
       buffer.append(configuration.getNameText());
 
       ReadAction.nonBlocking(() -> canRun(configuration.getSettings(), myExecutor))
-        .finishOnUiThread(ModalityState.current(), b -> setOKActionEnabled(b))
+        .finishOnUiThread(ModalityState.current(), canRun -> {
+          // the selection can change before the answer comes
+          if (getConfigurable().getSelectedConfiguration() == configuration) {
+            setOKActionEnabled(canRun);
+          }
+        })
         .expireWith(getDisposable())
         .submit(AppExecutorUtil.getAppExecutorService());
     }

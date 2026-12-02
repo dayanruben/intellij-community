@@ -1,4 +1,4 @@
-// Copyright 2000-2024 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
+// Copyright 2000-2026 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package com.intellij.openapi.wm.impl;
 
 import com.intellij.ide.ui.UISettings;
@@ -79,7 +79,6 @@ public final class FloatingDecorator extends JDialog implements FloatingDecorato
   private final @NotNull ToolWindowExternalDecoratorBoundsHelper myBoundsHelper = new ToolWindowExternalDecoratorBoundsHelper(this);
 
   private final Disposable disposable = Disposer.newDisposable();
-  private boolean myDisposed = false;
   // determines a moment when a tool window should become transparent
   private final SingleEdtTaskScheduler delayAlarm = SingleEdtTaskScheduler.createSingleEdtTaskScheduler(UiDispatcherKind.STRICT);
   private final Alarm myFrameTicker; // Determines moments of rendering of next frame
@@ -161,15 +160,18 @@ public final class FloatingDecorator extends JDialog implements FloatingDecorato
     }
 
     setMaximizeButtonShown(this, true);
-  }
 
-  @Override
-  public void show(){
+    // dispose() can show the window again, so show() does no setup
     ComponentUtil.decorateWindowHeader(rootPane);
     ToolbarService.Companion.getInstance().setTransparentTitleBar(this, rootPane, runnable -> {
       Disposer.register(disposable, () -> runnable.run());
       return Unit.INSTANCE;
     });
+    ApplicationManager.getApplication().getMessageBus().connect(disposable).subscribe(UISettingsListener.TOPIC, uiSettingsListener);
+  }
+
+  @Override
+  public void show(){
     boolean isActive = myInfo.isActiveOnStart();
 
     setAutoRequestFocus(isActive);
@@ -194,8 +196,14 @@ public final class FloatingDecorator extends JDialog implements FloatingDecorato
     // this prevents annoying flick
     // todo: do we really need this?
     paint(GraphicsUtil.safelyGetGraphics(this));
+  }
 
-    ApplicationManager.getApplication().getMessageBus().connect(disposable).subscribe(UISettingsListener.TOPIC, uiSettingsListener);
+  /**
+   * Shows the tool window header in the title bar row of macOS. See {@link ToolWindowHeaderInMacTitleBarKt#mergeToolWindowHeaderIntoMacTitleBar}.
+   * Call it once, after the first {@link #show()}.
+   */
+  void mergeHeaderIntoTitleBar() {
+    ToolWindowHeaderInMacTitleBarKt.mergeToolWindowHeaderIntoMacTitleBar(this, myDecorator, myDecorator.toolWindow.getProject(), disposable);
   }
 
   @Override
@@ -205,16 +213,15 @@ public final class FloatingDecorator extends JDialog implements FloatingDecorato
       Disposer.dispose(disposable);
     }
     else if (isShowing()) {
-      SwingUtilities.invokeLater(() -> show());
+      // the project frame disposes its owned windows for a moment when it toggles full screen
+      SwingUtilities.invokeLater(this::show);
     }
-
     super.dispose();
-    myDisposed = true;
   }
 
   @Override
   public boolean isWindowDisposed() {
-    return myDisposed;
+    return Disposer.isDisposed(disposable);
   }
 
   @Override

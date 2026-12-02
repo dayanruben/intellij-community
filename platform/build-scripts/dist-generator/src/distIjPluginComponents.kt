@@ -294,6 +294,8 @@ private fun readPkgFiles(arguments: String, packageDir: Path): List<IjPluginCopy
   if (!FILE_LIST.matches(srcs)) return null
   val result = ArrayList<IjPluginCopy>()
   for (file in STRING_LITERAL.findAll(srcs).map { it.groupValues[1] }) {
+    // A label is not a file of the package.
+    if (file.startsWith('@') || file.startsWith('/') || ':' in file) return null
     val relative = when {
       strip == null -> file.substringAfterLast('/')
       stripDirectory.isNullOrEmpty() -> file
@@ -507,8 +509,9 @@ private fun checkPlacement(
  * content module of [entry] states, because the bridge copies exactly those. The copies of a content module go below
  * `modules/<module>/`, as `ij_plugin` places them. The comparison is file by file: a tree
  * copy stands for each file below its directory, and a directory with a `BUILD.bazel` of its own is another package.
- * A file of a tree copy of the plan keeps its source mode. A directory artifact, an executable pattern, a copy of a
- * target and an unread `non_classpath_data` entry are deviations, because the generator cannot compare them.
+ * A mode comes from the declared data alone, never from the disk. A directory artifact, an executable pattern, a copy
+ * of a target, a copy from another repository and an unread `non_classpath_data` entry are deviations, because the
+ * generator cannot compare them.
  */
 private fun checkCopies(
   mainModule: String,
@@ -522,12 +525,19 @@ private fun checkCopies(
   val unread = ArrayList<String>()
   for ((destination, label) in packaging.files) {
     val prefix = packaging.filePrefixes.get(destination)
+    val root = when {
+      label.startsWith(COMMUNITY_REPOSITORY_PREFIX) -> index.communityRoot
+      label.startsWith("//") -> index.projectRoot
+      else -> null
+    }
     when {
       destination in packaging.treeFiles -> unread.add("the directory artifact $label at $destination")
-      prefix != null -> planned.add(IjPluginCopy(destination = destination, source = repositoryPath(prefix, index), directory = true, mode = 420))
+      root == null -> unread.add("the target $label at $destination")
+      // The prefix of a source tree is relative to the repository of its label.
+      prefix != null -> planned.add(IjPluginCopy(destination = destination, source = root.resolve(prefix).normalize(), directory = true, mode = 420))
       else -> {
-        val source = labelPath(label, index)
-        if (source == null || !Files.isRegularFile(source)) {
+        val source = labelPath(label, root)
+        if (!Files.isRegularFile(source)) {
           unread.add("the target $label at $destination")
           continue
         }
@@ -555,8 +565,8 @@ private fun checkCopies(
   if (unread.isNotEmpty()) {
     add(IjPluginDeviation.UNREAD_COPIES, unread.joinToString())
   }
-  val plannedFiles = expandCopies(planned, keepSourceModes = true)
-  val declaredFiles = expandCopies(declared, keepSourceModes = false)
+  val plannedFiles = expandCopies(planned)
+  val declaredFiles = expandCopies(declared)
   if (plannedFiles != declaredFiles) {
     val plannedOnly = (plannedFiles - declaredFiles).map { it.toString() }.sorted()
     val declaredOnly = (declaredFiles - plannedFiles).map { it.toString() }.sorted()
@@ -569,10 +579,9 @@ private const val SHOWN_COPIES = 3
 
 /**
  * Each file that [copies] place, as a file copy. A tree copy takes each regular file below its directory and stops at a
- * directory with a `BUILD.bazel` or a `BUILD` of its own. With [keepSourceModes], a file of a tree takes `0755` when its
- * source is executable, else the mode of the copy.
+ * directory with a `BUILD.bazel` or a `BUILD` of its own. Each file of a tree takes the mode of the tree copy.
  */
-private fun expandCopies(copies: Collection<IjPluginCopy>, keepSourceModes: Boolean): Set<IjPluginCopy> {
+private fun expandCopies(copies: Collection<IjPluginCopy>): Set<IjPluginCopy> {
   val result = HashSet<IjPluginCopy>()
   for (copy in copies) {
     if (!copy.directory) {
@@ -592,8 +601,7 @@ private fun expandCopies(copies: Collection<IjPluginCopy>, keepSourceModes: Bool
         if (attrs.isRegularFile) {
           val relative = copy.source.relativize(file).toString().replace('\\', '/')
           val destination = if (copy.destination.isEmpty()) relative else "${copy.destination}/$relative"
-          val mode = if (keepSourceModes && Files.isExecutable(file)) 493 else copy.mode
-          result.add(IjPluginCopy(destination = destination, source = file.normalize(), directory = false, mode = mode))
+          result.add(IjPluginCopy(destination = destination, source = file.normalize(), directory = false, mode = copy.mode))
         }
         return java.nio.file.FileVisitResult.CONTINUE
       }
@@ -602,19 +610,8 @@ private fun expandCopies(copies: Collection<IjPluginCopy>, keepSourceModes: Bool
   return result
 }
 
-/** The file of a repository-relative path of the run: a path below `community/` against the community root. */
-private fun repositoryPath(relativePath: String, index: DistBazelIndex): Path {
-  val communityPath = index.communityRelativePath(relativePath)
-  return (if (communityPath == null) index.projectRoot.resolve(relativePath) else index.communityRoot.resolve(communityPath)).normalize()
-}
-
-/** The file of a source label in the recorded form, or `null` for a label of another repository. */
-private fun labelPath(label: String, index: DistBazelIndex): Path? {
-  val root = when {
-    label.startsWith(COMMUNITY_REPOSITORY_PREFIX) -> index.communityRoot
-    label.startsWith("//") -> index.projectRoot
-    else -> return null
-  }
+/** The file of a source [label] in the repository at [root]. */
+private fun labelPath(label: String, root: Path): Path {
   val packagePath = label.substringAfter("//").substringBefore(':')
   val name = if (':' in label) label.substringAfter(':') else packagePath.substringAfterLast('/')
   return root.resolve(packagePath).resolve(name).normalize()

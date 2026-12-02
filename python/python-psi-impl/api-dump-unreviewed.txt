@@ -515,6 +515,7 @@ com.jetbrains.python.codeInsight.stdlib.PyDataclassResolver
 - getInitParameterName(java.lang.String,com.jetbrains.python.codeInsight.PyDataclassFieldParameters):java.lang.String
 - getInitParameterType(com.jetbrains.python.psi.PyClass,com.jetbrains.python.psi.PyTargetExpression,com.jetbrains.python.psi.types.TypeEvalContext):com.jetbrains.python.psi.types.PyType
 - getOmittedDefaultQualifiedNames():java.util.Set
+- isFrozenAttribute(com.jetbrains.python.psi.PyClass,java.lang.String,com.jetbrains.python.psi.types.TypeEvalContext):Z
 - isFrozenInstance(com.jetbrains.python.psi.PyClass,com.jetbrains.python.psi.types.TypeEvalContext):Z
 - placeFieldInInitSignature(com.jetbrains.python.codeInsight.InitFieldsAccumulator,com.jetbrains.python.codeInsight.PyDataclassField,I,I,com.jetbrains.python.psi.types.TypeEvalContext):V
 - postInitFunctionName():java.lang.String
@@ -548,7 +549,6 @@ f:com.jetbrains.python.codeInsight.typing.PyTypeShed
 - f:findAllRootsForLanguageLevel(com.jetbrains.python.psi.LanguageLevel):java.util.List
 - f:findStdlibModuleNames(com.jetbrains.python.psi.LanguageLevel):java.util.List
 - f:findStdlibRootsForLanguageLevel(com.jetbrains.python.psi.LanguageLevel):java.util.List
-- f:findStdlibRootsForSdk(com.intellij.openapi.projectRoots.Sdk):java.util.List
 - f:getDirectory():com.intellij.openapi.vfs.VirtualFile
 - f:getStubRootForPackage(java.lang.String):com.intellij.openapi.vfs.VirtualFile
 - f:getThirdPartyStubRoot():com.intellij.openapi.vfs.VirtualFile
@@ -963,7 +963,6 @@ c:com.jetbrains.python.psi.PyKnownDecorator
 - sf:ABC_ABSTRACTPROPERTY:com.jetbrains.python.psi.PyKnownDecorator
 - sf:ABC_ABSTRACTSTATICMETHOD:com.jetbrains.python.psi.PyKnownDecorator
 - sf:ASYNCIO_COROUTINES_COROUTINE:com.jetbrains.python.psi.PyKnownDecorator
-- sf:ASYNCIO_TASKS_COROUTINE:com.jetbrains.python.psi.PyKnownDecorator
 - sf:ATTRS_DEFINE:com.jetbrains.python.psi.PyKnownDecorator
 - sf:ATTRS_FROZEN:com.jetbrains.python.psi.PyKnownDecorator
 - sf:ATTRS_MUTABLE:com.jetbrains.python.psi.PyKnownDecorator
@@ -1004,7 +1003,6 @@ c:com.jetbrains.python.psi.PyKnownDecorator
 - sf:TYPING_NO_TYPE_CHECK_EXT:com.jetbrains.python.psi.PyKnownDecorator
 - sf:TYPING_OVERLOAD:com.jetbrains.python.psi.PyKnownDecorator
 - sf:TYPING_OVERRIDE:com.jetbrains.python.psi.PyKnownDecorator
-- sf:TYPING_RUNTIME:com.jetbrains.python.psi.PyKnownDecorator
 - sf:TYPING_RUNTIME_CHECKABLE:com.jetbrains.python.psi.PyKnownDecorator
 - sf:TYPING_RUNTIME_CHECKABLE_EXT:com.jetbrains.python.psi.PyKnownDecorator
 - sf:TYPING_RUNTIME_EXT:com.jetbrains.python.psi.PyKnownDecorator
@@ -1095,10 +1093,8 @@ f:com.jetbrains.python.psi.PyUtil
 - s:isClassAttribute(com.intellij.psi.PsiElement):Z
 - s:isClassPrivateName(java.lang.String):Z
 - s:isConstructorLikeMethod(com.intellij.psi.PsiElement):Z
-- s:isCustomPackage(com.intellij.psi.PsiDirectory):Z
 - s:isEmptyFunction(com.jetbrains.python.psi.PyFunction):Z
 - s:isExceptionClass(com.jetbrains.python.psi.PyClass):Z
-- s:isExplicitPackage(com.intellij.psi.PsiDirectory):Z
 - s:isForbiddenMutableDefault(com.jetbrains.python.psi.PyTypedElement,com.jetbrains.python.psi.types.TypeEvalContext):Z
 - s:isImportable(com.intellij.psi.PsiFile,com.intellij.psi.PsiFileSystemItem):Z
 - s:isInitMethod(com.intellij.psi.PsiElement):Z
@@ -1107,14 +1103,12 @@ f:com.jetbrains.python.psi.PyUtil
 - s:isNewMethod(com.intellij.psi.PsiElement):Z
 - s:isNoinspectionComment(com.intellij.psi.PsiComment):Z
 - s:isObjectClass(com.jetbrains.python.psi.PyClass):Z
-- s:isOrdinaryPackage(com.intellij.psi.PsiDirectory):Z
 - s:isOwnScopeComprehension(com.jetbrains.python.psi.PyComprehensionElement):Z
 - s:isPackage(com.intellij.psi.PsiDirectory,com.intellij.psi.PsiElement):Z
 - s:isPackage(com.intellij.psi.PsiDirectory,Z,com.intellij.psi.PsiElement):Z
 - s:isPackage(com.intellij.psi.PsiFile):Z
 - s:isPackage(com.intellij.psi.PsiFileSystemItem,com.intellij.psi.PsiElement):Z
 - s:isPy2ReservedWord(com.jetbrains.python.psi.PyReferenceExpression):Z
-- s:isRoot(com.intellij.openapi.vfs.VirtualFile,com.intellij.openapi.project.Project):Z
 - s:isRoot(com.intellij.psi.PsiFileSystemItem):Z
 - s:isStarImportableFrom(java.lang.String,com.jetbrains.python.psi.PyFile):Z
 - s:isStringLiteral(com.jetbrains.python.psi.PyStatement):Z
@@ -1249,7 +1243,6 @@ f:com.jetbrains.python.psi.impl.PyBuiltinCache
 - sf:BUILTIN_MODULE:java.lang.String
 - sf:BUILTIN_MODULE_3K:java.lang.String
 - sf:Companion:com.jetbrains.python.psi.impl.PyBuiltinCache$Companion
-- sf:TYPESHED_MODULE:java.lang.String
 - sf:TYPES_MODULE:java.lang.String
 - <init>(com.intellij.openapi.project.Project,com.intellij.python.sdk.backend.PythonInterpreter):V
 - sf:findInterpreterForFile(com.intellij.psi.PsiFileSystemItem):com.intellij.python.sdk.backend.PythonInterpreter

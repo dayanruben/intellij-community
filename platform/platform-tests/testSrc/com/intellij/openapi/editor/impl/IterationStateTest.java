@@ -7,6 +7,7 @@ import com.intellij.codeInsight.daemon.impl.HighlightInfoType;
 import com.intellij.ide.impl.OpenProjectTask;
 import com.intellij.lang.annotation.HighlightSeverity;
 import com.intellij.lexer.Lexer;
+import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.editor.HighlighterColors;
 import com.intellij.openapi.editor.colors.ColorKey;
 import com.intellij.openapi.editor.colors.EditorColors;
@@ -16,9 +17,14 @@ import com.intellij.openapi.editor.colors.TextAttributesKey;
 import com.intellij.openapi.editor.ex.EditorEx;
 import com.intellij.openapi.editor.ex.RangeHighlighterEx;
 import com.intellij.openapi.editor.ex.util.LexerEditorHighlighter;
+import com.intellij.openapi.editor.highlighter.EditorHighlighter;
+import com.intellij.openapi.editor.highlighter.HighlighterClient;
+import com.intellij.openapi.editor.highlighter.HighlighterIterator;
 import com.intellij.openapi.editor.impl.view.CaretData;
 import com.intellij.openapi.editor.impl.view.BackgroundLayer;
 import com.intellij.openapi.editor.impl.view.IterationState;
+import com.intellij.openapi.editor.markup.AttributesFlyweight;
+import com.intellij.openapi.editor.markup.EffectType;
 import com.intellij.openapi.editor.markup.FontFamilies;
 import com.intellij.openapi.editor.markup.HighlighterLayer;
 import com.intellij.openapi.editor.markup.HighlighterTargetArea;
@@ -39,6 +45,7 @@ import com.intellij.testFramework.junit5.fixture.TestFixture;
 import com.intellij.ui.IslandsState;
 import com.intellij.util.containers.ContainerUtil;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -47,7 +54,9 @@ import java.awt.Color;
 import java.awt.Font;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import static com.intellij.openapi.editor.impl.EditorModelFixtureKt.editorModelFixture;
@@ -58,6 +67,8 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @TestApplication
@@ -246,10 +257,12 @@ public class IterationStateTest {
         IterationState it = new IterationState((EditorEx)myFixture.getEditor(), 1, 2, null, false, false, false, false);
         it.advance();
         assertTrue(it.atEnd());
-        BackgroundLayer breakLayer = ContainerUtil.find(it.getLineBreakLayers(), layer -> layer.getColor() == Color.red);
+        List<BackgroundLayer> breakLayers = it.getLineBreakLayers(false);
+        BackgroundLayer breakLayer = ContainerUtil.find(breakLayers, layer -> layer.getColor() == Color.red);
         assertNotNull(breakLayer);
         assertTrue(breakLayer.getHugs());
-        assertFalse(ContainerUtil.exists(it.getPastLineEndBackgroundLayers(), layer -> layer.getColor() == Color.red));
+        List<BackgroundLayer> pastLineEndLayers = it.getPastLineEndBackgroundLayers(false);
+        assertFalse(ContainerUtil.exists(pastLineEndLayers, layer -> layer.getColor() == Color.red));
       } finally {
         IslandsState.Companion.setEnabled(oldIslands, false);
       }
@@ -270,7 +283,8 @@ public class IterationStateTest {
       assertFalse(it.atEnd());
       assertEquals(2, it.getStartOffset());
       assertEquals(3, it.getEndOffset());
-      assertEquals(Color.red, it.getPastLineEndBackgroundAttributes().getBackgroundColor());
+      TextAttributes pastLineEnd = it.getPastLineEndBackgroundAttributes(it.getPastLineEndBackgroundLayers(true));
+      assertEquals(Color.red, pastLineEnd.getBackgroundColor());
       assertEquals(Color.red, it.getBreakBackgroundLayers(false).get(0).getColor());
     });
   }
@@ -287,6 +301,150 @@ public class IterationStateTest {
       };
       verifySplitting(false, expected);
     });
+  }
+
+  @Test
+  public void testGuardedBlockTakesTheReadOnlyColorOfTheAppearance() {
+    myFixture.runTest(() -> {
+      init("0123456789");
+      createGuardedBlock(3, 7);
+      EditorEx editor = (EditorEx)myFixture.getEditor();
+      IterationState.Appearance editorAppearance = IterationState.Appearance.of(editor);
+      Color readOnlyColor = new Color(1, 2, 3);
+      IterationState.Appearance appearance = new IterationState.Appearance(
+        editorAppearance.roundedHighlighting(), editorAppearance.huggingHighlighting(), editorAppearance.selectionAttributes(),
+        editorAppearance.caretRowAttributes(), readOnlyColor, editorAppearance.defaultBackground(), editorAppearance.defaultForeground(),
+        editorAppearance.defaultFontType()
+      );
+
+      IterationState it = new IterationState(
+        editor,
+        editor.getDocument().getDocumentText(),
+        editor.getHighlighter(),
+        0,
+        10,
+        null,
+        false,
+        false,
+        false,
+        false,
+        appearance,
+        null
+      );
+      it.advance();
+
+      assertEquals(3, it.getStartOffset());
+      assertEquals(7, it.getEndOffset());
+      assertEquals(readOnlyColor, it.getMergedAttributes().getBackgroundColor());
+    });
+  }
+
+  @Test
+  public void testStepsWithEqualAttributesShareTheirFlyweight() {
+    myFixture.runTest(() -> {
+      init("abc def ghi");
+      addRedHighlighter(0, 3, null);
+      addRedHighlighter(8, 11, null);
+
+      Map<Integer, AttributesFlyweight> flyweights = flyweightsByStepStart(new IterationState.AttributesCache());
+
+      assertSame(flyweights.get(0), flyweights.get(8));
+      assertNotSame(flyweights.get(0), flyweights.get(3));
+    });
+  }
+
+  @Test
+  public void testStepWithEffectsGetsItsOwnFlyweight() {
+    myFixture.runTest(() -> {
+      init("abc def ghi");
+      addRedHighlighter(0, 3, null);
+      addRedHighlighter(8, 11, EffectType.LINE_UNDERSCORE);
+
+      Map<Integer, AttributesFlyweight> flyweights = flyweightsByStepStart(new IterationState.AttributesCache());
+
+      assertNotSame(flyweights.get(0), flyweights.get(8));
+      assertEquals(EffectType.LINE_UNDERSCORE, flyweights.get(8).getEffectType());
+    });
+  }
+
+  @Test
+  public void testIterationsOfOneCacheShareTheirFlyweights() {
+    myFixture.runTest(() -> {
+      init("abc def ghi");
+      addRedHighlighter(0, 3, null);
+      IterationState.AttributesCache cache = new IterationState.AttributesCache();
+
+      AttributesFlyweight first = flyweightsByStepStart(cache).get(0);
+      AttributesFlyweight second = flyweightsByStepStart(cache).get(0);
+
+      assertSame(first, second);
+    });
+  }
+
+  @Test
+  public void testClearedCacheGivesNewFlyweights() {
+    myFixture.runTest(() -> {
+      init("abc def ghi");
+      addRedHighlighter(0, 3, null);
+      IterationState.AttributesCache cache = new IterationState.AttributesCache();
+
+      AttributesFlyweight first = flyweightsByStepStart(cache).get(0);
+      cache.clear();
+      AttributesFlyweight second = flyweightsByStepStart(cache).get(0);
+
+      assertNotSame(first, second);
+      assertEquals(first, second);
+    });
+  }
+
+  @Test
+  public void testStepsWithoutCacheGetNewFlyweights() {
+    myFixture.runTest(() -> {
+      init("abc def ghi");
+      addRedHighlighter(0, 3, null);
+      addRedHighlighter(8, 11, null);
+
+      Map<Integer, AttributesFlyweight> flyweights = flyweightsByStepStart(null);
+
+      assertNotSame(flyweights.get(0), flyweights.get(8));
+      assertEquals(flyweights.get(0), flyweights.get(8));
+    });
+  }
+
+  /**
+   * Adds a highlighter with the red foreground, and with {@code effectType} when it is not null.
+   */
+  private void addRedHighlighter(int start, int end, @Nullable EffectType effectType) {
+    TextAttributes attributes = new TextAttributes(Color.RED, null, effectType == null ? null : Color.BLUE, effectType, Font.PLAIN);
+    myFixture.getEditor().getMarkupModel()
+      .addRangeHighlighter(start, end, HighlighterLayer.SYNTAX, attributes, HighlighterTargetArea.EXACT_RANGE);
+  }
+
+  /**
+   * Iterates the whole text with {@code cache}, and gives the flyweight of the merged attributes of each step by the start of the step.
+   */
+  private @NotNull Map<Integer, AttributesFlyweight> flyweightsByStepStart(@Nullable IterationState.AttributesCache cache) {
+    EditorEx editor = (EditorEx)myFixture.getEditor();
+    IterationState it = new IterationState(
+      editor,
+      editor.getDocument().getDocumentText(),
+      editor.getHighlighter(),
+      0,
+      editor.getDocument().getTextLength(),
+      null,
+      false,
+      false,
+      false,
+      false,
+      IterationState.Appearance.of(editor),
+      cache
+    );
+    Map<Integer, AttributesFlyweight> flyweights = new HashMap<>();
+    while (!it.atEnd()) {
+      flyweights.put(it.getStartOffset(), it.getMergedAttributes().getFlyweight());
+      it.advance();
+    }
+    return flyweights;
   }
 
   @Test
@@ -483,6 +641,47 @@ public class IterationStateTest {
   }
 
   @Test
+  public void testSyntaxAttributesStayAboveLowerHighlighter() {
+    myFixture.runTest(() -> {
+      init("a()b");
+      setBraceHighlighter(Color.red);
+      myFixture.getEditor().getMarkupModel().addRangeHighlighter(
+        0,
+        4,
+        HighlighterLayer.SYNTAX - 1,
+        new TextAttributes(Color.green, null, null, null, Font.PLAIN),
+        HighlighterTargetArea.EXACT_RANGE
+      );
+      verifySplitting(true,
+                      new StateSegment(0, 1, Color.green),
+                      new StateSegment(1, 2, Color.red),
+                      new StateSegment(2, 3, Color.red),
+                      new StateSegment(3, 4, Color.green));
+    });
+  }
+
+  @Test
+  public void testSyntaxLayerStaysAboveLowerHighlighterLayer() {
+    myFixture.runTest(() -> {
+      init("a()b");
+      setBraceHighlighter(new TextAttributes(null, Color.red, null, null, Font.PLAIN));
+      addRangeHighlighter(0, 4, HighlighterLayer.SYNTAX - 1, Color.green);
+      IterationState it = new IterationState(
+        (EditorEx)myFixture.getEditor(),
+        1,
+        2,
+        null,
+        false,
+        false,
+        true,
+        false
+      );
+      List<Color> layerColors = ContainerUtil.map(it.getBackgroundLayers(), BackgroundLayer::getColor);
+      assertEquals(List.of(Color.red, Color.green), layerColors);
+    });
+  }
+
+  @Test
   public void testStepOfTokensWithoutAttributesEndsAtTheIterationEnd() {
     myFixture.runTest(() -> {
       init("ab cd ef");
@@ -541,13 +740,100 @@ public class IterationStateTest {
     });
   }
 
+  @Test
+  public void testTokenWithNullAttributesEndsStepOfTokensThatAddNothing() {
+    myFixture.runTest(() -> {
+      init("ab cd ef");
+      TextAttributes empty = new TextAttributes();
+      setTokenHighlighter(new int[]{3, 6, 8}, new TextAttributes[]{empty, null, empty});
+      IterationState it = new IterationState((EditorEx)myFixture.getEditor(), 0, 8, null, false, false, false, false);
+      assertEquals(3, it.getEndOffset());
+      it.advance();
+      assertEquals(6, it.getEndOffset());
+      it.advance();
+      assertEquals(8, it.getEndOffset());
+    });
+  }
+
+  /**
+   * Sets a highlighter whose token {@code i} ends at {@code ends[i]} and has {@code attributes[i]}.
+   */
+  private void setTokenHighlighter(int[] ends, TextAttributes[] attributes) {
+    EditorEx editor = (EditorEx)myFixture.getEditor();
+    Document document = editor.getDocument();
+    editor.setHighlighter(new EditorHighlighter() {
+      @Override
+      public @NotNull HighlighterIterator createIterator(int startOffset) {
+        HighlighterIterator iterator = new HighlighterIterator() {
+          private int myIndex;
+
+          @Override
+          public TextAttributes getTextAttributes() {
+            return attributes[myIndex];
+          }
+
+          @Override
+          public int getStart() {
+            return myIndex == 0 ? 0 : ends[myIndex - 1];
+          }
+
+          @Override
+          public int getEnd() {
+            return ends[myIndex];
+          }
+
+          @Override
+          public IElementType getTokenType() {
+            return CustomHighlighterTokenType.IDENTIFIER;
+          }
+
+          @Override
+          public void advance() {
+            myIndex++;
+          }
+
+          @Override
+          public void retreat() {
+            myIndex--;
+          }
+
+          @Override
+          public boolean atEnd() {
+            return myIndex < 0 || myIndex >= ends.length;
+          }
+
+          @Override
+          public Document getDocument() {
+            return document;
+          }
+        };
+        while (!iterator.atEnd() && iterator.getEnd() <= startOffset) {
+          iterator.advance();
+        }
+        return iterator;
+      }
+
+      @Override
+      public void setEditor(@NotNull HighlighterClient editor) {
+      }
+    });
+  }
+
   /**
    * Sets a plain text highlighter that gives the parentheses the foreground color, and no attributes to the other tokens.
    */
   private void setBraceHighlighter(Color braceColor) {
+    setBraceHighlighter(new TextAttributes(braceColor, null, null, null, Font.PLAIN));
+  }
+
+  /**
+   * Sets a plain text highlighter that gives the parentheses {@code braceAttributes}, and no attributes to the other
+   * tokens.
+   */
+  private void setBraceHighlighter(TextAttributes braceAttributes) {
     EditorEx editor = (EditorEx)myFixture.getEditor();
     EditorColorsScheme scheme = editor.getColorsScheme();
-    scheme.setAttributes(BRACE, new TextAttributes(braceColor, null, null, null, Font.PLAIN));
+    scheme.setAttributes(BRACE, braceAttributes);
     SyntaxHighlighter highlighter = new SyntaxHighlighterBase() {
       @Override
       public @NotNull Lexer getHighlightingLexer() {

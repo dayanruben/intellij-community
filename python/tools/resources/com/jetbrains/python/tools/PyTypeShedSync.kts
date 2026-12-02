@@ -2,8 +2,6 @@
 package com.jetbrains.python.tools
 
 import com.intellij.util.io.delete
-import com.intellij.util.text.nullize
-import com.jetbrains.python.psi.LanguageLevel
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
@@ -16,7 +14,7 @@ import java.nio.file.Paths
  */
 
 val repo: Path = Paths.get("../../../../../../../../../typeshed").abs().normalize()
-val bundled: Path = Paths.get("../../../../../../../../community/python/helpers/typeshed").abs().normalize()
+val bundled: Path = Paths.get("../../../../../../../../community/python/bundledPyiStubs/typeshed").abs().normalize()
 
 println("Repo: ${repo.abs()}")
 println("Bundled: ${bundled.abs()}")
@@ -34,9 +32,6 @@ val blacklist = sequenceOf(
 println("Cleaning")
 cleanTopLevelPackages(bundled, blacklist)
 
-println("Processing stdlib/VERSIONS")
-printStdlibNamesAvailableOnlyInSubsetOfSupportedLanguageLevels(bundled, blacklist)
-
 fun sync(repo: Path, bundled: Path) {
   if (!Files.exists(repo)) throw IllegalArgumentException("Not found: ${repo.abs()}")
 
@@ -45,21 +40,13 @@ fun sync(repo: Path, bundled: Path) {
     println("Removed: ${bundled.abs()}")
   }
 
-  val exclude = setOf(".git", ".idea")
+  sequenceOf("stdlib", "stubs").forEach {
+    val source = repo.resolve(it)
+    val target = bundled.resolve(it)
 
-  Files
-    .newDirectoryStream(repo)
-    .forEach {
-      if (it.name() !in exclude) {
-        val target = bundled.resolve(it.fileName)
-
-        it.copyRecursively(target)
-        println("Copied: ${it.abs()} to ${target.abs()}")
-      }
-      else {
-        println("Skipped: ${it.abs()}")
-      }
-    }
+    source.copyRecursively(target)
+    println("Copied: ${source.abs()} to ${target.abs()}")
+  }
 }
 
 fun cleanTopLevelPackages(typeshed: Path, blackList: Set<String>) {
@@ -85,30 +72,6 @@ fun cleanTopLevelPackages(typeshed: Path, blackList: Set<String>) {
   println("Black list size: ${blackList.size}")
 }
 
-fun printStdlibNamesAvailableOnlyInSubsetOfSupportedLanguageLevels(repo: Path, blackList: Set<String>) {
-  val lowestPython3 = LanguageLevel.SUPPORTED_LEVELS.filter { it.isPy3K }.minOrNull()!!
-  val latestPython = LanguageLevel.SUPPORTED_LEVELS.maxOrNull()!!
-
-  val lines = Files
-    .readAllLines(repo.resolve("stdlib/VERSIONS"))
-    .map { it.substringBefore('#') }
-    .filterNot { it.isBlank() }
-    .map { it.split(": ", limit = 2) }
-
-  lines.filter { it.size == 2 }
-    .filter { it.first() !in blackList }
-    .filter {
-      val bounds = it.last()
-      val lowerBound = LanguageLevel.fromPythonVersion(bounds.substringBefore('-'))!!
-      val upperBound = LanguageLevel.fromPythonVersion(bounds.substringAfter('-').nullize(true)) ?: latestPython
-      lowestPython3.isOlderThan(lowerBound) || upperBound.isOlderThan(latestPython)
-    }
-    .forEach { println("${it.first()}, ${it.last()}") }
-
-  lines.filter { it.size != 2 }.forEach { println("WARN: malformed line: ${it.first()}") }
-}
-
 fun Path.abs() = toAbsolutePath()
 fun Path.copyRecursively(target: Path) = toFile().copyRecursively(target.toFile())
-fun Path.name() = toFile().name
 fun Path.nameWithoutExtension() = toFile().nameWithoutExtension

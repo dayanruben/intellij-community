@@ -4,7 +4,10 @@ package com.jetbrains.python.performance
 import com.intellij.codeInspection.LocalInspectionTool
 import com.intellij.idea.TestFor
 import com.intellij.openapi.application.runReadActionBlocking
+import com.intellij.openapi.command.WriteCommandAction
+import com.intellij.psi.PsiDocumentManager
 import com.intellij.psi.util.PsiTreeUtil
+import com.intellij.python.community.testFramework.performance.PyPerfProbe
 import com.intellij.testFramework.PerformanceUnitTest
 import com.jetbrains.python.allure.Components
 import com.jetbrains.python.allure.Layers
@@ -13,12 +16,16 @@ import com.jetbrains.python.codeInsight.PyCodeInsightCounters
 import com.jetbrains.python.codeInsight.PyCodeInsightCounters.Counter
 import com.jetbrains.python.codeInsight.controlflow.ControlFlowCache
 import com.jetbrains.python.codeInsight.controlflow.PyControlFlowBuilder
+import com.jetbrains.python.codeInsight.dataflow.scope.ScopeUtil
+import com.jetbrains.python.codeInsight.dataflow.scope.ScopeUtilCore
 import com.jetbrains.python.codeInsight.dataflow.scope.impl.ScopeImpl
+import com.jetbrains.python.codeInsight.typing.PyTypingTypeProvider
 import com.jetbrains.python.fixtures.PyCodeInsightTestCase
 import com.jetbrains.python.inspections.PyRedeclarationInspection
 import com.jetbrains.python.inspections.PyTypeCheckerInspection
 import com.jetbrains.python.inspections.PyUnboundLocalVariableInspection
 import com.jetbrains.python.inspections.unusedLocal.PyUnusedLocalVariableInspection
+import com.jetbrains.python.psi.AccessDirection
 import com.jetbrains.python.psi.LanguageLevel
 import com.jetbrains.python.psi.PyArgumentList
 import com.jetbrains.python.psi.PyFile
@@ -26,8 +33,14 @@ import com.jetbrains.python.psi.PyFunction
 import com.jetbrains.python.psi.PyReferenceExpression
 import com.jetbrains.python.psi.PyTargetExpression
 import com.jetbrains.python.psi.PyTypedElement
+import com.jetbrains.python.psi.impl.PyClassImpl
+import com.jetbrains.python.psi.impl.PyFunctionImpl
+import com.jetbrains.python.psi.resolve.PyResolveContext
+import com.jetbrains.python.psi.types.PyClassTypeImpl
+import com.jetbrains.python.psi.types.PyTypeChecker
 import com.jetbrains.python.psi.types.TypeEvalContext
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.RegisterExtension
 
@@ -273,6 +286,58 @@ class PyCodeInsightScalingPerformanceTest : PyCodeInsightTestCase() {
     assertEquals("A${overloads - 1}", type)
   }
 
+  @Test
+  @TestFor(issues = ["PY-94632"], classes = [PyTypeChecker::class])
+  fun `a protocol match stops at a missing member`() {
+    assertGrowth("protocol_missing_member/match steps", OVERLOAD_SIZES, PyGrowth.CONSTANT) { overloads ->
+      val file = configureProtocolWithMissingMember(overloads)
+      var matches = true
+      val steps = perf.probe.work {
+        matches = runReadActionBlocking {
+          PyTypeChecker.match(PyClassTypeImpl(file.findTopLevelClass("P")!!, false),
+                              PyClassTypeImpl(file.findTopLevelClass("C")!!, false),
+                              TypeEvalContext.codeAnalysis(file.project, file))
+        }
+      }[Counter.MATCH_STEPS]
+      assertFalse(matches, "C has no method missing")
+      steps
+    }
+  }
+
+  /** A protocol `P` and a class `C` with the same `N` overloads of `__getitem__`. `C` has no method `missing` of `P`. */
+  private fun configureProtocolWithMissingMember(overloads: Int): PyFile {
+    val code = buildString {
+      appendLine("from typing import Protocol, overload")
+      appendLine()
+      for (i in 0 until overloads) appendLine("class A$i: pass")
+      val getItem = (0 until overloads).joinToString("\n") { "@overload\ndef __getitem__(self, key: A$it) -> A$it: ..." }
+      appendLine()
+      appendLine("class P(Protocol):")
+      appendLine(getItem.prependIndent("    "))
+      appendLine("    def missing(self) -> None: ...")
+      appendLine()
+      appendLine("class C:")
+      appendLine(getItem.prependIndent("    "))
+      appendLine("    def __getitem__(self, key): ...")
+    }
+    return myFixture.configureByText("protocol_$overloads.py", code) as PyFile
+  }
+
+  @Test
+  @TestFor(issues = ["PY-94632"], classes = [PyTypingTypeProvider::class])
+  fun `the calls of a generic function parse the default and the bound of its type parameter once`() {
+    for (calls in OVERLOAD_SIZES) {
+      val code = buildString {
+        appendLine("def f[T: int = int](x: T) -> T: ...")
+        appendLine()
+        for (i in 0 until calls) appendLine("r$i = f($i)")
+      }
+      val file = myFixture.configureByText("type_parameter_$calls.py", code) as PyFile
+      val targets = runReadActionBlocking { (0 until calls).map { file.findTopLevelAttribute("r$it")!! } }
+      assertEquals(1L, perf.probe.work { inferAll(file, targets) }[Counter.TYPE_PARAMETER_FRAGMENT_PARSES], "calls=$calls")
+    }
+  }
+
   @PerformanceUnitTest
   @Test
   fun `overload resolution benchmark`() {
@@ -302,6 +367,218 @@ class PyCodeInsightScalingPerformanceTest : PyCodeInsightTestCase() {
     finally {
       myFixture.disableInspections(inspection)
     }
+  }
+
+  @Test
+  @TestFor(classes = [PyFunctionImpl::class])
+  fun `the modifiers of the methods of a class grow linearly with the methods`() {
+    assertGrowth("method_modifiers_ast/sibling visits", METHOD_SIZES, PyGrowth.LINEAR) { methods ->
+      val file = myFixture.configureByText("methods_ast_$methods.py", classWithMethods(methods)) as PyFile
+      runReadActionBlocking { file.node }
+      methodModifiersWork(file)[Counter.FUNCTION_MODIFIER_SIBLING_VISITS]
+    }
+    assertGrowth("method_modifiers_stub/sibling visits", METHOD_SIZES, PyGrowth.LINEAR) { methods ->
+      val file = myFixture.addFileToProject("methods_stub_$methods.py", classWithMethods(methods)) as PyFile
+      val work = methodModifiersWork(file)
+      assertEquals(0, work.astLoads.projectFiles, "The stub gives the methods")
+      work[Counter.FUNCTION_MODIFIER_SIBLING_VISITS]
+    }
+  }
+
+  private fun methodModifiersWork(file: PyFile): PyPerfProbe.Work = perf.probe.work {
+    runReadActionBlocking {
+      val methods = file.findTopLevelClass("A")!!.methods
+      repeat(2) { methods.forEach { it.modifier } }
+    }
+  }
+
+  /** No counter sees the lookup of a scope owner. A lookup that walks the statements allocates an array of them. */
+  @Test
+  @TestFor(classes = [ScopeUtilCore::class])
+  fun `the scope owners of the elements of a function grow linearly with its statements`() {
+    assertGrowth("scope_owners/allocated bytes", STATEMENT_SIZES, PyGrowth.LINEAR) { statements ->
+      val code = buildString {
+        appendLine("def f():")
+        for (i in 0 until statements) appendLine("    v$i = $i")
+      }
+      val file = myFixture.configureByText("scope_owners_$statements.py", code) as PyFile
+      val elements = runReadActionBlocking {
+        val function = file.findTopLevelFunction("f")!!
+        val targets = PsiTreeUtil.findChildrenOfType(function, PyTargetExpression::class.java)
+        assertEquals(statements, targets.size)
+        targets.toList()
+      }
+      perf.probe.work {
+        runReadActionBlocking { elements.forEach { assertEquals("f", (ScopeUtil.getScopeOwner(it) as PyFunction).name) } }
+      }.callingThreadAllocatedBytes
+    }
+  }
+
+  /** No counter sees the walk over the members of a class. A lookup that walks them allocates a list of them. */
+  @Test
+  @TestFor(classes = [PyClassImpl::class])
+  fun `the lookups of the members of a class grow linearly with the members`() {
+    assertGrowth("class_members/allocated bytes", MEMBER_SIZES, PyGrowth.LINEAR) { members ->
+      val code = buildString {
+        appendLine("class A:")
+        for (i in 0 until members) {
+          appendLine("    a$i = $i")
+          appendLine("    def m$i(self): ...")
+        }
+      }
+      val file = myFixture.configureByText("class_members_$members.py", code) as PyFile
+      runReadActionBlocking { file.node }
+      perf.probe.work {
+        runReadActionBlocking {
+          val cls = file.findTopLevelClass("A")!!
+          val context = TypeEvalContext.codeAnalysis(file.project, file)
+          val resolveContext = PyResolveContext.defaultContext(context)
+          val type = PyClassTypeImpl(cls, false)
+          for (i in 0 until members) {
+            assertEquals(null, cls.findProperty("m$i", true, context))
+            assertEquals(1, type.resolveMember("m$i", null, AccessDirection.READ, resolveContext)?.size)
+            assertEquals(1, type.resolveMember("a$i", null, AccessDirection.READ, resolveContext)?.size)
+          }
+        }
+      }.callingThreadAllocatedBytes
+    }
+  }
+
+  @Test
+  @TestFor(classes = [PyClassImpl::class])
+  fun `an own member of a class hides the property of its ancestor until an edit removes the member`() {
+    val file = myFixture.configureByText("hidden_properties.py", """
+      class Base:
+          @property
+          def by_method(self): ...
+          @property
+          def by_attribute(self): ...
+          @property
+          def by_slot(self): ...
+          @property
+          def visible(self): ...
+
+      class A(Base):
+          __slots__ = ["by_slot"]
+          by_attribute = 1
+          def by_method(self): ...
+    """.trimIndent()) as PyFile
+
+    fun inheritedProperties(): List<String> = runReadActionBlocking {
+      val cls = file.findTopLevelClass("A")!!
+      val context = TypeEvalContext.codeAnalysis(file.project, file)
+      listOf("by_method", "by_attribute", "by_slot", "visible").filter { cls.findProperty(it, true, context) != null }
+    }
+
+    assertEquals(listOf("visible"), inheritedProperties())
+    WriteCommandAction.runWriteCommandAction(file.project) {
+      file.findTopLevelClass("A")!!.findMethodByName("by_method", false, null)!!.delete()
+    }
+    assertEquals(listOf("by_method", "visible"), inheritedProperties())
+  }
+
+  /** The lookup stops at the first class-level name of another owner, so it must not reach the class attribute. */
+  @Test
+  @TestFor(classes = [PyClassImpl::class])
+  fun `an instance attribute hides the class attribute of its name for a reference in the class body`() {
+    val file = myFixture.configureByText("attribute_in_class_body.py", """
+      from __future__ import annotations
+      from typing import TYPE_CHECKING
+
+      class C:
+          unrelated = 0
+          x = ""
+
+          def __init__(self):
+              self.x = 1
+
+          if TYPE_CHECKING:
+              value: C
+              result = value.x
+    """.trimIndent()) as PyFile
+    val scopes = runReadActionBlocking {
+      val reference = PsiTreeUtil.findChildrenOfType(file, PyReferenceExpression::class.java).single { it.name == "x" && it.isQualified }
+      val resolveContext = PyResolveContext.defaultContext(TypeEvalContext.codeAnalysis(file.project, file))
+      reference.getReference(resolveContext).multiResolve(false).map { (ScopeUtil.getScopeOwner(it.element!!) as PyFunction?)?.name }
+    }
+    assertEquals(listOf("__init__"), scopes)
+  }
+
+  /** The stub and the tree disagree on the target of a class-level loop, and the tree loads with no PSI change. */
+  @Test
+  @TestFor(classes = [PyClassImpl::class])
+  fun `the own names of a class follow the load of its tree`() {
+    val file = myFixture.addFileToProject("loop_target_in_class.py", """
+      class Base:
+          @property
+          def x(self): ...
+
+      class Child(Base):
+          for x in (1,): pass
+    """.trimIndent()) as PyFile
+
+    fun propertyAgreesWithAttribute(): Boolean = runReadActionBlocking {
+      val child = file.findTopLevelClass("Child")!!
+      val hidden = child.findClassAttribute("x", false, null) != null
+      val property = child.findProperty("x", true, TypeEvalContext.codeAnalysis(file.project, file))
+      (property == null) == hidden
+    }
+
+    val hadStub = runReadActionBlocking { (file.findTopLevelClass("Child") as PyClassImpl).stub != null }
+    val beforeLoad = propertyAgreesWithAttribute()
+    runReadActionBlocking { file.node }
+    assertEquals(listOf(true, true, true), listOf(hadStub, beforeLoad, propertyAgreesWithAttribute()))
+  }
+
+  @Test
+  @TestFor(classes = [PyClassImpl::class])
+  fun `a class resolves its decorator once for all lookups of its metaclass`() {
+    val file = myFixture.configureByText("decorated_class.py", """
+      import functools
+
+      @functools.total_ordering
+      class A: ...
+    """.trimIndent()) as PyFile
+    runReadActionBlocking { file.node }
+    val work = perf.probe.work {
+      runReadActionBlocking {
+        val cls = file.findTopLevelClass("A")!!
+        val context = TypeEvalContext.codeAnalysis(file.project, file)
+        repeat(50) { assertEquals(null, cls.getMetaClassType(false, context)) }
+      }
+    }
+    assertEquals(1, work[Counter.CLASS_DECORATOR_METACLASS_RESOLVES])
+  }
+
+  @Test
+  @TestFor(classes = [PyClassImpl::class])
+  fun `the metaclass of a six decorator follows an edit of the import`() {
+    val file = myFixture.configureByText("six_metaclass.py", """
+      from six import add_metaclass as with_meta
+
+      class Meta(type): ...
+
+      @with_meta(Meta)
+      class A: ...
+    """.trimIndent()) as PyFile
+
+    fun metaClass(): String? = runReadActionBlocking {
+      file.findTopLevelClass("A")!!.getMetaClassType(false, TypeEvalContext.codeAnalysis(file.project, file))?.name
+    }
+
+    assertEquals("Meta", metaClass())
+    WriteCommandAction.runWriteCommandAction(file.project) {
+      val documentManager = PsiDocumentManager.getInstance(file.project)
+      val document = checkNotNull(documentManager.getDocument(file)) { "No document of the file" }
+      document.replaceString(0, "from six import".length, "from other import")
+      documentManager.commitDocument(document)
+    }
+    assertEquals(null, metaClass())
+  }
+
+  private fun classWithMethods(methods: Int): String = buildString {
+    appendLine("class A:")
+    for (i in 0 until methods) appendLine("    def m$i(self): ...")
   }
 
   private fun narrowingWork(blocks: Int) = configureNarrowing(blocks).let { file ->
@@ -468,6 +745,9 @@ class PyCodeInsightScalingPerformanceTest : PyCodeInsightTestCase() {
     val UNION_SIZES = listOf(10, 20, 40)
     val TYPE_PARAMETER_SIZES = listOf(10, 20, 40)
     val NESTED_GLOBALS_SIZES = listOf(25, 50, 100)
+    val METHOD_SIZES = listOf(50, 100, 200)
+    val MEMBER_SIZES = listOf(100, 200, 400)
+    val STATEMENT_SIZES = listOf(500, 1000, 2000)
     const val SITES = 20
     const val SITES_UNION = 50
 

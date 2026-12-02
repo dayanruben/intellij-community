@@ -164,9 +164,10 @@ public class EditorPaintingTest extends EditorPaintingTestCase {
       FoldRegion nextRegion = myFixture.addCollapsedFoldRegion(8, 11, ".");
       assertTrue(containsRed(paintEditor(false, null, null)));
 
-      previousRegion.putUserData(FoldingKeys.HIDE_PLACEHOLDER_BACKGROUND, true);
-      caretRegion.putUserData(FoldingKeys.HIDE_PLACEHOLDER_BACKGROUND, true);
-      nextRegion.putUserData(FoldingKeys.HIDE_PLACEHOLDER_BACKGROUND, true);
+      // The placeholder attributes have a red background, which the placeholder must ignore.
+      previousRegion.putUserData(FoldingKeys.PLACEHOLDER_ATTRIBUTES, EditorColors.FOLDED_TEXT_ATTRIBUTES);
+      caretRegion.putUserData(FoldingKeys.PLACEHOLDER_ATTRIBUTES, EditorColors.FOLDED_TEXT_ATTRIBUTES);
+      nextRegion.putUserData(FoldingKeys.PLACEHOLDER_ATTRIBUTES, EditorColors.FOLDED_TEXT_ATTRIBUTES);
       addRangeHighlighter(8, 11, 0, null, Color.blue);
       myFixture.getEditor().getCaretModel().moveToOffset(7);
 
@@ -208,6 +209,26 @@ public class EditorPaintingTest extends EditorPaintingTestCase {
   }
 
   @Test
+  public void testFoldedRegionCanReplacePlaceholderAttributes() {
+    myFixture.runTest(() -> {
+      myFixture.initText("abc");
+      myFixture.getEditor().getColorsScheme().setAttributes(
+        EditorColors.FOLDED_TEXT_ATTRIBUTES,
+        new TextAttributes(Color.red, null, Color.red, EffectType.BOXED, Font.PLAIN)
+      );
+      TextAttributesKey placeholderKey = TextAttributesKey.createTextAttributesKey("EDITOR_PAINTING_TEST_PLACEHOLDER");
+      myFixture.getEditor().getColorsScheme().setAttributes(placeholderKey, new TextAttributes(Color.blue, null, null, null, Font.PLAIN));
+      FoldRegion region = myFixture.addCollapsedFoldRegion(0, 3, "W");
+      assertTrue(containsRed(paintEditor(false, null, null)));
+
+      region.putUserData(FoldingKeys.PLACEHOLDER_ATTRIBUTES, placeholderKey);
+      BufferedImage image = paintEditor(false, null, null);
+      assertFalse(containsRed(image), "The placeholder must have no color and no effect of the folded text attributes");
+      assertTrue(containsColor(image, Color.blue), "The placeholder must use the foreground of its own attributes");
+    });
+  }
+
+  @Test
   public void testIndentGuideStartingAtInlineFold() {
     myFixture.runTest(() -> {
       myFixture.initText("  - parent\n    child\n    child\n  next");
@@ -233,6 +254,29 @@ public class EditorPaintingTest extends EditorPaintingTestCase {
       int guideX = firstColumnWithColor(image, Color.red);
       assertNotEquals(-1, guideX);
       for (int x = guideX - 2; x <= guideX + 2; x++) {
+        checkPartialRepaint(new Rectangle(x, 0, 1, image.getHeight()));
+      }
+    });
+  }
+
+  @Test
+  public void testRightMarginAndVisualGuideInNarrowClip() {
+    myFixture.runTest(() -> {
+      myFixture.initText("abcdefgh\nij");
+      EditorEx editor = (EditorEx)myFixture.getEditor();
+      editor.getSettings().setRightMargin(6);
+      editor.getSettings().setSoftMargins(List.of(3));
+      editor.getColorsScheme().setColor(EditorColors.RIGHT_MARGIN_COLOR, Color.red);
+      editor.getColorsScheme().setColor(EditorColors.VISUAL_INDENT_GUIDE_COLOR, Color.blue);
+      BufferedImage image = paintEditor(false, null, null);
+      int marginX = firstColumnWithColor(image, Color.red);
+      int guideX = firstColumnWithColor(image, Color.blue);
+      assertNotEquals(-1, marginX);
+      assertNotEquals(-1, guideX);
+      for (int x = marginX - 3; x <= marginX + 3; x++) {
+        checkPartialRepaint(new Rectangle(x, 0, 1, image.getHeight()));
+      }
+      for (int x = guideX - 3; x <= guideX + 3; x++) {
         checkPartialRepaint(new Rectangle(x, 0, 1, image.getHeight()));
       }
     });

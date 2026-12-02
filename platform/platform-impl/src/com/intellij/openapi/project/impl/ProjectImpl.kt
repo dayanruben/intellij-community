@@ -38,6 +38,7 @@ import com.intellij.openapi.wm.ex.ProjectFrameCapabilitiesService
 import com.intellij.openapi.wm.ex.ProjectFrameCapability
 import com.intellij.openapi.wm.impl.IdeFrameGuests
 import com.intellij.openapi.wm.impl.FrameTitleBuilder
+import com.intellij.openapi.wm.impl.ProjectFrameHelper
 import com.intellij.openapi.workspace.WorkspaceManager
 import com.intellij.openapi.workspace.impl.ProjectWorkspaceManagerImpl
 import com.intellij.platform.project.registerNewProjectId
@@ -220,11 +221,18 @@ open class ProjectImpl(parent: ComponentManagerImpl, private val isLightTestProj
     messageBus.syncPublisher(ProjectNameListener.TOPIC).nameChanged(name)
     StartupManager.getInstance(this).runAfterOpened {
       getCoroutineScope().launch(Dispatchers.EDT + ModalityState.nonModal().asContextElement()) {
-        // the frame of a frame guest belongs to another project, whose name the title shows
-        if (IdeFrameGuests.isFrameGuest(this@ProjectImpl)) return@launch
-        (app as? ComponentManagerEx)?.getServiceAsyncIfDefined(WindowManager::class.java)?.getFrame(this@ProjectImpl)?.let { frame ->
+        val windowManager = (app as? ComponentManagerEx)?.getServiceAsyncIfDefined(WindowManager::class.java) ?: return@launch
+        val frameOwner = IdeFrameGuests.frameOwnerOf(this@ProjectImpl)
+        if (frameOwner !== this@ProjectImpl) {
+          // the frame belongs to the frame owner, and its title names this guest while it shows a file of the guest
+          windowManager.getFrame(frameOwner)?.let(ProjectFrameHelper::getFrameHelper)?.updateTitle(frameOwner)
+          return@launch
+        }
+        windowManager.getFrame(this@ProjectImpl)?.let { frame ->
           (app as? ComponentManagerEx)?.getServiceAsyncIfDefined(FrameTitleBuilder::class.java)?.getProjectTitle(this@ProjectImpl)?.let { title ->
-            frame.title = title
+            // the frame helper keeps the project part of the title, and builds the title from it at each change of the file
+            val frameHelper = ProjectFrameHelper.getFrameHelper(frame)
+            if (frameHelper == null) frame.title = title else frameHelper.updateTitle(title, this@ProjectImpl)
           }
         }
       }

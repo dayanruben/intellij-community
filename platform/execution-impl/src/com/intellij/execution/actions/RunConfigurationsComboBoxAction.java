@@ -13,6 +13,7 @@ import com.intellij.execution.executors.DefaultRunExecutor;
 import com.intellij.execution.executors.ExecutorGroup;
 import com.intellij.execution.impl.EditConfigurationsDialog;
 import com.intellij.execution.runToolbar.RunToolbarSlotManager;
+import com.intellij.execution.ui.FrameRunConfigurations;
 import com.intellij.execution.ui.RedesignedRunWidgetKt;
 import com.intellij.execution.ui.RunToolbarPopupKt;
 import com.intellij.icons.AllIcons;
@@ -140,12 +141,15 @@ public class RunConfigurationsComboBoxAction extends ComboBoxAction implements D
 
   protected @Nullable ExecutionTarget getSelectedExecutionTarget(AnActionEvent e) {
     Project project = e.getProject();
-    return project == null ? null : ExecutionTargetManager.getActiveTarget(project);
+    if (project == null) return null;
+    RunnerAndConfigurationSettings settings = FrameRunConfigurations.currentConfigurationOf(project);
+    return ExecutionTargetManager.getActiveTarget(settings == null ? project : FrameRunConfigurations.projectOf(settings, project));
   }
 
+  /** The current run configuration of the frame, the same as Run, Debug and Stop use, see {@link FrameRunConfigurations}. */
   protected @Nullable RunnerAndConfigurationSettings getSelectedConfiguration(AnActionEvent e) {
     Project project = e.getProject();
-    return project == null ? null : RunManager.getInstance(project).getSelectedConfiguration();
+    return project == null ? null : FrameRunConfigurations.currentConfigurationOf(project);
   }
 
   protected static void updatePresentation(@Nullable ExecutionTarget target,
@@ -390,7 +394,7 @@ public class RunConfigurationsComboBoxAction extends ComboBoxAction implements D
       Project project = e.getProject();
       if (project == null) return;
 
-      RunManager.getInstance(project).setSelectedConfiguration(null);
+      FrameRunConfigurations.select(project, null);
       updatePresentation(null, null, project, e.getPresentation(), e.getPlace());
     }
   }
@@ -450,7 +454,7 @@ public class RunConfigurationsComboBoxAction extends ComboBoxAction implements D
 
     @Override
     public void actionPerformed(final @NotNull AnActionEvent e) {
-      RunManager.getInstance(myProject).setSelectedConfiguration(myConfiguration);
+      FrameRunConfigurations.select(myProject, myConfiguration);
       updatePresentation(ExecutionTargetManager.getActiveTarget(myProject), myConfiguration, myProject, e.getPresentation(), e.getPlace());
     }
 

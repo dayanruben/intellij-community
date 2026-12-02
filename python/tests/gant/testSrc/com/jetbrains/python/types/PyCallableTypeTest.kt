@@ -1230,23 +1230,23 @@ class PyCallableTypeTest : PyCodeInsightTestCase() {
       """.trimIndent())
 
     @Test
-    @TestFor(classes = [PyFunctionTypeImpl::class])
+    @TestFor(issues = ["PY-92646"], classes = [PyFunctionTypeImpl::class])
     fun `bound method has __self__`() = test("""
       class Cls:
           def meth(self) -> int: return 1
 
       res = Cls().meth.__self__
-      #                ^^^^^^^^ WARNING Cannot find reference '__self__' in '() -> int' FIXME
+      # └ TYPE Cls
       """.trimIndent())
 
     @Test
-    @TestFor(classes = [PyFunctionTypeImpl::class])
+    @TestFor(issues = ["PY-92646"], classes = [PyFunctionTypeImpl::class])
     fun `bound method has __func__`() = test("""
       class Cls:
           def meth(self) -> int: return 1
 
       res = Cls().meth.__func__
-      #                ^^^^^^^^ WARNING Cannot find reference '__func__' in '() -> int' FIXME
+      # └ TYPE (...) -> Any
       """.trimIndent())
 
     @Test
@@ -1257,6 +1257,66 @@ class PyCallableTypeTest : PyCodeInsightTestCase() {
 
       res = Cls().meth.__name__
       # └ TYPE str
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-92646"])
+    fun `bound method of a variable has __self__ and __func__`() = test("""
+      class Cls:
+          def meth(self) -> int: return 1
+
+      def f(c: Cls):
+          m = c.meth
+          s = m.__self__
+      #   └ TYPE Cls
+          fn = m.__func__
+      #   └ TYPE (...) -> Any
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-92646"])
+    fun `class method is bound to its class`() = test("""
+      class Cls:
+          @classmethod
+          def meth(cls) -> int: return 1
+
+      via_class = Cls.meth.__self__
+      # └ TYPE type[Cls]
+      func = Cls.meth.__func__
+      # └ TYPE (...) -> Any
+      via_instance = Cls().meth.__self__
+      # └ TYPE type[Cls]
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-92646"])
+    fun `function stored on an instance of another class is not bound`() = test("""
+      class Other:
+          def meth(self) -> int: return 1
+
+      class Holder:
+          def __init__(self) -> None:
+              self.plain = Other.meth
+
+      Holder().plain.__self__
+      #              ^^^^^^^^ WARNING Cannot find reference '__self__' in '(self: Other) -> int'
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-92646"])
+    fun `function accessed through its class and static method have no __self__`() = test("""
+      class Cls:
+          def meth(self) -> int: return 1
+
+          @staticmethod
+          def static() -> int: return 1
+
+      Cls.meth.__self__
+      #        ^^^^^^^^ WARNING Cannot find reference '__self__' in '(self: Cls) -> int'
+      Cls.static.__self__
+      #          ^^^^^^^^ WARNING Cannot find reference '__self__' in '() -> int'
+      Cls().static.__self__
+      #            ^^^^^^^^ WARNING Cannot find reference '__self__' in '() -> int'
       """.trimIndent())
   }
 
@@ -4141,6 +4201,221 @@ class PyCallableTypeTest : PyCodeInsightTestCase() {
       #            └ WARNING Expected type 'Derived', got 'def f(arg: int) -> int' instead
       y: Callback = f
       #             └ WARNING Expected type 'Callback', got 'def f(arg: int) -> int' instead
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-93247"])
+    fun `function against protocol with call and function attributes`() = test("""
+      from types import CodeType
+      from typing import Any, Protocol
+
+      class WithFunctionAttributes(Protocol):
+          __defaults__: tuple[Any, ...] | None
+          __doc__: str | None
+          __code__: CodeType
+          def __call__(self, arg: int) -> int: ...
+
+      class WithWrongAttributeType(Protocol):
+          __defaults__: int
+          def __call__(self, arg: int) -> int: ...
+
+      class WithOtherAttribute(Protocol):
+          __wrapped__: Any
+          def __call__(self, arg: int) -> int: ...
+
+      def f(arg: int) -> int: ...
+      def g(arg: str) -> int: ...
+
+      x: WithFunctionAttributes = f
+      y: WithFunctionAttributes = g
+      #                           └ WARNING Expected type 'WithFunctionAttributes', got 'def g(arg: str) -> int' instead
+      z: WithWrongAttributeType = f
+      #                           └ WARNING Expected type 'WithWrongAttributeType', got 'def f(arg: int) -> int' instead
+      w: WithOtherAttribute = f
+      #                       └ WARNING Expected type 'WithOtherAttribute', got 'def f(arg: int) -> int' instead
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-93247"])
+    fun `function against protocol that inherits call`() = test("""
+      from typing import Any, Protocol
+
+      class Base(Protocol):
+          def __call__(self, x: int) -> int: ...
+
+      class InheritedCall(Base, Protocol):
+          pass
+
+      class InheritedCallDefaults(Base, Protocol):
+          __defaults__: tuple[Any, ...] | None
+
+      class InheritedCallDefault(Base, Protocol):
+          def default(self) -> None: ...
+
+      def f(x: int) -> int: ...
+      def g(x: str) -> int: ...
+
+      a: InheritedCall = f
+      b: InheritedCallDefaults = f
+      c: InheritedCall = g
+      #                  └ WARNING Expected type 'InheritedCall', got 'def g(x: str) -> int' instead
+      d: InheritedCallDefault = f
+      #                         └ WARNING Expected type 'InheritedCallDefault', got 'def f(x: int) -> int' instead
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-93247"])
+    fun `function against protocol with call declared in a method`() = test("""
+      from typing import Protocol
+
+      class Outer:
+          def test_it(self) -> None:
+              class Named(Protocol):
+                  name: str
+                  def __call__(self) -> None: ...
+
+              def f() -> None: ...
+
+              x: Named = f
+      #                  └ WARNING Expected type 'Named', got 'def f() -> None' instead
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-93247"])
+    fun `function against protocol with call that assigns an attribute through self`() = test("""
+      from typing import Protocol
+
+      class Callback(Protocol):
+          def __call__(self, arg: int) -> None:
+              self.x = 1
+
+      def f(arg: int) -> None: ...
+
+      x: Callback = f
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-93247"])
+    fun `overloaded function against protocol with call and another member`() = test("""
+      from typing import Protocol, overload
+
+      class WithDefault(Protocol):
+          def __call__(self, x: int) -> int: ...
+          def default(self) -> None: ...
+
+      class WithDefaults(Protocol):
+          __defaults__: tuple[int, ...] | None
+          def __call__(self, x: int) -> int: ...
+
+      @overload
+      def h(x: int) -> int: ...
+      @overload
+      def h(x: str) -> str: ...
+      def h(x: int | str) -> int | str:
+          return x
+
+      x: WithDefault = h
+      #                └ WARNING Expected type 'WithDefault', got 'Overload[def h(x: int) -> int, def h(x: str) -> str]' instead
+      y: WithDefaults = h
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-50405"])
+    fun `concatenate prefix parameter accepts the prefix type`() = test("""
+      from typing import Callable, Concatenate
+
+      def deco[**P](f: Callable[Concatenate[int, P], None]) -> Callable[P, None]: ...
+
+      def takes_object(x: object, y: str) -> None: ...
+      def takes_bool(x: bool, y: str) -> None: ...
+      def takes_str(x: str, y: str) -> None: ...
+
+      deco(takes_object)
+      deco(takes_bool) # WARNING Expected type '(Concatenate(int, **P)) -> None' (matched generic type '(Concatenate(int, **P)) -> None'), got 'def takes_bool(x: bool, y: str) -> None' instead
+      deco(takes_str) # WARNING Expected type '(Concatenate(int, **P)) -> None' (matched generic type '(Concatenate(int, **P)) -> None'), got 'def takes_str(x: str, y: str) -> None' instead
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-50405"])
+    fun `concatenate prefix is positional only`() = test("""
+      from typing import Callable, Concatenate
+
+      def expects_int_first[**P](x: Callable[Concatenate[int, P], None]) -> None: ...
+
+      def keyword_only(*, x: int) -> None: ...
+      def keyword_container(**kwargs: int) -> None: ...
+      def positional_container(*args: int) -> None: ...
+      def positional_container_of_str(*args: str) -> None: ...
+      def positional_only(x: int, /) -> None: ...
+
+      expects_int_first(keyword_only) # WARNING Expected type '(Concatenate(int, **P)) -> None' (matched generic type '(Concatenate(int, **P)) -> None'), got 'def keyword_only(*, x: int) -> None' instead
+      expects_int_first(keyword_container) # WARNING Expected type '(Concatenate(int, **P)) -> None' (matched generic type '(Concatenate(int, **P)) -> None'), got 'def keyword_container(**kwargs: int) -> None' instead
+      expects_int_first(positional_container)
+      expects_int_first(positional_container_of_str) # WARNING Expected type '(Concatenate(int, **P)) -> None' (matched generic type '(Concatenate(int, **P)) -> None'), got 'def positional_container_of_str(*args: str) -> None' instead
+      expects_int_first(positional_only)
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-50405"])
+    fun `concatenate prefix leaves the other parameters to the ParamSpec`() = test("""
+      from typing import Callable, Concatenate
+
+      def deco[**P](f: Callable[Concatenate[int, P], None]) -> Callable[P, None]: ...
+
+      def positional_only(x: int, y: str, /, z: bytes) -> None: ...
+      def positional_container(*args: int) -> None: ...
+      def keyword_after_positional_container(*args: int, k: str) -> None: ...
+      def unannotated(x, y): ...
+
+      def longer_prefix[**Q](g: Callable[Concatenate[int, str, Q], None]) -> None:
+          expr = deco(g)
+      #   └ TYPE (Concatenate(str, **Q)) -> None
+
+      expr = deco(positional_only)
+      #└ TYPE (y: str, /, z: bytes) -> None
+      expr = deco(positional_container)
+      #└ TYPE (*args: int) -> None
+      expr = deco(keyword_after_positional_container)
+      #└ TYPE (*args: int, k: str) -> None
+      expr = deco(unannotated)
+      #└ TYPE (y: Unknown) -> None
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-50405"])
+    fun `concatenate prefix against an unannotated self of a subclass method`() = test("""
+      from typing import Callable, Concatenate
+
+      class Base: ...
+
+      def deco[**P, R](f: Callable[Concatenate[Base, P], R]) -> Callable[Concatenate[Base, P], R]: ...
+
+      class Sub(Base):
+          @deco
+          def m(self, x: int) -> None: ...
+
+      expr = Sub.m
+      #└ TYPE (self: Sub, x: int) -> None
+      expr = Sub().m
+      #└ TYPE (x: int) -> None
+      deco(Sub.m) # WARNING Expected type '(Concatenate(Base, **P)) -> R' (matched generic type '(Concatenate(Base, **P)) -> R'), got '(self: Sub, x: int) -> None' instead
+      """.trimIndent())
+
+    @Test
+    @TestFor(issues = ["PY-50405"])
+    fun `concatenate prefix of an assigned callable`() = test("""
+      from typing import Callable, Concatenate
+
+      def f[**P](
+          shorter: Callable[Concatenate[int, P], None],
+          longer: Callable[Concatenate[int, str, P], None],
+          narrower: Callable[Concatenate[bool, P], None],
+          wider: Callable[Concatenate[object, P], None],
+      ) -> None:
+          a1: Callable[Concatenate[int, P], None] = longer # WARNING FIXME Expected type '(Concatenate(int, **P)) -> None', got '(Concatenate(int, str, **P)) -> None' instead
+          a2: Callable[Concatenate[int, P], None] = narrower # WARNING Expected type '(Concatenate(int, **P)) -> None', got '(Concatenate(bool, **P)) -> None' instead
+          a3: Callable[Concatenate[int, P], None] = wider
+          a4: Callable[Concatenate[int, str, P], None] = shorter # WARNING Expected type '(Concatenate(int, str, **P)) -> None', got '(Concatenate(int, **P)) -> None' instead
       """.trimIndent())
   }
 

@@ -610,6 +610,18 @@ internal fun replaceAction(actionId: String, newAction: AnAction, pluginId: Plug
   return oldAction
 }
 
+/**
+ * Maps each child of [group] to [groupId].
+ * [replaceAction] removes the child mappings of the replaced group, so the group that gets the children needs them again.
+ * Call it after [replaceAction], because the state does not skip a duplicate mapping.
+ */
+internal fun addChildGroupMappings(group: DefaultActionGroup, groupId: String, state: ActionManagerState) {
+  for (child in group.childActionsOrStubs) {
+    val childId = if (child is ActionStubBase) child.id else state.getActionId(child)
+    childId?.let { state.addGroupMapping(actionId = it, groupId = groupId) }
+  }
+}
+
 internal fun registerOrReplaceActionInner(
   element: XmlElement,
   id: String,
@@ -645,24 +657,24 @@ internal fun registerOrReplaceActionInner(
       if (prev == null) {
         return@withLock false
       }
-      if (keepContent) {
-        if (action is DefaultActionGroup && prev is DefaultActionGroup) {
-          action.copyFrom(prev)
-          action.isPopup = prev.isPopup
-          if (action is ActionGroupStub) {
-            // the inherited popup flag must survive the stub-to-class conversion in ActionGroupStub.initGroup
-            action.popupDefinedInXml = true
-          }
-          action.mergeFrom(prev)
-          // replaceAction removed the replaced group's child mappings; the transplanted children stay members under the same id
-          prev.childActionsOrStubs.forEach { child ->
-            val childId = if (child is ActionStubBase) child.id else actionRegistrar.state.getActionId(child)
-            childId?.let { actionRegistrar.state.addGroupMapping(actionId = it, groupId = id) }
-          }
+      if (keepContent && action is ActionGroup && prev is ActionGroup) {
+        action.copyFrom(prev)
+        action.isPopup = prev.isPopup
+        if (action is ActionGroupStub) {
+          // the inherited popup flag must survive the stub-to-class conversion in ActionGroupStub.initGroup
+          action.popupDefinedInXml = true
         }
-        else {
-          reportActionManagerError(plugin, "'$id': \"$KEEP_CONTENT_ATTR_NAME\" cannot transplant content from ${prev.javaClass.name};" +
-                                           " ${DefaultActionGroup::class.java.name} required")
+        // a group that is not a DefaultActionGroup has no content to transplant, for example the converted stub of such a class
+        if (prev is DefaultActionGroup) {
+          if (action is DefaultActionGroup) {
+            action.mergeFrom(prev)
+            // the transplanted children stay members under the same id
+            addChildGroupMappings(group = prev, groupId = id, state = actionRegistrar.state)
+          }
+          else if (prev.childActionsOrStubs.isNotEmpty()) {
+            reportActionManagerError(plugin, "'$id': \"$KEEP_CONTENT_ATTR_NAME\" cannot transplant content into ${action.javaClass.name};" +
+                                             " ${DefaultActionGroup::class.java.name} required")
+          }
         }
       }
     }

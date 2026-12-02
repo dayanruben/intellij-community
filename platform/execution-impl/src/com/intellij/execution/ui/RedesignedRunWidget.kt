@@ -32,6 +32,7 @@ import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.CustomizedDataContext
+import com.intellij.openapi.actionSystem.DataContext
 import com.intellij.openapi.actionSystem.DecorativeElement
 import com.intellij.openapi.actionSystem.IdeActions
 import com.intellij.openapi.actionSystem.Presentation
@@ -53,6 +54,7 @@ import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.openapi.ui.popup.ListPopup
 import com.intellij.openapi.util.Key
 import com.intellij.openapi.util.NlsActions
+import com.intellij.openapi.util.NlsSafe
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.util.text.StringUtil.ELLIPSIS
 import com.intellij.openapi.wm.IdeFrame
@@ -126,7 +128,10 @@ private fun createRunActionToolbar(): ActionToolbar {
       return filterOutRunIfDebugResumeIsPresent(e, visibleChildren)
     }
   }
-  val toolbar = ActionToolbarImpl(ActionPlaces.NEW_UI_RUN_TOOLBAR, group, true)
+  val toolbar = object : ActionToolbarImpl(ActionPlaces.NEW_UI_RUN_TOOLBAR, group, true) {
+    // the actions of the toolbar work with the current run configuration of the frame, not with the active project
+    override fun getDataContext(): DataContext = FrameRunConfigurations.withCurrentRunProject(super.getDataContext())
+  }
   toolbar.targetComponent = null
   toolbar.isReservePlaceAutoPopupIcon = false
   toolbar.layoutStrategy = ToolbarLayoutStrategy.NOWRAP_STRATEGY
@@ -160,6 +165,9 @@ private fun isFirst(toolbar: ActionToolbarImpl): Boolean {
 
 private val runToolbarDataKey = Key.create<Boolean>("run-toolbar-data")
 
+/** The name of the project of the current run configuration, for a frame with several run projects. The tooltip of the selector shows it. */
+private val CURRENT_RUN_PROJECT_NAME: Key<@NlsSafe String> = Key.create("run-toolbar-current-run-project-name")
+
 internal class RedesignedRunToolbarWrapper : WindowHeaderPlaceholder() {
 
   override fun getActionUpdateThread() = ActionUpdateThread.BGT
@@ -177,12 +185,19 @@ internal class RedesignedRunToolbarWrapper : WindowHeaderPlaceholder() {
       e.presentation.isEnabledAndVisible = false
       return
     }
+    if (project != null && FrameRunConfigurations.runProjectsOf(project).isEmpty()) {
+      // the frame owner has no run configurations of its own, and the frame has no guest yet
+      e.presentation.isEnabledAndVisible = false
+      return
+    }
     e.presentation.putClientProperty(runToolbarDataKey, isSomeRunningNow(e))
   }
 
   private fun isSomeRunningNow(e: AnActionEvent): Boolean {
-    val project = e.project ?: return false
-    val selectedConfiguration: RunnerAndConfigurationSettings? = RunManager.getInstanceIfCreated(project)?.selectedConfiguration
+    val eventProject = e.project ?: return false
+    val selectedConfiguration: RunnerAndConfigurationSettings? = FrameRunConfigurations.currentConfigurationOf(eventProject)
+    // the processes of the current run configuration, or of the current file, can belong to another project than the event
+    val project = FrameRunConfigurations.startProjectOf(eventProject)
 
     (selectedConfiguration?.configuration as? CompoundRunConfiguration)?.let {
       return it.hasRunningSingletons(null)
@@ -388,7 +403,7 @@ internal class InactiveStopActionPlaceholder : WindowHeaderPlaceholder() {
   override fun update(e: AnActionEvent) {
     super.update(e)
     e.presentation.icon = EmptyIcon.ICON_16
-    if (StopAction.getActiveStoppableDescriptors(e.project).isEmpty()) {
+    if (StopAction.getActiveStoppableDescriptors(StopAction.getProjectToStopIn(e)).isEmpty()) {
       e.presentation.isEnabled = false
       e.presentation.isVisible = true
     }
@@ -537,6 +552,9 @@ open class RedesignedRunConfigurationSelector : TogglePopupAction(), CustomCompo
       // Replace the maybe-cut-off name (set by delegate.update) with the full one, the UI will then cut it as needed.
       e.presentation.setText(configurationName, false)
     }
+    // the event has the current run project of the frame, see the data context of the toolbar in createRunActionToolbar
+    val runProject = e.project?.takeIf { configurationName != null && FrameRunConfigurations.runProjectsOf(it).size > 1 }
+    e.presentation.putClientProperty(CURRENT_RUN_PROJECT_NAME, runProject?.name)
 
     if (e.place == ActionPlaces.ACTION_SEARCH) {
       e.presentation.isEnabledAndVisible = false
@@ -599,7 +617,12 @@ private class RedesignedRunConfigurationSelectorButton(
   }
 
   override fun getToolTipText(): String {
-    return if (isTrimmed) {
+    val runProjectName = myPresentation.getClientProperty(CURRENT_RUN_PROJECT_NAME)
+    return if (runProjectName != null) {
+      ExecutionBundle.message("choose.run.configuration.action.new.ui.button.description.in.project",
+                              StringUtil.escapeXmlEntities(text), StringUtil.escapeXmlEntities(runProjectName))
+    }
+    else if (isTrimmed) {
       ExecutionBundle.message("choose.run.configuration.action.new.ui.button.description.long",
                                      StringUtil.escapeXmlEntities(text))
     }

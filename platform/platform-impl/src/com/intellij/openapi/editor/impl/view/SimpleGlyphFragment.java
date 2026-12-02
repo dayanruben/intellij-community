@@ -21,12 +21,23 @@ import java.util.function.Consumer;
  */
 @ApiStatus.Internal
 public final class SimpleGlyphFragment extends GlyphFragment {
-  private final char @NotNull [] myText;
+  private static final int MAX_SPACED_GLYPHS = 8;
+
+  private final char @NotNull [] myText; // the chars of the line, shared with the other fragments of its layout
+  private final int myTextStart; // the index of the first char of this fragment in myText
   private final @NotNull Font myFont;
   private final float myLetterSpacing;
   private final float @Nullable [] myCharSpacing; // the letter spacing of each char, or null when each char has myLetterSpacing
-  private volatile @Nullable SpacedGlyphs mySpacedGlyphs; // the glyphs of the last drawSpaced
+  /**
+   * The glyphs of the last ranges that {@link #drawSpaced} drew, the newest first, all for one render context.
+   * A draw never changes an array, so a draw on another thread sees a complete one.
+   */
+  private volatile SpacedGlyphs @Nullable [] mySpacedGlyphs;
 
+  /**
+   * Creates a fragment of the chars from {@code start} to {@code end}. The fragment keeps {@code lineChars}, so the caller must not
+   * change them later.
+   */
   @VisibleForTesting
   public SimpleGlyphFragment(
     char @NotNull [] lineChars,
@@ -35,16 +46,17 @@ public final class SimpleGlyphFragment extends GlyphFragment {
     @NotNull FontInfo fontInfo
   ) {
     super(end - start, false, null); // SimpleGlyphFragment only handles BMP characters, so each code point takes one char
-    myText = Arrays.copyOfRange(lineChars, start, end);
+    myText = lineChars;
+    myTextStart = start;
     myFont = fontInfo.getFont();
     myLetterSpacing = fontInfo.getLetterSpacingPixels();
     float[] charSpacing = null;
     float x = 0;
-    char[] text = myText;
+    int length = end - start;
     FontMetrics fm = fontInfo.fontMetrics();
     FontLayoutService fontService = FontLayoutService.getInstance();
-    for (int i = 0; i < text.length; i++) {
-      int codePoint = text[i]; // SimpleGlyphFragment only handles BMP characters, so no need for codePointAt here
+    for (int i = 0; i < length; i++) {
+      int codePoint = lineChars[start + i]; // SimpleGlyphFragment only handles BMP characters, so no need for codePointAt here
       float charWidth;
       if (myLetterSpacing == 0) {
         // inlined fontInfo.charWidth2D for performance
@@ -59,7 +71,7 @@ public final class SimpleGlyphFragment extends GlyphFragment {
         float spacing = fontInfo.letterSpacingAfter(codePoint, advance);
         charWidth = advance + spacing;
         if (spacing != myLetterSpacing && charSpacing == null) {
-          charSpacing = new float[text.length];
+          charSpacing = new float[length];
           Arrays.fill(charSpacing, 0, i, myLetterSpacing);
         }
         if (charSpacing != null) {
@@ -78,31 +90,47 @@ public final class SimpleGlyphFragment extends GlyphFragment {
       g.setFont(myFont);
       int xAsInt = (int)x;
       int yAsInt = (int)y;
-      if (myLetterSpacing != 0 || isTranslucentLcdText(g)) {
+      if (myLetterSpacing != 0 || LcdFallback.drawsAtMeasuredPositions(g)) {
         drawSpaced(g, startColumn, endColumn, x, y);
       } else if (x == xAsInt && y == yAsInt) { // avoid creating garbage if possible
-        g.drawChars(myText, startColumn, endColumn - startColumn, xAsInt, yAsInt);
+        g.drawChars(myText, myTextStart + startColumn, endColumn - startColumn, xAsInt, yAsInt);
       } else {
-        g.drawString(new String(myText, startColumn, endColumn - startColumn), x, y);
+        g.drawString(new String(myText, myTextStart + startColumn, endColumn - startColumn), x, y);
       }
     };
   }
 
   /**
    * Draws each char in the middle of its cell, which is its advance and its letter spacing.
-   * It keeps the glyphs of the last range and render context, because a repaint usually draws the same range again.
    */
   private void drawSpaced(@NotNull Graphics2D g, int start, int end, float x, float y) {
-    FontRenderContext context = g.getFontRenderContext();
-    SpacedGlyphs cached = mySpacedGlyphs;
-    GlyphVector glyphs;
-    if (cached != null && cached.start() == start && cached.end() == end && cached.context().equals(context)) {
-      glyphs = cached.glyphs();
-    } else {
-      glyphs = createSpacedGlyphs(context, start, end);
-      mySpacedGlyphs = new SpacedGlyphs(start, end, context, glyphs);
+    g.drawGlyphVector(spacedGlyphs(g.getFontRenderContext(), start, end), x, y);
+  }
+
+  /**
+   * Returns the glyphs of the chars from {@code start} to {@code end}. It keeps the glyphs of the last
+   * {@link #MAX_SPACED_GLYPHS} ranges, because a repaint usually draws the same ranges again.
+   * A selection or a background highlighter splits a fragment into several ranges in each paint.
+   * A draw with another render context drops the glyphs of the old one.
+   */
+  private @NotNull GlyphVector spacedGlyphs(@NotNull FontRenderContext context, int start, int end) {
+    SpacedGlyphs[] cache = mySpacedGlyphs;
+    if (cache != null) {
+      for (SpacedGlyphs cached : cache) {
+        if (cached.start() == start && cached.end() == end && cached.context().equals(context)) {
+          return cached.glyphs();
+        }
+      }
     }
-    g.drawGlyphVector(glyphs, x, y);
+    GlyphVector glyphs = createSpacedGlyphs(context, start, end);
+    int kept = cache == null || !cache[0].context().equals(context) ? 0 : Math.min(cache.length, MAX_SPACED_GLYPHS - 1);
+    SpacedGlyphs[] newCache = new SpacedGlyphs[kept + 1];
+    newCache[0] = new SpacedGlyphs(start, end, context, glyphs);
+    if (kept > 0) {
+      System.arraycopy(cache, 0, newCache, 1, kept);
+    }
+    mySpacedGlyphs = newCache;
+    return glyphs;
   }
 
   /**
@@ -110,7 +138,7 @@ public final class SimpleGlyphFragment extends GlyphFragment {
    * The text needs no layout, so the glyph vector has one glyph for each char.
    */
   private @NotNull GlyphVector createSpacedGlyphs(@NotNull FontRenderContext context, int start, int end) {
-    GlyphVector glyphs = FontLayoutService.getInstance().createGlyphVector(myFont, context, myText, start, end);
+    GlyphVector glyphs = FontLayoutService.getInstance().createGlyphVector(myFont, context, myText, myTextStart + start, myTextStart + end);
     float startX = getX(start);
     Point2D.Float position = new Point2D.Float();
     for (int i = 0; i < end - start; i++) {
