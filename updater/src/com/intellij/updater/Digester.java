@@ -1,8 +1,7 @@
-// Copyright 2000-2023 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
+// Copyright 2000-2026 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package com.intellij.updater;
 
 import java.io.ByteArrayInputStream;
-import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -28,23 +27,19 @@ public final class Digester {
     return (digest & SYM_LINK) == SYM_LINK;
   }
 
-  public static long digestRegularFile(File file) throws IOException {
-    return digest(file.toPath());
-  }
-
   public static long digest(Path file) throws IOException {
-    BasicFileAttributes attrs = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+    var attrs = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
 
     if (attrs.isSymbolicLink()) {
-      Path target = Files.readSymbolicLink(file);
+      var target = Files.readSymbolicLink(file);
       if (target.isAbsolute()) throw new IOException("An absolute link: " + file + " -> " + target);
       return digestStream(new ByteArrayInputStream(target.toString().getBytes(StandardCharsets.UTF_8))) | SYM_LINK;
     }
 
     if (attrs.isDirectory()) return DIRECTORY;
 
-    long executable = !Utils.IS_WINDOWS && Files.isExecutable(file) ? EXECUTABLE : 0;
-    try (InputStream in = Files.newInputStream(file)) {
+    var executable = !Utils.IS_WINDOWS && Files.isExecutable(file) ? EXECUTABLE : 0;
+    try (var in = Files.newInputStream(file)) {
       return digestStream(in) | executable;
     }
     catch (IOException e) {
@@ -53,11 +48,11 @@ public final class Digester {
   }
 
   public static long digestStream(InputStream in) throws IOException {
-    CRC32 crc = new CRC32();
-    byte[] BUFFER = new byte[8192];
+    var crc = new CRC32();
+    var buffer = new byte[8192];
     int size;
-    while ((size = in.read(BUFFER)) != -1) {
-      crc.update(BUFFER, 0, size);
+    while ((size = in.read(buffer)) != -1) {
+      crc.update(buffer, 0, size);
     }
     return crc.getValue();
   }

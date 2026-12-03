@@ -56,13 +56,30 @@ open class CompositeMessageBus : MessageBusImpl, MessageBusEx {
     return if (owner.isDisposed) ArrayUtilRt.EMPTY_OBJECT_ARRAY else super.computeSubscribers(topic)
   }
 
-  final override fun doComputeSubscribers(topic: Topic<*>, result: MutableList<in Any>, subscribeLazyListeners: Boolean) {
-    super.doComputeSubscribers(topic, result, subscribeLazyListeners)
+  final override fun ensureLazyListeners(topic: Topic<*>, subscribeLazyListeners: Boolean) {
+    // light project
+    if (owner.isDisposed) {
+      return
+    }
+
+    super.ensureLazyListeners(topic, subscribeLazyListeners)
 
     if (topic.broadcastDirection == BroadcastDirection.TO_CHILDREN) {
       for (childBus in childBuses) {
         if (!childBus.isDisposed) {
-          childBus.doComputeSubscribers(topic, result, !childBus.owner.isParentLazyListenersIgnored)
+          childBus.ensureLazyListeners(topic, !childBus.owner.isParentLazyListenersIgnored)
+        }
+      }
+    }
+  }
+
+  final override fun doComputeSubscribers(topic: Topic<*>, result: MutableList<in Any>) {
+    super.doComputeSubscribers(topic, result)
+
+    if (topic.broadcastDirection == BroadcastDirection.TO_CHILDREN) {
+      for (childBus in childBuses) {
+        if (!childBus.isDisposed) {
+          childBus.doComputeSubscribers(topic, result)
         }
       }
     }
@@ -84,10 +101,6 @@ open class CompositeMessageBus : MessageBusImpl, MessageBusEx {
     for (bus in childBuses) {
       bus.clearSubscriberCache(topicAndHandlerPairs)
     }
-
-    // disposed handlers are not removed for TO_CHILDREN topics in the same way as for other directions
-    // because it is not wise to check each child bus
-    rootBus.queue.queue.removeIf { nullizeHandlersFromMessage(it, topicAndHandlerPairs) }
     return false
   }
 
@@ -151,7 +164,7 @@ private class ToDirectChildrenMessagePublisher<L>(topic: Topic<L>, bus: Composit
   override fun publish(method: Method, args: Array<Any?>?, queue: MessageQueue?): Boolean {
     var error: Throwable? = null
     var hasHandlers = false
-    var handlers = bus.subscriberCache.computeIfAbsent(topic, bus::computeSubscribers)
+    var handlers = bus.getOrComputeSubscribers(topic)
     if (handlers.isNotEmpty()) {
       error = executeOrAddToQueue(
         topic = topic,
@@ -171,20 +184,7 @@ private class ToDirectChildrenMessagePublisher<L>(topic: Topic<L>, bus: Composit
         continue
       }
 
-      handlers = childBus.subscriberCache.computeIfAbsent(topic) { topic1 ->
-        val result = mutableListOf<Any>()
-        childBus.doComputeSubscribers(
-          topic = topic1,
-          result = result,
-          subscribeLazyListeners = !childBus.owner.isParentLazyListenersIgnored,
-        )
-        if (result.isEmpty()) {
-          ArrayUtilRt.EMPTY_OBJECT_ARRAY
-        }
-        else {
-          result.toTypedArray()
-        }
-      }
+      handlers = childBus.getOrComputeSubscribers(topic, subscribeLazyListeners = !childBus.owner.isParentLazyListenersIgnored)
       if (handlers.isEmpty()) {
         continue
       }
@@ -211,27 +211,4 @@ private fun childrenListChanged(changedBus: MessageBusImpl) {
     bus.subscriberCache.keys.removeIf { it.broadcastDirection == BroadcastDirection.TO_CHILDREN }
     bus = bus.parentBus ?: break
   }
-}
-
-/**
- * Returns true if no more handlers.
- */
-private fun nullizeHandlersFromMessage(message: Message, topicAndHandlerPairs: Array<Any>): Boolean {
-  var nullElementCount = 0
-  for (messageIndex in message.handlers.indices) {
-    val handler = message.handlers[messageIndex]
-    if (handler == null) {
-      nullElementCount++
-    }
-
-    var i = 0
-    while (i < topicAndHandlerPairs.size) {
-      if (message.topic === topicAndHandlerPairs[i] && handler === topicAndHandlerPairs[i + 1]) {
-        message.handlers[messageIndex] = null
-        nullElementCount++
-      }
-      i += 2
-    }
-  }
-  return nullElementCount == message.handlers.size
 }

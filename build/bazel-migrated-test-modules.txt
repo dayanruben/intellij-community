@@ -29,7 +29,6 @@ intellij.platform.tests.wsl
 intellij.platform.vcs.impl.shared.tests
 intellij.platform.vcs.impl.tests
 intellij.platform.vcs.tests
-intellij.python.community.junit5Tests.framework
 intellij.python.community.junit5Tests.framework.tests
 intellij.python.community.services.internal.impl.tests
 intellij.python.community.tests.env
@@ -131,6 +130,7 @@ intellij.ide.starter.extended.uiAgent.tests
 intellij.ide.startup.importSettings.tests
 intellij.idea.community.build.tasks.tests
 intellij.idea.community.main.tests
+intellij.idea.ultimate.build.tests.smoke
 intellij.java.compiler.heavy.tests
 intellij.java.completion.tests
 intellij.idea.tools.launch.tests
@@ -146,7 +146,6 @@ intellij.java.decompiler.tests
 intellij.java.dumb.completion.tests
 intellij.java.execution.tests
 intellij.java.featuresTrainer.tests
-intellij.java.frontback.tests
 intellij.java.guiForms.compiler.tests
 intellij.java.guiForms.designer.tests
 intellij.java.guiForms.jps.tests

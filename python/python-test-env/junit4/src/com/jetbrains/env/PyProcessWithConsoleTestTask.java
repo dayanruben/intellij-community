@@ -36,12 +36,11 @@ import com.jetbrains.python.fixtures.PyProjectStructureTestUtilKt;
 import com.jetbrains.python.tools.sdkTools.SdkCreationType;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
-import org.junit.Assert;
+import org.junit.jupiter.api.Assertions;
 
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 
-import static com.jetbrains.env.PyEnvTestCase.escapeTestMessage;
 
 /**
  * <h1>Task that knows how to execute some process with console.</h1>
@@ -122,7 +121,7 @@ public abstract class PyProcessWithConsoleTestTask<T extends ProcessWithConsoleR
    */
   protected void exceptionThrown(@NotNull Throwable e, @NotNull T runner) {
     Logger.getInstance(PyProcessWithConsoleTestTask.class).error(e);
-    Assert.fail("Exception thrown, see logs for details: " + e.getMessage());
+    Assertions.fail("Exception thrown, see logs for details: " + e.getMessage());
   }
 
   private void executeRunner(final String sdkHome, @Nullable PythonInterpreter interpreter, final T runner) throws InterruptedException {
@@ -205,6 +204,13 @@ public abstract class PyProcessWithConsoleTestTask<T extends ProcessWithConsoleR
     catch (Throwable e) {
       throw new RuntimeException(escapeTestMessage(stdAll.toString()), e);
     }
+  }
+
+  /**
+   * Escapes the test output, so that the test results do not include the output of a Python test.
+   */
+  private static @NotNull String escapeTestMessage(@NotNull String message) {
+    return message.replace("##teamcity", "from test: \\[sharp][sharp]");
   }
 
   /**

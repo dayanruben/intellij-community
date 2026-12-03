@@ -596,11 +596,15 @@ internal class SettingsVaultImpl(private val scope: CoroutineScope) : SettingsVa
   }
 
   override suspend fun <T> set(context: SettingsContext, key: SettingsKey<T>, value: T) {
-    applyMutations(listOf(SetMutation(context, key, value)))
+    applyMutations(listOf(SetMutation(context, key, value, StoreCondition.IF_DIFFERS)))
   }
 
   override fun <T> setAsync(context: SettingsContext, key: SettingsKey<T>, value: T) {
     asyncWrites.trySend { set(context, key, value) }
+  }
+
+  override suspend fun <T> store(context: SettingsContext, key: SettingsKey<T>, value: T) {
+    applyMutations(listOf(SetMutation(context, key, value, StoreCondition.IN_ANY_CASE)))
   }
 
   override suspend fun copySlot(context: SettingsContext, mapKey: SettingsMapKey, from: String, to: String) {
@@ -623,8 +627,9 @@ internal class SettingsVaultImpl(private val scope: CoroutineScope) : SettingsVa
    * not open is dropped with a warning ([isAtNotOpenProject]).
    *
    * The two kinds of entry apply differently. A [SetMutation] is routed to one layer, which [planMutation] resolves up
-   * front. A [SlotMutation] is broadcast to every layer at its context that holds the slot, with no single target
-   * (see [broadcastSlotMutation]). Last, each affected storage unit gets a scheduled save.
+   * front. It is skipped by its [StoreCondition] (see [applySet]). A
+   * [SlotMutation] is broadcast to every layer at its context that holds the slot, with no single target (see
+   * [broadcastSlotMutation]). Last, each affected storage unit gets a scheduled save.
    */
   private suspend fun applyMutations(requested: List<Mutation>) {
     requested.forEach { it.validate() }
@@ -639,7 +644,7 @@ internal class SettingsVaultImpl(private val scope: CoroutineScope) : SettingsVa
     }
     if (mutations.isEmpty()) return
     // Slot ops broadcast, so only the set entries need a target.
-    val setPlans = HashMap<Mutation, MutationPlan>()
+    val setPlans = HashMap<SetMutation<*>, MutationPlan>()
     for (mutation in mutations) {
       if (mutation is SetMutation<*>) setPlans[mutation] = planMutation(mutation)
     }
@@ -693,7 +698,11 @@ internal class SettingsVaultImpl(private val scope: CoroutineScope) : SettingsVa
 
   /**
    * Applies a routed [SetMutation] plan into its single resolved `(context, locality, provider)` layer of [batchModel].
-   * Call under [vaultWriteMutex].
+   * The entry is skipped when [SetMutation.isSkipped] is `true`. Then the write changes no layer, schedules no save
+   * and collects no change event. An entry that [removes the stored value][SetMutation.removesStoredValue] of the
+   * target layer removes it instead of storing its value. A removal changes the layer as a store does: it collects
+   * the change events and schedules the save. Both checks see the published [model], so the values from before the
+   * batch. Call under [vaultWriteMutex], so the checks and the write are one step (ADR 00OKD4, ADR 00PYHB).
    *
    * @return [batchModel] with the entry applied; the caller publishes it once for the whole batch
    */
@@ -703,12 +712,17 @@ internal class SettingsVaultImpl(private val scope: CoroutineScope) : SettingsVa
     settingsChangeEvents: SettingsChangeEvents,
     storageUnitsToSave: MutableSet<Pair<SettingsContext, LayerCoordinate>>,
   ): Map<String, ContextLayers> {
+    val mutation = plan.entry
+    if (mutation.isSkipped()) return batchModel
     // apply() needs the resolved (possibly access-pinned) context for the discriminator; the model stores the real
     // context, since its identity is what layers are keyed by and an overlay must not leak into the cache.
     val realContext = plan.targetContext.realContext
     val coordinate = LayerCoordinate(plan.provider, plan.locality)
     val targetLayer = batchModel[realContext.identity]?.layers?.get(coordinate) ?: SettingsValue.EMPTY_MAP
-    val mutatedLayer = plan.entry.apply(targetLayer, plan.targetContext)
+    val publishedValue = model[realContext.identity]?.layers?.get(coordinate)?.storedValue(plan.targetContext, mutation.key)
+    val mutatedLayer =
+      if (mutation.removesStoredValue(publishedValue)) targetLayer.without(plan.targetContext, mutation.key)
+      else mutation.apply(targetLayer, plan.targetContext)
     collectChangeEvents(realContext, targetLayer, mutatedLayer, settingsChangeEvents)
     storageUnitsToSave.add(plan.provider.storageContext(plan.targetContext) to coordinate)
     return batchModel.install(realContext, coordinate, mutatedLayer)
@@ -761,7 +775,16 @@ internal class SettingsVaultImpl(private val scope: CoroutineScope) : SettingsVa
     override fun context(context: SettingsContext): SettingsMutationBuilder = apply { currentContext = context }
 
     override fun <T> set(key: SettingsKey<T>, value: T, context: SettingsContext?): SettingsMutationBuilder =
-      apply { mutations.add(SetMutation(context ?: currentContext, key, value)) }
+      addWrite(key, value, context, StoreCondition.IF_DIFFERS)
+
+    override fun <T> store(key: SettingsKey<T>, value: T, context: SettingsContext?): SettingsMutationBuilder =
+      addWrite(key, value, context, StoreCondition.IN_ANY_CASE)
+
+    override fun <T> setIfUnset(key: SettingsKey<T>, value: T, context: SettingsContext?): SettingsMutationBuilder =
+      addWrite(key, value, context, StoreCondition.IF_UNSET)
+
+    private fun <T> addWrite(key: SettingsKey<T>, value: T, context: SettingsContext?, condition: StoreCondition): SettingsMutationBuilder =
+      apply { mutations.add(SetMutation(context ?: currentContext, key, value, condition)) }
 
     override fun copySlot(mapKey: SettingsMapKey, from: String, to: String, context: SettingsContext?): SettingsMutationBuilder =
       apply { mutations.add(CopySlotMutation(context ?: currentContext, mapKey, from, to)) }
@@ -797,7 +820,7 @@ internal class SettingsVaultImpl(private val scope: CoroutineScope) : SettingsVa
    *
    * @throws IllegalStateException if no layer in the chain takes the write
    */
-  private fun planMutation(mutation: Mutation): MutationPlan {
+  private fun planMutation(mutation: SetMutation<*>): MutationPlan {
     val localities = writeLocalities(mutation.key, mutation.context)
     for (ctx in generateSequence(mutation.context) { it.parentContext }) {
       if (!mutation.key.contextFilter(ctx)) continue
@@ -1256,7 +1279,31 @@ internal class SettingsVaultImpl(private val scope: CoroutineScope) : SettingsVa
     abstract fun apply(map: MapValue, targetContext: SettingsContext): MapValue
   }
 
-  private class SetMutation<T>(override val context: SettingsContext, override val key: SettingsKey<T>, private val value: T) : Mutation() {
+  /** Tells when a [SetMutation] stores its value, and whether it can remove the stored value instead. */
+  private enum class StoreCondition {
+    /**
+     * A `set`: the key reads another value (ADR 00OKD4). It removes the stored value of the target layer instead,
+     * when the key reads the value without it. See [SetMutation.removesStoredValue].
+     */
+    IF_DIFFERS,
+
+    /** A `store`: in any case. It never removes a stored value. */
+    IN_ANY_CASE,
+
+    /**
+     * A `setIfUnset`: no layer that the key reads stores a value of the key, and the key reads another value
+     * (ADR 00PYHB).
+     */
+    IF_UNSET,
+  }
+
+  /** Represents a write of [value] for [key], which [storeCondition] lets store or skip. */
+  private class SetMutation<T>(
+    override val context: SettingsContext,
+    override val key: SettingsKey<T>,
+    private val value: T,
+    private val storeCondition: StoreCondition,
+  ) : Mutation() {
     override fun validate() {
       require(key !is SettingsMapKey) {
         "A SettingsMapKey ('${key.name}') cannot be written directly; write its child keys, which persist in its slots."
@@ -1267,6 +1314,45 @@ internal class SettingsVaultImpl(private val scope: CoroutineScope) : SettingsVa
     }
 
     override fun apply(map: MapValue, targetContext: SettingsContext): MapValue = map.with(targetContext, key, value)
+
+    /**
+     * Returns whether the entry changes no layer now, by its [storeCondition]. The value check compares by `equals`. A
+     * key with no stored value, or with a stored value that does not parse, reads its default. The empty check looks
+     * at the stored form, so a stored value that does not parse counts as stored. Both checks read at [context], as a
+     * read of the key does.
+     */
+    fun isSkipped(): Boolean = when (storeCondition) {
+      StoreCondition.IF_DIFFERS -> isValueRead()
+      StoreCondition.IN_ANY_CASE -> false
+      StoreCondition.IF_UNSET -> key.resolveRaw(context) != null || isValueRead()
+    }
+
+    /**
+     * Returns whether the entry removes [targetValue] instead of storing [value]. Only an
+     * [IF_DIFFERS][StoreCondition.IF_DIFFERS] entry removes, when the key reads [value] without [targetValue]
+     * (ADR 00OKD4). The value without it is the entry of [SettingsKey.values] before the last one, or the
+     * [default][SettingsKey.default] when no other layer stores a value. Call it only for an entry that is not
+     * [skipped][isSkipped].
+     *
+     * The key must read [targetValue], in its stored form. Then the read comes from the target layer, and the target
+     * value is the last entry of [SettingsKey.values]. So the entry stores [value] when a narrower layer that the write
+     * cannot reach holds another value, or when [targetValue] does not parse.
+     *
+     * @param targetValue the stored value of the key in the target layer, or `null` when the layer stores none
+     */
+    fun removesStoredValue(targetValue: SettingsValue?): Boolean = when (storeCondition) {
+      StoreCondition.IF_DIFFERS ->
+        targetValue != null && key.serializer.serialize(key[context]) == targetValue && readWithoutNarrowest() == value
+      StoreCondition.IN_ANY_CASE, StoreCondition.IF_UNSET -> false
+    }
+
+    private fun isValueRead(): Boolean = key[context] == value
+
+    /** Returns the value that the key reads at [context] without its narrowest stored value. */
+    private fun readWithoutNarrowest(): T {
+      val widerValues = key.values(context).dropLast(1)
+      return if (widerValues.isEmpty()) key.default(context) else widerValues.last()
+    }
   }
 
   /**
@@ -1293,7 +1379,7 @@ internal class SettingsVaultImpl(private val scope: CoroutineScope) : SettingsVa
     override fun apply(map: MapValue, targetContext: SettingsContext): MapValue = map.dropSubMap(mapKey.identity, value)
   }
 
-  private class MutationPlan(val entry: Mutation, val targetContext: SettingsContext, val provider: LayerProvider, val locality: LayerLocality)
+  private class MutationPlan(val entry: SetMutation<*>, val targetContext: SettingsContext, val provider: LayerProvider, val locality: LayerLocality)
 
   // -- reload bookkeeping ----------------------------------------------------------------------------------------
 

@@ -277,13 +277,15 @@ final class EditorGutterComponentImpl extends EditorGutterComponentEx
   private @Nullable Int2ObjectMap<List<GutterMark>> myLineToGutterRenderers;
   private boolean myLineToGutterRenderersCacheForLogicalLines;
   private boolean myHasInlaysWithGutterIcons;
-  private int myStartIconAreaWidth = ExperimentalUI.isNewUI() ? 0 : START_ICON_AREA_WIDTH.get();
+  private final boolean myNewUI = ExperimentalUI.isNewUI(); // constant: a UI switch needs an IDE restart
+  private int myStartIconAreaWidth = myNewUI ? 0 : START_ICON_AREA_WIDTH.get();
   private int myIconsAreaWidth;
   int myLineNumberAreaWidth = getInitialLineNumberWidth(false);
   int myAdditionalLineNumberAreaWidth;
   private @NotNull List<FoldRegion> myActiveFoldRegions = Collections.emptyList();
   int myTextAnnotationGuttersSize;
   int myTextAnnotationExtraSize;
+  private int myExtraGutterWidth;
   private record TextAnnotationGutterProviderInfo(@NotNull TextAnnotationGutterProvider provider, int size){}
   private final List<TextAnnotationGutterProviderInfo> myTextAnnotationGutterProviders = ContainerUtil.createLockFreeCopyOnWriteList();
   private boolean myGapAfterAnnotations;
@@ -291,6 +293,7 @@ final class EditorGutterComponentImpl extends EditorGutterComponentEx
   private String myLastGutterToolTip;
   private @Nullable LineNumberConverter myLineNumberConverter;
   private @Nullable LineNumberConverter myAdditionalLineNumberConverter;
+  private final LineNumberLayoutCache myLineNumberLayouts = new LineNumberLayoutCache();
   private boolean myShowDefaultGutterPopup = true;
   private boolean myCanCloseAnnotations = true;
   private @Nullable ActionGroup myCustomGutterPopupGroup;
@@ -481,6 +484,7 @@ final class EditorGutterComponentImpl extends EditorGutterComponentEx
   }
 
   public void reinitSettings(boolean updateGutterSize) {
+    myLineNumberLayouts.clear();
     updateFoldingOutlineVisibility();
     updateSize(false, updateGutterSize);
     repaint();
@@ -490,7 +494,7 @@ final class EditorGutterComponentImpl extends EditorGutterComponentEx
     var isFoldingOutlineShownOnlyOnHover = settings().isFoldingOutlineShownOnlyOnHover();
 
     myAlphaContext.setVisible(
-      !ExperimentalUI.isNewUI() ||
+      !myNewUI ||
       myHovered ||
       !isFoldingOutlineShownOnlyOnHover
     );
@@ -614,8 +618,7 @@ final class EditorGutterComponentImpl extends EditorGutterComponentEx
           g.fillRect(x, 0, area.width(), getHeight());
           g.setPaint(myEditor.getColorsScheme().getColor(EditorColors.LINE_NUMBERS_COLOR));
           g.setFont(JBUI.Fonts.smallFont().lessOn(2f));
-          int y = SwingUtilities.convertPoint(myEditor.getComponent(), p, myEditor.getScrollPane()).y;
-          g.drawString(String.valueOf(area.width()), x, y + g.getClipBounds().y - 10);
+          g.drawString(String.valueOf(area.width()), x, p.y - 10);
 
           showToolTip(area.toString(), p, Balloon.Position.below); //NON-NLS
           break;
@@ -628,8 +631,8 @@ final class EditorGutterComponentImpl extends EditorGutterComponentEx
     myTextFgColors.clear();
     Color defaultBackgroundColor = myEditor.getBackgroundColor();
     Color defaultForegroundColor = myEditor.getColorsScheme().getDefaultForeground();
-    int startX = myEditor.isInDistractionFreeMode() ? 0 : ExperimentalUI.isNewUI() ? getWhitespaceSeparatorOffset() + 1
-                                                                                   : getWhitespaceSeparatorOffset();
+    int startX = myEditor.isInDistractionFreeMode() ? 0 : myNewUI ? getWhitespaceSeparatorOffset() + 1
+                                                                  : getWhitespaceSeparatorOffset();
     IterationState state = new IterationState(myEditor, firstVisibleOffset, lastVisibleOffset, null, true, false, true, false);
     while (!state.atEnd()) {
       drawEditorBackgroundForRange(g, state.getStartOffset(), state.getEndOffset(), state.getMergedAttributes(),
@@ -763,7 +766,7 @@ final class EditorGutterComponentImpl extends EditorGutterComponentEx
   }
 
   private @NotNull Font getFontForText(@NotNull String text, @Nullable EditorFontType style) {
-    var font = ExperimentalUI.isNewUI() ? JBFont.regular() : myEditor.getColorsScheme().getFont(style);
+    var font = myNewUI ? JBFont.regular() : myEditor.getColorsScheme().getFont(style);
     return UIUtil.getFontWithFallbackIfNeeded(font, text);
   }
 
@@ -935,7 +938,7 @@ final class EditorGutterComponentImpl extends EditorGutterComponentEx
 
             Icon iconOnTheLine = null;
             Icon hoverIcon = null;
-            if (ExperimentalUI.isNewUI() /*&& EditorUtil.isRealFileEditor(getEditor())*/ && EditorUtil.isBreakPointsOnLineNumbers()) {
+            if (myNewUI /*&& EditorUtil.isRealFileEditor(getEditor())*/ && EditorUtil.isBreakPointsOnLineNumbers()) {
               VisualPosition visualPosition = myEditor.logicalToVisualPosition(new LogicalPosition(logicalLine, 0));
               Optional<GutterMark> breakpoint = getGutterRenderers(visualPosition.line).stream()
                 .filter(r -> r instanceof GutterIconRenderer gutterRenderer &&
@@ -965,9 +968,9 @@ final class EditorGutterComponentImpl extends EditorGutterComponentEx
             if (iconOnTheLine == null && (hoverIcon == null || hoverIconBetweenLines)) {
               int textOffset = isMirrored() ?
                                offset - getLineNumberAreaWidth() - 1 :
-                               offset - FontLayoutService.getInstance().stringWidth(g.getFontMetrics(), lineToDisplay);
+                               offset - myLineNumberLayouts.width(g, lineToDisplay);
 
-              g.drawString(lineToDisplay, textOffset, yShifted + myEditor.getAscent());
+              myLineNumberLayouts.draw(g, lineToDisplay, textOffset, yShifted + myEditor.getAscent());
             }
 
             // BETWEEN_LINES hover icons can coexist with an on-line icons
@@ -1162,7 +1165,7 @@ final class EditorGutterComponentImpl extends EditorGutterComponentEx
   }
 
   private void calcAnnotationExtraSize() {
-    myTextAnnotationExtraSize = 0;
+    myTextAnnotationExtraSize = myExtraGutterWidth;
     if (!myEditor.isInDistractionFreeMode() || isMirrored()) return;
 
     int marginFromSettings = AdvancedSettings.getInt(DISTRACTION_FREE_MARGIN);
@@ -1537,7 +1540,7 @@ final class EditorGutterComponentImpl extends EditorGutterComponentEx
 
   @Override
   public boolean isInsideMarkerArea(@NotNull MouseEvent e) {
-    if (ExperimentalUI.isNewUI()) {
+    if (myNewUI) {
       int x = e.getX();
       int offset = getExtraLineMarkerFreePaintersAreaOffset();
       int width = getExtraRightFreePaintersAreaWidth();
@@ -1755,7 +1758,7 @@ final class EditorGutterComponentImpl extends EditorGutterComponentEx
       myAnchorDisplayStrategy.getAnchorsToDisplay(firstVisibleOffset, lastVisibleOffset, myActiveFoldRegions, areFoldingEndingsShown());
     for (DisplayedFoldingAnchor anchor : anchorsToDisplay) {
       boolean active = myActiveFoldRegions.contains(anchor.foldRegion);
-      if (ExperimentalUI.isNewUI()) {
+      if (myNewUI) {
         active = myAlphaContext.isVisible();
       }
       drawFoldingAnchor(g, width, clip, anchor.visualLine, anchor.type, active);
@@ -1763,7 +1766,7 @@ final class EditorGutterComponentImpl extends EditorGutterComponentEx
   }
 
   private void paintFoldingLines(@NotNull Graphics2D g, @NotNull Rectangle clip) {
-    if (ExperimentalUI.isNewUI()) {
+    if (myNewUI) {
       return;
     }
     boolean shown = isFoldingOutlineShown();
@@ -1795,7 +1798,7 @@ final class EditorGutterComponentImpl extends EditorGutterComponentEx
 
   @Override
   public int getWhitespaceSeparatorOffset() {
-    if (ExperimentalUI.isNewUI()) {
+    if (myNewUI) {
       return getWidth() - JBUI.scale(3);
     }
     else {
@@ -1804,7 +1807,7 @@ final class EditorGutterComponentImpl extends EditorGutterComponentEx
   }
 
   void paintWhitespaceSeparator(@NotNull Graphics2D g, int y, int height) {
-    if (!ExperimentalUI.isNewUI() || !myPaintBackground ||
+    if (!myNewUI || !myPaintBackground ||
         DistractionFreeModeController.shouldMinimizeCustomHeader() || myEditor.isStickyLinePainting()) {
       return;
     }
@@ -1818,7 +1821,7 @@ final class EditorGutterComponentImpl extends EditorGutterComponentEx
 
   private double getFoldingMarkerCenterOffset2D() {
     ScaleContext ctx = ScaleContext.create(myEditor.getComponent());
-    if (ExperimentalUI.isNewUI()) {
+    if (myNewUI) {
       return PaintUtil.alignToInt(getFoldingAreaOffset() + getFoldingAnchorWidth(), ctx, RoundingMode.ROUND, null);
     }
     return PaintUtil.alignToInt(getFoldingAreaOffset() + getFoldingAnchorWidth() / 2.0, ctx, RoundingMode.ROUND, null);
@@ -1868,8 +1871,8 @@ final class EditorGutterComponentImpl extends EditorGutterComponentEx
         }
       }
       case EXPANDED_BOTTOM -> {
-        y += width;
-        if (y - height <= clip.y + clip.height && y >= clip.y) {
+        double bottomY = y + width;
+        if (bottomY - height <= clip.y + clip.height && bottomY >= clip.y) {
           drawDirectedBox(g, centerX, centerY, width, -height, -baseHeight, active, visualLine);
         }
       }
@@ -1885,9 +1888,7 @@ final class EditorGutterComponentImpl extends EditorGutterComponentEx
                                boolean active,
                                int visualLine) {
     double sw = getStrokeWidth();
-    Rectangle2D rect = RectanglePainter2D.align(g,
-                                                EnumSet.of(LinePainter2D.Align.CENTER_X, LinePainter2D.Align.CENTER_Y),
-                                                centerX, centerY, width, width, StrokeType.CENTERED, sw);
+    Rectangle2D rect = alignSquare(g, centerX, centerY, width, sw);
 
     double x1 = rect.getX();
     double x2 = x1 + rect.getWidth() - 1;
@@ -1895,7 +1896,7 @@ final class EditorGutterComponentImpl extends EditorGutterComponentEx
     double[] dxPoints = {x1, x1, x2, x2, centerX};
     double[] dyPoints = {y + baseHeight, y, y, y + baseHeight, y + height + (height < 0 ? 1 : 0)};
 
-    if (ExperimentalUI.isNewUI()) {
+    if (myNewUI) {
       myAlphaContext.paintWithComposite(g, () -> {
         Icon icon = scaleIcon(height > 0 ? AllIcons.Gutter.Fold : AllIcons.Gutter.FoldBottom);
         icon.paintIcon(this, g, getFoldingAreaOffset(), getFoldingIconY(visualLine, icon));
@@ -1929,10 +1930,8 @@ final class EditorGutterComponentImpl extends EditorGutterComponentEx
                                          boolean active,
                                          int visualLine) {
     double sw = getStrokeWidth();
-    Rectangle2D rect = RectanglePainter2D.align(g,
-                                                EnumSet.of(LinePainter2D.Align.CENTER_X, LinePainter2D.Align.CENTER_Y),
-                                                centerX, centerY, width, width, StrokeType.CENTERED, sw);
-    if (ExperimentalUI.isNewUI()) {
+    Rectangle2D rect = alignSquare(g, centerX, centerY, width, sw);
+    if (myNewUI) {
       Icon icon = scaleIcon(AllIcons.Gutter.Unfold);
       icon.paintIcon(this, g, getFoldingAreaOffset(), getFoldingIconY(visualLine, icon));
       return;
@@ -1949,6 +1948,15 @@ final class EditorGutterComponentImpl extends EditorGutterComponentEx
     }
   }
 
+  private static Rectangle2D alignSquare(Graphics2D g,
+                                         double centerX,
+                                         double centerY,
+                                         double size,
+                                         double strokeWidth) {
+    return RectanglePainter2D.align(g, EnumSet.of(LinePainter2D.Align.CENTER_X, LinePainter2D.Align.CENTER_Y),
+                                    centerX, centerY, size, size, StrokeType.CENTERED, strokeWidth);
+  }
+
   private int getFoldingIconY(int visualLine, @NotNull Icon icon) {
     int baseY = (int)(myEditor.visualLineToY(visualLine) + (myEditor.getLineHeight() - icon.getIconHeight()) / 2f + 0.5f);
     return baseY + getInterLineShiftForVisualLine(visualLine);
@@ -1958,7 +1966,7 @@ final class EditorGutterComponentImpl extends EditorGutterComponentEx
    * Returns the gap between the sign and the square itself
    */
   private double getSquareInnerOffset(double width) {
-    if (ExperimentalUI.isNewUI()) return 0;
+    if (myNewUI) return 0;
     return Math.max(width / 5, scale(2));
   }
 
@@ -1988,7 +1996,7 @@ final class EditorGutterComponentImpl extends EditorGutterComponentEx
   }
 
   private double getFoldingAnchorWidth2D() {
-    if (ExperimentalUI.isNewUI()) {
+    if (myNewUI) {
       return scale(AllIcons.Gutter.Fold.getIconWidth());
     }
     return Math.min(scale(4f), myEditor.getLineHeight() / 2f - JBUIScale.scale(2f)) * 2;
@@ -2057,7 +2065,7 @@ final class EditorGutterComponentImpl extends EditorGutterComponentEx
    * The old UI ignores the setting and always shows the anchor.
    */
   private boolean areFoldingEndingsShown() {
-    return !ExperimentalUI.isNewUI() || settings().isFoldingEndingsShown();
+    return !myNewUI || settings().isFoldingEndingsShown();
   }
 
   private boolean isFoldingOutlineShown() {
@@ -2090,7 +2098,7 @@ final class EditorGutterComponentImpl extends EditorGutterComponentEx
     if (isLineNumbersShown()) {
       return myLineNumberAreaWidth + getAreaWidthWithGap(myAdditionalLineNumberAreaWidth);
     }
-    if (ExperimentalUI.isNewUI() && isRealEditor()) {
+    if (myNewUI && isRealEditor()) {
       //todo[kb] recalculate gutters renderers and return 0 if there are none in EditorMouseEventArea.LINE_NUMBERS_AREA
       return scaleWithEditor(14);
     }
@@ -2123,6 +2131,18 @@ final class EditorGutterComponentImpl extends EditorGutterComponentEx
   @Override
   public int getLineNumberAreaOffset() {
     return myLayout.getLineNumberAreaOffset();
+  }
+
+  @Override
+  public void setExtraGutterWidth(int width) {
+    if (myExtraGutterWidth == width) return;
+    myExtraGutterWidth = width;
+    updateSize();
+  }
+
+  @Override
+  public int getExtraGutterWidth() {
+    return myExtraGutterWidth;
   }
 
   @Override
@@ -2171,7 +2191,7 @@ final class EditorGutterComponentImpl extends EditorGutterComponentEx
   int getLeftFreePaintersAreaWidth() {
     if (!myLeftFreePaintersAreaShown) return 0;
 
-    if (ExperimentalUI.isNewUI()) {
+    if (myNewUI) {
       return scaleWithEditor(Math.max(FREE_PAINTERS_LEFT_AREA_WIDTH.get(), JBUI.scale(myLeftFreePaintersAreaReserveWidth))) + 2;
     }
     return Math.max(FREE_PAINTERS_LEFT_AREA_WIDTH.get(), myLeftFreePaintersAreaReserveWidth);
@@ -2180,7 +2200,7 @@ final class EditorGutterComponentImpl extends EditorGutterComponentEx
   int getRightFreePaintersAreaWidth() {
     if (!myRightFreePaintersAreaShown) return 0;
 
-    if (ExperimentalUI.isNewUI()) {
+    if (myNewUI) {
       return Math.max(0, myRightFreePaintersAreaReserveWidth);
     }
     return Math.max(FREE_PAINTERS_RIGHT_AREA_WIDTH.get(), myRightFreePaintersAreaReserveWidth);
@@ -2192,11 +2212,9 @@ final class EditorGutterComponentImpl extends EditorGutterComponentEx
   }
 
   int getGapAfterIconsArea() {
-    return isRealEditor() && areIconsShown()
-           ? ExperimentalUI.isNewUI()
-             ? EditorUIUtil.scaleWidth(GAP_AFTER_ICONS_WIDTH.get(), myEditor)
-             : getGapBetweenAreas()
-           : 0;
+    return isRealEditor() && areIconsShown() ? myNewUI
+                                               ? EditorUIUtil.scaleWidth(GAP_AFTER_ICONS_WIDTH.get(), myEditor)
+                                               : getGapBetweenAreas() : 0;
   }
 
   private boolean isMirrored() {
@@ -2244,7 +2262,7 @@ final class EditorGutterComponentImpl extends EditorGutterComponentEx
 
   @SuppressWarnings("SuspiciousNameCombination")
   private @NotNull Rectangle rectangleByFoldOffset(int foldStart, int anchorWidth, int anchorX) {
-    if (ExperimentalUI.isNewUI()) {
+    if (myNewUI) {
       //in the new ui folding anchor click area has full line height, see IDEA-296393
       return new Rectangle(anchorX, myEditor.visualLineToY(foldStart), anchorWidth, myEditor.getLineHeight());
     }
@@ -2270,7 +2288,7 @@ final class EditorGutterComponentImpl extends EditorGutterComponentEx
         Object hoverIcon = getClientProperty("line.number.hover.icon");
         if (hoverIcon instanceof Icon && getClientProperty("active.line.number") != null) {
           Object hoverTooltip = getClientProperty("line.number.hover.tooltip");
-          if (hoverTooltip instanceof String tooltipContent) {
+          if (hoverTooltip instanceof @NlsContexts.Tooltip String tooltipContent) {
             toolTip = tooltipContent;
           }
         }
@@ -2306,7 +2324,7 @@ final class EditorGutterComponentImpl extends EditorGutterComponentEx
 
   private void updateFreePainters(@NotNull MouseEvent e) {
     if (!isLineMarkersShown() ||
-        !ExperimentalUI.isNewUI() ||
+        !myNewUI ||
         !EditorRegistry.current().isGutterFreeMarkersUpdatedOnHover()) {
       return;
     }
@@ -2678,7 +2696,7 @@ final class EditorGutterComponentImpl extends EditorGutterComponentEx
     if (findFoldingAnchorAt(e.getX(), e.getY()) != null) {
       return null;
     }
-    int offset = ExperimentalUI.isNewUI() ? getWidth() : getWhitespaceSeparatorOffset();
+    int offset = myNewUI ? getWidth() : getWhitespaceSeparatorOffset();
     if (e.getX() > offset) {
       return null;
     }
@@ -2901,7 +2919,7 @@ final class EditorGutterComponentImpl extends EditorGutterComponentEx
     }
     else {
       actions = new ArrayList<>();
-      if (ExperimentalUI.isNewUI() &&
+      if (myNewUI &&
           event.getArea() == EditorMouseEventArea.LINE_NUMBERS_AREA &&
           getClientProperty("line.number.hover.icon.context.menu") instanceof ActionGroup g) {
         actions.add(g);
@@ -3162,7 +3180,7 @@ final class EditorGutterComponentImpl extends EditorGutterComponentEx
   }
 
   private void onHover(boolean hovered) {
-    if (ExperimentalUI.isNewUI()) {
+    if (myNewUI) {
       myHovered = hovered;
       updateFoldingOutlineVisibility();
     }
@@ -3173,7 +3191,7 @@ final class EditorGutterComponentImpl extends EditorGutterComponentEx
   }
 
   private int getInitialLineNumberWidth(boolean applyEditorScale) {
-    if (ExperimentalUI.isNewUI()) {
+    if (myNewUI) {
       //have a placeholder for breakpoints
       Icon breakpointIcon = AllIcons.Debugger.Db_set_breakpoint;
       if (applyEditorScale) {

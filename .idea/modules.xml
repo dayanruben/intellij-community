@@ -115,6 +115,7 @@
       <module fileurl="file://$PROJECT_DIR$/android/build-attribution/intellij.android.build-attribution.tests.iml" filepath="$PROJECT_DIR$/android/build-attribution/intellij.android.build-attribution.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/android/build-common/intellij.android.buildCommon.iml" filepath="$PROJECT_DIR$/android/build-common/intellij.android.buildCommon.iml" />
       <module fileurl="file://$PROJECT_DIR$/android/cli-server/command-handler/intellij.android.cli-server.command-handler.iml" filepath="$PROJECT_DIR$/android/cli-server/command-handler/intellij.android.cli-server.command-handler.iml" />
+      <module fileurl="file://$PROJECT_DIR$/android/cli-server/command-handler/intellij.android.cli-server.command-handler.tests.iml" filepath="$PROJECT_DIR$/android/cli-server/command-handler/intellij.android.cli-server.command-handler.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/android/cli-server/server/intellij.android.cli-server.server.iml" filepath="$PROJECT_DIR$/android/cli-server/server/intellij.android.cli-server.server.iml" />
       <module fileurl="file://$PROJECT_DIR$/android/cli-server/server/intellij.android.cli-server.server.tests.iml" filepath="$PROJECT_DIR$/android/cli-server/server/intellij.android.cli-server.server.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/android/codenavigation/intellij.android.codenavigation.iml" filepath="$PROJECT_DIR$/android/codenavigation/intellij.android.codenavigation.iml" />
@@ -310,6 +311,7 @@
       <module fileurl="file://$PROJECT_DIR$/android/profilers-ui/intellij.android.profilers.ui.tests.iml" filepath="$PROJECT_DIR$/android/profilers-ui/intellij.android.profilers.ui.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/android/profilers-android/intellij.android.profilersAndroid.iml" filepath="$PROJECT_DIR$/android/profilers-android/intellij.android.profilersAndroid.iml" />
       <module fileurl="file://$PROJECT_DIR$/android/profilers-android/gradle/intellij.android.profilersAndroid.gradle.iml" filepath="$PROJECT_DIR$/android/profilers-android/gradle/intellij.android.profilersAndroid.gradle.iml" />
+      <module fileurl="file://$PROJECT_DIR$/android/profilers-android/gradle/intellij.android.profilersAndroid.gradle.tests.iml" filepath="$PROJECT_DIR$/android/profilers-android/gradle/intellij.android.profilersAndroid.gradle.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/android/profilers-android/intellij.android.profilersAndroid.tests.iml" filepath="$PROJECT_DIR$/android/profilers-android/intellij.android.profilersAndroid.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/android/intellij.android.projectStructureTests/intellij.android.projectStructureTests.iml" filepath="$PROJECT_DIR$/android/intellij.android.projectStructureTests/intellij.android.projectStructureTests.iml" />
       <module fileurl="file://$PROJECT_DIR$/android/project-system/intellij.android.projectSystem.iml" filepath="$PROJECT_DIR$/android/project-system/intellij.android.projectSystem.iml" />
@@ -639,6 +641,7 @@
       <module fileurl="file://$PROJECT_DIR$/plugins/grazie/properties/intellij.grazie.properties.iml" filepath="$PROJECT_DIR$/plugins/grazie/properties/intellij.grazie.properties.iml" />
       <module fileurl="file://$PROJECT_DIR$/plugins/grazie/src/test/testFramework/intellij.grazie.testFramework.iml" filepath="$PROJECT_DIR$/plugins/grazie/src/test/testFramework/intellij.grazie.testFramework.iml" />
       <module fileurl="file://$PROJECT_DIR$/plugins/grazie/src/test/intellij.grazie.tests.iml" filepath="$PROJECT_DIR$/plugins/grazie/src/test/intellij.grazie.tests.iml" />
+      <module fileurl="file://$PROJECT_DIR$/plugins/grazie/src/test/intellij.grazie.tests.main.iml" filepath="$PROJECT_DIR$/plugins/grazie/src/test/intellij.grazie.tests.main.iml" />
       <module fileurl="file://$PROJECT_DIR$/plugins/grazie/todo/intellij.grazie.todo.iml" filepath="$PROJECT_DIR$/plugins/grazie/todo/intellij.grazie.todo.iml" />
       <module fileurl="file://$PROJECT_DIR$/plugins/grazie/vcs/intellij.grazie.vcs.iml" filepath="$PROJECT_DIR$/plugins/grazie/vcs/intellij.grazie.vcs.iml" />
       <module fileurl="file://$PROJECT_DIR$/plugins/grazie/xml/intellij.grazie.xml.iml" filepath="$PROJECT_DIR$/plugins/grazie/xml/intellij.grazie.xml.iml" />
@@ -766,7 +769,7 @@
       <module fileurl="file://$PROJECT_DIR$/java/java-frontback-impl/intellij.java.frontback.impl.iml" filepath="$PROJECT_DIR$/java/java-frontback-impl/intellij.java.frontback.impl.iml" />
       <module fileurl="file://$PROJECT_DIR$/java/java-frontback-psi-api/intellij.java.frontback.psi.iml" filepath="$PROJECT_DIR$/java/java-frontback-psi-api/intellij.java.frontback.psi.iml" />
       <module fileurl="file://$PROJECT_DIR$/java/java-frontback-psi-impl/intellij.java.frontback.psi.impl.iml" filepath="$PROJECT_DIR$/java/java-frontback-psi-impl/intellij.java.frontback.psi.impl.iml" />
-      <module fileurl="file://$PROJECT_DIR$/java/java-frontback-tests/intellij.java.frontback.tests.iml" filepath="$PROJECT_DIR$/java/java-frontback-tests/intellij.java.frontback.tests.iml" />
+      <module fileurl="file://$PROJECT_DIR$/java/java-frontback-tests/intellij.java.frontback.testFramework.iml" filepath="$PROJECT_DIR$/java/java-frontback-tests/intellij.java.frontback.testFramework.iml" />
       <module fileurl="file://$PROJECT_DIR$/java/java-frontend/intellij.java.frontend.iml" filepath="$PROJECT_DIR$/java/java-frontend/intellij.java.frontend.iml" />
       <module fileurl="file://$PROJECT_DIR$/java/compiler/forms-compiler/intellij.java.guiForms.compiler.iml" filepath="$PROJECT_DIR$/java/compiler/forms-compiler/intellij.java.guiForms.compiler.iml" />
       <module fileurl="file://$PROJECT_DIR$/java/compiler/forms-compiler/intellij.java.guiForms.compiler.tests.iml" filepath="$PROJECT_DIR$/java/compiler/forms-compiler/intellij.java.guiForms.compiler.tests.iml" />
@@ -880,8 +883,7 @@
       <module fileurl="file://$PROJECT_DIR$/plugins/junit/dashboard/intellij.junit.dashboard.iml" filepath="$PROJECT_DIR$/plugins/junit/dashboard/intellij.junit.dashboard.iml" />
       <module fileurl="file://$PROJECT_DIR$/plugins/junit/groovy-tests/intellij.junit.groovy.tests.iml" filepath="$PROJECT_DIR$/plugins/junit/groovy-tests/intellij.junit.groovy.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/plugins/junit/java-tests/intellij.junit.java.tests.iml" filepath="$PROJECT_DIR$/plugins/junit/java-tests/intellij.junit.java.tests.iml" />
-      <module fileurl="file://$PROJECT_DIR$/plugins/junit/kotlin-tests-k2/intellij.junit.kotlin.tests.k2.iml" filepath="$PROJECT_DIR$/plugins/junit/kotlin-tests-k2/intellij.junit.kotlin.tests.k2.iml" />
-      <module fileurl="file://$PROJECT_DIR$/plugins/junit/kotlin-tests-shared/intellij.junit.kotlin.tests.shared.iml" filepath="$PROJECT_DIR$/plugins/junit/kotlin-tests-shared/intellij.junit.kotlin.tests.shared.iml" />
+      <module fileurl="file://$PROJECT_DIR$/plugins/junit/kotlin-tests/intellij.junit.kotlin.tests.iml" filepath="$PROJECT_DIR$/plugins/junit/kotlin-tests/intellij.junit.kotlin.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/plugins/junit/properties/intellij.junit.properties.iml" filepath="$PROJECT_DIR$/plugins/junit/properties/intellij.junit.properties.iml" />
       <module fileurl="file://$PROJECT_DIR$/plugins/junit_rt/intellij.junit.rt.iml" filepath="$PROJECT_DIR$/plugins/junit_rt/intellij.junit.rt.iml" />
       <module fileurl="file://$PROJECT_DIR$/plugins/junit_rt_tests/intellij.junit.rt.tests.iml" filepath="$PROJECT_DIR$/plugins/junit_rt_tests/intellij.junit.rt.tests.iml" />
@@ -900,8 +902,7 @@
       <module fileurl="file://$PROJECT_DIR$/jvm/jvm-analysis-java-tests/console/intellij.jvm.analysis.java.tests.console.iml" filepath="$PROJECT_DIR$/jvm/jvm-analysis-java-tests/console/intellij.jvm.analysis.java.tests.console.iml" />
       <module fileurl="file://$PROJECT_DIR$/jvm/jvm-analysis-java-tests/logging/intellij.jvm.analysis.java.tests.logging.iml" filepath="$PROJECT_DIR$/jvm/jvm-analysis-java-tests/logging/intellij.jvm.analysis.java.tests.logging.iml" />
       <module fileurl="file://$PROJECT_DIR$/jvm/jvm-analysis-java-tests/refactoring/intellij.jvm.analysis.java.tests.refactoring.iml" filepath="$PROJECT_DIR$/jvm/jvm-analysis-java-tests/refactoring/intellij.jvm.analysis.java.tests.refactoring.iml" />
-      <module fileurl="file://$PROJECT_DIR$/jvm/jvm-analysis-kotlin-tests-k2/intellij.jvm.analysis.kotlin.tests.k2.iml" filepath="$PROJECT_DIR$/jvm/jvm-analysis-kotlin-tests-k2/intellij.jvm.analysis.kotlin.tests.k2.iml" />
-      <module fileurl="file://$PROJECT_DIR$/jvm/jvm-analysis-kotlin-tests-shared/intellij.jvm.analysis.kotlin.tests.shared.iml" filepath="$PROJECT_DIR$/jvm/jvm-analysis-kotlin-tests-shared/intellij.jvm.analysis.kotlin.tests.shared.iml" />
+      <module fileurl="file://$PROJECT_DIR$/jvm/jvm-analysis-kotlin-tests/intellij.jvm.analysis.kotlin.tests.iml" filepath="$PROJECT_DIR$/jvm/jvm-analysis-kotlin-tests/intellij.jvm.analysis.kotlin.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/jvm/jvm-analysis-quickFix/intellij.jvm.analysis.quickFix.iml" filepath="$PROJECT_DIR$/jvm/jvm-analysis-quickFix/intellij.jvm.analysis.quickFix.iml" />
       <module fileurl="file://$PROJECT_DIR$/jvm/jvm-analysis-refactoring/intellij.jvm.analysis.refactoring.iml" filepath="$PROJECT_DIR$/jvm/jvm-analysis-refactoring/intellij.jvm.analysis.refactoring.iml" />
       <module fileurl="file://$PROJECT_DIR$/jvm/jvm-analysis-testFramework/intellij.jvm.analysis.testFramework.iml" filepath="$PROJECT_DIR$/jvm/jvm-analysis-testFramework/intellij.jvm.analysis.testFramework.iml" />
@@ -1913,7 +1914,7 @@
       <module fileurl="file://$PROJECT_DIR$/platform/lang-core/intellij.platform.lang.core.iml" filepath="$PROJECT_DIR$/platform/lang-core/intellij.platform.lang.core.iml" />
       <module fileurl="file://$PROJECT_DIR$/platform/lang-impl/intellij.platform.lang.impl.iml" filepath="$PROJECT_DIR$/platform/lang-impl/intellij.platform.lang.impl.iml" />
       <module fileurl="file://$PROJECT_DIR$/platform/lang-impl/backend/intellij.platform.lang.impl.backend.iml" filepath="$PROJECT_DIR$/platform/lang-impl/backend/intellij.platform.lang.impl.backend.iml" />
-      <module fileurl="file://$PROJECT_DIR$/platform/lang-impl/testEntities/intellij.platform.lang.testEntities.iml" filepath="$PROJECT_DIR$/platform/lang-impl/testEntities/intellij.platform.lang.testEntities.iml" />
+      <module fileurl="file://$PROJECT_DIR$/platform/lang-impl/testEntities/intellij.platform.lang.testFramework.iml" filepath="$PROJECT_DIR$/platform/lang-impl/testEntities/intellij.platform.lang.testFramework.iml" />
       <module fileurl="file://$PROJECT_DIR$/platform/lang-impl/intellij.platform.lang.tests.iml" filepath="$PROJECT_DIR$/platform/lang-impl/intellij.platform.lang.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/plugins/IntelliLang/intellij.platform.langInjection.iml" filepath="$PROJECT_DIR$/plugins/IntelliLang/intellij.platform.langInjection.iml" />
       <module fileurl="file://$PROJECT_DIR$/plugins/IntelliLang/backend/intellij.platform.langInjection.backend.iml" filepath="$PROJECT_DIR$/plugins/IntelliLang/backend/intellij.platform.langInjection.backend.iml" />
@@ -2179,6 +2180,7 @@
       <module fileurl="file://$PROJECT_DIR$/platform/util/nanoxml/intellij.platform.util.nanoxml.iml" filepath="$PROJECT_DIR$/platform/util/nanoxml/intellij.platform.util.nanoxml.iml" />
       <module fileurl="file://$PROJECT_DIR$/platform/util/nanoxml/intellij.platform.util.nanoxml.tests.iml" filepath="$PROJECT_DIR$/platform/util/nanoxml/intellij.platform.util.nanoxml.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/platform/util/progress/intellij.platform.util.progress.iml" filepath="$PROJECT_DIR$/platform/util/progress/intellij.platform.util.progress.iml" />
+      <module fileurl="file://$PROJECT_DIR$/platform/util/progress/testFramework/intellij.platform.util.progress.testFramework.iml" filepath="$PROJECT_DIR$/platform/util/progress/testFramework/intellij.platform.util.progress.testFramework.iml" />
       <module fileurl="file://$PROJECT_DIR$/platform/util/progress/intellij.platform.util.progress.tests.iml" filepath="$PROJECT_DIR$/platform/util/progress/intellij.platform.util.progress.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/platform/util-rt/intellij.platform.util.rt.iml" filepath="$PROJECT_DIR$/platform/util-rt/intellij.platform.util.rt.iml" />
       <module fileurl="file://$PROJECT_DIR$/platform/util/rt-java8/intellij.platform.util.rt.java8.iml" filepath="$PROJECT_DIR$/platform/util/rt-java8/intellij.platform.util.rt.java8.iml" />
@@ -2209,6 +2211,7 @@
       <module fileurl="file://$PROJECT_DIR$/platform/vcs-impl/lang/todo/intellij.platform.vcs.impl.lang.todo.iml" filepath="$PROJECT_DIR$/platform/vcs-impl/lang/todo/intellij.platform.vcs.impl.lang.todo.iml" />
       <module fileurl="file://$PROJECT_DIR$/platform/vcs-impl/lang/todo/frontend/intellij.platform.vcs.impl.lang.todo.frontend.iml" filepath="$PROJECT_DIR$/platform/vcs-impl/lang/todo/frontend/intellij.platform.vcs.impl.lang.todo.frontend.iml" />
       <module fileurl="file://$PROJECT_DIR$/platform/vcs-impl/shared/intellij.platform.vcs.impl.shared.iml" filepath="$PROJECT_DIR$/platform/vcs-impl/shared/intellij.platform.vcs.impl.shared.iml" />
+      <module fileurl="file://$PROJECT_DIR$/platform/vcs-impl/shared/testFramework/intellij.platform.vcs.impl.shared.testFramework.iml" filepath="$PROJECT_DIR$/platform/vcs-impl/shared/testFramework/intellij.platform.vcs.impl.shared.testFramework.iml" />
       <module fileurl="file://$PROJECT_DIR$/platform/vcs-impl/shared/intellij.platform.vcs.impl.shared.tests.iml" filepath="$PROJECT_DIR$/platform/vcs-impl/shared/intellij.platform.vcs.impl.shared.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/platform/vcs-impl/shared/tests/changes/intellij.platform.vcs.impl.shared.tests.changes.iml" filepath="$PROJECT_DIR$/platform/vcs-impl/shared/tests/changes/intellij.platform.vcs.impl.shared.tests.changes.iml" />
       <module fileurl="file://$PROJECT_DIR$/platform/vcs-impl/shared/tests/log/intellij.platform.vcs.impl.shared.tests.log.iml" filepath="$PROJECT_DIR$/platform/vcs-impl/shared/tests/log/intellij.platform.vcs.impl.shared.tests.log.iml" />
@@ -2221,6 +2224,7 @@
       <module fileurl="file://$PROJECT_DIR$/platform/vcs-log/graph/intellij.platform.vcs.log.graph.impl.tests.iml" filepath="$PROJECT_DIR$/platform/vcs-log/graph/intellij.platform.vcs.log.graph.impl.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/platform/vcs-log/impl/intellij.platform.vcs.log.impl.iml" filepath="$PROJECT_DIR$/platform/vcs-log/impl/intellij.platform.vcs.log.impl.iml" />
       <module fileurl="file://$PROJECT_DIR$/platform/vcs-log/impl/bookmarks/intellij.platform.vcs.log.impl.bookmarks.iml" filepath="$PROJECT_DIR$/platform/vcs-log/impl/bookmarks/intellij.platform.vcs.log.impl.bookmarks.iml" />
+      <module fileurl="file://$PROJECT_DIR$/platform/vcs-log/impl/testFramework/intellij.platform.vcs.log.impl.testFramework.iml" filepath="$PROJECT_DIR$/platform/vcs-log/impl/testFramework/intellij.platform.vcs.log.impl.testFramework.iml" />
       <module fileurl="file://$PROJECT_DIR$/platform/vcs-log/impl/intellij.platform.vcs.log.impl.tests.iml" filepath="$PROJECT_DIR$/platform/vcs-log/impl/intellij.platform.vcs.log.impl.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/platform/vcs/plugin/intellij.platform.vcs.plugin.iml" filepath="$PROJECT_DIR$/platform/vcs/plugin/intellij.platform.vcs.plugin.iml" />
       <module fileurl="file://$PROJECT_DIR$/platform/vcs-api/shared/intellij.platform.vcs.shared.iml" filepath="$PROJECT_DIR$/platform/vcs-api/shared/intellij.platform.vcs.shared.iml" />
@@ -2241,7 +2245,7 @@
       <module fileurl="file://$PROJECT_DIR$/platform/workspace/jps/tests/intellij.platform.workspace.jps.tests.iml" filepath="$PROJECT_DIR$/platform/workspace/jps/tests/intellij.platform.workspace.jps.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/platform/workspace/jps/tests/exploratory/intellij.platform.workspace.jps.tests.exploratory.iml" filepath="$PROJECT_DIR$/platform/workspace/jps/tests/exploratory/intellij.platform.workspace.jps.tests.exploratory.iml" />
       <module fileurl="file://$PROJECT_DIR$/platform/workspace/storage/intellij.platform.workspace.storage.iml" filepath="$PROJECT_DIR$/platform/workspace/storage/intellij.platform.workspace.storage.iml" />
-      <module fileurl="file://$PROJECT_DIR$/platform/workspace/storage/testEntities/intellij.platform.workspace.storage.testEntities.iml" filepath="$PROJECT_DIR$/platform/workspace/storage/testEntities/intellij.platform.workspace.storage.testEntities.iml" />
+      <module fileurl="file://$PROJECT_DIR$/platform/workspace/storage/testEntities/intellij.platform.workspace.storage.entities.testFramework.iml" filepath="$PROJECT_DIR$/platform/workspace/storage/testEntities/intellij.platform.workspace.storage.entities.testFramework.iml" />
       <module fileurl="file://$PROJECT_DIR$/platform/workspace/storage/tests/testFramework/intellij.platform.workspace.storage.testFramework.iml" filepath="$PROJECT_DIR$/platform/workspace/storage/tests/testFramework/intellij.platform.workspace.storage.testFramework.iml" />
       <module fileurl="file://$PROJECT_DIR$/platform/workspace/storage/tests/intellij.platform.workspace.storage.tests.iml" filepath="$PROJECT_DIR$/platform/workspace/storage/tests/intellij.platform.workspace.storage.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/platform/workspace/storage/tests/exploratory/intellij.platform.workspace.storage.tests.exploratory.iml" filepath="$PROJECT_DIR$/platform/workspace/storage/tests/exploratory/intellij.platform.workspace.storage.tests.exploratory.iml" />
@@ -2281,7 +2285,7 @@
       <module fileurl="file://$PROJECT_DIR$/python/python-black/tests/intellij.python.black.tests.iml" filepath="$PROJECT_DIR$/python/python-black/tests/intellij.python.black.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/python/intellij.python.bundledPyiStubs.iml" filepath="$PROJECT_DIR$/python/intellij.python.bundledPyiStubs.iml" />
       <module fileurl="file://$PROJECT_DIR$/python/python-code-insight/intellij.python.codeInsight.iml" filepath="$PROJECT_DIR$/python/python-code-insight/intellij.python.codeInsight.iml" />
-      <module fileurl="file://$PROJECT_DIR$/python/intellij.python.commonTests.iml" filepath="$PROJECT_DIR$/python/intellij.python.commonTests.iml" />
+      <module fileurl="file://$PROJECT_DIR$/python/intellij.python.common.testFramework.iml" filepath="$PROJECT_DIR$/python/intellij.python.common.testFramework.iml" />
       <module fileurl="file://$PROJECT_DIR$/python/openapi/intellij.python.community.iml" filepath="$PROJECT_DIR$/python/openapi/intellij.python.community.iml" />
       <module fileurl="file://$PROJECT_DIR$/python/aliasProvider/intellij.python.community.aliasProvider.iml" filepath="$PROJECT_DIR$/python/aliasProvider/intellij.python.community.aliasProvider.iml" />
       <module fileurl="file://$PROJECT_DIR$/python/common/intellij.python.community.common.iml" filepath="$PROJECT_DIR$/python/common/intellij.python.community.common.iml" />
@@ -2309,9 +2313,9 @@
       <module fileurl="file://$PROJECT_DIR$/python/python-poetry/frontend/intellij.python.community.impl.poetry.frontend.iml" filepath="$PROJECT_DIR$/python/python-poetry/frontend/intellij.python.community.impl.poetry.frontend.iml" />
       <module fileurl="file://$PROJECT_DIR$/python/python-poetry/tests/intellij.python.community.impl.poetry.tests.iml" filepath="$PROJECT_DIR$/python/python-poetry/tests/intellij.python.community.impl.poetry.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/python/intellij.python.community.impl.tests.iml" filepath="$PROJECT_DIR$/python/intellij.python.community.impl.tests.iml" />
-      <module fileurl="file://$PROJECT_DIR$/python/junit5Tests-framework/intellij.python.community.junit5Tests.framework.iml" filepath="$PROJECT_DIR$/python/junit5Tests-framework/intellij.python.community.junit5Tests.framework.iml" />
       <module fileurl="file://$PROJECT_DIR$/python/junit5Tests-framework/junit5Win/intellij.python.community.junit5Tests.framework.junit5Win.iml" filepath="$PROJECT_DIR$/python/junit5Tests-framework/junit5Win/intellij.python.community.junit5Tests.framework.junit5Win.iml" />
       <module fileurl="file://$PROJECT_DIR$/python/junit5Tests-framework/tests/intellij.python.community.junit5Tests.framework.tests.iml" filepath="$PROJECT_DIR$/python/junit5Tests-framework/tests/intellij.python.community.junit5Tests.framework.tests.iml" />
+      <module fileurl="file://$PROJECT_DIR$/python/junit5Tests-framework/intellij.python.community.junit5Tests.testFramework.iml" filepath="$PROJECT_DIR$/python/junit5Tests-framework/intellij.python.community.junit5Tests.testFramework.iml" />
       <module fileurl="file://$PROJECT_DIR$/python/pluginCore/intellij.python.community.plugin.iml" filepath="$PROJECT_DIR$/python/pluginCore/intellij.python.community.plugin.iml" />
       <module fileurl="file://$PROJECT_DIR$/python/pluginCore/frontend/intellij.python.community.plugin.frontend.iml" filepath="$PROJECT_DIR$/python/pluginCore/frontend/intellij.python.community.plugin.frontend.iml" />
       <module fileurl="file://$PROJECT_DIR$/python/pluginCore/impl/intellij.python.community.plugin.impl.iml" filepath="$PROJECT_DIR$/python/pluginCore/impl/intellij.python.community.plugin.impl.iml" />
@@ -2427,15 +2431,15 @@
       <module fileurl="file://$PROJECT_DIR$/python/terminal/frontend/intellij.python.terminal.frontend.iml" filepath="$PROJECT_DIR$/python/terminal/frontend/intellij.python.terminal.frontend.iml" />
       <module fileurl="file://$PROJECT_DIR$/python/terminal/shared/intellij.python.terminal.shared.iml" filepath="$PROJECT_DIR$/python/terminal/shared/intellij.python.terminal.shared.iml" />
       <module fileurl="file://$PROJECT_DIR$/python/terminal/intellij.python.terminal.tests.iml" filepath="$PROJECT_DIR$/python/terminal/intellij.python.terminal.tests.iml" />
-      <module fileurl="file://$PROJECT_DIR$/python/python-test-env/common/intellij.python.test.env.common.iml" filepath="$PROJECT_DIR$/python/python-test-env/common/intellij.python.test.env.common.iml" />
-      <module fileurl="file://$PROJECT_DIR$/python/python-test-env/conda/intellij.python.test.env.conda.iml" filepath="$PROJECT_DIR$/python/python-test-env/conda/intellij.python.test.env.conda.iml" />
-      <module fileurl="file://$PROJECT_DIR$/python/python-test-env/core/intellij.python.test.env.core.iml" filepath="$PROJECT_DIR$/python/python-test-env/core/intellij.python.test.env.core.iml" />
       <module fileurl="file://$PROJECT_DIR$/python/python-test-env/junit4/intellij.python.test.env.junit4.iml" filepath="$PROJECT_DIR$/python/python-test-env/junit4/intellij.python.test.env.junit4.iml" />
       <module fileurl="file://$PROJECT_DIR$/python/python-test-env/junit5/intellij.python.test.env.junit5.iml" filepath="$PROJECT_DIR$/python/python-test-env/junit5/intellij.python.test.env.junit5.iml" />
       <module fileurl="file://$PROJECT_DIR$/python/python-test-env/junit5/tests/intellij.python.test.env.junit5.tests.iml" filepath="$PROJECT_DIR$/python/python-test-env/junit5/tests/intellij.python.test.env.junit5.tests.iml" />
-      <module fileurl="file://$PROJECT_DIR$/python/python-test-env/plain/intellij.python.test.env.plain.iml" filepath="$PROJECT_DIR$/python/python-test-env/plain/intellij.python.test.env.plain.iml" />
-      <module fileurl="file://$PROJECT_DIR$/python/python-test-env/uv/intellij.python.test.env.uv.iml" filepath="$PROJECT_DIR$/python/python-test-env/uv/intellij.python.test.env.uv.iml" />
       <module fileurl="file://$PROJECT_DIR$/python/testAssertions/intellij.python.testAssertions.iml" filepath="$PROJECT_DIR$/python/testAssertions/intellij.python.testAssertions.iml" />
+      <module fileurl="file://$PROJECT_DIR$/python/python-test-env/common/intellij.python.testFramework.common.iml" filepath="$PROJECT_DIR$/python/python-test-env/common/intellij.python.testFramework.common.iml" />
+      <module fileurl="file://$PROJECT_DIR$/python/python-test-env/conda/intellij.python.testFramework.conda.iml" filepath="$PROJECT_DIR$/python/python-test-env/conda/intellij.python.testFramework.conda.iml" />
+      <module fileurl="file://$PROJECT_DIR$/python/python-test-env/core/intellij.python.testFramework.core.iml" filepath="$PROJECT_DIR$/python/python-test-env/core/intellij.python.testFramework.core.iml" />
+      <module fileurl="file://$PROJECT_DIR$/python/python-test-env/plain/intellij.python.testFramework.plain.iml" filepath="$PROJECT_DIR$/python/python-test-env/plain/intellij.python.testFramework.plain.iml" />
+      <module fileurl="file://$PROJECT_DIR$/python/python-test-env/uv/intellij.python.testFramework.uv.iml" filepath="$PROJECT_DIR$/python/python-test-env/uv/intellij.python.testFramework.uv.iml" />
       <module fileurl="file://$PROJECT_DIR$/python/python-testing-code-insight/intellij.python.testing.codeInsight.iml" filepath="$PROJECT_DIR$/python/python-testing-code-insight/intellij.python.testing.codeInsight.iml" />
       <module fileurl="file://$PROJECT_DIR$/python/tools/intellij.python.tools.iml" filepath="$PROJECT_DIR$/python/tools/intellij.python.tools.iml" />
       <module fileurl="file://$PROJECT_DIR$/python/python-ty/intellij.python.ty.iml" filepath="$PROJECT_DIR$/python/python-ty/intellij.python.ty.iml" />
@@ -2554,6 +2558,7 @@
       <module fileurl="file://$PROJECT_DIR$/plugins/textmate/backend/intellij.textmate.backend.iml" filepath="$PROJECT_DIR$/plugins/textmate/backend/intellij.textmate.backend.iml" />
       <module fileurl="file://$PROJECT_DIR$/plugins/textmate/common/intellij.textmate.common.iml" filepath="$PROJECT_DIR$/plugins/textmate/common/intellij.textmate.common.iml" />
       <module fileurl="file://$PROJECT_DIR$/plugins/textmate/core/intellij.textmate.core.iml" filepath="$PROJECT_DIR$/plugins/textmate/core/intellij.textmate.core.iml" />
+      <module fileurl="file://$PROJECT_DIR$/plugins/textmate/core/testFramework/intellij.textmate.core.testFramework.iml" filepath="$PROJECT_DIR$/plugins/textmate/core/testFramework/intellij.textmate.core.testFramework.iml" />
       <module fileurl="file://$PROJECT_DIR$/plugins/textmate/core/tests/intellij.textmate.core.tests.iml" filepath="$PROJECT_DIR$/plugins/textmate/core/tests/intellij.textmate.core.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/plugins/textmate/joni/intellij.textmate.joni.iml" filepath="$PROJECT_DIR$/plugins/textmate/joni/intellij.textmate.joni.iml" />
       <module fileurl="file://$PROJECT_DIR$/plugins/textmate/joni/intellij.textmate.joni.tests.iml" filepath="$PROJECT_DIR$/plugins/textmate/joni/intellij.textmate.joni.tests.iml" />
@@ -2676,7 +2681,7 @@
       <module fileurl="file://$PROJECT_DIR$/plugins/svn4idea/intellij.vcs.svn.iml" filepath="$PROJECT_DIR$/plugins/svn4idea/intellij.vcs.svn.iml" />
       <module fileurl="file://$PROJECT_DIR$/plugins/svn4idea/intellij.vcs.svn.tests.iml" filepath="$PROJECT_DIR$/plugins/svn4idea/intellij.vcs.svn.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/plugins/webp/intellij.webp.iml" filepath="$PROJECT_DIR$/plugins/webp/intellij.webp.iml" />
-      <module fileurl="file://$PROJECT_DIR$/plugins/webp/tests/intellij.webp.tests.iml" filepath="$PROJECT_DIR$/plugins/webp/tests/intellij.webp.tests.iml" />
+      <module fileurl="file://$PROJECT_DIR$/plugins/webp/tests/intellij.webp.testFramework.iml" filepath="$PROJECT_DIR$/plugins/webp/tests/intellij.webp.testFramework.iml" />
       <module fileurl="file://$PROJECT_DIR$/xml/xml-analysis-api/intellij.xml.analysis.iml" filepath="$PROJECT_DIR$/xml/xml-analysis-api/intellij.xml.analysis.iml" />
       <module fileurl="file://$PROJECT_DIR$/xml/xml-analysis-impl/intellij.xml.analysis.impl.iml" filepath="$PROJECT_DIR$/xml/xml-analysis-impl/intellij.xml.analysis.impl.iml" />
       <module fileurl="file://$PROJECT_DIR$/xml/dom-openapi/intellij.xml.dom.iml" filepath="$PROJECT_DIR$/xml/dom-openapi/intellij.xml.dom.iml" />

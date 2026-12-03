@@ -18,6 +18,7 @@ import com.intellij.openapi.project.Project;
 import com.intellij.serviceContainer.PluginAwareLazyExtension;
 import com.intellij.util.KeyedLazyInstance;
 import com.intellij.util.SmartList;
+import com.intellij.util.containers.CollectionFactory;
 import com.intellij.util.containers.ContainerUtil;
 import com.intellij.util.containers.Java11Shim;
 import kotlinx.collections.immutable.PersistentList;
@@ -35,6 +36,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
 
 import static com.intellij.util.containers.UtilKt.with;
@@ -53,7 +55,7 @@ public class KeyedExtensionCollector<T, KeyT> implements ModificationTracker {
 
   private volatile @UnmodifiableView Map<String, List<T>> cache = Java11Shim.INSTANCE.mapOf();
   /** The extensions of a key with their modules, for {@link #forKey(Object, Project)}. It is filled and cleared as {@link #cache}. */
-  private volatile @UnmodifiableView Map<String, List<ExtensionWithModule<T>>> cacheWithModules = Java11Shim.INSTANCE.mapOf();
+  private volatile @UnmodifiableView Map<String, ApplicableExtensions<T>> cacheWithModules = Java11Shim.INSTANCE.mapOf();
   private final @NotNull String epName;
   private final SimpleModificationTracker tracker = new SimpleModificationTracker();
 
@@ -161,23 +163,23 @@ public class KeyedExtensionCollector<T, KeyT> implements ModificationTracker {
     if (!filter.isRestricted(project)) {
       return forKey(key);
     }
-    return ContainerUtil.mapNotNull(forKeyWithModules(key), extension -> extension.isApplicable(filter, project) ? extension.getInstance() : null);
+    return forKeyWithModules(key).forProject(project, filter);
   }
 
-  private @NotNull @Unmodifiable List<ExtensionWithModule<T>> forKeyWithModules(@NotNull KeyT key) {
+  private @NotNull ApplicableExtensions<T> forKeyWithModules(@NotNull KeyT key) {
     String stringKey = keyToString(key);
 
-    List<ExtensionWithModule<T>> cached = cacheWithModules.get(stringKey);
+    ApplicableExtensions<T> cached = cacheWithModules.get(stringKey);
     if (cached != null) {
       return cached;
     }
 
-    cached = buildExtensionsWithModules(stringKey, key);
+    cached = new ApplicableExtensions<>(buildExtensionsWithModules(stringKey, key));
 
     if (!myEpListenerAdded.get()) return cached;
 
     synchronized (lock) {
-      List<ExtensionWithModule<T>> recent = cacheWithModules.get(stringKey);
+      ApplicableExtensions<T> recent = cacheWithModules.get(stringKey);
       if (recent != null) {
         return recent;
       }
@@ -367,6 +369,89 @@ public class KeyedExtensionCollector<T, KeyT> implements ModificationTracker {
     @Override
     public String toString() {
       return module == null ? instance.toString() : instance + " module=" + module.getPluginId();
+    }
+  }
+
+  /**
+   * The extensions of a key with their modules, and the extensions of them that apply to each project, see {@link TechnologyFilter}.
+   * A collector keeps this object while the extensions of the key stay the same.
+   * The cache of a project holds the result of the filter with its {@link TechnologyFilter#getModificationCount(Project)}.
+   * It holds the project weakly, so a closed project does not stay in memory.
+   */
+  @ApiStatus.Internal
+  public static final class ApplicableExtensions<T> {
+    private final @NotNull @Unmodifiable List<ExtensionWithModule<T>> withModules;
+    private final @NotNull PersistentList<T> instances;
+    /** Whether an extension has a module. When none has one, {@link #instances} is the answer for every project. */
+    private final boolean hasModules;
+
+    /** Created on the first lookup of a restricted project, because most collectors never filter. */
+    private final @NotNull AtomicReference<Map<Project, ProjectExtensions<T>>> byProjectCache = new AtomicReference<>();
+
+    public ApplicableExtensions(@NotNull @Unmodifiable List<ExtensionWithModule<T>> withModules) {
+      this.withModules = withModules;
+      List<T> instances = new ArrayList<>(withModules.size());
+      boolean anyModule = false;
+      for (ExtensionWithModule<T> extension : withModules) {
+        instances.add(extension.getInstance());
+        anyModule |= extension.getModule() != null;
+      }
+      this.instances = instances.isEmpty() ? persistentListOf() : toPersistentList(instances);
+      this.hasModules = anyModule;
+    }
+
+    /** All extensions, for the callers that do not give a project. */
+    public @NotNull PersistentList<T> getInstances() {
+      return instances;
+    }
+
+    /** The extensions that apply to {@code project}. */
+    public @NotNull @Unmodifiable List<T> forProject(@NotNull Project project) {
+      if (!hasModules) {
+        return instances;
+      }
+      TechnologyFilter filter = TechnologyFilter.getInstance();
+      return filter.isRestricted(project) ? forProject(project, filter) : instances;
+    }
+
+    /** The extensions that apply to {@code project}, a project that {@code filter} restricts. */
+    @NotNull @Unmodifiable List<T> forProject(@NotNull Project project, @NotNull TechnologyFilter filter) {
+      if (!hasModules) {
+        return instances;
+      }
+
+      // The count comes before the filter results. A change in between then fails the check of the next lookup.
+      long modificationCount = filter.getModificationCount(project);
+
+      Map<Project, ProjectExtensions<T>> byProject = byProjectCache.get();
+      if (byProject == null) {
+        Map<Project, ProjectExtensions<T>> map = CollectionFactory.createConcurrentWeakMap();
+        byProjectCache.compareAndSet(null, map);
+        byProject = byProjectCache.get();
+      }
+
+      ProjectExtensions<T> cached = byProject.get(project);
+      if (cached != null && cached.modificationCount == modificationCount) {
+        return cached.extensions;
+      }
+
+      List<T> applicable = ContainerUtil.mapNotNull(withModules, extension ->
+        extension.isApplicable(filter, project) ? extension.getInstance() : null);
+      byProject.put(project, new ProjectExtensions<>(modificationCount, applicable));
+      return applicable;
+    }
+  }
+
+  /**
+   * The extensions that apply to one project, with the modification count of the filter that gave them.
+   */
+  private static final class ProjectExtensions<T> {
+    final long modificationCount;
+    final @NotNull @Unmodifiable List<T> extensions;
+
+    ProjectExtensions(long modificationCount, @NotNull @Unmodifiable List<T> extensions) {
+      this.modificationCount = modificationCount;
+      this.extensions = extensions;
     }
   }
 

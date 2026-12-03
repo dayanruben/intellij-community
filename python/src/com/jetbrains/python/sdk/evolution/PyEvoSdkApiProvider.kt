@@ -99,6 +99,7 @@ import com.intellij.python.sdk.common.evolution.evoReusesExistingEnv
 import com.intellij.python.uv.backend.UvSystemPythonService
 import com.intellij.python.uv.backend.cli.uv.UvPythonEntry
 import com.intellij.python.uv.common.UV_TOOL_ID
+import com.jetbrains.python.Result
 import com.jetbrains.python.TraceContext
 import com.jetbrains.python.errorProcessing.ErrorSink
 import com.jetbrains.python.errorProcessing.PyError
@@ -228,7 +229,13 @@ internal suspend fun systemPythonOptions(
   fileSystem: FileSystemWithEel,
   envSpecifiers: String? = null,
 ): List<EvoAddNewOptionDto> {
-  if (useUvPythons(fileSystem)) return uvPythonOptions(baseDir, fileSystem, envSpecifiers)
+  if (useUvPythons(fileSystem)) {
+    // A failed uv listing, such as a `required-version` that the installed uv does not meet, leaves the IDE's own scan.
+    when (val options = uvPythonOptions(baseDir, fileSystem, envSpecifiers)) {
+      is Result.Success -> return options.result
+      is Result.Failure -> LOG.info("uv listed no Pythons for $baseDir, the IDE scans instead: ${options.error}")
+    }
+  }
   val eelApi = fileSystem.eelDescriptor.toEelApi()
   val accepts = versionFilter(baseDir, envSpecifiers)
   val installed = SystemPythonService().findSystemPythons(eelApi).filter { accepts(it.pythonInfo.languageLevel) }
@@ -309,10 +316,11 @@ private suspend fun uvPythonOptions(
   baseDir: Path,
   fileSystem: FileSystemWithEel,
   envSpecifiers: String?,
-): List<EvoAddNewOptionDto> {
+): PyResult<List<EvoAddNewOptionDto>> {
   val accepts = versionFilter(baseDir, envSpecifiers)
+  val entries = UvSystemPythonService.listEntries(fileSystem, baseDir).getOr { return it }
   val uvPythonDir = UvSystemPythonService.uvPythonDir(fileSystem, baseDir)
-  return UvSystemPythonService.listEntries(fileSystem, baseDir)
+  return PyResult.success(entries
     // CPython only. uv also offers PyPy and GraalPy, which are a different interpreter rather than another build of
     // this one, and nothing downstream is prepared to have an environment built on one.
     .filter { it.implementation == CPYTHON_IMPLEMENTATION }
@@ -321,7 +329,7 @@ private suspend fun uvPythonOptions(
     .groupBy({ it.first }, { it.second })
     .entries
     .sortedByDescending { it.key }
-    .map { (level, group) -> group.toOption(level.toPythonVersion(), uvPythonDir) }
+    .map { (level, group) -> group.toOption(level.toPythonVersion(), uvPythonDir) })
 }
 
 /** uv's name for the interpreter this widget can build environments on. */
@@ -543,7 +551,7 @@ private object PyEvoSdkApiImpl : PyEvoSdkApi {
     val entryKey = pyProject.entryKey
     val interpreter = pyProject.interpreter
                       ?: entryKey?.let { PythonInterpreterRegistry.getInstance(project).findEnsuringRecord(it) }
-                      ?: return entryKey?.let(::unavailableInterpreterDto)
+                      ?: return entryKey?.let { unavailableInterpreterDto(project, it) }
     // The other way was here: a remote or target SDK (WSL, SSH, Docker) used to be left out, and is now reported like
     // any other. Nothing below reads the interpreter's machine — the presentation is the label the classic widget
     // shows, and the dependency file is resolved from the module.
@@ -562,11 +570,12 @@ private object PyEvoSdkApiImpl : PyEvoSdkApi {
   }
 
   /**
-   * The current interpreter of a project whose interpreter library entry names [key] while its environment is gone. It
-   * carries the problem, so the widget shows it as unavailable and the popup offers what [setupOptionsOf] gives.
+   * The current interpreter of a project whose interpreter library entry names [key] while the interpreter is
+   * unavailable. It carries the problem, so the widget shows it as unavailable and the popup offers what
+   * [setupOptionsOf] gives.
    */
-  private fun unavailableInterpreterDto(key: PythonInterpreterKey): PyInterpreterDto {
-    val item = key.asUnavailableItem()
+  private fun unavailableInterpreterDto(project: Project, key: PythonInterpreterKey): PyInterpreterDto {
+    val item = key.asUnavailableItem(project)
     return PyInterpreterDto(
       title = item.shortName,
       description = item.problem?.reason ?: item.description,

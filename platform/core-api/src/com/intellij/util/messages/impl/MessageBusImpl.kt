@@ -45,6 +45,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.ConcurrentMap
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import java.util.function.Predicate
@@ -73,6 +74,8 @@ open class MessageBusImpl : MessageBus, MessageBusEx {
   // caches subscribers for this bus and its children or parents, depending on the topic's broadcast policy
   @JvmField
   internal val subscriberCache: ConcurrentMap<Topic<*>, Array<Any?>> = ConcurrentHashMap()
+
+  private val lazyListenerCreations = ConcurrentHashMap<String, LazyListenerCreation>()
 
   @JvmField
   internal val parentBus: CompositeMessageBus?
@@ -110,6 +113,12 @@ open class MessageBusImpl : MessageBus, MessageBusEx {
   companion object {
     @JvmField
     internal val LOG: Logger = logger<MessageBusImpl>()
+
+    /** How long a publish waits for the creation of the lazy listeners of a topic class in another thread. */
+    @Volatile
+    @JvmStatic
+    var lazyListenerCreationTimeoutMillis: Long = TimeUnit.SECONDS.toMillis(30)
+      @TestOnly set
   }
 
   override val parent: MessageBus?
@@ -311,16 +320,31 @@ open class MessageBusImpl : MessageBus, MessageBusEx {
     }
   }
 
-  internal open fun doComputeSubscribers(topic: Topic<*>, result: MutableList<in Any>, subscribeLazyListeners: Boolean) {
+  /**
+   * Returns the cached subscribers of [topic], or creates the lazy listeners and computes the subscribers.
+   * The creation runs outside `computeIfAbsent`, because a listener constructor can subscribe or publish.
+   */
+  internal fun getOrComputeSubscribers(topic: Topic<*>, subscribeLazyListeners: Boolean = true): Array<Any?> {
+    return subscriberCache.get(topic) ?: run {
+      ensureLazyListeners(topic, subscribeLazyListeners)
+      subscriberCache.computeIfAbsent(topic, ::computeSubscribers)
+    }
+  }
+
+  /** Creates the lazy listeners of [topic] on each bus that [doComputeSubscribers] visits. */
+  internal open fun ensureLazyListeners(topic: Topic<*>, subscribeLazyListeners: Boolean) {
+    val topicClassToListenerDescriptor = topicClassToListenerDescriptor
     if (subscribeLazyListeners && topicClassToListenerDescriptor !== EMPTY_MAP && topic.listenerClass !== Runnable::class.java) {
       subscribeLazyListeners(
         topic = topic,
         topicClassToListenerDescriptor = topicClassToListenerDescriptor,
-        subscribers = subscribers,
-        owner = owner,
+        creations = lazyListenerCreations,
+        bus = this,
       )
     }
+  }
 
+  internal open fun doComputeSubscribers(topic: Topic<*>, result: MutableList<in Any>) {
     // todo check that handler implements method (not a default implementation)
     for (subscriber in subscribers) {
       if (!subscriber.isDisposed) {
@@ -331,7 +355,7 @@ open class MessageBusImpl : MessageBus, MessageBusEx {
 
   internal open fun computeSubscribers(topic: Topic<*>): Array<Any?> {
     val result = mutableListOf<Any>()
-    doComputeSubscribers(topic, result, true)
+    doComputeSubscribers(topic, result)
     return if (result.isEmpty()) ArrayUtilRt.EMPTY_OBJECT_ARRAY else result.toTypedArray()
   }
 
@@ -465,21 +489,26 @@ class RootBus(owner: MessageBusOwner) : CompositeMessageBus(owner) {
     super.dispose()
   }
 
+  /** Removes [handler] from the message that this thread delivers now and from the queued messages of this thread. */
   fun removeDisposedHandlers(topic: Topic<*>, handler: Any) {
-    val queue = queue.queue
+    val jobQueue = queue
+    jobQueue.current?.let { current ->
+      if (current.topic === topic) {
+        removeHandler(current.handlers, handler)
+      }
+    }
+
+    val queue = jobQueue.queue
     if (queue.isEmpty()) {
       return
     }
 
     queue.removeIf { message ->
-      for (messageIndex in message.handlers.indices) {
-        val messageHandler = message.handlers[messageIndex] ?: return@removeIf false
-        if (message.topic === topic && messageHandler === handler) {
-          message.handlers[messageIndex] = null
-          return@removeIf message.handlers.size == 1
-        }
+      if (message.topic !== topic) {
+        return@removeIf false
       }
-      false
+      removeHandler(message.handlers, handler)
+      message.handlers.all { it == null }
     }
   }
 }
@@ -599,7 +628,7 @@ internal open class MessagePublisher<L>(
   }
 
   internal open fun publish(method: Method, args: Array<Any?>?, queue: MessageQueue?): Boolean {
-    val handlers = bus.subscriberCache.computeIfAbsent(topic, bus::computeSubscribers)
+    val handlers = bus.getOrComputeSubscribers(topic)
     if (handlers.isEmpty()) {
       return false
     }
@@ -695,6 +724,7 @@ internal class ToParentMessagePublisher<L>(topic: Topic<L>, bus: MessageBusImpl)
   private fun getOrComputeHandlers(parentBus: MessageBusImpl): Array<Any?> {
     var handlers = parentBus.subscriberCache.get(topic)
     if (handlers == null) {
+      parentBus.ensureLazyListeners(topic, subscribeLazyListeners = true)
       handlers = parentBus.computeSubscribers(topic)
       val existing = parentBus.subscriberCache.putIfAbsent(topic, handlers)
       if (existing != null) {
@@ -715,7 +745,10 @@ private fun clearSubscriberCacheOnConnectionTerminated(topicAndHandlerPairs: Arr
   var i = 0
   while (i < topicAndHandlerPairs.size) {
     val topic = topicAndHandlerPairs[i] as Topic<*>
-    removeDisposedHandlers(topicAndHandlerPairs, i, topic, bus)
+    val handler = topicAndHandlerPairs[i + 1]
+    removeDisposedHandler(topic, handler, bus)
+    // a queued message can hold the handler even when no cache holds it now
+    bus.rootBus.removeDisposedHandlers(topic, handler)
     val direction = topic.broadcastDirection
     if (direction != BroadcastDirection.TO_CHILDREN) {
       i += 2
@@ -726,7 +759,7 @@ private fun clearSubscriberCacheOnConnectionTerminated(topicAndHandlerPairs: Arr
     var parentBus = bus
     while (true) {
       parentBus = parentBus.parentBus ?: break
-      removeDisposedHandlers(topicAndHandlerPairs, i, topic, parentBus)
+      removeDisposedHandler(topic, handler, parentBus)
     }
     if (bus.hasChildren()) {
       // clear children
@@ -737,22 +770,27 @@ private fun clearSubscriberCacheOnConnectionTerminated(topicAndHandlerPairs: Arr
   return isChildClearingNeeded
 }
 
-private fun removeDisposedHandlers(topicAndHandlerPairs: Array<Any>, index: Int, topic: Topic<*>, bus: MessageBusImpl) {
-  val cachedHandlers = bus.subscriberCache.remove(topic) ?: return
-  val handler = topicAndHandlerPairs[index + 1]
+private fun removeDisposedHandler(topic: Topic<*>, handler: Any, bus: MessageBusImpl) {
+  val cachedHandlers = bus.subscriberCache.remove(topic)
   // during immediate delivery, execution of one handler can lead to dispose of some connection,
   // and as a result, other handlers may become obsolete
-  if (topic.isImmediateDelivery) {
-    var i = 0
-    val length = cachedHandlers.size
-    while (i < length) {
-      if (cachedHandlers[i] === handler) {
-        cachedHandlers[i] = null
-      }
-      i++
+  if (cachedHandlers != null && topic.isImmediateDelivery) {
+    removeHandler(cachedHandlers, handler)
+  }
+}
+
+/**
+ * Replaces each [handler] in [handlers] with `null`.
+ * A slot does not name its connection, so the same handler object of another connection loses this message too.
+ * A later publish computes a new array, and that connection gets it.
+ * A second call for the same array changes nothing.
+ */
+private fun removeHandler(handlers: Array<Any?>, handler: Any) {
+  for (i in handlers.indices) {
+    if (handlers[i] === handler) {
+      handlers[i] = null
     }
   }
-  bus.rootBus.removeDisposedHandlers(topic, handler)
 }
 
 private fun deliverImmediately(connection: MessageBusConnectionImpl, jobs: Deque<Message>): List<Message>? {
@@ -762,16 +800,19 @@ private fun deliverImmediately(connection: MessageBusConnectionImpl, jobs: Deque
   while (jobIterator.hasNext()) {
     val job = jobIterator.next()
     var handlers: MutableList<Any>? = null
-    val allHandlers = job.handlers
+    var allHandlers = job.handlers
     var i = 0
     val length = allHandlers.size
     while (i < length) {
       val handler = allHandlers[i]
       if (handler != null && connection.bus === job.bus && connection.isMyHandler(job.topic, handler)) {
-        allHandlers[i] = null
         if (handlers == null) {
+          // the array can be the cached one of the bus, and a later publish must still deliver to the handler
+          allHandlers = allHandlers.copyOf()
+          job.handlers = allHandlers
           handlers = mutableListOf()
         }
+        allHandlers[i] = null
         handlers.add(handler)
       }
       i++

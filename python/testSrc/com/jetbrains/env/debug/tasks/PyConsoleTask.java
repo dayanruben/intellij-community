@@ -2,8 +2,6 @@
 package com.jetbrains.env.debug.tasks;
 
 import com.intellij.python.sdk.backend.PythonInterpreter;
-import com.google.common.collect.ImmutableSet;
-import com.google.common.collect.Sets;
 import com.intellij.execution.console.LanguageConsoleView;
 import com.intellij.execution.process.ProcessEvent;
 import com.intellij.execution.process.ProcessHandler;
@@ -38,12 +36,11 @@ import com.jetbrains.python.debugger.PyDebuggerException;
 import com.jetbrains.python.project.PyProjectRootsKt;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
-import org.junit.Assert;
+import org.junit.jupiter.api.Assertions;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
-import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
@@ -76,12 +73,6 @@ public class PyConsoleTask extends PyExecutionFixtureTestTask {
 
   public PyConsoleTask(String relativeTestDataPath) {
     super(relativeTestDataPath);
-  }
-
-  @Nullable
-  @Override
-  public Set<String> getTagsToCover() {
-    return Sets.newHashSet("python3.8", "python2.7", "ipython", "ipython780");
   }
 
   public PythonConsoleView getConsoleView() {
@@ -218,7 +209,7 @@ public class PyConsoleTask extends PyExecutionFixtureTestTask {
 
     PydevConsoleRunner consoleRunner = PythonConsoleStarter.createConsoleRunnerForTest(getProject(), PyProjectRootsKt.getPyProject(myFixture.getModule()));
 
-    // The env tests give the interpreter that the registry holds, see `ProviderTestEnvironment.prepareInterpreter`.
+    // The env tests give the interpreter that the registry holds, see `PyTaskRunner.run`.
     consoleRunner.setPythonInterpreter(interpreter);
 
     before();
@@ -263,7 +254,7 @@ public class PyConsoleTask extends PyExecutionFixtureTestTask {
       @Override
       public void processTerminated(@NotNull ProcessEvent event) {
         if (event.getExitCode() != 0 && !myProcessCanTerminate) {
-          Assert.fail("Process terminated unexpectedly\n" + output());
+          Assertions.fail("Process terminated unexpectedly\n" + output());
         }
       }
     });
@@ -327,7 +318,7 @@ public class PyConsoleTask extends PyExecutionFixtureTestTask {
         break;
       }
       if (count > 10) {
-        Assert.fail("Strings: <--\n" + StringUtil.join(missing, "\n---\n") + "-->" + "are not present in output.\n" + output());
+        Assertions.fail("Strings: <--\n" + StringUtil.join(missing, "\n---\n") + "-->" + "are not present in output.\n" + output());
       }
       Thread.sleep(2000);
       count++;
@@ -338,7 +329,7 @@ public class PyConsoleTask extends PyExecutionFixtureTestTask {
     int count = 0;
     while (!myExecuteHandler.isEnabled() || !canExecuteNow()) {
       if (count > 10) {
-        Assert.fail("Console is not ready");
+        Assertions.fail("Console is not ready");
       }
       Thread.sleep(2000);
       count++;
@@ -393,8 +384,9 @@ public class PyConsoleTask extends PyExecutionFixtureTestTask {
   protected void exec(final String command) throws InterruptedException {
     waitForReady();
     LOG.debug("Command " + command + " acquired lock");
-    Assert.assertTrue(String.format("Can't execute command: `%s`, because previous one wan't finished \n" +
-                                    "Output: %s", command, output()), waitFor(myCommandSemaphore));
+    Assertions.assertTrue(waitFor(myCommandSemaphore),
+                          String.format("Can't execute command: `%s`, because previous one wan't finished \n" +
+                                        "Output: %s", command, output()));
     LOG.debug("Command " + command + " got lock");
     myConsoleView.executeInConsole(command);
   }
@@ -414,8 +406,9 @@ public class PyConsoleTask extends PyExecutionFixtureTestTask {
   }
 
   protected PyDebugValue getValue(String varName) throws PyDebuggerException, InterruptedException {
-    Assert.assertTrue(String.format("Can't get value for variable: `%s` \n" +
-                                    "Output: %s", varName, output()), waitFor(myCommandSemaphore));
+    Assertions.assertTrue(waitFor(myCommandSemaphore),
+                          String.format("Can't get value for variable: `%s` \n" +
+                                        "Output: %s", varName, output()));
     XValueChildrenList l = myCommunication.loadFrame(null);
     myCommandSemaphore.release();
 
@@ -474,11 +467,5 @@ public class PyConsoleTask extends PyExecutionFixtureTestTask {
 
   public PsiFile getConsoleFile() {
     return myConsoleView.getFile();
-  }
-
-  @NotNull
-  @Override
-  public Set<String> getTags() {
-    return ImmutableSet.of("-iron"); // PY-36349
   }
 }

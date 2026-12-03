@@ -3,11 +3,13 @@ package git4idea.log
 
 import com.intellij.dvcs.repo.getRepositoryUnlessFresh
 import com.intellij.openapi.Disposable
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.service
 import com.intellij.openapi.components.serviceAsync
 import com.intellij.openapi.diagnostic.Attachment
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.util.registry.Registry
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vcs.FilePath
 import com.intellij.openapi.vcs.VcsException
@@ -21,6 +23,7 @@ import com.intellij.util.ArrayUtilRt
 import com.intellij.util.CollectConsumer
 import com.intellij.util.Consumer
 import com.intellij.util.containers.ContainerUtil
+import com.intellij.vcs.git.workingTrees.GitWorkingTreesUtil
 import com.intellij.vcs.log.Hash
 import com.intellij.vcs.log.TimedVcsCommit
 import com.intellij.vcs.log.VcsCommitMetadata
@@ -351,6 +354,28 @@ class GitLogProvider(private val project: Project) : VcsLogProvider, VcsIndexabl
 
   override fun getVcsRoot(project: Project, detectedRoot: VirtualFile, filePath: FilePath): VirtualFile {
     return getCorrectedVcsRoot(repositoryManager, detectedRoot, filePath)
+  }
+
+  override fun mergeAliasedRoots(project: Project, roots: Collection<VirtualFile>): Collection<VirtualFile> {
+    if (roots.size <= 1 || !Registry.`is`("git.vcs.log.merge.linked.worktrees")) return roots
+
+    val repositories = roots.mapNotNull { findRepository(it) }
+    // keep an unresolved root unmerged: an external log root has no registered repository
+    val unknownRoots = roots - repositories.mapTo(HashSet()) { it.root }
+    val mergedRoots = GitWorkingTreesUtil.mergeLinkedWorktreeRepositories(
+      repositories,
+      rootPath = { it.root.path },
+      commonGitDirPath = { it.repositoryFiles.commonGitDir.path },
+      isMainCheckout = { it.repositoryFiles.worktreeGitDir == it.repositoryFiles.commonGitDir },
+    ).map { it.root }
+    return mergedRoots + unknownRoots
+  }
+
+  private fun findRepository(root: VirtualFile): GitRepository? {
+    repositoryManager.getRepositoryForRootQuick(root)?.let { return it }
+    val application = ApplicationManager.getApplication()
+    if (application.isDispatchThread || application.isReadAccessAllowed) return null
+    return repositoryManager.getRepositoryForRoot(root)
   }
 
   @CalledInAny

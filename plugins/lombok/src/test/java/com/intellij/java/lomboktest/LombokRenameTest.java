@@ -3,13 +3,16 @@ package com.intellij.java.lomboktest;
 
 import com.intellij.ide.highlighter.JavaFileType;
 import com.intellij.openapi.Disposable;
+import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.registry.Registry;
 import com.intellij.psi.PsiClass;
 import com.intellij.psi.PsiMethod;
 import com.intellij.refactoring.modplan.ModPlanOptionValues;
+import com.intellij.refactoring.modplan.rename.ModPlanRenameOptions;
 import com.intellij.refactoring.modplan.rename.impl.ModPlanRenameFlow;
 import com.intellij.refactoring.rename.inplace.MemberInplaceRenameHandler;
+import com.intellij.refactoring.rename.naming.AutomaticGetterSetterRenamerFactory;
 import com.intellij.testFramework.EdtTestUtil;
 import com.intellij.testFramework.ModPlanRenameTestSupport;
 import com.intellij.testFramework.fixtures.CodeInsightTestUtil;
@@ -21,9 +24,12 @@ import de.plushnikov.intellij.plugin.LombokTestUtil;
 import org.intellij.lang.annotations.Language;
 import org.junit.jupiter.api.Test;
 
+import java.util.function.Consumer;
+
 import static com.intellij.testFramework.fixtures.LightJavaFixturesKt.lightJavaCodeInsightFixture;
 import static com.intellij.testFramework.fixtures.LightJavaFixturesKt.lightJavaProjectFixture;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @TestApplication
@@ -203,6 +209,193 @@ public class LombokRenameTest {
   private static void assertGetterCallRenamed(LightJavaCodeInsightTestFixture myFixture) {
     assertEquals(1, myFixture.findClass("Person").findMethodsByName("getTitle", false).length);
     assertTrue(myFixture.findClass("Caller").getText().contains("person.getTitle()"));
+  }
+
+  @Test
+  public void testLombokRenameFieldWithSetterAndHandWrittenGetter() {
+    renameFieldWithSetterAndHandWrittenGetter(myFixture -> myFixture.renameElementAtCaret("some"));
+  }
+
+  @Test
+  public void testLombokRenameFieldWithSetterAndHandWrittenGetterOnModPlan() {
+    renameFieldWithSetterAndHandWrittenGetter(myFixture -> ModPlanRenameTestSupport.renameOnModPlan(
+      myFixture.getProject(), myFixture.getElementAtCaret(), "some",
+      ModPlanRenameTestSupport.withRenamersOf(AutomaticGetterSetterRenamerFactory.class)));
+  }
+
+  @Test
+  public void testLombokRenameFieldWithLombokAccessorsOnly() {
+    renameFieldWithLombokAccessorsOnly(myFixture -> myFixture.renameElementAtCaret("some"));
+  }
+
+  @Test
+  public void testLombokRenameFieldWithLombokAccessorsOnlyOnModPlan() {
+    renameFieldWithLombokAccessorsOnly(myFixture -> ModPlanRenameTestSupport.renameOnModPlan(
+      myFixture.getProject(), myFixture.getElementAtCaret(), "some",
+      ModPlanRenameTestSupport.withRenamersOf(AutomaticGetterSetterRenamerFactory.class)));
+  }
+
+  private void renameFieldWithLombokAccessorsOnly(Consumer<LightJavaCodeInsightTestFixture> rename) {
+    LightJavaCodeInsightTestFixture myFixture = codeInsightFixture.get();
+    myFixture.addClass("""
+      public class Caller {
+        String use(Item item) {
+          item.setLabel("x");
+          return item.getLabel();
+        }
+      }""");
+    myFixture.configureByText(JavaFileType.INSTANCE, """
+      import lombok.Getter;
+      import lombok.Setter;
+
+      @Getter
+      @Setter
+      public class Item {
+        private String la<caret>bel;
+      }""");
+
+    EdtTestUtil.runInEdtAndWait(() -> {
+      rename.accept(myFixture);
+
+      assertEquals("""
+                     public class Caller {
+                       String use(Item item) {
+                         item.setSome("x");
+                         return item.getSome();
+                       }
+                     }""", myFixture.findClass("Caller").getContainingFile().getText());
+      assertEquals("""
+                     import lombok.Getter;
+                     import lombok.Setter;
+
+                     @Getter
+                     @Setter
+                     public class Item {
+                       private String some;
+                     }""", myFixture.getFile().getText());
+    });
+  }
+
+  /** The Lombok setter has no text offset, so it has no key: the question of the related renames does not show it. */
+  @Test
+  public void testLombokSetterHasNoKeyOfRelatedRename() {
+    LightJavaCodeInsightTestFixture myFixture = configureSetterAndHandWrittenGetter();
+    String renamerId = ModPlanRenameTestSupport.renamerIdOf(AutomaticGetterSetterRenamerFactory.class);
+
+    String relatedRename = ReadAction.computeBlocking(() -> {
+      PsiMethod setter = myFixture.findClass("Item").findMethodsByName("setLabel", false)[0];
+      return ModPlanRenameOptions.relatedRename(renamerId, setter, "setSome");
+    });
+
+    assertNull(relatedRename);
+  }
+
+  private void renameFieldWithSetterAndHandWrittenGetter(Consumer<LightJavaCodeInsightTestFixture> rename) {
+    LightJavaCodeInsightTestFixture myFixture = configureSetterAndHandWrittenGetter();
+
+    EdtTestUtil.runInEdtAndWait(() -> {
+      rename.accept(myFixture);
+
+      assertEquals("""
+                     public class Caller {
+                       String use(Item item) {
+                         item.setSome("x");
+                         return item.getSome();
+                       }
+                     }""", myFixture.findClass("Caller").getContainingFile().getText());
+      assertEquals("""
+                     import lombok.Setter;
+
+                     @Setter
+                     public class Item {
+                       private String some;
+
+                       public String getSome() {
+                         return some;
+                       }
+                     }""", myFixture.getFile().getText());
+    });
+  }
+
+  private LightJavaCodeInsightTestFixture configureSetterAndHandWrittenGetter() {
+    LightJavaCodeInsightTestFixture myFixture = codeInsightFixture.get();
+    myFixture.addClass("""
+      public class Caller {
+        String use(Item item) {
+          item.setLabel("x");
+          return item.getLabel();
+        }
+      }""");
+    myFixture.configureByText(JavaFileType.INSTANCE, """
+      import lombok.Setter;
+
+      @Setter
+      public class Item {
+        private String la<caret>bel;
+
+        public String getLabel() {
+          return label;
+        }
+      }""");
+    return myFixture;
+  }
+
+  @Test
+  public void testLombokRenameFieldWithWitherRenamesGetterCall() {
+    renameFieldWithWither(myFixture -> myFixture.renameElementAtCaret("title"));
+  }
+
+  @Test
+  public void testLombokRenameFieldWithWitherRenamesGetterCallOnModPlan() {
+    renameFieldWithWither(myFixture -> ModPlanRenameTestSupport.renameOnModPlan(myFixture.getProject(), myFixture.getElementAtCaret(),
+                                                                                "title", ModPlanOptionValues.EMPTY));
+  }
+
+  private void renameFieldWithWither(Consumer<LightJavaCodeInsightTestFixture> rename) {
+    LightJavaCodeInsightTestFixture myFixture = codeInsightFixture.get();
+    myFixture.addClass("""
+      public class Caller {
+        String read(Employee e) {
+          Employee renamed = e.withName("Rob");
+          return renamed.getName();
+        }
+      }""");
+    myFixture.configureByText(JavaFileType.INSTANCE, """
+      import lombok.AllArgsConstructor;
+      import lombok.Getter;
+      import lombok.With;
+
+      @Getter
+      @With
+      @AllArgsConstructor
+      public class Employee {
+        private final String na<caret>me;
+        private final int level;
+      }""");
+
+    EdtTestUtil.runInEdtAndWait(() -> {
+      rename.accept(myFixture);
+
+      assertEquals("""
+                     public class Caller {
+                       String read(Employee e) {
+                         Employee renamed = e.withTitle("Rob");
+                         return renamed.getTitle();
+                       }
+                     }""", myFixture.findClass("Caller").getContainingFile().getText());
+      assertEquals("""
+                     import lombok.AllArgsConstructor;
+                     import lombok.Getter;
+                     import lombok.With;
+
+                     @Getter
+                     @With
+                     @AllArgsConstructor
+                     public class Employee {
+                       private final String title;
+                       private final int level;
+                     }""", myFixture.getFile().getText());
+    });
   }
 
   @Test

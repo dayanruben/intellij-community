@@ -17,7 +17,6 @@ import com.intellij.openapi.vfs.StandardFileSystems;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.openapi.vfs.newvfs.RefreshQueueImpl;
 import com.intellij.testFramework.EdtTestUtil;
-import com.intellij.testFramework.LightPlatformTestCase;
 import com.intellij.testFramework.LightProjectDescriptor;
 import com.intellij.testFramework.PsiTestUtil;
 import com.intellij.testFramework.builders.ModuleFixtureBuilder;
@@ -40,7 +39,7 @@ import com.jetbrains.python.tools.sdkTools.PySdkTools;
 import com.jetbrains.python.tools.sdkTools.SdkCreationType;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
-import org.junit.Assert;
+import org.junit.jupiter.api.Assertions;
 
 import java.io.File;
 import java.nio.file.Path;
@@ -135,8 +134,6 @@ public abstract class PyExecutionFixtureTestTask extends PyTestTask {
 
   @Override
   public void setUp(final String testName) throws Exception {
-    // The light project of an earlier test closes, so the next light test gets a new one.
-    EdtTestUtil.runInEdtAndWait(() -> LightPlatformTestCase.closeAndDeleteProject());
     final IdeaTestFixtureFactory fixtureFactory = IdeaTestFixtureFactory.getFixtureFactory();
     fixtureFactory.registerFixtureBuilder(MyModuleFixtureBuilder.class, MyModuleFixtureBuilderImpl.class);
     final TestFixtureBuilder<IdeaProjectTestFixture> fixtureBuilder =
@@ -285,7 +282,7 @@ public abstract class PyExecutionFixtureTestTask extends PyTestTask {
   protected Sdk createTempSdk(@NotNull final String sdkHome, @NotNull final SdkCreationType sdkCreationType) throws InvalidSdkException {
 
     final VirtualFile sdkHomeFile = StandardFileSystems.local().findFileByPath(sdkHome);
-    Assert.assertNotNull("Interpreter file not found: " + sdkHome, sdkHomeFile);
+    Assertions.assertNotNull(sdkHomeFile, "Interpreter file not found: " + sdkHome);
 
     // There can't be two SDKs with same path
     removeSdkIfExists(sdkHomeFile.toNioPath());

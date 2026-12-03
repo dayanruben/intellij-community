@@ -4,6 +4,7 @@ package com.intellij.openapi.options.newEditor
 import com.intellij.CommonBundle
 import com.intellij.ide.ActivityTracker
 import com.intellij.ide.SaveAndSyncHandler
+import com.intellij.ide.actions.prepareSettingsTree
 import com.intellij.ide.plugins.PluginManagerConfigurable
 import com.intellij.ide.plugins.newui.EventHandler
 import com.intellij.ide.startup.StartupManagerEx
@@ -94,8 +95,12 @@ internal class SettingsToolWindowManager(private val project: Project, private v
   companion object {
     fun getInstance(project: Project): SettingsToolWindowManager = project.service()
 
-    /** Whether the Settings of [project] open here instead of a non-modal dialog. */
-    @RequiresEdt
+    /** Returns `true` when the Settings tree of [project] is open in the tool window. The result is a snapshot off the EDT. */
+    fun hasTree(project: Project): Boolean {
+      return isEnabled(project) && project.serviceIfCreated<SettingsToolWindowManager>()?.editor != null
+    }
+
+    /** Whether the Settings of [project] open here instead of a non-modal dialog. The result is a snapshot off the EDT. */
     fun isEnabled(project: Project): Boolean {
       return !project.isDefault &&
              RegistryManager.getInstance().`is`(SETTINGS_TOOL_WINDOW_REGISTRY_KEY) &&
@@ -132,6 +137,7 @@ internal class SettingsToolWindowManager(private val project: Project, private v
   /** The content of the Settings editor tab. */
   val content: Wrapper = Wrapper()
 
+  @Volatile
   private var editor: SettingsEditor? = null
   private var groups: List<ConfigurableGroup> = emptyList()
   private var editorJob: Job? = null
@@ -192,9 +198,9 @@ internal class SettingsToolWindowManager(private val project: Project, private v
     }
     editorJob = coroutineScope.launch {
       (project.serviceAsync<StartupManager>() as StartupManagerEx).waitForInitProjectActivities(null)
-      // the filter reads `configurables` of every group, so it stays on the background thread.
+      // Filter the groups and read page names on the background thread.
       // The tool window belongs to the frame owner, so a frame with frame guests gets the tree of all its projects
-      val groups = FrameProjectsConfigurableGroup.buildSettingsWindowGroups(project).filter { it.configurables.isNotEmpty() }
+      val groups = prepareSettingsTree(FrameProjectsConfigurableGroup.buildSettingsWindowGroups(project))
       withContext(Dispatchers.EDT) {
         if (editor == null) {
           createEditor(groups, configurable = null, filter = null)

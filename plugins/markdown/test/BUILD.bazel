@@ -39,7 +39,6 @@ jvm_library(
         "//platform/main/intellij.platform.monolith.main:monolith-main",
         "//community-resources:customization",
         "//json/plugin",
-        "//plugins/markdown/test/jcef:jcef_test_lib",
         "//plugins/yaml/plugin",
     ],
     deps = [
@@ -139,6 +138,7 @@ jvm_library(
         "//plugins/markdown/vcs",
         "//platform/vcs-api:vcs",
         "//platform/vcs-impl",
+        "//platform/vcs-impl/shared",
         "//platform/vcs-tests:vcs-tests_test_lib",
         "//platform/dvcs-api:vcs-dvcs",
         "//platform/dvcs-impl:vcs-dvcs-impl",

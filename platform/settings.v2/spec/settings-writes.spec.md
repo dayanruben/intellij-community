@@ -85,6 +85,41 @@ A batch applies several writes and slot operations as one atomic change.
   [ADR 0063](../adr/0063-a-write-waits-for-its-scope-to-be-ready-and-a-read-never-waits.md).
   [@test] ../test/src/com/intellij/platform/settings/v2/SettingsReadinessGateTest.kt
 
+### What a write stores
+
+- A write must store its value only when the key reads another value at the context of the write. Otherwise it
+  must change no layer, save nothing and fire no listener. See [ADR 00OKD4](../adr/00OKD4-a-write-stores-a-value-only-when-the-key-reads-another-value-and-a-separate-call-stores-a-value-in-any-case.md).
+  [@test] ../test/src/com/intellij/platform/settings/v2/SettingsWriteIfDiffersTest.kt
+- A write must remove the stored value of its target layer when, without that stored value, the key reads the new
+  value. The layer then holds no value of the key. A write of the default over a stored value restores the
+  default, and a write of the value of a wider layer drops the override. See [ADR 00OKD4](../adr/00OKD4-a-write-stores-a-value-only-when-the-key-reads-another-value-and-a-separate-call-stores-a-value-in-any-case.md).
+  [@test] ../test/src/com/intellij/platform/settings/v2/SettingsWriteIfDiffersTest.kt
+  [@test] ../test/src/com/intellij/platform/settings/v2/SettingsWriteIfDiffersFileLayerTest.kt
+- A removal must fire the listeners as a change of the stored value does, and must save the layer.
+  [@test] ../test/src/com/intellij/platform/settings/v2/SettingsWriteIfDiffersTest.kt
+- `store` must never remove a stored value.
+  [@test] ../test/src/com/intellij/platform/settings/v2/SettingsWriteIfDiffersTest.kt
+- A write of the default of a key with no stored value must store nothing.
+  [@test] ../test/src/com/intellij/platform/settings/v2/SettingsWriteIfDiffersTest.kt
+- A write at a context of the value that a wider context holds must store nothing.
+  [@test] ../test/src/com/intellij/platform/settings/v2/SettingsWriteIfDiffersTest.kt
+- The vault must compare the value that the key reads with the new value through `equals`, at the moment when it
+  applies the write. A value of a type with no value equality must be stored on each write.
+- Each `set` entry of a batch must be checked on its own, against the values before the batch.
+  [@test] ../test/src/com/intellij/platform/settings/v2/SettingsWriteIfDiffersTest.kt
+- An asynchronous write must be checked at its turn, not at the call.
+  [@test] ../test/src/com/intellij/platform/settings/v2/SettingsWriteIfDiffersTest.kt
+- A skipped write must still fail on a read-only key, on an invalid value and on a slot with no pin.
+  [@test] ../test/src/com/intellij/platform/settings/v2/SettingsWriteIfDiffersTest.kt
+- `SettingsKey.store` and the `store` entry of a batch must store the value in any case.
+  [@test] ../test/src/com/intellij/platform/settings/v2/SettingsWriteIfDiffersTest.kt
+- The `setIfUnset` entry of a batch must store its value only when no layer that the key reads at the context
+  stores a value of the key, and only when the value differs from the value that the key reads. The vault must
+  check it when it applies the batch. See [ADR 00PYHB](../adr/00PYHB-a-set-if-unset-write-stores-a-value-only-into-a-key-with-no-stored-value-and-only-a-value-that-differs.md).
+  [@test] ../test/src/com/intellij/platform/settings/v2/SettingsSetIfUnsetTest.kt
+- A stored value that does not parse must count as a stored value for `setIfUnset`.
+  [@test] ../test/src/com/intellij/platform/settings/v2/SettingsSetIfUnsetTest.kt
+
 ### Asynchronous writes
 
 - `SettingsKey.setAsync` and `SettingsMutationBuilder.applyAsync` must return at once, on any thread, also on the EDT. The vault applies the write later.
@@ -183,4 +218,6 @@ A batch applies several writes and slot operations as one atomic change.
 - An external edit of a config file while a save is pending is lost.
 - A caller cannot learn when its own write reaches the disk, other than through `flush`.
 - A write that reads a value and computes from it inside a batch is not supported.
+- A `set` entry of a batch compares with the values before the batch. So a slot operation and a write into that
+  slot in one batch can skip the write. [IJPL-263615](https://youtrack.jetbrains.com/issue/IJPL-263615) decides it.
 - An asynchronous write that waits for its context delays every asynchronous write behind it, and a flush too.

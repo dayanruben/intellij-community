@@ -9,11 +9,15 @@ import org.jetbrains.annotations.ApiStatus
 /**
  * Decides if the extensions of a module apply to a project, by the technologies that the project has enabled.
  *
- * The product that has technologies implements this application service. Without the service, every extension applies to every project.
  * The code that asks for the extensions of a project uses [TechnologyAwareExtensionPointName], not this service.
  */
 @ApiStatus.Experimental
 interface TechnologyFilter {
+  /**
+   * Whether the product supports technologies.
+   */
+  fun hasTechnologies(): Boolean = true
+
   /**
    * `false` when every extension applies to [project].
    * The callers then take their unfiltered path, for example the cached extension list of a point.
@@ -22,6 +26,11 @@ interface TechnologyFilter {
 
   /** Whether the extensions of [module] apply to [project]. [module] is a plugin or a content module. */
   fun isApplicable(module: PluginDescriptor, project: Project): Boolean
+
+  /**
+   * Grows after each change of a result of [isRestricted] or [isApplicable] for [project].
+   */
+  fun getModificationCount(project: Project): Long
 
   companion object {
     /**
@@ -32,16 +41,20 @@ interface TechnologyFilter {
     @JvmField
     val TOPIC: Topic<TechnologyFilterListener> = Topic(TechnologyFilterListener::class.java, Topic.BroadcastDirection.NONE, true)
 
-    /** The service of the product, or a filter that applies every extension when the product has no service. */
     @JvmStatic
-    fun getInstance(): TechnologyFilter = serviceOrNull<TechnologyFilter>() ?: NoRestriction
+    fun getInstance(): TechnologyFilter = serviceOrNull<TechnologyFilter>() ?: NoRestriction()
   }
 }
 
-private object NoRestriction : TechnologyFilter {
+/** The filter of a product without technologies. Every extension applies to every project. */
+internal class NoRestriction : TechnologyFilter {
+  override fun hasTechnologies(): Boolean = false
+
   override fun isRestricted(project: Project): Boolean = false
 
   override fun isApplicable(module: PluginDescriptor, project: Project): Boolean = true
+
+  override fun getModificationCount(project: Project): Long = 0
 }
 
 /** A listener of [TechnologyFilter.TOPIC]. */

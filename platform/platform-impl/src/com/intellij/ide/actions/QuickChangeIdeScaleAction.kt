@@ -2,6 +2,7 @@
 package com.intellij.ide.actions
 
 import com.intellij.ide.ui.UISettings
+import com.intellij.ide.ui.UISettingsListener
 import com.intellij.ide.ui.UISettingsUtils
 import com.intellij.ide.ui.percentStringValue
 import com.intellij.ide.ui.percentValue
@@ -15,6 +16,7 @@ import com.intellij.openapi.actionSystem.AnActionHolder
 import com.intellij.openapi.actionSystem.DataContext
 import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.actionSystem.remoting.ActionRemoteBehaviorSpecification
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.popup.JBPopupFactory
@@ -28,6 +30,7 @@ import com.intellij.util.concurrency.EdtScheduler
 import kotlinx.coroutines.Job
 import java.awt.Component
 import javax.swing.JList
+import javax.swing.SwingUtilities
 import javax.swing.event.ListSelectionEvent
 import kotlin.math.roundToInt
 
@@ -65,10 +68,6 @@ internal class QuickChangeIdeScaleAction : QuickSwitchSchemeAction(), ActionRemo
           job?.cancel()
           job = EdtScheduler.getInstance().schedule(SELECTION_THROTTLING_MS, Runnable {
             applyUserScale(scale = anAction.scale, shouldLog = true)
-            if (!popup.isDisposed) {
-              popup.pack(true, true)
-              popupSession?.updateLocation()
-            }
           })
         }
       }
@@ -80,7 +79,7 @@ internal class QuickChangeIdeScaleAction : QuickSwitchSchemeAction(), ActionRemo
         popupSession = null
         if (!event.isOk) {
           applyUserScale(initialScale, false)
-          logSwitcherClosed(false)
+          logSwitcherClosed(applied = false, finalScale = initialScale)
         }
       }
     })
@@ -101,8 +100,31 @@ internal class QuickChangeIdeScaleAction : QuickSwitchSchemeAction(), ActionRemo
 
     hoverListener.addTo(popup.content)
     popupSession = PopupSession(popup)
+    fitToUiScale(popup)
 
     super.showPopup(e, popup)
+  }
+
+  /**
+   * Packs [popup] and updates its location after each change of the UI scale while [popup] is open. A scale write
+   * applies later, so the popup waits for the [UISettingsListener] event that follows it.
+   */
+  private fun fitToUiScale(popup: ListPopup) {
+    var packedUiScale = JBUIScale.scale(1f)
+    // The bus calls the subscribers in the order of their subscription. `LafManagerImpl.addListeners` subscribes at the
+    // startup, so the rescale of the UI is already started at this call.
+    ApplicationManager.getApplication().messageBus.connect(popup).subscribe(UISettingsListener.TOPIC, UISettingsListener {
+      val uiScale = JBUIScale.scale(1f)
+      if (uiScale == packedUiScale) return@UISettingsListener
+      packedUiScale = uiScale
+      // Later, so the pending EDT events apply the new scale to the components first.
+      SwingUtilities.invokeLater {
+        if (!popup.isDisposed) {
+          popup.pack(true, true)
+          popupSession?.updateLocation()
+        }
+      }
+    })
   }
 
   private fun cancelJob() {
@@ -120,14 +142,15 @@ internal class QuickChangeIdeScaleAction : QuickSwitchSchemeAction(), ActionRemo
     override fun getActionUpdateThread() = ActionUpdateThread.EDT
     override fun actionPerformed(e: AnActionEvent) {
       applyUserScale(scale, true)
-      logSwitcherClosed(true)
+      logSwitcherClosed(applied = true, finalScale = scale)
     }
   }
 
   companion object {
     private fun applyUserScale(scale: Float, shouldLog: Boolean) {
-      if (UISettingsUtils.getInstance().currentIdeScale.percentValue == scale.percentValue) return
-      if (shouldLog) logIdeZoomChanged(scale)
+      if (shouldLog && UISettingsUtils.getInstance().currentIdeScale.percentValue != scale.percentValue) {
+        logIdeZoomChanged(scale)
+      }
 
       UISettingsUtils.getInstance().setCurrentIdeScale(scale)
     }
@@ -186,10 +209,11 @@ private fun logIdeZoomChanged(value: Float) {
   )
 }
 
-private fun logSwitcherClosed(applied: Boolean) {
+/** Logs the close of the switcher. [finalScale] is the scale that the switcher writes last, because the write applies later. */
+private fun logSwitcherClosed(applied: Boolean, finalScale: Float) {
   IdeZoomSwitcherClosed.log(
     IdeZoomEventFields.applied.with(applied),
-    IdeZoomEventFields.finalZoomScalePercent.with(UISettingsUtils.getInstance().currentIdeScale.percentValue),
+    IdeZoomEventFields.finalZoomScalePercent.with(finalScale.percentValue),
     IdeZoomEventFields.presentationMode.with(UISettings.getInstance().presentationMode)
   )
 }

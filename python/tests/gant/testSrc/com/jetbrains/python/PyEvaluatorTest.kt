@@ -7,12 +7,17 @@ import com.jetbrains.python.allure.Layers
 import com.jetbrains.python.allure.Subsystems
 import com.jetbrains.python.fixtures.PyCodeInsightTestCase
 import com.jetbrains.python.psi.LanguageLevel
+import com.jetbrains.python.psi.PyAssignmentStatement
 import com.jetbrains.python.psi.PyElementGenerator
 import com.jetbrains.python.psi.PyExpression
+import com.jetbrains.python.psi.PyFile
 import com.jetbrains.python.psi.PyReferenceExpression
 import com.jetbrains.python.psi.PyTargetExpression
 import com.jetbrains.python.psi.impl.PyConstantFolder
+import com.jetbrains.python.psi.impl.PyConstantValue
 import com.jetbrains.python.psi.impl.PyEvaluator
+import com.jetbrains.python.psi.types.PyLiteralType
+import com.jetbrains.python.psi.types.TypeEvalContext
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
@@ -740,6 +745,52 @@ class PyEvaluatorTest : PyCodeInsightTestCase() {
     assertNull(PyEvaluator().evaluate(parseText(source)))
   }
 
+  /**
+   * The type of an expression with only literal operands is a literal type with the value of the evaluator, or a gap in [EXPECTED_GAPS].
+   * A gap is an expression that the evaluator folds and whose type is not a literal type with a value. A literal type with a value
+   * other than the value of the evaluator is a failure.
+   */
+  @Test
+  @TestFor(issues = ["PY-94530"], classes = [PyLiteralType::class, PyConstantFolder::class])
+  fun `literal type of an expression has the value of the evaluator`() = runInEdtAndWait {
+    val gaps = EXPECTED_GAPS.flatMap { (reason, expressions) -> expressions.map { it to reason } }
+    val cases = CASES_WITHOUT_GAP + gaps.map { it.first }
+    assertEquals(cases.size, cases.toSet().size, "Each case is in one list once: ${cases.groupBy { it }.filterValues { it.size > 1 }.keys}")
+    val gapReasons = gaps.toMap()
+    val file = myFixture.configureByText(PythonFileType.INSTANCE, cases.withIndex().joinToString("\n") { (i, case) -> "e$i = $case" })
+    val context = TypeEvalContext.codeAnalysis(myFixture.project, file)
+    val statements = (file as PyFile).statements
+    assertEquals(cases.size, statements.size)
+    val failures = cases.zip(statements).mapNotNull { (case, statement) ->
+      val expression = (statement as PyAssignmentStatement).assignedValue!!
+      val evaluated = toConstantValue(PyEvaluator.evaluateNoResolve(expression, Any::class.java))
+      val type = context.getType(expression)
+      val typeValue = (type as? PyLiteralType)?.constantValue
+      val isGap = evaluated != null && typeValue == null
+      val isDifference = typeValue != null && typeValue != evaluated
+      val gapReason = gapReasons[case]
+      when {
+        isDifference -> "$case: the type has the value $typeValue, the evaluator gives $evaluated"
+        isGap && gapReason == null -> "$case: a new gap, the type is ${type?.name}"
+        !isGap && gapReason != null ->
+          "$case: the gap '$gapReason' closed, because the type folds it now or the evaluator does not fold it now; remove it from the list"
+        else -> null
+      }
+    }
+    assertTrue(failures.isEmpty(), failures.joinToString("\n"))
+  }
+
+  private fun toConstantValue(value: Any?): PyConstantValue? {
+    return when (value) {
+      is String -> PyConstantValue.Str(value)
+      is Boolean -> PyConstantValue.Bool(value)
+      is Int -> PyConstantValue.Int(BigInteger.valueOf(value.toLong()))
+      is Long -> PyConstantValue.Int(BigInteger.valueOf(value))
+      is BigInteger -> PyConstantValue.Int(value)
+      else -> null
+    }
+  }
+
   private fun assertEvaluates(expression: String, expected: Any?) {
     assertEquals(expected, PyEvaluator().evaluate(parseExpression(expression)), expression)
   }
@@ -761,6 +812,28 @@ class PyEvaluatorTest : PyCodeInsightTestCase() {
   }
 
   private companion object {
+    val CASES_WITHOUT_GAP = listOf(
+      "True", "False", "'abc'", "5", "2147483648", "9223372036854775808", """'\N{BULLET}'""", "'\\a'", """r'C:\New'""",
+      "+5", "-7", "~5", "~True", "not False",
+      "True and True", "True or False", "0 or 'a'", "'' and 1", "1 and 2",
+      "(1, 2, 3)[1]", "7 % 0", "2 ** -1", "1 << -1", "2 ** 100000", "'a' < 1", "'abc'[3]", "'a'.split('')",
+      """'\N{NBSP}'""", "'\\ud83d\\ude00'",
+    )
+
+    val EXPECTED_GAPS = mapOf(
+      "the type of `not` on a value that is not a bool literal is bool" to listOf("not 0", "not 'a'", "not []"),
+      "the type of `-` on a bool literal is int" to listOf("-True"),
+      "binary operators fold only in the evaluator (PY-93849)" to listOf(
+        "1 + 2", "20 - 3", "20 * 3", "20 // 3", "-7 // 2", "7 % 3", "2 ** 10", "6 & 3", "6 | 3", "6 ^ 3", "1 << 10", "-16 >> 2",
+        "True + 1", "True & False", "'ab' + 'cd'", "'ab' * 3", "3 * 'ab'",
+        "1 < 2", "1 == True", "'a' == 1", "'a' < 'b'", "3 > 2 > 1", "'b' in 'abc'", "'d' not in 'abc'", "2 in (1, 2)",
+      ),
+      "a subscript of a str folds only in the evaluator (PY-93849)" to listOf("'abc'[1]", "'abcdef'[1:4]"),
+      "calls fold only in the evaluator (PY-93849)" to listOf("'asdf'.upper()", "'abc'.startswith('ab')"),
+      "the type of an f-string is str" to listOf("f'abc'", "f'{1 + 1}x'", "'a' f'{2}'"),
+      "the type of a conditional expression is the union of its branches" to listOf("'a' if 1 else 'b'", "'a' if '' else 'b'"),
+    )
+
     const val DICT_OF_REFERENCES = """
       a = 'a'
       one = 1

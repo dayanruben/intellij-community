@@ -28,6 +28,7 @@ import com.intellij.openapi.editor.ex.MarkupIterator;
 import com.intellij.openapi.editor.ex.MarkupModelEx;
 import com.intellij.openapi.editor.ex.RangeHighlighterEx;
 import com.intellij.openapi.editor.ex.util.EditorUtil;
+import com.intellij.openapi.editor.ex.util.LexerEditorHighlighter;
 import com.intellij.openapi.editor.highlighter.EditorHighlighter;
 import com.intellij.openapi.editor.highlighter.HighlighterIterator;
 import com.intellij.openapi.editor.impl.ClipDetector;
@@ -64,7 +65,7 @@ import com.intellij.openapi.extensions.PluginDescriptor;
 import com.intellij.openapi.options.advanced.AdvancedSettings;
 import com.intellij.openapi.util.Key;
 import com.intellij.openapi.util.TextRange;
-import com.intellij.ui.CachingPainter;
+import com.intellij.openapi.wm.impl.IdeBackgroundUtil;
 import com.intellij.ui.ColorUtil;
 import com.intellij.ui.JBColor;
 import com.intellij.ui.JreHiDpiUtil;
@@ -102,7 +103,6 @@ import java.awt.RenderingHints;
 import java.awt.Shape;
 import java.awt.Stroke;
 import java.awt.geom.AffineTransform;
-import java.awt.geom.Ellipse2D;
 import java.awt.geom.Path2D;
 import java.awt.geom.Point2D;
 import java.awt.geom.Rectangle2D;
@@ -119,7 +119,6 @@ import static com.intellij.diagnostic.ControlFlowExceptionsKt.rethrowControlFlow
 public final class EditorPainter implements TextDrawingCallback {
 
   private static final Logger LOG = Logger.getInstance(EditorPainter.class);
-  private static final Object ourCachedDot = ObjectUtils.sentinel("space symbol");
   /**
    * Limits the first capacity of the list of text tasks. A larger paint grows its list as usual.
    */
@@ -198,6 +197,7 @@ public final class EditorPainter implements TextDrawingCallback {
    * Shares the attributes of equal steps across the iterations of one paint. Each paint clears it at its end.
    */
   private final IterationState.AttributesCache myAttributesCache = new IterationState.AttributesCache();
+  private final WhitespaceDots myWhitespaceDots = new WhitespaceDots(); // each paint starts it again
   /**
    * Gives the text tasks for each visual line of the last wide paint, rounded up, or zero before the first one.
    * The next wide paint sizes its list of text tasks with it.
@@ -224,7 +224,7 @@ public final class EditorPainter implements TextDrawingCallback {
       myCaretPainter.paintCaret(g, 0);
     } else {
       try {
-        Session session = new Session(myView, myCache, myCaretPainter, myAttributesCache, myTextTasksPerLine, g);
+        Session session = new Session(myView, myCache, myCaretPainter, myAttributesCache, myWhitespaceDots, myTextTasksPerLine, g);
         session.paint();
         myTextTasksPerLine = session.myTextTasksPerLine;
       }
@@ -351,6 +351,7 @@ public final class EditorPainter implements TextDrawingCallback {
      * Shares the attributes of equal steps across the iterations of this paint, see {@link #iterationState}.
      */
     private final IterationState.AttributesCache myIterationAttributesCache;
+    private final WhitespaceDots myWhitespaceDots; // the dots of the spaces, painted over all text tasks
     /**
      * Gives the text tasks for each visual line of the last wide paint, see {@link EditorPainter#myTextTasksPerLine}.
      * A wide paint changes it in {@link #paintBackgroundsAndQueueText}.
@@ -384,6 +385,7 @@ public final class EditorPainter implements TextDrawingCallback {
       EditorPainterCache cache,
       EditorCaretPainter caretPainter,
       IterationState.AttributesCache attributesCache,
+      WhitespaceDots whitespaceDots,
       int textTasksPerLine,
       Graphics2D g
     ) {
@@ -391,6 +393,7 @@ public final class EditorPainter implements TextDrawingCallback {
       myCache = cache;
       myCaretPainter = caretPainter;
       myIterationAttributesCache = attributesCache;
+      myWhitespaceDots = whitespaceDots;
       myTextTasksPerLine = textTasksPerLine;
       myEditor = myView.getEditor();
       myViewSnapshot = myView.getSnapshot();
@@ -482,6 +485,7 @@ public final class EditorPainter implements TextDrawingCallback {
       paintCustomRenderers(highlighterPass.afterBackground());
       paintLineMarkersSeparators();
       paintTextWithEffects(backgroundPass.textTasks());
+      myWhitespaceDots.paint(IdeBackgroundUtil.getOriginalGraphics(myGraphics));
       backgroundPass.afterLineEndEffects().forEach(Runnable::run);
       paintBorderEffect(myView.getHighlighter());
       paintBorderEffects(highlighterPass.borderEffects());
@@ -496,7 +500,8 @@ public final class EditorPainter implements TextDrawingCallback {
     /**
      * What the background pass gives the later steps of the paint.
      *
-     * @param textTasks paints the text, the inlays, the effects, the whitespace and the signs, in the order of the list
+     * @param textTasks paints the text, the inlays, the effects, the whitespace other than the dots of the spaces, and the signs,
+     *                  in the order of the list
      * @param afterLineEndEffects paints the effects of the highlighters after the end of a line
      * @param betweenLinesAttributes gives the attributes of the block inlay band above a visual line, by that visual line
      * @param marginPositions gives the positions of an adjusted right margin, or null for a straight margin
@@ -699,8 +704,10 @@ public final class EditorPainter implements TextDrawingCallback {
       Int2ObjectMap<TextAttributes> betweenLinesAttributes = new Int2ObjectOpenHashMap<>();
       LineWhitespacePaintingStrategy whitespacePaintingStrategy = new LineWhitespacePaintingStrategy(mySettings);
       boolean paintAllSoftWraps = mySettings.isAllSoftWrapsShown();
+      var caretLogicalLine = myCaretModel.getLogicalPosition().line;
       float whiteSpaceScale = getWhiteSpaceScale(myEditor);
       final BasicStroke whiteSpaceStroke = new BasicStroke(calcFeatureSize(1, whiteSpaceScale));
+      myWhitespaceDots.start(whiteSpaceScale, myColorsScheme.getColor(EditorColors.WHITESPACES_COLOR));
 
       StandaloneTextLayout prefixLayout = myView.getPrefixLayout();
       if (myStartVisualLine == 0 && prefixLayout != null) {
@@ -737,8 +744,7 @@ public final class EditorPainter implements TextDrawingCallback {
         boolean dryRun = aboveClip || visualLine > myEndVisualLine;
         if (dryRun && !calculateMarginWidths && !myDryRunRows) break;
         boolean collectBackgrounds = !dryRun || myDryRunRows;
-        boolean paintSoftWraps = paintAllSoftWraps ||
-                                 myCaretModel.getLogicalPosition().line == visLinesIterator.getDisplayedLogicalLine();
+        boolean paintSoftWraps = paintAllSoftWraps || caretLogicalLine == visLinesIterator.getDisplayedLogicalLine();
         int[] currentLogicalLine = new int[]{-1};
         paintLineFragments(visLinesIterator, y, new VisualLineFragmentPainter() {
           @Override
@@ -1033,10 +1039,17 @@ public final class EditorPainter implements TextDrawingCallback {
 
     private void paintAfterLineEndInlays(float x, int y, Graphics2D g, List<Inlay<?>> inlays, TextAttributes backgroundAttributes) {
       if (!inlays.isEmpty()) {
+        double visitStartX = myClip.getMinX() - myVisitMargin;
+        double visitEndX = myClip.getMaxX() + myVisitMargin;
         float curX = x + myViewSnapshot.plainSpaceWidth();
         for (Inlay<?> inlay : inlays) {
+          if (curX > visitEndX) {
+            return;
+          }
           int width = inlay.getWidthInPixels();
-          inlay.getRenderer().paint(inlay, g, new Rectangle2D.Double(curX, y, width, myLineHeight), backgroundAttributes);
+          if (curX + width >= visitStartX) {
+            inlay.getRenderer().paint(inlay, g, new Rectangle2D.Double(curX, y, width, myLineHeight), backgroundAttributes);
+          }
           curX += width;
         }
       }
@@ -1560,27 +1573,21 @@ public final class EditorPainter implements TextDrawingCallback {
       int baseStartOffset = fragment.getStartOffset();
       int startOffset = isRtl ? baseStartOffset - start : baseStartOffset + start;
       int yToUse = y - 1;
+      // making center point lie at the center of device pixel
+      float dotY = roundToPixelCenter(yToUse + 1 - myAscent + myLineHeight / 2.) - scale / 2;
 
       CharSequence chars = myDocument.luckyChars();
       for (int i = start; i < end; i++) {
         int charOffset = isRtl ? baseStartOffset - i - 1 : baseStartOffset + i;
         char c = chars.charAt(charOffset);
         if (" \t\u3000".indexOf(c) >= 0 && whitespacePaintingStrategy.showWhitespaceAtOffset(charOffset, myCaretDataInView)) {
-          int startX = (int)fragment.offsetToX(x, startOffset, isRtl ? baseStartOffset - i : baseStartOffset + i);
-          int endX = (int)fragment.offsetToX(x, startOffset, isRtl ? baseStartOffset - i - 1 : baseStartOffset + i + 1);
+          float charStartX = fragment.offsetToX(x, startOffset, isRtl ? baseStartOffset - i : baseStartOffset + i);
+          float charEndX = fragment.offsetToX(x, startOffset, isRtl ? baseStartOffset - i - 1 : baseStartOffset + i + 1);
+          int startX = (int)charStartX;
+          int endX = (int)charEndX;
 
           if (c == ' ') {
-            // making center point lie at the center of device pixel
-            float dotX = roundToPixelCenter((startX + endX) / 2.) - scale / 2;
-            float dotY = roundToPixelCenter(yToUse + 1 - myAscent + myLineHeight / 2.) - scale / 2;
-            textTasks.add(g -> {
-              CachingPainter.paint(g, dotX, dotY, scale, scale,
-                                   _g -> {
-                                     _g.setColor(whitespacesColor);
-                                     _g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                                     _g.fill(new Ellipse2D.Float(0, 0, scale, scale));
-                                   }, ourCachedDot, whitespacesColor);
-            });
+            myWhitespaceDots.add(roundToPixelCenter((charStartX + charEndX) / 2.) - scale / 2, dotY);
           }
           else if (c == '\t') {
             double strokeWidth = Math.max(scale, PaintUtil.devPixel(myGraphics));
@@ -1749,11 +1756,22 @@ public final class EditorPainter implements TextDrawingCallback {
 
     private void paintBorderEffect(EditorHighlighter highlighter) {
       HighlighterIterator it = highlighter.createIterator(myStartOffset);
+      var lexerIterator = it instanceof LexerEditorHighlighter.HighlighterIteratorImpl impl ? impl : null;
+      // The last two attributes without a border. A lexer iterator moves at once over the next tokens with these attributes.
+      TextAttributes withoutBorder = null;
+      TextAttributes otherWithoutBorder = null;
       while (!it.atEnd() && it.getStart() < myEndOffset) {
         TextAttributes attributes = it.getTextAttributes();
         EffectDescriptor borderDescriptor = getBorderDescriptor(attributes);
         if (borderDescriptor != null) {
           paintBorderEffect(it.getStart(), it.getEnd(), borderDescriptor);
+        }
+        else if (lexerIterator != null && attributes != null) {
+          if (attributes != withoutBorder) {
+            otherWithoutBorder = withoutBorder;
+            withoutBorder = attributes;
+          }
+          lexerIterator.advanceOverAttributes(withoutBorder, otherWithoutBorder != null ? otherWithoutBorder : withoutBorder, myEndOffset);
         }
         it.advance();
       }

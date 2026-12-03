@@ -17,9 +17,11 @@ import com.intellij.openapi.editor.ex.util.EditorUIUtil
 import com.intellij.openapi.editor.impl.EditorImpl
 import com.intellij.openapi.fileEditor.ex.IdeDocumentHistory
 import com.intellij.openapi.fileEditor.impl.text.TextEditorImpl
+import com.intellij.openapi.wm.impl.IdeBackgroundUtil
 import com.intellij.ui.paint.use
 import com.intellij.ui.paint.useCopy
 import com.intellij.util.concurrency.annotations.RequiresBackgroundThread
+import com.intellij.util.ui.JBSwingUtilities
 import com.intellij.util.ui.MouseEventAdapter
 import com.intellij.util.ui.StartupUiUtil
 import com.intellij.util.ui.UIUtil
@@ -48,18 +50,22 @@ internal class StickyLineComponent(private val editor: EditorEx) : JComponent() 
   private val mouseListener = StickyMouseListener()
 
   init {
-    border = null
     addMouseListener(mouseListener)
     addMouseMotionListener(mouseListener)
     addMouseWheelListener(mouseListener)
   }
 
+  /**
+   * Binds the component to a sticky line and resets the hover.
+   * Repaints the component when it shows another editor line or loses the hover.
+   */
   fun setLine(
     primaryVisualLine: Int,
     scopeVisualLine: Int,
     offsetOnClick: Int,
     debugText: String?,
   ) {
+    val isLookChanged = this.primaryVisualLine != primaryVisualLine || isHovered
     this.primaryVisualLine = primaryVisualLine
     this.scopeVisualLine = scopeVisualLine
     this.offsetOnClick = offsetOnClick
@@ -68,6 +74,9 @@ internal class StickyLineComponent(private val editor: EditorEx) : JComponent() 
     this.isHovered = false
     this.mouseListener.isPopup = false
     this.mouseListener.isGutterHovered = false
+    if (isLookChanged) {
+      repaint()
+    }
   }
 
   fun resetLine() {
@@ -90,6 +99,10 @@ internal class StickyLineComponent(private val editor: EditorEx) : JComponent() 
     }
   }
 
+  override fun getComponentGraphics(g: Graphics): Graphics {
+    return JBSwingUtilities.runGlobalCGTransform(this, super.getComponentGraphics(g))
+  }
+
   override fun paintComponent(g: Graphics) {
     paintStickyLine(g)
   }
@@ -106,15 +119,19 @@ internal class StickyLineComponent(private val editor: EditorEx) : JComponent() 
     (editor as EditorImpl).isStickyLinePainting = true
     try {
       isBackgroundChanged = setStickyLineBackgroundColor()
+      val editorStartY = if (isLineOutOfPanel()) editorY + y else editorY
       if (graphicsOrDumb != null) {
         graphicsOrDumb.useCopy { graphics ->
-          val editorStartY = if (isLineOutOfPanel()) editorY + y else editorY
           graphics.translate(0, -editorStartY)
           paintGutter(graphics, editorY, lineHeight, gutterWidth)
           paintText(graphics, editorY, lineHeight, gutterWidth, textWidth)
         }
       } else {
-        dumbTextImage = prepareDumbTextImage(editorY, lineHeight, textWidth)
+        dumbTextImage = if (textWidth > 0 && lineHeight > 0) {
+          prepareDumbTextImage(editorY, editorStartY, lineHeight, gutterWidth, textWidth)
+        } else {
+          null // an image cannot have a zero size
+        }
       }
     } finally {
       editor.isStickyLinePainting = false
@@ -151,7 +168,9 @@ internal class StickyLineComponent(private val editor: EditorEx) : JComponent() 
   private fun paintGutter(g: Graphics, editorY: Int, lineHeight: Int, gutterWidth: Int) {
     g.useCopy { g2 ->
       g2.clipRect(0, editorY, gutterWidth, lineHeight)
-      editor.gutterComponentEx.print(g2)
+      if (!isClipEmpty(g2)) {
+        editor.gutterComponentEx.print(g2)
+      }
     }
   }
 
@@ -160,24 +179,30 @@ internal class StickyLineComponent(private val editor: EditorEx) : JComponent() 
     g.clipRect(0, editorY, textWidth, lineHeight)
     val textImage = dumbTextImage
     if (textImage != null && (editor as EditorImpl).isDumb) {
-      StartupUiUtil.drawImage(g, textImage, 0, editorY, null)
+      // the image already contains the background image
+      StartupUiUtil.drawImage(IdeBackgroundUtil.getOriginalGraphics(g), textImage, 0, editorY, null)
     } else {
-      doPaintText(g)
+      if (!isClipEmpty(g)) {
+        doPaintText(g)
+      }
       dumbTextImage = null
     }
   }
 
-  private fun prepareDumbTextImage(editorY: Int, lineHeight: Int, textWidth: Int): BufferedImage {
+  private fun prepareDumbTextImage(editorY: Int, editorStartY: Int, lineHeight: Int, gutterWidth: Int, textWidth: Int): BufferedImage {
     val textImage = UIUtil.createImage(
       editor.contentComponent,
       textWidth,
       lineHeight,
       BufferedImage.TYPE_INT_RGB,
     )
-    textImage.createGraphics().use { textGraphics ->
-      EditorUIUtil.setupAntialiasing(textGraphics)
-      textGraphics.translate(0, -editorY)
-      textGraphics.setClip(0, editorY, textWidth, lineHeight)
+    textImage.createGraphics().use { imageGraphics ->
+      EditorUIUtil.setupAntialiasing(imageGraphics)
+      // use the coordinates of this component, so that the background image has the location of this line
+      imageGraphics.translate(-gutterWidth, editorStartY - editorY)
+      val textGraphics = JBSwingUtilities.runGlobalCGTransform(this, imageGraphics)
+      textGraphics.translate(gutterWidth, -editorStartY)
+      textGraphics.clipRect(0, editorY, textWidth, lineHeight)
       doPaintText(textGraphics)
     }
     return textImage
@@ -185,6 +210,11 @@ internal class StickyLineComponent(private val editor: EditorEx) : JComponent() 
 
   private fun doPaintText(g: Graphics) {
     editor.contentComponent.print(g)
+  }
+
+  private fun isClipEmpty(g: Graphics): Boolean {
+    val clip = g.clipBounds
+    return clip != null && clip.isEmpty
   }
 
   private fun lineWidth(): Int {

@@ -6,6 +6,8 @@ import com.intellij.model.SymbolPointer
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.fileEditor.FileDocumentManager
+import com.intellij.openapi.project.DumbAware
+import com.intellij.openapi.project.DumbService
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.pom.PomTargetPsiElement
@@ -21,6 +23,7 @@ import com.intellij.refactoring.modplan.ModPlan
 import com.intellij.refactoring.modplan.ModPlanAnalysisResult
 import com.intellij.refactoring.modplan.ModPlanChain
 import com.intellij.refactoring.modplan.ModPlanChainBuilder
+import com.intellij.refactoring.modplan.ModPlanCommandInterpreter
 import com.intellij.refactoring.modplan.ModPlanConflicts
 import com.intellij.refactoring.modplan.ModPlanEdit
 import com.intellij.refactoring.modplan.ModPlanFinalStep
@@ -36,7 +39,10 @@ import com.intellij.usageView.UsageInfo
 import com.intellij.usageView.UsageViewBundle
 import com.intellij.usageView.UsageViewUtil
 import com.intellij.util.IncorrectOperationException
+import com.intellij.util.concurrency.annotations.RequiresBackgroundThread
 import com.intellij.util.concurrency.annotations.RequiresReadLock
+import org.jetbrains.annotations.ApiStatus
+import java.util.Optional
 import java.util.function.Supplier
 
 private typealias RenameChain = ModPlanChain<ModPlanFinalStep<ModPlan>>
@@ -75,9 +81,15 @@ class ModPlanRenameRefactoring : ModPlanRefactoring {
     return RefactoringBundle.message("comments.elements.header", UsageViewBundle.getOccurencesString(nonCodeUsages, files))
   }
 
-  /** The subject is owned by a registered [ModPlanRenameProvider]; it searches nothing. */
+  /**
+   * The subject is owned by a registered [ModPlanRenameProvider]; it searches nothing. In dumb mode, the owner is [DumbAware], as the
+   * legacy rename needs a dumb-aware processor.
+   */
   override fun isSupported(request: ModPlanRequest): Boolean {
-    return super.isSupported(request) && request.subjects().all { ownerOf(it) != null }
+    val dumbService = DumbService.getInstance(request.project())
+    return super.isSupported(request) && request.subjects().all { subject ->
+      ownerOf(subject)?.let { owner -> dumbService.isUsableInCurrentContext(owner) } == true
+    }
   }
   override fun chain(chainBuilder: ModPlanChainBuilder): RenameChain {
     val subject = chainBuilder.request.subjects().first()
@@ -317,6 +329,23 @@ class ModPlanRenameRefactoring : ModPlanRefactoring {
       }
       if (searchScope == null) return ModPlanRequest(project, subjects, values)
       return ModPlanRequest(project, subjects, values, ModPlanRequest.searchScopeSupplier(searchScope))
+    }
+
+    /**
+     * @return the element that the rename of [target] renames: the substitution of the owner of [target], such as the field of a Lombok
+     * getter. The questions of the substitution take their defaults. Null if no provider owns [target], or the owner refuses it.
+     */
+    @ApiStatus.Internal
+    @RequiresReadLock
+    @RequiresBackgroundThread
+    fun findRenamedElement(project: Project, target: PsiElement): PsiElement? {
+      val request = request(project, target, "", substitute = true, ModPlanOptionValues.EMPTY)
+      val subject = request.subjects().first()
+      val owner = ownerOf(subject) ?: return null
+      return ModPlanCommandInterpreter.interpretHeadless(request) { chainBuilder ->
+        owner.substituteRequest(chainBuilder, subject, "")
+          .andThen { afterSubstitution, substitution -> afterSubstitution.passValue(Optional.ofNullable(substitution?.target?.element())) }
+      }.orElse(null)
     }
 
     /**

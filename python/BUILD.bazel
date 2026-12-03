@@ -229,10 +229,9 @@ jps_module(
 )
 ### auto-generated section `iml intellij.python.bundledPyiStubs` end
 
-### auto-generated section `build intellij.python.commonTests` start
+### auto-generated section `build intellij.python.common.testFramework` start
 jvm_library(
-    name = "python-commonTests_test_lib",
-    testonly = True,
+    name = "python-common-testFramework",
     srcs = glob(
         [
             "python-common-tests/**/*.kt",
@@ -241,7 +240,7 @@ jvm_library(
         ],
         allow_empty = True,
     ),
-    module_name = "intellij.python.commonTests",
+    module_name = "intellij.python.common.testFramework",
     visibility = ["//visibility:public"],
     runtime_deps = [
         # do not sort,
@@ -273,22 +272,15 @@ jvm_library(
         "//platform/testFramework/common",
     ],
 )
-### auto-generated section `build intellij.python.commonTests` end
+### auto-generated section `build intellij.python.common.testFramework` end
 
-### auto-generated section `iml intellij.python.commonTests` start
+### auto-generated section `iml intellij.python.common.testFramework` start
 jps_module(
-    name = "intellij.python.commonTests",
+    name = "intellij.python.common.testFramework",
     resources = False,
-    target = "python-commonTests_test_lib",
+    target = "python-common-testFramework",
 )
-### auto-generated section `iml intellij.python.commonTests` end
-
-### auto-generated section `test intellij.python.commonTests` start
-jps_test(
-    name = "python-commonTests_test",
-    runtime_deps = [":python-commonTests_test_lib"],
-)
-### auto-generated section `test intellij.python.commonTests` end
+### auto-generated section `iml intellij.python.common.testFramework` end
 
 ### auto-generated section `build intellij.python.community.impl` start
 create_kotlinc_options(
@@ -341,7 +333,6 @@ jvm_library(
         "@lib//:slf4j-jdk14",
         "//libraries/jsoup",
         "//libraries/javax/annotation",
-        "//plugins/toml",
         "//libraries/jsr305",
         "//platform/ml-api:ml",
         "//commandInterface",
@@ -682,7 +673,7 @@ jvm_library(
         "//python/testAssertions",
         "//platform/xdebugger-testFramework:debugger-testFramework",
         "//python/python-psi-impl:psi-impl",
-        "//python:python-commonTests_test_lib",
+        "//python:python-common-testFramework",
         "//plugins/restructuredtext",
         "//python/python-restructuredtext:restructuredtext-python",
         "//libraries/stream",
@@ -727,14 +718,14 @@ jvm_library(
         "//platform/consoleView/impl",
         "//libraries/jetcheck",
         "//platform/forms_rt:java-guiForms-rt",
-        "//python/python-test-env/common:common_test_lib",
+        "//python/python-test-env/common",
         "//python/python-test-env/junit4:junit4_test_lib",
         "//python/python-test-env/junit5:junit5_test_lib",
         "//platform/testFramework/junit5/eel",
         "//platform/eel-provider",
         "//python/python-exec-service/execService.python",
         "//python/services/internal-impl:python-community-services-internal-impl",
-        "//python/junit5Tests-framework:community-junit5Tests-framework_test_lib",
+        "//python/junit5Tests-framework:community-junit5Tests-testFramework",
         "//python/services/shared",
         "//python/python-venv:venv",
         "//python/services/system-python",
@@ -754,7 +745,6 @@ jvm_library(
         "//platform/testFramework/junit5/codeInsight",
         "//platform/testIntegration",
         "//platform/testIntegration-ui",
-        "//libraries/junit4",
         "//python/python-lsp-core:lsp-core",
         "//platform/lsp",
         "//platform/lsp-impl",

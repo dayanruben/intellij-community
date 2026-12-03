@@ -1,14 +1,15 @@
-// Copyright 2000-2025 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
+// Copyright 2000-2026 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package com.intellij.updater;
 
 import java.io.DataInputStream;
-import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.util.List;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
@@ -25,70 +26,71 @@ public class CreateAction extends PatchAction {
   }
 
   @Override
-  protected void doBuildPatchFile(File olderFile, File newerFile, ZipOutputStream patchOutput) throws IOException {
+  protected void doBuildPatchFile(Path olderFile, Path newerFile, ZipOutputStream patchOutput) throws IOException {
     patchOutput.putNextEntry(new ZipEntry(getPath()));
 
-    if (!Files.isDirectory(newerFile.toPath(), LinkOption.NOFOLLOW_LINKS)) {
-      FileType type = getFileType(newerFile);
+    if (!Files.isDirectory(newerFile, LinkOption.NOFOLLOW_LINKS)) {
+      var type = getFileType(newerFile);
       writeFileType(patchOutput, type);
       if (type == FileType.SYMLINK) {
         writeLinkInfo(newerFile, patchOutput);
       }
       else {
-        Utils.copyFileToStream(newerFile, patchOutput);
+        Files.copy(newerFile, patchOutput);
       }
     }
 
     patchOutput.closeEntry();
   }
 
-  private static void writeLinkInfo(File file, OutputStream out) throws IOException {
-    String target = Utils.readLink(file);
+  private static void writeLinkInfo(Path file, OutputStream out) throws IOException {
+    var target = Files.readSymbolicLink(file).toString();
     if (target.isEmpty()) throw new IOException("Invalid link: " + file);
-    byte[] bytes = target.getBytes(StandardCharsets.UTF_8);
+    var bytes = target.getBytes(StandardCharsets.UTF_8);
     out.write(bytes.length);
     out.write(bytes);
   }
 
   @Override
-  public ValidationResult validate(File toDir) throws IOException {
-    File toFile = getFile(toDir);
-    ValidationResult result = doValidateAccess(toFile, ValidationResult.Action.CREATE, true);
+  public ValidationResult validate(Path toDir) throws IOException {
+    var toFile = getFile(toDir);
+    var result = doValidateAccess(toFile, ValidationResult.Action.CREATE, true);
     if (result != null) return result;
 
-    if (!isOptional() && toFile.exists()) {
-      ValidationResult.Option[] options = myPatch.isStrict()
-                                          ? new ValidationResult.Option[]{ValidationResult.Option.REPLACE}
-                                          : new ValidationResult.Option[]{ValidationResult.Option.REPLACE, ValidationResult.Option.KEEP};
-      String message = UpdaterUI.message("file.exists"), details = "checksum 0x" + Long.toHexString(myPatch.digestFile(toFile));
+    if (!isOptional() && Files.exists(toFile)) {
+      var options = (
+        myPatch.isStrict()
+        ? List.of(ValidationResult.Option.REPLACE)
+        : List.of(ValidationResult.Option.REPLACE, ValidationResult.Option.KEEP)
+      );
+      var message = UpdaterUI.message("file.exists");
+      var details = "checksum 0x" + Long.toHexString(myPatch.digestFile(toFile));
       return new ValidationResult(ValidationResult.Kind.CONFLICT, getPath(), ValidationResult.Action.CREATE, message, details, options);
     }
     return null;
   }
 
   @Override
-  protected boolean isModified(File toFile) {
+  protected boolean isModified(Path toFile) {
     return false;
   }
 
   @Override
-  protected void doApply(ZipFile patchFile, File backupDir, File toFile) throws IOException {
-    LOG.info("Create action. File: " + toFile.getAbsolutePath());
+  protected void doApply(ZipFile patchFile, Path backupDir, Path toFile) throws IOException {
+    LOG.info("Create action. File: " + toFile.toAbsolutePath());
     prepareToWriteFile(toFile);
 
-    ZipEntry entry = Utils.getZipEntry(patchFile, getPath());
+    var entry = Utils.getZipEntry(patchFile, getPath());
     if (entry.isDirectory()) {
-      if (!toFile.mkdir()) {
-        throw new IOException("Unable to create directory " + getPath());
-      }
+      Files.createDirectory(toFile);
     }
     else {
-      try (InputStream in = Utils.findEntryInputStreamForEntry(patchFile, entry)) {
+      try (var in = Utils.findEntryInputStreamForEntry(patchFile, entry)) {
         if (in == null) {
           throw new IOException("Invalid entry " + getPath());
         }
 
-        FileType type = readFileType(in);
+        var type = readFileType(in);
         if (type == FileType.SYMLINK) {
           Utils.createLink(readLinkInfo(in), toFile);
         }
@@ -102,29 +104,29 @@ public class CreateAction extends PatchAction {
     }
   }
 
-  private static void prepareToWriteFile(File file) throws IOException {
-    if (file.exists()) {
+  private static void prepareToWriteFile(Path file) throws IOException {
+    if (Files.exists(file)) {
       Utils.delete(file);
       return;
     }
 
-    while (file != null && !file.exists()) {
-      file = file.getParentFile();
+    while (file != null && !Files.exists(file)) {
+      file = file.getParent();
     }
-    if (file != null && !file.isDirectory()) {
+    if (file != null && !Files.isDirectory(file)) {
       Utils.delete(file);
     }
   }
 
   private static String readLinkInfo(InputStream in) throws IOException {
-    int length = in.read();
+    var length = in.read();
     if (length <= 0) throw new IOException("Stream format error");
-    byte[] bytes = Utils.readBytes(in, length);
+    var bytes = Utils.readBytes(in, length);
     return new String(bytes, StandardCharsets.UTF_8);
   }
 
   @Override
-  protected void doRevert(File toFile, File backupFile) throws IOException {
+  protected void doRevert(Path toFile, Path backupFile) throws IOException {
     Utils.delete(toFile);
   }
 }

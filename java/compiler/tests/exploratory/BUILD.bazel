@@ -37,6 +37,8 @@ jvm_library(
         "//platform/structure-view-impl/plugin",
         "//platform/testRunner/plugin",
         "//platform/todo/plugin",
+        "//platform/main/intellij.platform.monolith.main:monolith-main",
+        "//community-resources:customization",
         "//plugins/properties/plugin",
     ],
     deps = [
@@ -45,7 +47,6 @@ jvm_library(
         "//java/compiler/openapi:java-compiler",
         "//java/testFramework",
         "//java/openapi:java",
-        "//libraries/junit4",
         "//java/compiler/instrumentation-util",
         "//java/idea-ui:ui",
         "//java/java-syntax:syntax",

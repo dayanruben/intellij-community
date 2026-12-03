@@ -7,6 +7,7 @@ import com.intellij.codeInsight.daemon.impl.HighlightInfoType;
 import com.intellij.codeInsight.daemon.impl.indentGuide.IndentGuidePass;
 import com.intellij.codeInsight.daemon.impl.indentGuide.IndentGuideRenderer;
 import com.intellij.lang.annotation.HighlightSeverity;
+import com.intellij.lexer.Lexer;
 import com.intellij.openapi.actionSystem.IdeActions;
 import com.intellij.openapi.actionSystem.ex.ActionUtil;
 import com.intellij.openapi.application.ReadAction;
@@ -21,6 +22,7 @@ import com.intellij.openapi.editor.ex.DocumentEx;
 import com.intellij.openapi.editor.ex.EditorEx;
 import com.intellij.openapi.editor.ex.RangeHighlighterEx;
 import com.intellij.openapi.editor.ex.util.EditorUtil;
+import com.intellij.openapi.editor.ex.util.LexerEditorHighlighter;
 import com.intellij.openapi.editor.impl.EditorImpl;
 import com.intellij.openapi.editor.impl.FoldingKeys;
 import com.intellij.openapi.editor.markup.DefaultLineMarkerRenderer;
@@ -31,7 +33,14 @@ import com.intellij.openapi.editor.markup.HighlighterTargetArea;
 import com.intellij.openapi.editor.markup.RangeHighlighter;
 import com.intellij.openapi.editor.markup.SeparatorPlacement;
 import com.intellij.openapi.editor.markup.TextAttributes;
+import com.intellij.openapi.fileTypes.PlainTextSyntaxHighlighterFactory;
+import com.intellij.openapi.fileTypes.SyntaxHighlighter;
+import com.intellij.openapi.fileTypes.SyntaxHighlighterBase;
 import com.intellij.openapi.progress.EmptyProgressIndicator;
+import com.intellij.openapi.util.registry.Registry;
+import com.intellij.openapi.wm.impl.IdeBackgroundUtil;
+import com.intellij.psi.CustomHighlighterTokenType;
+import com.intellij.psi.tree.IElementType;
 import com.intellij.testFramework.EdtTestUtil;
 import com.intellij.testFramework.EditorTestUtil;
 import com.intellij.testFramework.TestDataPath;
@@ -40,6 +49,7 @@ import com.intellij.ui.ExperimentalUI;
 import com.intellij.ui.JBColor;
 import com.intellij.util.ThrowableRunnable;
 import com.intellij.util.ui.ColorIcon;
+import com.intellij.util.ui.JBInsets;
 import org.jetbrains.annotations.NotNull;
 import org.junit.jupiter.api.Test;
 
@@ -73,6 +83,68 @@ public class EditorPaintingTest extends EditorPaintingTestCase {
     myFixture.runTest(() -> {
       myFixture.initText("foo");
       addLineHighlighter(0, 3, HighlighterLayer.WARNING, null, Color.red);
+      checkResult();
+    });
+  }
+
+  /**
+   * Shows the leading, the inner and the trailing whitespace across fragments of different colors.
+   * A strikeout goes through two inner spaces, under their dots.
+   * The strikeout takes its place from the character height, not from the line metrics of the font, so the image is the same on
+   * every OS.
+   */
+  @Test
+  public void testWhitespaceAcrossFragments() {
+    myFixture.runTest(() -> {
+      Registry.get("ide.text.effect.new.metrics").setValue(false, myFixture.getTestRootDisposable());
+      myFixture.initText("  foo  bar \n\tbaz  qux  ");
+      EditorSettings settings = myFixture.getEditor().getSettings();
+      settings.setWhitespacesShown(true);
+      settings.setLeadingWhitespaceShown(true);
+      settings.setInnerWhitespaceShown(true);
+      settings.setTrailingWhitespaceShown(true);
+      myFixture.getEditor().getColorsScheme().setColor(EditorColors.WHITESPACES_COLOR, Color.blue);
+      TextAttributes red = new TextAttributes(Color.red, null, null, null, Font.PLAIN);
+      TextAttributes black = new TextAttributes(Color.black, null, null, null, Font.PLAIN);
+      int[] tokenStarts = {0, 2, 5, 7, 16};
+      TextAttributes[] tokenAttributes = {black, red, black, red, black};
+      setTokenEditorHighlighter(tokenStarts, tokenAttributes);
+      TextAttributes strikeout = new TextAttributes(null, null, Color.green, EffectType.STRIKEOUT, Font.PLAIN);
+      addRangeHighlighter(5, 7, HighlighterLayer.WARNING, strikeout);
+      checkResult();
+    });
+  }
+
+  /**
+   * Shows the whitespace over an editor background image. The image covers the background, but not the dots.
+   */
+  @Test
+  public void testWhitespaceOverBackgroundImage() {
+    myFixture.runTest(() -> {
+      myFixture.initText(" a  b ");
+      EditorEx editor = (EditorEx)myFixture.getEditor();
+      EditorSettings settings = editor.getSettings();
+      settings.setWhitespacesShown(true);
+      settings.setLeadingWhitespaceShown(true);
+      settings.setInnerWhitespaceShown(true);
+      settings.setTrailingWhitespaceShown(true);
+      EditorColorsScheme scheme = editor.getColorsScheme();
+      scheme.setColor(EditorColors.WHITESPACES_COLOR, Color.blue);
+      scheme.setEditorFontSize(26); // dots of 2 pixels, because the background painters skip a fill of 1 pixel
+      BufferedImage background = new BufferedImage(8, 8, BufferedImage.TYPE_INT_RGB);
+      Graphics2D backgroundGraphics = background.createGraphics();
+      backgroundGraphics.setColor(Color.green);
+      backgroundGraphics.fillRect(0, 0, 8, 8);
+      backgroundGraphics.dispose();
+      IdeBackgroundUtil.createTemporaryBackgroundTransform(
+        editor.getContentComponent(),
+        background,
+        IdeBackgroundUtil.Fill.SCALE,
+        IdeBackgroundUtil.Anchor.CENTER,
+        0.5f,
+        JBInsets.emptyInsets(),
+        myFixture.getTestRootDisposable()
+      );
       checkResult();
     });
   }
@@ -142,6 +214,36 @@ public class EditorPaintingTest extends EditorPaintingTestCase {
         EditorColors.FOLDED_TEXT_ATTRIBUTES,
         new TextAttributes(null, null, Color.blue, EffectType.BOXED, Font.PLAIN)
       );
+      checkResult();
+    });
+  }
+
+  /**
+   * Shows the border of each parenthesis that a lexer highlighter gives, between the tokens without a border.
+   * The painter moves over the tokens without a border at once, also over a line break.
+   */
+  @Test
+  public void testBorderOfLexerTokensAmongTokensWithoutBorder() {
+    myFixture.runTest(() -> {
+      myFixture.initText("ab cd (ef) gh\nij (kl)");
+      EditorEx editor = (EditorEx)myFixture.getEditor();
+      EditorColorsScheme scheme = editor.getColorsScheme();
+      TextAttributesKey braceKey = TextAttributesKey.createTextAttributesKey("EDITOR_PAINTING_TEST_BOXED_BRACE");
+      scheme.setAttributes(braceKey, new TextAttributes(null, null, Color.red, EffectType.BOXED, Font.PLAIN));
+      SyntaxHighlighter syntaxHighlighter = new SyntaxHighlighterBase() {
+        @Override
+        public @NotNull Lexer getHighlightingLexer() {
+          return PlainTextSyntaxHighlighterFactory.createPlainTextLexer();
+        }
+
+        @Override
+        public TextAttributesKey @NotNull [] getTokenHighlights(IElementType tokenType) {
+          return tokenType == CustomHighlighterTokenType.L_PARENTH || tokenType == CustomHighlighterTokenType.R_PARENTH
+                 ? new TextAttributesKey[]{braceKey}
+                 : TextAttributesKey.EMPTY_ARRAY;
+        }
+      };
+      editor.setHighlighter(new LexerEditorHighlighter(syntaxHighlighter, scheme));
       checkResult();
     });
   }
@@ -1624,6 +1726,56 @@ public class EditorPaintingTest extends EditorPaintingTestCase {
   }
 
   @Test
+  public void testAfterLineEndInlayOutsideClipIsNotPainted() {
+    myFixture.runTest(() -> {
+      var state = setSelectionLook(false, false);
+      try {
+        myFixture.initText("abc\ndef");
+        FillInlayRenderer renderer = new FillInlayRenderer();
+        Inlay<?> inlay = myFixture.getEditor().getInlayModel().addAfterLineEndElement(3, false, renderer);
+        assertNotNull(inlay);
+        Rectangle bounds = inlay.getBounds();
+        assertNotNull(bounds);
+        int height = paintEditor(false, null, null).getHeight();
+        assertEquals(1, renderer.paintCount);
+        paintEditor(false, null, new Rectangle(bounds.x - 2, 0, 1, height));
+        paintEditor(false, null, new Rectangle(bounds.x + bounds.width + 1, 0, 1, height));
+        assertEquals(1, renderer.paintCount, "a clip beside the inlay must not paint it");
+        paintEditor(false, null, new Rectangle(bounds.x + 1, 0, 1, height));
+        assertEquals(2, renderer.paintCount);
+      } finally {
+        restoreSelectionState(state);
+      }
+    });
+  }
+
+  @Test
+  public void testAfterLineEndInlayInNarrowClip() {
+    myFixture.runTest(() -> {
+      for (boolean rounded : new boolean[]{false, true}) {
+        var state = setSelectionLook(rounded, false);
+        try {
+          myFixture.initText("abc\ndef");
+          Inlay<?> inlay = myFixture.getEditor().getInlayModel().addAfterLineEndElement(3, false, new FillInlayRenderer());
+          assertNotNull(inlay);
+          Rectangle bounds = inlay.getBounds();
+          assertNotNull(bounds);
+          int height = paintEditor(false, null, null).getHeight();
+          int endX = bounds.x + bounds.width;
+          for (int x = bounds.x - 2; x <= bounds.x + 2; x++) {
+            checkPartialRepaint(new Rectangle(x, 0, 1, height));
+          }
+          for (int x = endX - 2; x <= endX + 2; x++) {
+            checkPartialRepaint(new Rectangle(x, 0, 1, height));
+          }
+        } finally {
+          restoreSelectionState(state);
+        }
+      }
+    });
+  }
+
+  @Test
   public void testMarginIsShownOverLineExtensionBackground() {
     myFixture.runTest(() -> {
       var state = setSelectionLook(false, false);
@@ -2097,6 +2249,25 @@ public class EditorPaintingTest extends EditorPaintingTestCase {
     @Override
     public GutterIconRenderer calcGutterIconRenderer(@NotNull Inlay inlay) {
       return myGutterIconRenderer;
+    }
+  }
+
+  /**
+   * Fills its region with red and counts its paints.
+   */
+  private static final class FillInlayRenderer implements EditorCustomElementRenderer {
+    private int paintCount;
+
+    @Override
+    public int calcWidthInPixels(Inlay inlay) {
+      return 10;
+    }
+
+    @Override
+    public void paint(Inlay inlay, Graphics g, Rectangle targetRegion, TextAttributes textAttributes) {
+      paintCount++;
+      g.setColor(Color.red);
+      g.fillRect(targetRegion.x, targetRegion.y, targetRegion.width, targetRegion.height);
     }
   }
 }

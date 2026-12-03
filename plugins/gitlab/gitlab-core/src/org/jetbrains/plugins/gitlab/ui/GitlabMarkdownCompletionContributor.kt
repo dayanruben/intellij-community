@@ -8,6 +8,7 @@ import com.intellij.codeInsight.completion.CompletionResultSet
 import com.intellij.codeInsight.completion.PrioritizedLookupElement
 import com.intellij.codeInsight.lookup.LookupElement
 import com.intellij.codeInsight.lookup.LookupElementBuilder
+import com.intellij.collaboration.api.HttpStatusErrorException
 import com.intellij.collaboration.ui.codereview.avatar.Avatar
 import com.intellij.collaboration.util.ComputedResult
 import com.intellij.collaboration.util.onFailure
@@ -18,6 +19,7 @@ import com.intellij.openapi.diagnostic.Logger
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.progress.runBlockingCancellable
 import com.intellij.openapi.project.DumbAware
+import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.NlsSafe
 import com.intellij.patterns.StandardPatterns
 import kotlinx.coroutines.flow.StateFlow
@@ -25,7 +27,11 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
 import org.jetbrains.annotations.Nls
+import org.jetbrains.plugins.gitlab.api.GitLabApiUtil
+import org.jetbrains.plugins.gitlab.api.GitLabRateLimitExceededException
+import org.jetbrains.plugins.gitlab.exception.GitLabRateLimitErrorUtil
 import org.jetbrains.plugins.gitlab.util.GitLabBundle
+import java.io.IOException
 import javax.swing.Icon
 
 
@@ -64,6 +70,7 @@ internal class GitlabMarkdownCompletionContributor : CompletionContributor(), Du
     val text = parameters.position.text.substringBefore(DUMMY_IDENTIFIER_TRIMMED).takeLastWhile { !it.isWhitespace() }
 
     if (!text.startsWith("@")) return
+    val project = parameters.editor.project
     vmCompletion.withMentionCompletionModel { vm ->
 
       val customResult = result.withPrefixMatcher(text).caseInsensitive()
@@ -88,7 +95,7 @@ internal class GitlabMarkdownCompletionContributor : CompletionContributor(), Du
             onError = {
               val icon = vm.avatarIconsProvider.getIcon(author, Avatar.Sizes.SMALL)
               customResult.addElement(createLookupElement(author, author.username, icon, author.name, userType, AUTHOR_PRIORITY))
-              LOG.error("Error fetching GitLab users for completion", it)
+              reportError(project, vmCompletion, "Error fetching GitLab users for completion", it)
             },
           )
         }
@@ -97,7 +104,7 @@ internal class GitlabMarkdownCompletionContributor : CompletionContributor(), Du
         vm.setSearchPrefix(searchPrefix)
 
         launch {
-          vm.foundProjectUsers.collectUntilCompleted("Error fetching GitLab project users for completion") { users ->
+          vm.foundProjectUsers.collectUntilCompleted(project, vmCompletion, "Error fetching GitLab project users for completion") { users ->
             customResult.addAllElements(users.map {
               val icon = vm.avatarIconsProvider.getIcon(it, Avatar.Sizes.SMALL)
               createLookupElement(it, it.username, icon, it.name, userType, DEFAULT_PRIORITY)
@@ -106,7 +113,7 @@ internal class GitlabMarkdownCompletionContributor : CompletionContributor(), Du
         }
         launch {
           val groupType = GitLabBundle.message("popup.completion.type.group")
-          vm.foundGroups.collectUntilCompleted("Error fetching GitLab groups for completion") { groups ->
+          vm.foundGroups.collectUntilCompleted(project, vmCompletion, "Error fetching GitLab groups for completion") { groups ->
             customResult.addAllElements(groups.map {
               createLookupElement(it, it.path, Groups, it.name, groupType, DEFAULT_PRIORITY)
             })
@@ -117,6 +124,8 @@ internal class GitlabMarkdownCompletionContributor : CompletionContributor(), Du
   }
 
   private suspend fun <T> StateFlow<ComputedResult<List<T>>?>.collectUntilCompleted(
+    project: Project?,
+    vmCompletion: GitLabViewModelWithTextCompletion,
     errorMessage: String,
     onSuccess: (List<T>) -> Unit,
   ) = takeWhile { computedResult ->
@@ -124,11 +133,23 @@ internal class GitlabMarkdownCompletionContributor : CompletionContributor(), Du
       onSuccess(items)
       return@takeWhile false
     }?.onFailure {
-      LOG.error(errorMessage, it)
+      reportError(project, vmCompletion, errorMessage, it)
       return@takeWhile false
     }
     true
   }.collect()
+
+  /**
+   * An API error is no defect of the IDE, so it doesn't get an error report.
+   */
+  private fun reportError(project: Project?, vmCompletion: GitLabViewModelWithTextCompletion, errorMessage: String, error: Throwable) {
+    when {
+      error is GitLabRateLimitExceededException ->
+        if (project != null && vmCompletion.shouldWarnAboutRateLimit(error)) GitLabRateLimitErrorUtil.notifyCompletionFailed(project, error)
+      error is IOException || error is HttpStatusErrorException || GitLabApiUtil.isAuthorizationError(error) -> LOG.warn(errorMessage, error)
+      else -> LOG.error(errorMessage, error)
+    }
+  }
 
   private fun createLookupElement(
     lookupObject: Any,

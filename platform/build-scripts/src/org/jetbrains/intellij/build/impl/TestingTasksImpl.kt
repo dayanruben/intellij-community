@@ -275,7 +275,6 @@ internal class TestingTasksImpl(context: CompilationContext, private val options
     ).forEach(::setPropertyFromPass)
 
     val modules = JpsJavaExtensionService.dependencies(mainModule).recursively().modules.toList()
-    val performanceTestFinder = if (options.isPerformanceTestsOnly) createPerformanceUnitTestFinder(modules) else null
     val hasTests = modules.mapConcurrent {
       if (rootExcludeCondition != null) {
         val contentRoot = it.contentRootsList.urls.firstOrNull()?.let(JpsPathUtil::urlToNioPath)
@@ -292,29 +291,12 @@ internal class TestingTasksImpl(context: CompilationContext, private val options
         }
 
         // same as `com.intellij.tests.JUnit5TeamCityRunner.CommonTestClassesFilter` and `com.intellij.tests.JUnit5TeamCityRunner.BucketingClassNameFilter`
-        if (classNames.any { isTestOfCurrentRun(it, performanceTestFinder) }) return@mapConcurrent true
+        if (classNames.any { TestCaseLoader.isClassNameIncluded(it) && TestCaseLoader.matchesCurrentBucket(it) }) return@mapConcurrent true
       }
 
       false
     }
     return modules.filterIndexed { index, _ -> hasTests[index] }.sortedBy { it.name }
-  }
-
-  /**
-   * The performance check runs before the bucket check.
-   * The bucket check logs a line for each class that the season does not know.
-   */
-  private fun isTestOfCurrentRun(className: String, performanceTestFinder: PerformanceUnitTestFinder?): Boolean {
-    return TestCaseLoader.isClassNameIncluded(className) &&
-           (performanceTestFinder == null || performanceTestFinder.hasPerformanceTest(className)) &&
-           TestCaseLoader.matchesCurrentBucket(className)
-  }
-
-  private fun createPerformanceUnitTestFinder(modules: List<JpsModule>): PerformanceUnitTestFinder {
-    val classpath = modules
-      .flatMap { context.getModuleRuntimeClasspath(module = it, forTests = true) }
-      .distinct()
-    return PerformanceUnitTestFinder(UrlClassLoader.build().files(classpath).get())
   }
 
   private fun runTestsFromGroupsAndPatterns(
@@ -387,9 +369,6 @@ internal class TestingTasksImpl(context: CompilationContext, private val options
               testModule.name != "intellij.python.tests.performance" &&
               mainModule.name != "intellij.clion.main.tests" &&
               !(mainModule.name == "intellij.idea.ultimate.tests.main" && options.testGroups?.split(';')?.contains("COMMUNITY_JAVA_TESTS") == true) &&
-              !(testModule.name == "intellij.idea.ultimate.tests.integration" && options.testGroups?.split(';')?.contains(GroupBasedTestClassFilter.ALL_EXCLUDE_DEFINED) == true) &&
-              !(testModule.name == "intellij.idea.ultimate.codeInsight.tests" && options.testGroups?.split(';')?.contains(GroupBasedTestClassFilter.ALL_EXCLUDE_DEFINED) == true) &&
-              !(testModule.name == "intellij.idea.ultimate.codeInsight.tests.smoke" && options.testGroups?.split(';')?.contains("IdeaSmokeTests") == true) &&
               !(testModule.name == "intellij.gradle.java.tests.integration.eel" && options.testGroups?.split(';')?.contains("GRADLE_ON_EEL_INTEGRATION_TESTS") == true) &&
               !(testModule.name == "intellij.gradle.tests.integration.eel" && options.testGroups?.split(';')?.contains("GRADLE_ON_EEL_INTEGRATION_TESTS") == true) &&
               !(testModule.name == "intellij.maven.integration.tests.docker" && options.testGroups?.split(';')?.contains("MAVEN_IN_DOCKER_INTEGRATION_TESTS") == true)
@@ -1464,13 +1443,6 @@ private val COMMUNITY_AGGREGATOR_JPS_MODULES_ALLOWLIST = setOf(
   "intellij.devkit.themes.tests",
   "intellij.gradle.tests",
   "intellij.platform.jewel.markdown.testing",
-  "intellij.platform.lang.testEntities",
   "intellij.platform.remoteServers.targetsIntegrationTests",
-  "intellij.platform.workspace.storage.testEntities",
-  "intellij.python.test.env.common",
-  "intellij.python.test.env.conda",
-  "intellij.python.test.env.core",
   "intellij.python.test.env.junit4",
-  "intellij.python.test.env.plain",
-  "intellij.python.test.env.uv",
 )

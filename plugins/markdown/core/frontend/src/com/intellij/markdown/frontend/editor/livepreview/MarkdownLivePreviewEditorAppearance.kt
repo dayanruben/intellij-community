@@ -18,18 +18,22 @@ import com.intellij.openapi.editor.event.BulkAwareDocumentListener
 import com.intellij.openapi.editor.ex.EditorEx
 import com.intellij.openapi.editor.ex.SoftWrapChangeListener
 import com.intellij.openapi.editor.ex.util.EditorUtil
+import com.intellij.openapi.editor.impl.EditorHighlightingPredicate
+import com.intellij.openapi.editor.impl.EditorImpl
 import com.intellij.openapi.editor.impl.EditorSettingsState
 import com.intellij.openapi.editor.impl.SettingsImpl
 import com.intellij.openapi.editor.impl.SoftWrapModelImpl
 import com.intellij.openapi.editor.impl.softwrap.CompositeSoftWrapPainter
 import com.intellij.openapi.editor.impl.softwrap.SoftWrapDrawingType
 import com.intellij.openapi.editor.impl.softwrap.SoftWrapPainter
+import com.intellij.openapi.editor.markup.RangeHighlighter
 import com.intellij.openapi.editor.markup.TextAttributes
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.Key
 import com.intellij.openapi.vfs.limits.FileSizeLimit.Companion.getIntellisenseLimit
 import com.intellij.util.concurrency.annotations.RequiresEdt
+import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.text.CharArrayUtil
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.StartupUiUtil
@@ -38,10 +42,13 @@ import org.intellij.plugins.markdown.highlighting.MarkdownHighlighterColors
 import org.intellij.plugins.markdown.lang.MarkdownFileType
 import org.intellij.plugins.markdown.lang.MarkdownTokenTypes
 import org.intellij.plugins.markdown.lang.isAirPrompt
+import org.intellij.plugins.markdown.lang.psi.impl.MarkdownAlertTitle
 import org.intellij.plugins.markdown.settings.MarkdownSettings
 import org.intellij.plugins.markdown.ui.preview.PreviewLAFThemeStyles
 import java.awt.Font
 import java.awt.Graphics
+import java.awt.event.ComponentAdapter
+import java.awt.event.ComponentEvent
 import java.util.function.IntUnaryOperator
 import javax.swing.BorderFactory
 import javax.swing.border.Border
@@ -56,6 +63,7 @@ internal val LIVE_PREVIEW_GRAY_FENCE_KEYS: Set<TextAttributesKey> =
 /**
  * Shows one editor in the UI font at the `Preview font size` and with soft wraps while live preview is on.
  * Hides line numbers, indent guides, the right margin and the line between the gutter and the text while live preview is on.
+ * While live preview is on, hides the gutter icon of an alert title.
  * Adds a padding of three times the font size above the first line while live preview is on, except in a diff.
  * A change of the font size updates the padding.
  * Keeps the caret out of the virtual space after the end of a line while live preview is on.
@@ -68,6 +76,8 @@ internal val LIVE_PREVIEW_GRAY_FENCE_KEYS: Set<TextAttributesKey> =
  * A wrapped code line starts under the code, after the padding of the code fence.
  * While live preview is on, the markers and the language of a code fence are gray and plain, so the header of the block stays quiet.
  * The gray is the color of a line comment.
+ * While live preview is on, the text takes a centered column of 65 font sizes, or the full width of a narrower editor.
+ * The column is centered in the full editor width, so the gutter is a part of the left margin.
  */
 internal class MarkdownLivePreviewEditorAppearance private constructor(
   private val editor: EditorEx,
@@ -108,8 +118,14 @@ internal class MarkdownLivePreviewEditorAppearance private constructor(
       override fun softWrapsChanged() = onSoftWrapsChanged()
       override fun recalculationEnds() = Unit
     })
+    editor.scrollPane.viewport.addComponentListener(object : ComponentAdapter() {
+      override fun componentResized(e: ComponentEvent) = updateTextColumn()
+    })
     editor.addPropertyChangeListener({ event ->
-      if (event.propertyName == EditorEx.PROP_FONT_SIZE_2D && preLivePreviewSettings != null) applyTopPadding()
+      if (event.propertyName == EditorEx.PROP_FONT_SIZE_2D && preLivePreviewSettings != null) {
+        applyTopPadding()
+        updateTextColumn()
+      }
     }, this)
     installSoftWrapPainter()
   }
@@ -127,9 +143,11 @@ internal class MarkdownLivePreviewEditorAppearance private constructor(
       preLivePreviewContentBorder = editor.contentComponent.border
     }
     applyFont()
+    updateTextColumn()
     applyFenceAttributes()
     if (editor.editorKind != EditorKind.DIFF) editor.gutterComponentEx.isPaintBackground = false
     applyTopPadding()
+    (editor as? EditorImpl)?.addHighlightingPredicate(ALERT_GUTTER_ICON_FILTER_KEY, ALERT_GUTTER_ICON_FILTER)
     settings.isLineNumbersShown = false
     settings.isIndentGuidesShown = false
     // The UI font puts the margin column in the middle of the text.
@@ -146,6 +164,7 @@ internal class MarkdownLivePreviewEditorAppearance private constructor(
     editor.setFontSize(UISettingsUtils.getInstance().scaledEditorFontSize)
     val savedSettings = preLivePreviewSettings ?: return
     preLivePreviewSettings = null
+    setTextColumnMargins(0, 0)
     applyFenceAttributes()
     settings.runWithDeferredEditorRefresh {
       for (setting in savedSettings) {
@@ -154,6 +173,7 @@ internal class MarkdownLivePreviewEditorAppearance private constructor(
       }
       editor.gutterComponentEx.isPaintBackground = preLivePreviewGutterBackground
       editor.contentComponent.border = preLivePreviewContentBorder
+      (editor as? EditorImpl)?.removeHighlightingPredicate(ALERT_GUTTER_ICON_FILTER_KEY)
     }
   }
 
@@ -242,10 +262,40 @@ internal class MarkdownLivePreviewEditorAppearance private constructor(
     editor.contentComponent.border = JBUI.Borders.merge(preLivePreviewContentBorder, border, false)
   }
 
+  /** Gives the same margin to both sides of the text column. The left margin includes the base gutter. */
+  private fun updateTextColumn() {
+    if (editor.isDisposed || preLivePreviewSettings == null) return
+    val scrollPane = editor.scrollPane
+    val insets = scrollPane.insets
+    val viewportInsets = scrollPane.viewportBorder?.getBorderInsets(scrollPane) ?: JBUI.emptyInsets()
+    val gutter = editor.gutterComponentEx
+    val baseGutterWidth = gutter.preferredSize.width - gutter.extraGutterWidth
+    val textWidth = (TEXT_COLUMN_WIDTH_EM * editor.colorsScheme.editorFontSize2D).roundToInt()
+    val margin = (scrollPane.width - insets.left - insets.right - viewportInsets.left - viewportInsets.right - textWidth) / 2
+    if (margin <= 0 || (editor as? EditorImpl)?.isInDistractionFreeMode == true) {
+      setTextColumnMargins(0, 0)
+    }
+    else {
+      setTextColumnMargins(maxOf(0, margin - baseGutterWidth), margin)
+    }
+  }
+
+  private fun setTextColumnMargins(left: Int, right: Int) {
+    editor.gutterComponentEx.setExtraGutterWidth(left)
+    (editor.scrollPane as? JBScrollPane)?.extraViewportRightInset = right
+  }
+
   companion object {
     private val KEY = Key.create<MarkdownLivePreviewEditorAppearance>("markdown.live.preview.appearance")
 
     private const val TOP_PADDING_TO_FONT_SIZE = 3f
+
+    /** The width of the text column, in font sizes. */
+    private const val TEXT_COLUMN_WIDTH_EM = 65
+
+    private val ALERT_GUTTER_ICON_FILTER_KEY = Key.create<EditorHighlightingPredicate>("markdown.live.preview.alert.gutter.icon.filter")
+
+    private val ALERT_GUTTER_ICON_FILTER = EditorHighlightingPredicate { it.gutterIconRenderer == null || !it.isAlertTitle() }
 
     /** The settings that live preview changes and restores. */
     private val SAVED_SETTINGS: List<KMutableProperty1<EditorSettingsState, Boolean>> = listOf(
@@ -271,6 +321,12 @@ internal class MarkdownLivePreviewEditorAppearance private constructor(
       }
     }
   }
+}
+
+private fun RangeHighlighter.isAlertTitle(): Boolean {
+  if (!isValid) return false
+  val text = document.immutableCharSequence.subSequence(startOffset, endOffset)
+  return text.startsWith("[!") && MarkdownAlertTitle.AlertType.fromTitleText(text) != null
 }
 
 private class MarkdownLivePreviewSoftWrapPainter(

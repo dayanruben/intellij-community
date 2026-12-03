@@ -270,6 +270,14 @@ public final class BazelTestRun {
    * interceptor, and exits with 1 when a test failed.
    */
   public static void executeTestPlan(Launcher launcher, TestPlan testPlan, Path xmlOutputFile) throws IOException {
+    executeTestPlan(launcher, testPlan, xmlOutputFile, false);
+  }
+
+  /**
+   * As {@link #executeTestPlan(Launcher, TestPlan, Path)}. With {@code rerunFailed}, the failed tests run once more
+   * through {@link FailedTestRerun}, and a test fails the run only when its last attempt fails.
+   */
+  public static void executeTestPlan(Launcher launcher, TestPlan testPlan, Path xmlOutputFile, boolean rerunFailed) throws IOException {
     var testExecutionListeners = getTestExecutionListeners();
     // Add shutdown hook for SM listener to handle interrupts
     IjSmTestExecutionListener smListener = null;
@@ -281,22 +289,26 @@ public final class BazelTestRun {
       Runtime.getRuntime().addShutdownHook(new Thread(() -> finalSmListener.closeForInterrupt(), "IjSmTestExecutionListenerShutdownHook"));
     }
 
+    boolean failed;
     try (var bazelJUnitOutputListener = new BazelJUnitOutputListener(xmlOutputFile)) {
       Runtime.getRuntime()
         .addShutdownHook(
           new Thread(() -> bazelJUnitOutputListener.closeForInterrupt(), "BazelJUnitOutputListenerShutdownHook")
         );
-      testExecutionListeners.add(bazelJUnitOutputListener);
+      testExecutionListeners.add(rerunFailed ? FailedTestRerun.reportKeepingApplication(bazelJUnitOutputListener) : bazelJUnitOutputListener);
       TestExecutionResultInterceptor interceptor = loadTestExecutionResultInterceptor();
       Stream<InterceptingTestExecutionListener> listeners =
         testExecutionListeners.stream().map(it -> new InterceptingTestExecutionListener(it, interceptor));
 
       launcher.registerTestExecutionListeners(listeners.toArray(TestExecutionListener[]::new));
       launcher.execute(testPlan);
+      if (rerunFailed) {
+        FailedTestRerun.rerun(launcher, testPlan, bazelJUnitOutputListener, System.err);
+      }
+      failed = bazelJUnitOutputListener.hasTestsWithThrowableResults();
     }
 
-    if (testExecutionListeners.stream()
-      .anyMatch(l -> l instanceof BazelJUnitOutputListener && ((BazelJUnitOutputListener)l).hasTestsWithThrowableResults())) {
+    if (failed) {
       System.err.println("Some tests failed");
       System.exit(EXIT_CODE_TEST_FAILURE_OTHER);
     }

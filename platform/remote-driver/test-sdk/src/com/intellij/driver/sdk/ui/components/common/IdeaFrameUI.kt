@@ -282,18 +282,10 @@ open class IdeaFrameUI(data: ComponentData) : WindowUiComponent(data) {
       .getOrDefault(default)
 
   @ManualWaitForIndicators
+  @Deprecated("Call Driver.waitForIndicators(timeout), preferably waitSmartLongEnough = false.",
+              ReplaceWith("driver.waitForIndicators(timeout)", "com.intellij.driver.sdk.waitForIndicators"))
   fun waitForIndicators(timeout: Duration = 5.minutes) {
     driver.waitForIndicators(::project, timeout)
-  }
-
-  @ManualWaitForIndicators
-  @ApiStatus.Internal
-  @Deprecated("The Driver brings the frame to the front once after the IDE start. A test calls waitForIndicators only.",
-              ReplaceWith("waitForIndicators(timeout)"))
-  @OptIn(ManualEnsureFocused::class)
-  fun waitForIndicatorsAndEnsureFocused(timeout: Duration = 5.minutes) {
-    waitForIndicators(timeout)
-    ensureFocused()
   }
 
   /**

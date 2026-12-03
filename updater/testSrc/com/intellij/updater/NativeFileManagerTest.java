@@ -1,4 +1,4 @@
-// Copyright 2000-2024 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
+// Copyright 2000-2026 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package com.intellij.updater;
 
 import org.junit.jupiter.api.Test;
@@ -23,7 +23,7 @@ class NativeFileManagerTest {
     var testFile = Files.writeString(tempDir.resolve("process-locked-test.tmp"), "");
     var process = startProcessHoldingFile(testFile);
     try {
-      var holders = NativeFileManager.getProcessesUsing(testFile.toFile()).stream().mapToLong(p -> (long)p.pid).toArray();
+      var holders = NativeFileManager.getProcessesUsing(testFile).stream().mapToLong(NativeFileManager.Process::pid).toArray();
       assertThat(holders).containsExactly(process.pid());
     }
     finally {
@@ -31,7 +31,7 @@ class NativeFileManagerTest {
       process.waitFor();
     }
 
-    assertThat(NativeFileManager.getProcessesUsing(testFile.toFile())).isEmpty();
+    assertThat(NativeFileManager.getProcessesUsing(testFile)).isEmpty();
   }
 
   @Test void moreProcessesThanBufferSize() throws IOException, InterruptedException {
@@ -47,7 +47,7 @@ class NativeFileManagerTest {
     }
     try {
       var expectedPids = Arrays.stream(processes).mapToLong(Process::pid).toArray();
-      var holders = NativeFileManager.getProcessesUsing(testFile.toFile(), bufferSize).stream().mapToLong(p -> (long)p.pid).toArray();
+      var holders = NativeFileManager.getProcessesUsing(testFile, bufferSize).stream().mapToLong(NativeFileManager.Process::pid).toArray();
       assertThat(holders).hasSize(processCount).contains(expectedPids);
     }
     finally {
@@ -57,13 +57,14 @@ class NativeFileManagerTest {
       }
     }
 
-    assertThat(NativeFileManager.getProcessesUsing(testFile.toFile())).isEmpty();
+    assertThat(NativeFileManager.getProcessesUsing(testFile)).isEmpty();
   }
 
   private static Process startProcessHoldingFile(Path file) throws IOException {
     var command = String.format(
       "$handle = [IO.File]::Open('%s', [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::ReadWrite); Write-Output 'ok'; Start-Sleep 10",
-      file);
+      file
+    );
     var process = new ProcessBuilder("powershell.exe", "-Command", command).start();
 
     // Now, synchronize with the holder process: it will print "ok" after it got the file handle.

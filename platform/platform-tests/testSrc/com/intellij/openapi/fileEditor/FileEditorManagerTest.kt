@@ -117,11 +117,13 @@ import com.intellij.psi.impl.FakePsiElement
 import com.intellij.testFramework.BinaryLightVirtualFile
 import com.intellij.testFramework.DumbModeTestUtils
 import com.intellij.testFramework.EditorTestUtil
+import com.intellij.testFramework.FakeTechnologyFilterBase
 import com.intellij.testFramework.HeavyPlatformTestCase
 import com.intellij.testFramework.IndexingTestUtil
 import com.intellij.testFramework.LightVirtualFile
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.VfsTestUtil
+import com.intellij.testFramework.awaitPendingEditorOpen
 import com.intellij.testFramework.common.timeoutRunBlocking
 import com.intellij.testFramework.common.waitUntil
 import com.intellij.testFramework.executeSomeCoroutineTasksAndDispatchAllInvocationEvents
@@ -957,6 +959,37 @@ class FileEditorManagerTest {
     }
   }
 
+  @Test
+  fun testPsiFileNavigationDoesNotBlockEdt(): Unit = timeoutRunBlocking {
+    val file = getSourceFile("1.txt")
+    val started = CompletableDeferred<Unit>()
+    val proceed = CompletableDeferred<Unit>()
+    registerGatedProvider(file, started, proceed)
+    // a PSI file gives a raw request
+    val request = readAction {
+      assertThatNotNull(assertThatNotNull(PsiManager.getInstance(project).findFile(file)).navigationRequest())
+    }
+    val navigation = async {
+      NavigationService.getInstance(project).navigate(request)
+    }
+    try {
+      started.await()
+      withContext(Dispatchers.EDT) {
+        assertThat(navigation.isCompleted).isFalse()
+        assertThat(Thread.currentThread().stackTrace.map { it.methodName }).doesNotContain(::blockingWaitForCompositeFileOpen.name)
+      }
+      proceed.complete(Unit)
+      navigation.await()
+      withContext(Dispatchers.EDT) {
+        assertThat(manager.isFileOpen(file)).isTrue()
+      }
+    }
+    finally {
+      proceed.complete(Unit)
+      navigation.cancelAndJoin()
+    }
+  }
+
   @ParameterizedTest
   @CsvSource("false,false", "false,true", "true,false", "true,true")
   fun testProjectViewFileNodeNavigationDoesNotBlockEdt(subclass: Boolean, requestFocus: Boolean): Unit = timeoutRunBlocking {
@@ -1118,6 +1151,24 @@ class FileEditorManagerTest {
         EditorTestUtil.waitForLoading(editor)
         assertThat(manager.selectedFiles).containsExactly(file)
         assertThat(editor.caretModel.offset).isEqualTo(3)
+      }
+    }
+    finally {
+      withContext(Dispatchers.EDT) { manager.closeFile(file) }
+    }
+  }
+
+  @Test
+  fun testRequestNavigateIsPendingEditorOpen(): Unit = timeoutRunBlocking {
+    val file = LightVirtualFile("pending.txt", PlainTextFileType.INSTANCE, "abcdef")
+    try {
+      withContext(Dispatchers.EDT) {
+        OpenFileDescriptor(project, file, 3).requestNavigate(true)
+      }
+      // the wait does not take the future of the request
+      project.awaitPendingEditorOpen()
+      withContext(Dispatchers.EDT) {
+        assertThat(manager.selectedFiles).containsExactly(file)
       }
     }
     finally {
@@ -3511,7 +3562,7 @@ internal fun dispatchOpenInRightSplitGesture(disposable: Disposable, action: () 
  * A [TechnologyFilter] that keeps [module] from [project] while it is blocked, see [setBlocked].
  * A change publishes [TechnologyFilter.TOPIC] in a write action on the EDT, as the product filter does.
  */
-private class TechnologyFilterForTest(private val project: Project) : TechnologyFilter {
+private class TechnologyFilterForTest(private val project: Project) : FakeTechnologyFilterBase() {
   val module: PluginDescriptor = DefaultPluginDescriptor(PluginId.getId("test.file.editor.tech"), FileEditorManagerTest::class.java.classLoader)
 
   @Volatile
@@ -3523,6 +3574,7 @@ private class TechnologyFilterForTest(private val project: Project) : Technology
 
   fun setBlocked(blocked: Boolean) {
     isBlocked = blocked
+    incModificationCount()
     val publisher = ApplicationManager.getApplication().messageBus.syncPublisher(TechnologyFilter.TOPIC)
     runWriteAction {
       publisher.applicabilityChanged(project)

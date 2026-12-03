@@ -1,6 +1,7 @@
 // Copyright 2000-2026 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package org.intellij.plugins.markdown.ui.preview
 
+import com.intellij.icons.AllIcons
 import com.intellij.ide.ui.LafManager
 import com.intellij.ide.ui.LafManagerListener
 import com.intellij.ide.ui.UISettingsUtils
@@ -21,6 +22,10 @@ import com.intellij.openapi.editor.actions.AbstractToggleUseSoftWrapsAction
 import com.intellij.openapi.editor.colors.EditorColorsManager
 import com.intellij.openapi.editor.ex.EditorEx
 import com.intellij.openapi.editor.ex.EditorSettingsExternalizable
+import com.intellij.openapi.editor.impl.DocumentMarkupModel
+import com.intellij.openapi.editor.markup.GutterIconRenderer
+import com.intellij.openapi.editor.markup.HighlighterLayer
+import com.intellij.openapi.editor.markup.HighlighterTargetArea
 import com.intellij.openapi.editor.impl.SoftWrapModelImpl
 import com.intellij.openapi.editor.impl.softwrap.SoftWrapDrawingType
 import com.intellij.openapi.fileEditor.FileEditor
@@ -41,6 +46,7 @@ import com.intellij.testFramework.junit5.TestApplication
 import com.intellij.testFramework.junit5.TestDisposable
 import com.intellij.testFramework.junit5.fixture.projectFixture
 import com.intellij.ui.JBSplitter
+import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.StartupUiUtil
 import com.intellij.util.ui.UIUtil
@@ -58,6 +64,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import java.awt.Dimension
 import java.awt.Insets
+import javax.swing.Icon
 import javax.swing.JComponent
 import javax.swing.JPanel
 import kotlin.math.roundToInt
@@ -360,6 +367,35 @@ class MarkdownEditorWithPreviewLivePreviewTest {
   }
 
   @Test
+  fun testLivePreviewLayoutCentersTheTextColumn(): Unit = timeoutRunBlocking {
+    withContext(Dispatchers.EDT) {
+      val editorWithPreview = createEditor()
+      val editor = editorWithPreview.editor as EditorEx
+      val gutter = editor.gutterComponentEx
+
+      editorWithPreview.setLivePreviewLayout()
+      editorWithPreview.waitForFont(StartupUiUtil.labelFont.fontName)
+      val textWidth = (65 * editor.colorsScheme.editorFontSize2D).roundToInt()
+
+      editor.layOutScrollPane(textWidth / 2)
+      assertEquals(0, gutter.extraGutterWidth, "A narrow editor must show the text across its full width")
+      assertEquals(0, editor.extraViewportRightInset(), "A narrow editor must show the text across its full width")
+
+      editor.layOutScrollPane(textWidth + 400)
+      val right = editor.extraViewportRightInset()
+      assertTrue(right > 0, "A wide editor must reserve the width on the right of the text column")
+      assertEquals(right, gutter.preferredSize.width, "The gutter must be as wide as the right margin")
+      val visibleWidth = editor.scrollingModel.visibleArea.width
+      assertTrue(visibleWidth - textWidth in 0..1, "The visible area must be 65 font sizes wide ($visibleWidth and $textWidth)")
+
+      editorWithPreview.setLayout(Layout.SHOW_EDITOR)
+      editorWithPreview.waitForFont(EditorColorsManager.getInstance().globalScheme.editorFontName)
+      assertEquals(0, gutter.extraGutterWidth, "Editor Only must remove the extra gutter width")
+      assertEquals(0, editor.extraViewportRightInset(), "Editor Only must remove the extra viewport inset")
+    }
+  }
+
+  @Test
   fun testLivePreviewLayoutHidesAndRestoresGuides(): Unit = timeoutRunBlocking {
     withContext(Dispatchers.EDT) {
       val editorWithPreview = createEditor()
@@ -396,6 +432,32 @@ class MarkdownEditorWithPreviewLivePreviewTest {
           assertEquals(!lineNumbersShown, editor.settings.isIndentGuidesShown)
           assertEquals(lineNumbersShown, editor.settings.isRightMarginShown)
           assertEquals(lineNumbersShown, editor.settings.isVirtualSpace)
+        }
+      }
+    }
+  }
+
+  @Test
+  fun testLivePreviewHidesOnlyTheAlertGutterIcon() {
+    myFixture.configureByText("alert.md", "> [!NOTE]\n> Content\n")
+    myFixture.doHighlighting()
+    timeoutRunBlocking {
+      withContext(Dispatchers.EDT) {
+        DocumentMarkupModel.forDocument(myFixture.editor.document, myFixture.project, true)
+          .addRangeHighlighter(0, 0, HighlighterLayer.ADDITIONAL_SYNTAX, null, HighlighterTargetArea.LINES_IN_RANGE)
+          .gutterIconRenderer = OtherGutterIcon
+        val editorWithPreview = createEditor()
+        val allIcons = setOf(AllIcons.General.BalloonInformation, OtherGutterIcon.icon)
+        assertEquals(allIcons, editorWithPreview.gutterIcons())
+
+        editorWithPreview.setLivePreviewLayout()
+        waitFor({ "The gutter shows ${editorWithPreview.gutterIcons()} in live preview" }) {
+          editorWithPreview.gutterIcons() == setOf(OtherGutterIcon.icon)
+        }
+
+        editorWithPreview.setLayout(Layout.SHOW_EDITOR)
+        waitFor({ "The gutter shows ${editorWithPreview.gutterIcons()} after live preview" }) {
+          editorWithPreview.gutterIcons() == allIcons
         }
       }
     }
@@ -640,6 +702,13 @@ class MarkdownEditorWithPreviewLivePreviewTest {
     }
   }
 
+  private fun MarkdownEditorWithPreview.gutterIcons(): Set<Icon> {
+    val editor = editor as EditorEx
+    return (0..editor.offsetToVisualLine(editor.document.textLength, false))
+      .flatMap { editor.gutterComponentEx.getGutterRenderers(it) }
+      .mapTo(HashSet()) { it.icon }
+  }
+
   private fun MarkdownEditorWithPreview.topPadding(): Int = (editor.colorsScheme.editorFontSize2D * 3).roundToInt()
 
   private fun MarkdownEditorWithPreview.waitForSoftWraps(enabled: Boolean) {
@@ -653,6 +722,17 @@ class MarkdownEditorWithPreviewLivePreviewTest {
       editor.settings.isUseCustomSoftWrapIndent == enabled
     }
   }
+
+  /** Lays out the scroll pane at [width] until the extra gutter width that the layout causes is laid out too. */
+  private fun EditorEx.layOutScrollPane(width: Int) {
+    scrollPane.setSize(width, 500)
+    repeat(4) {
+      scrollPane.doLayout()
+      PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+    }
+  }
+
+  private fun EditorEx.extraViewportRightInset(): Int = (scrollPane as JBScrollPane).extraViewportRightInset
 
   private fun waitFor(message: () -> String, condition: () -> Boolean) {
     PlatformTestUtil.waitWithEventsDispatching(message, condition, TIMEOUT_SECONDS)
@@ -683,6 +763,12 @@ class MarkdownEditorWithPreviewLivePreviewTest {
     val event = TestActionEvent.createTestEvent(action, context)
     ActionUtil.updateAction(action, event)
     return event.presentation.isVisible
+  }
+
+  private object OtherGutterIcon : GutterIconRenderer() {
+    override fun getIcon(): Icon = AllIcons.General.Add
+    override fun equals(other: Any?): Boolean = other === this
+    override fun hashCode(): Int = 0
   }
 
   private class StubHtmlPanelProvider : MarkdownHtmlPanelProvider() {

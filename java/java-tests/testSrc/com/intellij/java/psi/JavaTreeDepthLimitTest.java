@@ -1,6 +1,7 @@
 // Copyright 2000-2026 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package com.intellij.java.psi;
 
+import com.intellij.codeInsight.daemon.impl.TestDaemonCodeAnalyzerImpl;
 import com.intellij.ide.highlighter.JavaFileType;
 import com.intellij.openapi.command.WriteCommandAction;
 import com.intellij.openapi.command.undo.UndoUtil;
@@ -15,6 +16,7 @@ import com.intellij.psi.PsiFileFactory;
 import com.intellij.psi.PsiJavaFile;
 import com.intellij.psi.PsiMethod;
 import com.intellij.psi.impl.DocumentCommitThread;
+import com.intellij.psi.impl.PsiDocumentManagerEx;
 import com.intellij.psi.impl.TreeDepthMarkCheck;
 import com.intellij.psi.impl.source.tree.LazyParseableElement;
 import com.intellij.psi.text.BlockSupport;
@@ -100,6 +102,9 @@ public class JavaTreeDepthLimitTest {
   public void checkHoldsNoFile() {
     EdtTestUtil.runInEdtAndWait(() -> {
       GCWatcher watcher = createRegisteredFile();
+      // The daemon handles the change of the file in the background: its flush iterates the file status map with the document of the file,
+      // so it holds the file until the flush ends.
+      new TestDaemonCodeAnalyzerImpl(fixture.get().getProject()).waitForUpdateFileStatusBackgroundQueueInTests();
       watcher.ensureCollected();
       assertEquals(0, getCheck().registeredFileCount(), "the registered files after the collection of the file");
     });
@@ -120,6 +125,8 @@ public class JavaTreeDepthLimitTest {
     assertNotNull(document);
     // The undo manager holds the file of an undoable change.
     UndoUtil.disableUndoFor(document);
+    // A background commit of the change holds the file until its commit job ends.
+    ((PsiDocumentManagerEx)documentManager).disableBackgroundCommit(fixture.get().getTestRootDisposable());
     WriteCommandAction.runWriteCommandAction(project, () -> document.insertString(0, " "));
     documentManager.commitDocument(document);
     assertEquals(1, getCheck().registeredFileCount(), "the registered files after the commit");

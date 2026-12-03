@@ -20,7 +20,9 @@ import com.intellij.refactoring.introduceField.ElementToWorkOn;
 import com.intellij.refactoring.introduceVariable.IntroduceVariableBase.IntroduceVariableResult;
 import com.intellij.refactoring.introduceVariable.IntroduceVariableBase.JavaReplaceChoice;
 import com.intellij.refactoring.introduceVariable.JavaIntroduceVariableModCommandService.ToVariableContext.OccurrenceChoice;
+import com.intellij.refactoring.rename.JavaTemplateRenameUtil;
 import com.intellij.util.containers.ContainerUtil;
+import com.siyeh.ig.psiutils.VariableAccessUtils;
 import com.siyeh.ig.psiutils.VariableNameGenerator;
 import org.jetbrains.annotations.Nls;
 import org.jetbrains.annotations.NotNull;
@@ -63,19 +65,20 @@ public final class JavaIntroduceVariableModCommandServiceImpl extends JavaIntrod
                                                       @NotNull IntroduceSite site,
                                                       @NotNull ToVariableContext analysis,
                                                       @Nls @Nullable String familyName,
+                                                      @NotNull RenameMode renameMode,
                                                       @Nullable String declaredTypeFqn) {
     if (!(analysis instanceof ToVariableContext.Available(@Nls String title, List<OccurrenceChoice> choices))) {
       return errorCommand(analysis);
     }
     if (choices.size() == 1) {
-      return introduceVariableCommand(context, site, choices.getFirst().index(), declaredTypeFqn);
+      return introduceVariableCommand(context, site, choices.getFirst().index(), renameMode, declaredTypeFqn);
     }
     //noinspection DialogTitleCapitalization
     return ModCommand.chooseAction(
       title != null ? title : RefactoringBundle.message("replace.multiple.occurrences.found"),
       ContainerUtil.map(choices, choice -> ModCommandAction
         .of(choice.description(), familyName,
-            pickedContext -> introduceVariableCommand(pickedContext, site, choice.index(), declaredTypeFqn))
+            pickedContext -> introduceVariableCommand(pickedContext, site, choice.index(), renameMode, declaredTypeFqn))
         .withPresentation(presentation -> presentation.withHighlighting(choice.occurrences().toArray(TextRange.EMPTY_ARRAY)))));
   }
 
@@ -89,16 +92,22 @@ public final class JavaIntroduceVariableModCommandServiceImpl extends JavaIntrod
   private static @NotNull ModCommand introduceVariableCommand(@NotNull ActionContext context,
                                                               @NotNull IntroduceSite site,
                                                               int choiceIndex,
+                                                              @NotNull RenameMode renameMode,
                                                               @Nullable String declaredTypeFqn) {
     Consumer<@NotNull ModPsiUpdater> action = updater -> {
       PsiExpression expression = site.locate(updater);
       if (expression == null) return;
       PsiVariable variable = introduceVariable(expression, choiceIndex, declaredTypeFqn);
       if (variable == null) return;
-      updater.rename(variable, new VariableNameGenerator(variable, VariableKind.LOCAL_VARIABLE)
+      List<String> names = new VariableNameGenerator(variable, VariableKind.LOCAL_VARIABLE)
         .byExpression(variable.getInitializer())
         .byType(variable.getType())
-        .generateAll(true));
+        .generateAll(true);
+      switch (renameMode) {
+        case INLINE -> updater.rename(variable, names);
+        case TEMPLATE -> JavaTemplateRenameUtil.renameInTemplate(updater, variable,
+                                                                 VariableAccessUtils.getVariableReferences(variable), names);
+      }
     };
     return site.psiUpdate(context, action);
   }

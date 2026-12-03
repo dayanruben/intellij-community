@@ -68,6 +68,11 @@ final class EditorSizeManager implements PrioritizedDocumentListener, Disposable
   private final IntList myLineWidths = new IntArrayList(); // cached widths of visual lines (in pixels)
                                                                   // negative value means an estimated (not precise) width
                                                                   // UNKNOWN_WIDTH(Integer.MAX_VALUE) means no value
+  /**
+   * The number of estimated widths in {@link #myLineWidths}. When it is 0, a text layout changes no cached width.
+   * {@link #setLineWidth} and {@link #removeLineWidths} keep the number. A new line gets the width 0, which is not an estimated width.
+   */
+  private int myEstimatedWidthCount;
   private boolean myWidthIsValid = true;
   private int myWidthInPixels;
   private @Nullable Dimension myCachedSizeForInlayBatch;
@@ -193,7 +198,7 @@ final class EditorSizeManager implements PrioritizedDocumentListener, Disposable
     int startOffset = region.getStartOffset();
     if (myFoldingModel.getCollapsedRegionAtOffset(startOffset) != region) return;
     int visualLine = myView.offsetToVisualLine(startOffset, false);
-    myLineWidths.set(visualLine, region.getWidthInPixels());
+    setLineWidth(visualLine, region.getWidthInPixels());
     invalidateWidth(visualLine, visualLine);
   }
 
@@ -478,10 +483,27 @@ final class EditorSizeManager implements PrioritizedDocumentListener, Disposable
     }
     assertValidState();
     DocumentText document = myDocument.getDocumentText();
-    VisualLinesIterator iterator = new VisualLinesIterator(document, myView, startVisualLine);
     int maxWidth = 0;
     int largestLineNumber = 0;
     int caretVisualLine = myCaretModel.getVisualPosition().line;
+    // The cached widths up to the first line to measure need no iterator. The iterator starts at that line.
+    int firstLineToMeasure = startVisualLine;
+    if (shouldUseLineWidthCache()) {
+      for (; firstLineToMeasure < myLineWidths.size(); firstLineToMeasure++) {
+        int width = getCachedLineWidth(firstLineToMeasure, firstLineToMeasure != caretVisualLine);
+        if (width == UNKNOWN_WIDTH) {
+          break;
+        }
+        if (width > maxWidth) {
+          maxWidth = width;
+          largestLineNumber = firstLineToMeasure;
+        }
+        if (firstLineToMeasure >= endVisualLine) {
+          return new IntPair(maxWidth, largestLineNumber);
+        }
+      }
+    }
+    VisualLinesIterator iterator = new VisualLinesIterator(document, myView, firstLineToMeasure);
     while (!iterator.atEnd()) {
       int visualLine = iterator.getVisualLine();
       int width = getVisualLineWidth(iterator, visualLine != caretVisualLine);
@@ -499,9 +521,9 @@ final class EditorSizeManager implements PrioritizedDocumentListener, Disposable
     assert !visualLinesIterator.atEnd();
     int visualLine = visualLinesIterator.getVisualLine();
     boolean useCache = shouldUseLineWidthCache();
-    int cached = useCache ? myLineWidths.getInt(visualLine) : UNKNOWN_WIDTH;
-    if (cached != UNKNOWN_WIDTH && (cached >= 0 || allowQuickCalculation)) {
-      return Math.abs(cached);
+    int cached = useCache ? getCachedLineWidth(visualLine, allowQuickCalculation) : UNKNOWN_WIDTH;
+    if (cached != UNKNOWN_WIDTH) {
+      return cached;
     }
     Ref<Boolean> evaluatedQuick = Ref.create(Boolean.FALSE);
     DocumentText document = myDocument.getDocumentText();
@@ -511,9 +533,46 @@ final class EditorSizeManager implements PrioritizedDocumentListener, Disposable
       allowQuickCalculation ? () -> evaluatedQuick.set(Boolean.TRUE) : null
     );
     if (useCache) {
-      myLineWidths.set(visualLine, evaluatedQuick.get() ? -width : width);
+      setLineWidth(visualLine, evaluatedQuick.get() ? -width : width);
     }
     return width;
+  }
+
+  /**
+   * Gives the cached width of the visual line {@code visualLine}, or {@link #UNKNOWN_WIDTH} when the cache has no width to use.
+   * The cache gives an estimated width only when {@code allowQuickCalculation} is true.
+   */
+  private int getCachedLineWidth(int visualLine, boolean allowQuickCalculation) {
+    int cached = myLineWidths.getInt(visualLine);
+    if (cached == UNKNOWN_WIDTH || cached < 0 && !allowQuickCalculation) {
+      return UNKNOWN_WIDTH;
+    }
+    return Math.abs(cached);
+  }
+
+  /**
+   * Stores {@code width} as the cached width of the visual line {@code visualLine}. A negative width is an estimated width.
+   */
+  private void setLineWidth(int visualLine, int width) {
+    int oldWidth = myLineWidths.set(visualLine, width);
+    if (oldWidth < 0) {
+      myEstimatedWidthCount--;
+    }
+    if (width < 0) {
+      myEstimatedWidthCount++;
+    }
+  }
+
+  /**
+   * Removes the cached widths of the visual lines from {@code fromVisualLine}, inclusive, to {@code toVisualLine}, exclusive.
+   */
+  private void removeLineWidths(int fromVisualLine, int toVisualLine) {
+    for (int i = fromVisualLine; i < toVisualLine; i++) {
+      if (myLineWidths.getInt(i) < 0) {
+        myEstimatedWidthCount--;
+      }
+    }
+    myLineWidths.removeElements(fromVisualLine, toVisualLine);
   }
 
   private int calculateLineWidth(@NotNull DocumentText document, @NotNull VisualLinesIterator iterator, @Nullable Runnable quickEvaluationListener) {
@@ -629,10 +688,10 @@ final class EditorSizeManager implements PrioritizedDocumentListener, Disposable
       myLineWidths.addAll(startVisualLine, IntArrayList.wrap(newEntries));
     }
     else if (lineDiff < 0) {
-      myLineWidths.removeElements(startVisualLine, startVisualLine - lineDiff);
+      removeLineWidths(startVisualLine, startVisualLine - lineDiff);
     }
     for (int i = startVisualLine; i <= endVisualLine && i < myLineWidths.size(); i++) {
-      myLineWidths.set(i, UNKNOWN_WIDTH);
+      setLineWidth(i, UNKNOWN_WIDTH);
     }
   }
 
@@ -680,7 +739,7 @@ final class EditorSizeManager implements PrioritizedDocumentListener, Disposable
   }
 
   private void onTextLayoutPerformed(int logicalLine, int startOffset, int endOffset) {
-    if (checkDirty()) {
+    if (checkDirty() || myEstimatedWidthCount == 0) {
       return;
     }
     boolean purePaintingMode = myEditor.isPurePaintingMode();
@@ -701,7 +760,7 @@ final class EditorSizeManager implements PrioritizedDocumentListener, Disposable
       boolean sizeInvalidated = false;
       for (int i = startVisualLine; i <= endVisualLine; i++) {
         if (myLineWidths.getInt(i) < 0) {
-          myLineWidths.set(i, UNKNOWN_WIDTH);
+          setLineWidth(i, UNKNOWN_WIDTH);
           sizeInvalidated = true;
         }
       }
@@ -776,10 +835,10 @@ final class EditorSizeManager implements PrioritizedDocumentListener, Disposable
         myLineWidths.addAll(IntArrayList.wrap(new int[lineDiff]));
       }
       else if (lineDiff < 0) {
-        myLineWidths.removeElements(visibleLineCount, visibleLineCount - lineDiff);
+        removeLineWidths(visibleLineCount, visibleLineCount - lineDiff);
       }
       for (int i = 0; i < visibleLineCount; i++) {
-        myLineWidths.set(i, UNKNOWN_WIDTH);
+        setLineWidth(i, UNKNOWN_WIDTH);
       }
       invalidateWidth(0, Integer.MAX_VALUE);
       myDirty = false;
@@ -796,6 +855,7 @@ final class EditorSizeManager implements PrioritizedDocumentListener, Disposable
            ", widest block inlay is valid: " + myWidestBlockInlayValid +
            ", invalid visual lines: [" + myStartInvalidLine + ", " + myEndInvalidLine + "]" +
            ", max line with extension width: " + myMaxLineWithExtensionWidth +
+           ", estimated widths: " + myEstimatedWidthCount +
            ", line widths: " + myLineWidths + "]";
   }
 
@@ -837,10 +897,21 @@ final class EditorSizeManager implements PrioritizedDocumentListener, Disposable
     return (myCaretModel instanceof CaretModelImpl impl) && impl.isIteratingOverCarets();
   }
 
+  private void assertCorrectEstimatedWidthCount() {
+    int count = 0;
+    for (int visualLine = 0; visualLine < myLineWidths.size(); visualLine++) {
+      if (myLineWidths.getInt(visualLine) < 0) {
+        count++;
+      }
+    }
+    assert count == myEstimatedWidthCount : "Wrong count of estimated widths, kept: " + myEstimatedWidthCount + ", actual: " + count;
+  }
+
   @TestOnly
   void validateState() {
     assertValidState();
     assertCorrectCachedWidths();
+    assertCorrectEstimatedWidthCount();
   }
 
   /**

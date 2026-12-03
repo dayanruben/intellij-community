@@ -1,4 +1,4 @@
-// Copyright 2000-2021 JetBrains s.r.o. Use of this source code is governed by the Apache 2.0 license that can be found in the LICENSE file.
+// Copyright 2000-2026 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package org.jetbrains.plugins.javaFX.wizard
 
 import com.intellij.icons.AllIcons
@@ -24,12 +24,17 @@ import com.intellij.ide.starters.shared.StarterLanguage
 import com.intellij.ide.starters.shared.StarterProjectType
 import com.intellij.ide.starters.shared.StarterTestRunner
 import com.intellij.openapi.project.ProjectManager
-import com.intellij.openapi.projectRoots.JavaSdk
 import com.intellij.openapi.projectRoots.Sdk
 import com.intellij.pom.java.LanguageLevel
 import com.intellij.util.lang.JavaVersion
 import org.jetbrains.plugins.javaFX.JavaFXBundle
 import javax.swing.Icon
+
+/** Maps a library ID to the first JDK version of each release train that the version catalog defines for it. */
+private val LIBRARY_RELEASE_TRAINS: Map<String, List<Int>> = mapOf(
+  "fxgl" to listOf(11, 17, 21, 25),
+  "tilesfx" to listOf(11, 17, 21),
+)
 
 internal class JavaFxModuleBuilder : StarterModuleBuilder() {
   override fun getBuilderId(): String = "javafx"
@@ -115,8 +120,7 @@ internal class JavaFxModuleBuilder : StarterModuleBuilder() {
   override fun getGeneratorContextProperties(sdk: Sdk?, dependencyConfig: DependencyConfig): Map<String, String> {
     val properties = HashMap(super.getGeneratorContextProperties(sdk, dependencyConfig))
 
-    val sdkVersion = sdk?.let { JavaSdk.getInstance().getVersion(it) }
-    val sdkFeatureVersion = sdkVersion?.maxLanguageLevel?.feature()
+    val sdkFeatureVersion = selectedJdkVersion?.maxLanguageLevel?.feature()
 
     if (sdkFeatureVersion == null) {
       properties["javafx.version"] = getUnknownFxVersion(dependencyConfig)
@@ -126,7 +130,22 @@ internal class JavaFxModuleBuilder : StarterModuleBuilder() {
       properties["javafx.version"] = targetVersion ?: getUnknownFxVersion(dependencyConfig)
     }
 
+    for ([libraryId, firstJdkVersions] in LIBRARY_RELEASE_TRAINS) {
+      getReleaseTrainVersion(libraryId, firstJdkVersions, dependencyConfig)?.let { properties["$libraryId.version"] = it }
+    }
+
     return properties
+  }
+
+  override fun getLibraryVersion(library: Library, dependencyConfig: DependencyConfig): String? {
+    val firstJdkVersions = LIBRARY_RELEASE_TRAINS[library.id] ?: return super.getLibraryVersion(library, dependencyConfig)
+    return getReleaseTrainVersion(library.id, firstJdkVersions, dependencyConfig)
+  }
+
+  private fun getReleaseTrainVersion(libraryId: String, firstJdkVersions: List<Int>, dependencyConfig: DependencyConfig): String? {
+    val sdkFeatureVersion = selectedJdkVersion?.maxLanguageLevel?.feature() ?: 0
+    val releaseTrain = firstJdkVersions.lastOrNull { it <= sdkFeatureVersion } ?: firstJdkVersions.first()
+    return dependencyConfig.properties["$libraryId$releaseTrain.version"]
   }
 
   private fun getUnknownFxVersion(dependencyConfig: DependencyConfig): String? {

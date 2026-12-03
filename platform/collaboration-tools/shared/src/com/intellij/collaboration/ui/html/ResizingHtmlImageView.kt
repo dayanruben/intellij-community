@@ -4,9 +4,11 @@ package com.intellij.collaboration.ui.html
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.application.UI
 import com.intellij.openapi.application.invokeAndWaitIfNeeded
+import com.intellij.util.ui.ImageUtil
 import com.intellij.util.ui.JBImageToolkit
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.StartupUiUtil
+import com.intellij.util.ui.html.getImageVerticalAlignment
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.DelicateCoroutinesApi
@@ -26,14 +28,17 @@ import java.net.URL
 import java.util.Base64
 import javax.swing.Icon
 import javax.swing.event.DocumentEvent
+import javax.swing.text.AttributeSet
 import javax.swing.text.BadLocationException
 import javax.swing.text.Element
+import javax.swing.text.FlowView
 import javax.swing.text.Position
 import javax.swing.text.View
 import javax.swing.text.ViewFactory
 import javax.swing.text.html.HTML
 import javax.swing.text.html.HTMLDocument
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.properties.Delegates.observable
 
 private val loadingIcon: Icon
@@ -53,7 +58,6 @@ private const val MAX_IMAGE_HEIGHT = 500
  */
 //TODO: handle HTML props - h/vspace, h/valign
 //TODO: handle CSS props - max-width/height to control the resize behavior
-//TODO: handle hidpi (ensureHiDpi does not work with ToolkitImage/ImageObserver)
 internal class ResizingHtmlImageView(element: Element) : View(element) {
 
   private var _loader: ImageLoader? = null
@@ -69,6 +73,7 @@ internal class ResizingHtmlImageView(element: Element) : View(element) {
     }
 
   private var cachedContainer: Container? = null
+  private var cachedAttributes: AttributeSet? = null
   private var lastPaintedRectangle: Rectangle? = null
 
   override fun getPreferredSpan(axis: Int): Float =
@@ -78,22 +83,34 @@ internal class ResizingHtmlImageView(element: Element) : View(element) {
       is ImageLoader.State.Loaded -> state.dimension.getSpan(axis)
     }.toFloat()
 
-  /**
-   * If the image was loaded we ALWAYS "break" this view to scale the image properly - [breakView]
-   */
   override fun getBreakWeight(axis: Int, pos: Float, len: Float): Int {
-    return if (axis == X_AXIS && loader.state is ImageLoader.State.Loaded) ForcedBreakWeight
+    if (axis != X_AXIS) return BadBreakWeight
+    val size = when (val state = loader.state) {
+      is ImageLoader.State.Loaded -> state.dimension
+      ImageLoader.State.NotLoaded, is ImageLoader.State.Loading -> return BadBreakWeight
+    }
+
+    val availableWidth = findFlowView()?.getFlowSpan(0)?.toFloat() ?: len
+
+    return if (size.width > availableWidth || size.height.toFloat() > JBUI.scale(MAX_IMAGE_HEIGHT)) ForcedBreakWeight
     else BadBreakWeight
   }
 
-  override fun breakView(axis: Int, offset: Int, pos: Float, len: Float): View {
+  override fun breakView(axis: Int, offset: Int, pos: Float, len: Float): View? {
     val state = loader.state
     if (axis == X_AXIS && state is ImageLoader.State.Loaded) {
-      preferenceChanged(null, false, true)
       val imageWidth = state.dimension.width.toFloat().coerceAtLeast(1f)
       val imageHeight = state.dimension.height.toFloat().coerceAtLeast(1f)
 
       val maxHeight = JBUI.scale(MAX_IMAGE_HEIGHT).toFloat()
+      // Each row is at least as wide as the narrowest row, so a smaller length means that other views come before the image.
+      val rowWidth = findFlowView()?.let { flow -> (0 until flow.viewCount).minOfOrNull { flow.getFlowSpan(it) } }?.toFloat() ?: len
+      if (len < rowWidth && imageWidth * min(rowWidth / imageWidth, maxHeight / imageHeight) > len) {
+        // FlowView ends the row before the image, and the image starts the next row.
+        return null
+      }
+
+      preferenceChanged(null, false, true)
       if (imageWidth <= len && imageHeight <= maxHeight) {
         return SizedImageView(state.image, imageWidth, imageHeight)
       }
@@ -110,7 +127,11 @@ internal class ResizingHtmlImageView(element: Element) : View(element) {
     }
   }
 
-  override fun getAlignment(axis: Int): Float = 0f
+  override fun getAlignment(axis: Int): Float =
+    if (axis == Y_AXIS) getImageVerticalAlignment() else super.getAlignment(axis)
+
+  override fun getAttributes(): AttributeSet =
+    cachedAttributes ?: (document as HTMLDocument).styleSheet.getViewAttributes(this).also { cachedAttributes = it }
 
   override fun paint(g: Graphics, allocation: Shape) {
     val rect = if (allocation is Rectangle) allocation else allocation.bounds
@@ -119,11 +140,15 @@ internal class ResizingHtmlImageView(element: Element) : View(element) {
     when (val state = currentLoader.state) {
       ImageLoader.State.NotLoaded -> notLoadedIcon.paintIcon(null, g, rect.x, rect.y)
       is ImageLoader.State.Loading -> loadingIcon.paintIcon(null, g, rect.x, rect.y)
-      is ImageLoader.State.Loaded -> StartupUiUtil.drawImage(g, state.image, rect, null)
+      is ImageLoader.State.Loaded -> {
+        StartupUiUtil.drawImage(g, state.image, rect, null)
+        lastPaintedRectangle = Rectangle(rect)
+      }
     }
   }
 
   override fun changedUpdate(e: DocumentEvent?, a: Shape?, f: ViewFactory?) {
+    cachedAttributes = null
     // ignore if it does not have relevant changes
     if (e?.getChange(element) == null) return
     super.changedUpdate(e, a, f)
@@ -132,6 +157,7 @@ internal class ResizingHtmlImageView(element: Element) : View(element) {
   }
 
   override fun setParent(parent: View?) {
+    cachedAttributes = null
     super.setParent(parent)
     cachedContainer = parent?.container
   }
@@ -188,17 +214,25 @@ internal class ResizingHtmlImageView(element: Element) : View(element) {
     override fun paint(g: Graphics, allocation: Shape) {
       val rect = if (allocation is Rectangle) allocation else allocation.bounds
       StartupUiUtil.drawImage(g, image, rect, null)
-      lastPaintedRectangle = rect
+      lastPaintedRectangle = Rectangle(rect)
     }
 
     override fun getAlignment(axis: Int): Float =
-      this@ResizingHtmlImageView.getAlignment(axis)
+      if (axis == Y_AXIS) getImageVerticalAlignment() else super.getAlignment(axis)
+
+    override fun getAttributes(): AttributeSet = this@ResizingHtmlImageView.attributes
 
     override fun modelToView(pos: Int, a: Shape, b: Position.Bias?): Shape =
       this@ResizingHtmlImageView.modelToView(pos, a, b)
 
     override fun viewToModel(x: Float, y: Float, a: Shape, biasReturn: Array<Position.Bias>): Int =
       this@ResizingHtmlImageView.viewToModel(x, y, a, biasReturn)
+  }
+
+  private fun findFlowView(): FlowView? {
+    var view = parent
+    while (view != null && view !is FlowView) view = view.parent
+    return view as FlowView?
   }
 
   private fun Dimension.getSpan(axis: Int): Float = (if (axis == X_AXIS) width else height).toFloat()
@@ -274,7 +308,7 @@ private class ImageLoader(
         throw CancellationException("Image loading cancelled", e)
       }
       if (image is BufferedImage) {
-        state = State.Loaded(image, Dimension(image.width, image.height))
+        state = State.Loaded(image, getImageSize(image))
       }
       else {
         JBImageToolkit.prepareImage(image, -1, -1, this@ImageLoader)
@@ -301,11 +335,11 @@ private class ImageLoader(
     }
 
     if (flags and (ImageObserver.FRAMEBITS or ImageObserver.ALLBITS or ImageObserver.SOMEBITS) != 0) {
-      val dim = Dimension(img.getWidth(null), img.getHeight(null))
+      val dim = getImageSize(img)
       state = State.Loaded(img, dim)
     }
     else if (state !is State.Loaded) {
-      state = State.Loading(dimension.takeIf { width >= 0 && height >= 0 })
+      state = State.Loading(dimension.takeIf { it.width >= 0 && it.height >= 0 }?.let { getUserSize(img, it.width, it.height) })
     }
 
     return flags and ImageObserver.ALLBITS == 0
@@ -313,6 +347,13 @@ private class ImageLoader(
 
   fun cancel() {
     loadingJob?.cancel()
+  }
+
+  private fun getImageSize(image: Image): Dimension = getUserSize(image, ImageUtil.getUserWidth(image), ImageUtil.getUserHeight(image))
+
+  private fun getUserSize(image: Image, width: Int, height: Int): Dimension {
+    val scale = image.getProperty(JBImageToolkit.IMAGE_SCALE_PROPERTY, null) as? Double ?: 1.0
+    return Dimension((width / scale).roundToInt(), (height / scale).roundToInt())
   }
 
   sealed interface State {

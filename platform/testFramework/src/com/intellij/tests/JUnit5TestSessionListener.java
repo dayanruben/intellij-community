@@ -15,6 +15,7 @@ import com.intellij.testFramework.ProjectLeakAtSuiteEndKt;
 import com.intellij.testFramework.TeamCityLogger;
 import com.intellij.testFramework.Timings;
 import com.intellij.testFramework.UITestUtil;
+import com.intellij.testFramework.common.TestApplicationKt;
 import com.intellij.util.SystemProperties;
 import com.intellij.util.ThrowableRunnable;
 import com.intellij.util.containers.ContainerUtil;
@@ -149,7 +150,7 @@ public class JUnit5TestSessionListener implements LauncherSessionListener {
 
       // testGlobalState
       catchExceptionAndReportAsTestIfFailed(_FirstInSuiteTestPrefix + "testGlobalState" + testProcessName + buildConfName, () -> {
-        GlobalState.checkSystemStreams(); // Rather initialize than check.
+        GlobalState.rememberSystemStreams();
       });
     }
 
@@ -164,6 +165,11 @@ public class JUnit5TestSessionListener implements LauncherSessionListener {
 
     @Override
     public void testPlanExecutionFinished(TestPlan testPlan) {
+      if (TestApplicationKt.isTestRerunPending()) {
+        // the end of the rerun runs the checks with the application that it shares with this plan
+        return;
+      }
+
       // same as _LastInSuiteTest
       final String _LastInSuiteTestPrefix = "_LastInSuiteTest.";
       String testProcessName = System.getProperty("intellij.build.test.process.name", "");

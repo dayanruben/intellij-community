@@ -1,19 +1,15 @@
-// Copyright 2000-2025 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
+// Copyright 2000-2026 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package com.intellij.updater;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
 import java.io.ByteArrayOutputStream;
-import java.io.File;
-import java.io.FileInputStream;
 import java.io.FileNotFoundException;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.CopyOption;
-import java.nio.file.FileStore;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -23,6 +19,9 @@ import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.DosFileAttributeView;
+import java.nio.file.attribute.PosixFileAttributeView;
+import java.nio.file.attribute.PosixFilePermission;
+import java.util.EnumSet;
 import java.util.LinkedHashSet;
 import java.util.Locale;
 import java.util.logging.Level;
@@ -47,45 +46,41 @@ public final class Utils {
 
   private static final boolean WIN_UNPRIVILEGED = IS_WINDOWS && Boolean.getBoolean("idea.unprivileged.process");
 
-  private static File myTempDir;
+  private static Path myTempDir;
 
-  public static synchronized File getTempFile(String name) throws IOException {
+  public static synchronized Path getTempFile(String name) throws IOException {
     if (myTempDir == null) {
-      String path = System.getProperty("java.io.tmpdir");
+      var path = System.getProperty("java.io.tmpdir");
       if (path == null) throw new IllegalArgumentException("System property `java.io.tmpdir` is not defined");
 
-      Path dir = Path.of(path);
+      var dir = Path.of(path);
       if (!Files.isDirectory(dir)) throw new IOException("Not a directory: " + dir);
 
       if (REQUIRED_FREE_SPACE > 0) {
-        FileStore fs = Files.getFileStore(dir);
+        var fs = Files.getFileStore(dir);
         if (fs.getUsableSpace() < REQUIRED_FREE_SPACE) {
           throw new IOException("Not enough free space on '" + fs + "' (" + (REQUIRED_FREE_SPACE / 1_000_000) + " MB required");
         }
       }
 
-      myTempDir = Files.createTempDirectory(dir, "idea.updater.files.").toFile();
+      myTempDir = Files.createTempDirectory(dir, "idea.updater.files.");
       LOG.info("created a working directory: " + myTempDir);
     }
 
-    File myTempFile;
-    int index = 0;
+    Path myTempFile;
+    var index = 0;
     do {
-      myTempFile = new File(myTempDir, name + ".tmp." + index++);
+      myTempFile = myTempDir.resolve(name + ".tmp." + index++);
     }
-    while (myTempFile.exists());
+    while (Files.exists(myTempFile, LinkOption.NOFOLLOW_LINKS));
     return myTempFile;
   }
 
   public static synchronized void cleanup() throws IOException {
     if (myTempDir == null) return;
     delete(myTempDir);
-    LOG.info("deleted a working directory: " + myTempDir.getPath());
+    LOG.info("deleted a working directory: " + myTempDir);
     myTempDir = null;
-  }
-
-  public static void delete(File file) throws IOException {
-    delete(file.toPath());
   }
 
   public static void delete(Path file) throws IOException {
@@ -122,7 +117,7 @@ public final class Utils {
       catch (AccessDeniedException e) {
         lastError = e;
         try {
-          DosFileAttributeView view = Files.getFileAttributeView(path, DosFileAttributeView.class);
+          var view = Files.getFileAttributeView(path, DosFileAttributeView.class);
           if (view != null && view.readAttributes().isReadOnly()) {
             view.setReadOnly(false);
             continue;
@@ -140,37 +135,25 @@ public final class Utils {
     throw new IOException("Cannot delete: " + path, lastError);
   }
 
-  public static boolean isExecutable(File file) {
-    return file.canExecute();
+  public static boolean isExecutable(Path file) {
+    return IS_WINDOWS ? Files.exists(file) : Files.isExecutable(file);
   }
 
   public static void setExecutable(Path file) throws IOException {
-    setExecutable(file.toFile());
-  }
-
-  public static void setExecutable(File file) throws IOException {
     LOG.info("Setting executable permissions for: " + file);
-    if (!file.setExecutable(true, false)) {
-      throw new IOException("Cannot set executable permissions for: " + file);
+    var view = Files.getFileAttributeView(file, PosixFileAttributeView.class);
+    if (view != null) {
+      var permissions = EnumSet.of(
+        PosixFilePermission.OWNER_EXECUTE, PosixFilePermission.GROUP_EXECUTE, PosixFilePermission.OTHERS_EXECUTE
+      );
+      permissions.addAll(view.readAttributes().permissions());
+      view.setPermissions(permissions);
     }
   }
 
-  public static boolean isLink(File file) {
-    return Files.isSymbolicLink(file.toPath());
-  }
-
-  public static String readLink(File link) throws IOException {
-    return Files.readSymbolicLink(link.toPath()).toString();
-  }
-
-  public static void createLink(String target, File link) throws IOException {
-    Path path = link.toPath();
-    Files.deleteIfExists(path);
-    Files.createSymbolicLink(path, Path.of(target));
-  }
-
-  public static void copy(File from, File to, boolean overwrite) throws IOException {
-    copy(from.toPath(), to.toPath(), overwrite);
+  public static void createLink(String target, Path link) throws IOException {
+    Files.deleteIfExists(link);
+    Files.createSymbolicLink(link, Path.of(target));
   }
 
   public static void copy(Path src, Path dst, boolean overwrite) throws IOException {
@@ -198,7 +181,7 @@ public final class Utils {
       @Override
       public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) throws IOException {
         if (dir != from || !Files.exists(to)) {
-          Path copy = to.resolve(from.relativize(dir));
+          var copy = to.resolve(from.relativize(dir));
           LOG.info("  " + dir + " into " + copy);
           Files.createDirectory(copy);
         }
@@ -207,7 +190,7 @@ public final class Utils {
 
       @Override
       public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
-        Path copy = to.resolve(from.relativize(file));
+        var copy = to.resolve(from.relativize(file));
         LOG.info("  " + file + " into " + copy);
         if (WIN_UNPRIVILEGED && attrs.isSymbolicLink()) {
           Files.createSymbolicLink(copy, Files.readSymbolicLink(file));
@@ -230,69 +213,40 @@ public final class Utils {
     Files.writeString(file, data);
   }
 
-  public static void copyFileToStream(File from, OutputStream out) throws IOException {
-    try (InputStream in = new BufferedInputStream(new FileInputStream(from))) {
-      copyStream(in, out);
+  public static void copyStreamToFile(InputStream from, Path to) throws IOException {
+    Files.createDirectories(to.getParent());
+    try (var out = new BufferedOutputStream(Files.newOutputStream(to))) {
+      from.transferTo(out);
     }
-  }
-
-  public static void copyStreamToFile(InputStream from, File to) throws IOException {
-    File directory = to.getParentFile();
-    if (!(directory.isDirectory() || directory.mkdirs())) {
-      throw new IOException("Cannot create: " + directory);
-    }
-    try (OutputStream out = new BufferedOutputStream(new FileOutputStream(to))) {
-      copyStream(from, out);
-    }
-  }
-
-  public static byte[] readBytes(InputStream in) throws IOException {
-    ByteArrayOutputStream byteOut = new ByteArrayOutputStream();
-    copyStream(in, byteOut);
-    return byteOut.toByteArray();
   }
 
   public static byte[] readBytes(InputStream in, int count) throws IOException {
-    byte[] bytes = new byte[count];
-    int offset = 0;
-    while (offset < count) {
-      int n = in.read(bytes, offset, count - offset);
-      if (n < 0) throw new IOException("A premature end of stream");
-      offset += n;
-    }
+    var bytes = in.readNBytes(count);
+    if (bytes.length < count) throw new IOException("A premature end of stream");
     return bytes;
   }
 
   public static void writeBytes(byte[] from, int length, OutputStream to) throws IOException {
-    int offset = 0;
+    var offset = 0;
     while (offset < length) {
-      int chunkSize = Math.min(BUFFER_SIZE, length - offset);
+      var chunkSize = Math.min(BUFFER_SIZE, length - offset);
       to.write(from, offset, chunkSize);
       offset += chunkSize;
     }
   }
 
-  public static void copyStream(InputStream from, OutputStream to) throws IOException {
-    byte[] buffer = new byte[BUFFER_SIZE];
-    while (true) {
-      int read = from.read(buffer);
-      if (read < 0) break;
-      to.write(buffer, 0, read);
-    }
-  }
-
   public static InputStream getEntryInputStream(ZipFile zipFile, String entryPath) throws IOException {
-    ZipEntry entry = getZipEntry(zipFile, entryPath);
+    var entry = getZipEntry(zipFile, entryPath);
     return findEntryInputStreamForEntry(zipFile, entry);
   }
 
   public static InputStream findEntryInputStream(ZipFile zipFile, String entryPath) throws IOException {
-    ZipEntry entry = zipFile.getEntry(entryPath);
+    var entry = zipFile.getEntry(entryPath);
     return entry != null ? findEntryInputStreamForEntry(zipFile, entry) : null;
   }
 
   public static ZipEntry getZipEntry(ZipFile zipFile, String entryPath) throws IOException {
-    ZipEntry entry = zipFile.getEntry(entryPath);
+    var entry = zipFile.getEntry(entryPath);
     if (entry == null) throw new FileNotFoundException("Entry " + entryPath + " not found");
     LOG.info("entryPath: " + entryPath);
     return entry;
@@ -310,7 +264,7 @@ public final class Utils {
 
   // always collect files and folders to avoid cases such as IDEA-152249
   public static LinkedHashSet<String> collectRelativePaths(Path root) throws IOException {
-    LinkedHashSet<String> result = new LinkedHashSet<>();
+    var result = new LinkedHashSet<String>();
 
     Files.walkFileTree(root, new SimpleFileVisitor<>() {
       @Override
@@ -329,10 +283,6 @@ public final class Utils {
     });
 
     return result;
-  }
-
-  public static InputStream newFileInputStream(File file) throws IOException {
-    return new FileInputStream(file);
   }
 
   public static class OpenByteArrayOutputStream extends ByteArrayOutputStream {
