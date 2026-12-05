@@ -106,10 +106,11 @@ public abstract class ModPlanRenameProviderBase implements ModPlanRenameProvider
   @Override
   public @NotNull ModPlanChain<ElementsForRename> prepare(@NotNull ModPlanChainBuilder chainBuilder,
                                                           @NotNull SymbolPointer subject,
+                                                          @NotNull ModPlanRenameProvider owner,
                                                           @NotNull ElementsForRename elementsForRename) {
     PsiElement element = subject.element();
     String newName = elementsForRename.newNameOf(subject);
-    if (element == null || newName == null || !shouldPrepareWith(subject)) return chainBuilder.passValue(elementsForRename);
+    if (element == null || newName == null || !shouldPrepareWith(subject, owner)) return chainBuilder.passValue(elementsForRename);
     return chainBuilder.askAll(createQuestionsBeforePrepare(element, newName), afterQuestions -> {
       PsiElement current = subject.element();
       if (current == null) return afterQuestions.passValue(elementsForRename);
@@ -129,11 +130,13 @@ public abstract class ModPlanRenameProviderBase implements ModPlanRenameProvider
 
   /**
    * @return whether {@link #prepareRenaming} adds to the rename of {@code subject}, as the legacy rename lets every processor that can
-   * process an element add to its rename; by default, if this provider owns it
+   * process an element add to its rename; by default, if this provider is {@code owner}
+   *
+   * @param owner the owner of {@code subject}, see {@link #isOwner}
    */
   @RequiresReadLock
-  protected boolean shouldPrepareWith(@NotNull SymbolPointer subject) {
-    return isOwner(subject);
+  protected boolean shouldPrepareWith(@NotNull SymbolPointer subject, @NotNull ModPlanRenameProvider owner) {
+    return owner == this;
   }
 
   /** @return the questions to ask before {@link #prepareRenaming}, as the dialogs of {@code prepareRenaming} of the processor */
@@ -202,9 +205,8 @@ public abstract class ModPlanRenameProviderBase implements ModPlanRenameProvider
     List<SubjectUsage> result = new ArrayList<>();
     for (UsageInfo usage : usagesOf(element, newName, request, renamed)) {
       PsiElement usageElement = usage.getElement();
-      boolean isShown = usageElement != null && !(usage instanceof UnresolvableCollisionUsageInfo) &&
-                        (usage instanceof NonCodeUsageInfo || usage instanceof ModPlanWritableUsageInfo || !renamed.containsKey(usageElement));
-      result.add(new FoundUsage(usage, isShown ? SmartPointersKt.createSmartFileRange(usageElement, usage.getRangeInElement()) : null));
+      boolean hasPlace = usageElement != null && !(usage instanceof UnresolvableCollisionUsageInfo);
+      result.add(new FoundUsage(usage, hasPlace ? SmartPointersKt.createSmartFileRange(usageElement, usage.getRangeInElement()) : null));
     }
     return result;
   }
@@ -342,6 +344,12 @@ public abstract class ModPlanRenameProviderBase implements ModPlanRenameProvider
 
   /** A usage of {@code usagesOf} with its place, see {@link #findUsages}. */
   private record FoundUsage(@NotNull UsageInfo usage, @Nullable SmartPsiFileRange place) implements SubjectUsage {
+    /** A usage whose element the run renames is not shown, unless it is a text occurrence or has an edit of its own. */
+    @Override
+    public boolean isShownWith(@NotNull Map<PsiElement, String> renamed) {
+      return usage instanceof NonCodeUsageInfo || usage instanceof ModPlanWritableUsageInfo || !renamed.containsKey(usage.getElement());
+    }
+
     @Override
     public @Nullable CollisionKind collisionKind() {
       if (usage instanceof UnresolvableCollisionUsageInfo) return CollisionKind.UNRESOLVABLE;

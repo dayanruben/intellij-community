@@ -140,6 +140,13 @@ internal val RUN_CONFIGURATION_ID: Key<String> = Key.create("sub.popup.run.confi
 
 private val NEEDS_RUN_CONFIG_NAME_TRIMMING: Key<Boolean> = Key.create("sub.popup.run.configuration.need.trimming")
 
+/** Cuts the end of a row text that is not the name of a configuration. A new trimmer with it keeps its own trim state. */
+private val END_TRIMMER_STRATEGY = object : SwingTextTrimmerStrategy {
+  override fun trim(text: String, metrics: FontMetrics, availableWidth: Int): String {
+    return SwingTextTrimmer.THREE_DOTS_AT_RIGHT.trim(text, metrics, availableWidth)
+  }
+}
+
 /** The grey text of a popup row, right after its name: the project of a configuration, the count of a project directory. */
 @ApiStatus.Internal
 @JvmField
@@ -488,6 +495,11 @@ internal class RunConfigurationsActionGroupPopup(actionGroup: ActionGroup,
     return MyListElementRenderer()
   }
 
+  /** A project directory opens on hover. A folder, a compound configuration and the More button of a row open on a click. */
+  override fun isSubmenuShownOnHover(value: Any): Boolean {
+    return (value as? PopupFactoryImpl.ActionItem)?.getClientProperty(ROW_DIRECTORY_PROJECT) != null
+  }
+
   override fun shouldBeShowing(value: Any?): Boolean {
     @Suppress("SENSELESS_COMPARISON")
     if (serviceState == null) return true
@@ -526,6 +538,11 @@ internal class RunConfigurationsActionGroupPopup(actionGroup: ActionGroup,
     step: PopupStep<*>?,
     parentValue: Any?,
   ) : ListPopupImpl(project, parent, step as ListPopupStep<*>, parentValue) {
+    init {
+      // an expanded row is laid out at its full width, which moves its buttons out of the list
+      (list as JBList<*>).setExpandableItemsEnabled(false)
+    }
+
     override fun createContentPanel(
       resizable: Boolean,
       border: PopupBorder,
@@ -607,14 +624,21 @@ internal class RunConfigurationsActionGroupPopup(actionGroup: ActionGroup,
         }))
         JLabelUtil.setTrimOverflow(myTextLabel, true)
       }
+      else {
+        // the rows share the renderer, so each row sets its own trimmer; a folder name that does not fit shows in the tooltip
+        ClientProperty.put(myTextLabel, SwingTextTrimmer.KEY, SwingTextTrimmer.createCustomTrimmer(END_TRIMMER_STRATEGY))
+        JLabelUtil.setTrimOverflow(myTextLabel, true)
+      }
     }
 
     override fun getToolTipOverride(): @NlsContexts.Tooltip String? {
       if (isShowingTooltipForExtraButton) return null
       // A hack: this triggers com.intellij.ide.ui.laf.darcula.ui.DarculaLabelUI.layoutCL and updates the trimmer's status.
       // The width and height we have to trust here because we have nothing else.
-      myTextLabel.getBaseline(myTextLabel.width, myTextLabel.height)
       val trimmer = ClientProperty.get(myTextLabel, SwingTextTrimmer.KEY) ?: return null
+      // the label calls the trimmer only for a text that does not fit, so the trimmer keeps the state of the last long row
+      trimmer.setTrimmed(false)
+      myTextLabel.getBaseline(myTextLabel.width, myTextLabel.height)
       return if (trimmer.isTrimmed) StringUtil.escapeXmlEntities(myTextLabel.text) else null
     }
 

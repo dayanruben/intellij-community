@@ -46,6 +46,21 @@ object IdeFrameGuests {
   fun frameGuestsOf(frameOwner: Project): List<Project> = windowManager()?.getFrameGuests(frameOwner) ?: emptyList()
 
   /**
+   * The live projects that the frame of [project] shows: [project] first, then the owner of the frame and its other frame
+   * guests. A project with a frame of its own and no frame guest is the only project of its frame.
+   *
+   * A frame guest that still opens is not one of them. Its services are not ready, and a failed open takes it out of the
+   * frame with no close event.
+   */
+  @JvmStatic
+  fun frameProjectsOf(project: Project): List<Project> {
+    val frameOwner = frameOwnerOf(project)
+    return (listOf(project, frameOwner) + frameGuestsOf(frameOwner)).distinct().filter { other ->
+      !other.isDisposed && (other === project || other.isInitialized)
+    }
+  }
+
+  /**
    * The projects that the frame of [frameOwner] shows, in the order to list them in the UI: [frameOwner] and its frame guests.
    * A [ProjectFrameProjectOrderProvider] gives the order. Without one, [frameOwner] is first, and the frame guests follow
    * in the order they joined.

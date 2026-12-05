@@ -10,6 +10,7 @@ import com.intellij.openapi.actionSystem.ActionUpdateThread;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.actionSystem.CustomShortcutSet;
 import com.intellij.openapi.actionSystem.ShortcutSet;
+import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.WriteIntentReadAction;
 import com.intellij.openapi.editor.colors.EditorColorsManager;
 import com.intellij.openapi.fileEditor.ex.IdeDocumentHistory;
@@ -18,6 +19,7 @@ import com.intellij.openapi.keymap.KeymapUtil;
 import com.intellij.openapi.project.DumbAwareAction;
 import com.intellij.openapi.project.LightEditActionFactory;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.project.ProjectCloseListener;
 import com.intellij.openapi.ui.popup.JBPopup;
 import com.intellij.openapi.ui.popup.JBPopupFactory;
 import com.intellij.openapi.util.DimensionService;
@@ -26,6 +28,7 @@ import com.intellij.openapi.util.NlsContexts;
 import com.intellij.openapi.util.SystemInfo;
 import com.intellij.openapi.wm.ex.WindowManagerEx;
 import com.intellij.openapi.wm.impl.FocusManagerImpl;
+import com.intellij.openapi.wm.impl.IdeFrameGuests;
 import com.intellij.ui.CaptionPanel;
 import com.intellij.ui.ScrollPaneFactory;
 import com.intellij.ui.ScrollingUtil;
@@ -39,6 +42,7 @@ import com.intellij.ui.speedSearch.ListWithFilter;
 import com.intellij.ui.speedSearch.NameFilteringListModel;
 import com.intellij.ui.speedSearch.SpeedSearch;
 import com.intellij.ui.speedSearch.SpeedSearchSupply;
+import com.intellij.util.concurrency.ThreadingAssertions;
 import com.intellij.util.containers.ContainerUtil;
 import com.intellij.util.ui.JBUI;
 import com.intellij.util.ui.UIUtil;
@@ -47,6 +51,7 @@ import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NonNls;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.VisibleForTesting;
 
 import javax.swing.BorderFactory;
 import javax.swing.DefaultListModel;
@@ -111,7 +116,9 @@ public final class RecentLocationsAction extends DumbAwareAction implements Ligh
                                @NotNull @NlsContexts.StatusText String emptyText,
                                @Nullable Function<? super Boolean, ? extends List<PlaceInfo>> supplier,
                                @Nullable Consumer<? super List<PlaceInfo>> remover) {
-    RecentLocationsDataModel model = new RecentLocationsDataModel(project,
+    // A caller with its own supplier or remover owns the places of one project. The default history spans each project of the frame.
+    List<Project> projects = supplier != null || remover != null ? List.of(project) : IdeFrameGuests.frameProjectsOf(project);
+    RecentLocationsDataModel model = new RecentLocationsDataModel(projects,
                                                                   supplier == null ? null : supplier::apply,
                                                                   remover == null ? null : infos -> {
                                                                     remover.accept(infos);
@@ -167,6 +174,7 @@ public final class RecentLocationsAction extends DumbAwareAction implements Ligh
       .setLocateWithinScreenBounds(false)
       .createPopup();
     Disposer.register(popup, renderer);
+    closeWithProjects(popup, projects);
 
     LightEditActionFactory.create(event -> {
       checkBox.setSelected(!checkBox.isSelected());
@@ -197,7 +205,7 @@ public final class RecentLocationsAction extends DumbAwareAction implements Ligh
           final int i = list.locationToIndex(event.getPoint());
           if (i != -1) {
             list.setSelectedIndex(i);
-            navigateToSelected(project, list, popup);
+            navigateToSelected(list, popup);
           }
         }
       }
@@ -209,16 +217,16 @@ public final class RecentLocationsAction extends DumbAwareAction implements Ligh
         int clickCount = event.getClickCount();
         if (clickCount > 1 && clickCount % 2 == 0) {
           event.consume();
-          navigateToSelected(project, list, popup);
+          navigateToSelected(list, popup);
         }
       }
     });
 
-    LightEditActionFactory.create(e -> navigateToSelected(project, list, popup))
+    LightEditActionFactory.create(e -> navigateToSelected(list, popup))
       .registerCustomShortcutSet(CustomShortcutSet.fromString("ENTER"), list, popup);
 
     LightEditActionFactory.create(e -> {
-        removeItems(project, list, model, checkBox.isSelected());
+        removeItems(list, model, checkBox.isSelected());
         titleUpdater.run();
       })
       .registerCustomShortcutSet(CustomShortcutSet.fromString("DELETE", "BACK_SPACE"), list, popup);
@@ -235,6 +243,24 @@ public final class RecentLocationsAction extends DumbAwareAction implements Ligh
     });
 
     showPopup(project, popup);
+  }
+
+  /**
+   * Closes {@code popup} when a project of {@code projects} closes. An item of the popup opens and removes its place in the
+   * history of its project, and a frame guest can close while the popup shows the places of its frame.
+   */
+  @VisibleForTesting
+  static void closeWithProjects(@NotNull JBPopup popup, @NotNull List<Project> projects) {
+    ApplicationManager.getApplication().getMessageBus().connect(popup).subscribe(ProjectCloseListener.TOPIC, new ProjectCloseListener() {
+      @Override
+      public void projectClosing(@NotNull Project project) {
+        if (projects.contains(project)) {
+          // a project closes on the EDT
+          ThreadingAssertions.assertEventDispatchThread();
+          popup.cancel();
+        }
+      }
+    });
   }
 
   private static void updateItems(@NotNull RecentLocationsDataModel data,
@@ -318,8 +344,7 @@ public final class RecentLocationsAction extends DumbAwareAction implements Ligh
     return topPanel;
   }
 
-  private static void removeItems(@NotNull Project project,
-                                  @NotNull JBList<RecentLocationItem> list,
+  private static void removeItems(@NotNull JBList<RecentLocationItem> list,
                                   @NotNull RecentLocationsDataModel data,
                                   boolean showChanged) {
     List<RecentLocationItem> selectedValue = list.getSelectedValuesList();
@@ -327,18 +352,17 @@ public final class RecentLocationsAction extends DumbAwareAction implements Ligh
       return;
     }
     int index = list.getSelectedIndex();
-    data.removeItems(project, showChanged, selectedValue);
+    data.removeItems(showChanged, selectedValue);
     updateModel(list, data, showChanged);
     if (list.getModel().getSize() > 0) {
       ScrollingUtil.selectItem(list, index < list.getModel().getSize() ? index : index - 1);
     }
   }
 
-  private static void navigateToSelected(@NotNull Project project,
-                                         @NotNull JBList<RecentLocationItem> list,
+  private static void navigateToSelected(@NotNull JBList<RecentLocationItem> list,
                                          @NotNull JBPopup popup) {
     ContainerUtil.reverse(list.getSelectedValuesList()).forEach(
-      item -> IdeDocumentHistory.getInstance(project).gotoPlaceInfo(item.info, true));
+      item -> IdeDocumentHistory.getInstance(item.project).gotoPlaceInfo(item.info, true));
 
     popup.closeOk(null);
   }

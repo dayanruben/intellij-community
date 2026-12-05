@@ -440,8 +440,6 @@ a:com.intellij.codeInsight.actions.AbstractLayoutCodeProcessor
 - p:<init>(com.intellij.openapi.project.Project,com.intellij.psi.PsiFile,java.lang.String,java.lang.String,Z):V
 - p:<init>(com.intellij.openapi.project.Project,java.lang.String,java.lang.String,Z):V
 - p:<init>(com.intellij.openapi.project.Project,com.intellij.psi.PsiFile[],java.lang.String,java.lang.String,java.lang.Runnable,Z):V
-- p:needsReadActionToPrepareTask():Z
-- pa:prepareTask(com.intellij.psi.PsiFile,Z):java.util.concurrent.FutureTask
 f:com.intellij.codeInsight.actions.CodeCleanupCodeProcessor
 - <init>(com.intellij.codeInsight.actions.AbstractLayoutCodeProcessor,com.intellij.openapi.editor.SelectionModel):V
 - <init>(com.intellij.openapi.project.Project,com.intellij.psi.PsiFile[],java.lang.Runnable,Z):V
@@ -495,7 +493,6 @@ c:com.intellij.codeInsight.actions.OptimizeImportsProcessor
 - <init>(com.intellij.openapi.project.Project,com.intellij.psi.PsiFile):V
 - <init>(com.intellij.openapi.project.Project,com.intellij.psi.PsiFile[],java.lang.Runnable):V
 - <init>(com.intellij.openapi.project.Project,com.intellij.psi.PsiFile[],java.lang.String,java.lang.Runnable):V
-- p:prepareTask(com.intellij.psi.PsiFile,Z):java.util.concurrent.FutureTask
 c:com.intellij.codeInsight.actions.RearrangeCodeProcessor
 - <init>(com.intellij.codeInsight.actions.AbstractLayoutCodeProcessor,com.intellij.openapi.editor.SelectionModel):V
 - <init>(com.intellij.openapi.project.Project,com.intellij.psi.PsiFile[],java.lang.String,java.lang.Runnable):V
@@ -505,7 +502,6 @@ c:com.intellij.codeInsight.actions.RearrangeCodeProcessor
 - <init>(com.intellij.psi.PsiFile,com.intellij.openapi.util.TextRange[]):V
 - s:getProgressText():java.lang.String
 - getRangesToFormat(com.intellij.psi.PsiFile,Z):java.util.Collection
-- p:prepareTask(com.intellij.psi.PsiFile,Z):java.util.concurrent.FutureTask
 c:com.intellij.codeInsight.actions.ReformatCodeAction
 - s:convertToPsiFiles(com.intellij.openapi.vfs.VirtualFile[],com.intellij.openapi.project.Project):com.intellij.psi.PsiFile[]
 - getActionUpdateThread():com.intellij.openapi.actionSystem.ActionUpdateThread
@@ -513,20 +509,6 @@ c:com.intellij.codeInsight.actions.ReformatCodeAction
 - s:registerFileMaskFilter(com.intellij.codeInsight.actions.AbstractLayoutCodeProcessor,java.lang.String):V
 - s:registerScopeFilter(com.intellij.codeInsight.actions.AbstractLayoutCodeProcessor,com.intellij.psi.search.SearchScope):V
 - s:setTestOptions(com.intellij.codeInsight.actions.ReformatFilesOptions):V
-c:com.intellij.codeInsight.actions.ReformatCodeProcessor
-- <init>(com.intellij.codeInsight.actions.AbstractLayoutCodeProcessor,com.intellij.openapi.editor.SelectionModel):V
-- <init>(com.intellij.codeInsight.actions.AbstractLayoutCodeProcessor,Z):V
-- <init>(com.intellij.openapi.project.Project,com.intellij.openapi.module.Module,Z):V
-- <init>(com.intellij.openapi.project.Project,com.intellij.psi.PsiDirectory,Z,Z):V
-- <init>(com.intellij.openapi.project.Project,com.intellij.psi.PsiFile,com.intellij.openapi.util.TextRange,Z):V
-- <init>(com.intellij.openapi.project.Project,Z):V
-- <init>(com.intellij.openapi.project.Project,com.intellij.psi.PsiFile[],java.lang.Runnable,Z):V
-- <init>(com.intellij.openapi.project.Project,com.intellij.psi.PsiFile[],java.lang.String,java.lang.Runnable,Z):V
-- <init>(com.intellij.psi.PsiFile,com.intellij.openapi.editor.SelectionModel):V
-- <init>(com.intellij.psi.PsiFile,Z):V
-- <init>(com.intellij.psi.PsiFile,com.intellij.openapi.util.TextRange[]):V
-- p:needsReadActionToPrepareTask():Z
-- p:prepareTask(com.intellij.psi.PsiFile,Z):java.util.concurrent.FutureTask
 f:com.intellij.codeInsight.actions.ReformatCodeRunOptions
 - isOptimizeImports():Z
 - isRearrangeCode():Z

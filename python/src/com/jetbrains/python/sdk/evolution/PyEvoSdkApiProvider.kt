@@ -58,6 +58,7 @@ import com.intellij.python.pytools.backend.performToolInstallation
 import com.intellij.python.sdk.backend.PySdkBundle
 import com.intellij.python.sdk.backend.PythonInterpreter
 import com.intellij.python.sdk.backend.PythonInterpreterRegistry
+import com.intellij.python.sdk.backend.PythonInterpreterRoots
 import com.intellij.python.sdk.backend.PythonInterpreterUpdater
 import com.intellij.python.sdk.backend.asItem
 import com.intellij.python.sdk.backend.detectPythonEnvironment
@@ -88,6 +89,7 @@ import com.intellij.python.sdk.common.evolution.EvoNodeIds
 import com.intellij.python.sdk.common.evolution.EvoNodeKind
 import com.intellij.python.sdk.common.evolution.EvoNodeStats
 import com.intellij.python.sdk.common.evolution.EvoPyProjectDto
+import com.intellij.python.sdk.common.evolution.EvoPyStructureDto
 import com.intellij.python.sdk.common.evolution.EvoRecreateRequestDto
 import com.intellij.python.sdk.common.evolution.EvoSelectResultDto
 import com.intellij.python.sdk.common.evolution.PyEvoRegistry
@@ -153,6 +155,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -161,6 +164,7 @@ import org.jetbrains.annotations.Nls
 import java.nio.file.Path
 import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.io.path.pathString
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.measureTimedValue
@@ -329,7 +333,7 @@ private suspend fun uvPythonOptions(
     .groupBy({ it.first }, { it.second })
     .entries
     .sortedByDescending { it.key }
-    .map { (level, group) -> group.toOption(level.toPythonVersion(), uvPythonDir) })
+    .map { (level, group) -> group.toOption(level.toPythonVersion(), uvPythonDir, fileSystem) })
 }
 
 /** uv's name for the interpreter this widget can build environments on. */
@@ -345,7 +349,7 @@ private const val CPYTHON_IMPLEMENTATION: String = "cpython"
  * The plain click still lands on an interpreter that exists, so the option's own token is the first installed build.
  * Where the machine has none of this version, the option itself becomes one to install.
  */
-private fun List<UvPythonEntry>.toOption(level: @NlsSafe String, uvPythonDir: Path?): EvoAddNewOptionDto {
+private fun List<UvPythonEntry>.toOption(level: @NlsSafe String, uvPythonDir: Path?, fileSystem: FileSystemWithEel): EvoAddNewOptionDto {
   // Newest build first, whether it is here or only offered — the list is read as versions, so an interpreter's patch
   // level is what orders it, not whether it happens to be installed. uv already answers in that order within a version;
   // sorting states it rather than relying on it, and being stable it leaves builds sharing a patch as uv named them.
@@ -358,7 +362,7 @@ private fun List<UvPythonEntry>.toOption(level: @NlsSafe String, uvPythonDir: Pa
   return EvoAddNewOptionDto(
     title = level,
     token = default?.let { it.path ?: it.key } ?: level,
-    bases = newestFirst.map { it.toBaseDto(uvPythonDir) },
+    bases = newestFirst.mapNotNull { it.toBaseDto(uvPythonDir, fileSystem) },
     installable = default?.path == null,
     preRelease = all { it.isPreRelease },
   )
@@ -371,15 +375,23 @@ private fun List<UvPythonEntry>.toOption(level: @NlsSafe String, uvPythonDir: Pa
  * An installed build is titled by its path, because that is what tells two builds of one version apart: uv's identifier
  * does not — three separate 3.14.5 installs here all report `cpython-3.14.5-macos-aarch64-none`. A build that is not on
  * the machine has no path, so it is titled by that identifier and marked with the download icon.
+ *
+ * uv gives the path in the form of its own machine, such as `/home/user/...` on WSL, so [fileSystem] parses it on that
+ * machine. Do not use [Path.of] here: it reads a Linux path as a path of the Windows IDE. A path that does not parse
+ * gives `null`, and the build is not offered.
  */
-private fun UvPythonEntry.toBaseDto(uvPythonDir: Path?): EvoBasePythonDto {
-  val binary = path?.let { Path.of(it) } ?: return EvoBasePythonDto(
+private fun UvPythonEntry.toBaseDto(uvPythonDir: Path?, fileSystem: FileSystemWithEel): EvoBasePythonDto? {
+  val rawPath = path ?: return EvoBasePythonDto(
     title = key,
     version = version,
     icon = AllIcons.Actions.Download.rpcId(),
     token = key,
     installVersion = key,
   )
+  val binary = fileSystem.parsePath(rawPath).getOr {
+    LOG.warn("uv listed $key at '$rawPath', which is not a path on ${fileSystem.eelDescriptor}: ${it.error}")
+    return null
+  }.path
   val full = binary.toDisplayPath()
   val elided = binary.toSectionLabel()
   return EvoBasePythonDto(
@@ -482,8 +494,8 @@ private object PyEvoSdkApiImpl : PyEvoSdkApi {
 
   /**
    * Cached env-list result for tools measured as slow (see [slowLoadThreshold]), keyed by `projectId|pyProjectKey|nodeId`
-   * and kept for 10 min. Fast tools are not cached here — the frontend's short-lived popup-tree cache covers them. A
-   * forced reload (the tool's reload icon) refills this entry.
+   * and kept for 10 min. A fast tool is not cached: each open of its submenu scans it again, so a new environment shows
+   * at once. A forced reload (the tool's reload icon) refills this entry.
    */
   private val envListCache: Cache<String, EvoLoadResultDto> =
     Caffeine.newBuilder().maximumSize(100).expireAfter(object : Expiry<String, EvoLoadResultDto> {
@@ -506,8 +518,20 @@ private object PyEvoSdkApiImpl : PyEvoSdkApi {
   private val slowCacheDuration: kotlin.time.Duration
     get() = PyEvoRegistry.slowToolCacheSeconds.seconds
 
-  override suspend fun pyProjects(projectId: ProjectId): Flow<List<EvoPyProjectDto>> =
-    projectId.findProjectOrNull()?.let { EvoPyProjectModel.getInstance(it) }?.snapshotFlow()?.map { readAction { it.toDtos() } } ?: flowOf(emptyList())
+  /** The number of the last value of [pyProjects], for all projects and subscriptions, see [EvoPyStructureDto.generation]. */
+  private val structureGenerations = AtomicLong()
+
+  override suspend fun pyProjects(projectId: ProjectId): Flow<EvoPyStructureDto> {
+    val project = projectId.findProjectOrNull() ?: return flowOf(EvoPyStructureDto(emptyList()))
+    // A recreated environment on another Python gets new roots, and so a new version, but no new snapshot: the roots of an
+    // interpreter are not a part of the structure. So a change of the roots also gives a new number, and the frontend asks
+    // the current interpreter again. A change of any interpreter of the project counts, because the reads that follow are
+    // cheap. A change of the facts that keeps the roots, such as a new patch version, gives no new number (PY-92971).
+    val snapshots = EvoPyProjectModel.getInstance(project).snapshotFlow()
+    return combine(snapshots, PythonInterpreterRoots.getInstance(project).changes) { snapshot, _ -> snapshot }.map { snapshot ->
+      readAction { EvoPyStructureDto(snapshot.toDtos(), structureGenerations.incrementAndGet()) }
+    }
+  }
 
   /**
    * The wire view of one generation, in project-model order.
@@ -694,7 +718,7 @@ private object PyEvoSdkApiImpl : PyEvoSdkApi {
         withRecreate(provider.decorate(context, withProviderAddNewEnv(loaded, provider, context)), provider, context)
       }.await()
     }
-    // Slow tools get the long cache + reload icon; fast tools fall back to the frontend's short cache.
+    // Slow tools get the long cache + reload icon. A fast tool is not cached, so each load scans it again.
     val slow = timed.duration > slowLoadThreshold
     if (slow) slowTools.add(cacheKey) else slowTools.remove(cacheKey)
     val result = (timed.value as? EvoLoadResultDto.Ok)?.copy(refreshable = slow) ?: timed.value

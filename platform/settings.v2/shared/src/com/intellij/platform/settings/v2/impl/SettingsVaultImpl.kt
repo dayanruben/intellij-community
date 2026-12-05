@@ -98,8 +98,8 @@ internal class SettingsVaultImpl(private val scope: CoroutineScope) : SettingsVa
 
   /**
    * Guards [queuedNotifications], the [current values][SettingsKeyWatch.currentValue] of the contextual watches, the
-   * removal of a watch, and the add of an entry to [unfinishedReloads]. The vault never calls a listener under it, and
-   * it never suspends under it.
+   * removal of a watch, the add of an entry to [unfinishedReloads], and the changes of [firstReloadedScopes]. The
+   * vault never calls a listener under it, and it never suspends under it.
    */
   private val notificationLock = Any()
 
@@ -112,8 +112,9 @@ internal class SettingsVaultImpl(private val scope: CoroutineScope) : SettingsVa
    * These rules make the queue race-free:
    * - Every notification goes into the queue. In the same [notificationLock] hold, [takeReadyNotifications] takes out
    *   each notification whose context is ready.
-   * - A context gets dirty only when a reload goes into [unfinishedReloads], under [notificationLock]. So a context that
-   *   the take finds ready stays ready during the hold. A contextual watch resolves its value there.
+   * - A context gets dirty only when a reload goes into [unfinishedReloads] or its scope leaves [firstReloadedScopes],
+   *   under [notificationLock]. So a context that the take finds ready stays ready during the hold. A contextual watch
+   *   resolves its value there.
    * - A context gets ready only in [swapInReloadProgress], and a [notifyListeners] call always comes after it. That call
    *   takes out a notification that was in the queue before the change. A notification that goes in after the change
    *   finds the context ready in its own call.
@@ -173,6 +174,15 @@ internal class SettingsVaultImpl(private val scope: CoroutineScope) : SettingsVa
   private val unfinishedReloads = CopyOnWriteArrayList<UnfinishedReload>()
 
   /**
+   * Holds the identities of the scope contexts that passed their first reload (ADR 00RW6Y). A scope passes it also
+   * when the reload fails or is cancelled. Only a context of a kind with [SettingsContextKind.awaitsFirstReload] goes
+   * in. [swapInReloadProgress] adds a scope, so the add is part of a readiness change. A project scope leaves it when
+   * the project is disposed ([markFirstReloaded]). The add and the removal are under [notificationLock], because the
+   * removal makes contexts dirty (see [queuedNotifications]). [isDirty] reads it with no lock.
+   */
+  private val firstReloadedScopes = ConcurrentHashMap.newKeySet<String>()
+
+  /**
    * Holds one reload mutex per context kind (ADR 0162). Every reload takes all of them, whatever its scope, from
    * [SettingsContextKind.APPLICATION] down to [SettingsContextKind.FILE]. So the asks and the installs of one kind keep
    * the order of the reloads. A slow reload cannot install last and overwrite a newer one with the stale data of its
@@ -181,10 +191,11 @@ internal class SettingsVaultImpl(private val scope: CoroutineScope) : SettingsVa
   private val reloadMutexes: Map<SettingsContextKind, Mutex> = SettingsContextKind.entries.associateWith { Mutex() }
 
   /**
-   * Holds a counter that grows on every readiness change: a reload that [unfinishedReloads] gets or drops, and a
-   * change of the [pending kinds][UnfinishedReload.pendingKinds] of a reload. So [awaitReady] can suspend until a
-   * context stops being dirty. Each value is new, so a `StateFlow` collector always gets it. The counter grows after
-   * the change, so a new check sees the updated state.
+   * Holds a counter that grows on every readiness change: a reload that [unfinishedReloads] gets or drops, a change
+   * of the [pending kinds][UnfinishedReload.pendingKinds] of a reload, and a scope that leaves [firstReloadedScopes]
+   * in [forgetFirstReload]. A scope that goes into [firstReloadedScopes] goes in with a change of the pending kinds.
+   * So [awaitReady] can suspend until a context stops being dirty. Each value is new, so a `StateFlow` collector
+   * always gets it. The counter grows after the change, so a new check sees the updated state.
    */
   private val loadingGeneration = MutableStateFlow(0)
 
@@ -231,11 +242,15 @@ internal class SettingsVaultImpl(private val scope: CoroutineScope) : SettingsVa
     scope.launch {
       // Seed from the snapshot cache first, then reload the real providers to reconcile. The order is not critical,
       // because installCached never overwrites a layer that a reload installed. But an early seed is the purpose of the cache.
-      appCache?.let {
-        it.load()
-        it.startSaving(scope)
+      try {
+        appCache?.let {
+          it.load()
+          it.startSaving(scope)
+        }
       }
-      reload(bootScope())
+      finally {
+        reload(bootScope())
+      }
     }
     migrationRunner.watchExtensionPoints()
   }
@@ -246,19 +261,31 @@ internal class SettingsVaultImpl(private val scope: CoroutineScope) : SettingsVa
   }
 
   override fun isDirty(context: SettingsContext): Boolean =
-    unfinishedReloads.any { it.keepsDirty(context) }
+    !hasFirstReloadedChain(context) || unfinishedReloads.any { it.keepsDirty(context) }
+
+  /**
+   * Returns whether each context of the chain of [context] with [SettingsContextKind.awaitsFirstReload] is in
+   * [firstReloadedScopes] (ADR 00RW6Y). The chain is [context] and its ancestors.
+   */
+  private fun hasFirstReloadedChain(context: SettingsContext): Boolean =
+    generateSequence(context.realContext) { it.parentContext }
+      .filter { it.kind.awaitsFirstReload }
+      .all { it.identity in firstReloadedScopes }
 
   override suspend fun awaitReady(context: SettingsContext) {
-    // Re-checks on the current value and on every [loadingGeneration] bump; returns once no reload keeps [context] dirty.
+    // Re-checks on the current value and on every [loadingGeneration] bump; returns once [context] is not dirty.
     loadingGeneration.first { !isDirty(context) }
   }
 
   /**
-   * Suspends until all [contexts] are ready at the same moment. A loop that awaits each context in turn is not the
-   * same: an earlier context can turn dirty again while the loop waits for a later one.
+   * Suspends until all [contexts] are ready at the same moment, or until one of them is at a project that is not open
+   * ([isAtNotOpenProject]). A loop that awaits each context in turn is not the same: an earlier context can turn dirty
+   * again while the loop waits for a later one. A project that closes during the wait ends it, because the close
+   * bumps [loadingGeneration] (see [forgetFirstReload] and [finishReload]). A project that closes before any reload of
+   * it started bumps nothing, so a wait at its contexts goes on.
    */
-  private suspend fun awaitAllReady(contexts: List<SettingsContext>) {
-    loadingGeneration.first { contexts.none { isDirty(it) } }
+  private suspend fun awaitAllReadyOrNotOpen(contexts: List<SettingsContext>) {
+    loadingGeneration.first { contexts.any(::isAtNotOpenProject) || contexts.none { isDirty(it) } }
   }
 
   override suspend fun reload(scopeContext: SettingsContext) {
@@ -349,6 +376,12 @@ internal class SettingsVaultImpl(private val scope: CoroutineScope) : SettingsVa
    * held push of the same store (ADR 0160). Call under [vaultWriteMutex]. After the hold, bump [loadingGeneration] and
    * call [notifyListeners], so the queued notifications of the contexts that get ready deliver (ADR 0161).
    *
+   * When the new pending kinds do not hold the kind of the scope of [reload], the scope passes its first reload
+   * (ADR 00RW6Y). It goes into [firstReloadedScopes] first. The first such call of [reload] is the one that drops the
+   * kind of the scope from its pending kinds. Then the old pending kinds still keep every context under the scope
+   * dirty, so the scope gets ready only with the new pending kinds, together with its held pushes. A later call finds
+   * the scope in the set already.
+   *
    * @param pendingKinds the new [pending kinds][UnfinishedReload.pendingKinds] of [reload]
    */
   private fun swapInReloadProgress(
@@ -357,18 +390,54 @@ internal class SettingsVaultImpl(private val scope: CoroutineScope) : SettingsVa
     pendingKinds: Set<SettingsContextKind>,
     settingsChangeEvents: SettingsChangeEvents,
   ) {
+    val scopeContext = reload.scopeContext.realContext
+    if (scopeContext.kind.awaitsFirstReload && scopeContext.kind !in pendingKinds && !markFirstReloaded(scopeContext)) {
+      heldPushes.removeAll { scopeContext.isAncestorOf(storageContextOf(it), strict = false) }
+    }
     var modelWithPushes = currentModel
     val iterator = heldPushes.iterator()
     while (iterator.hasNext()) {
       val layerData = iterator.next()
       val storageContext = storageContextOf(layerData)
-      val staysDirty = unfinishedReloads.any { it.keepsDirty(storageContext, if (it === reload) pendingKinds else it.pendingKinds) }
+      val staysDirty = !hasFirstReloadedChain(storageContext) ||
+                       unfinishedReloads.any { it.keepsDirty(storageContext, if (it === reload) pendingKinds else it.pendingKinds) }
       if (staysDirty) continue
       iterator.remove()
       modelWithPushes = processPush(modelWithPushes, layerData, settingsChangeEvents)
     }
     model = modelWithPushes
     reload.pendingKinds = pendingKinds
+  }
+
+  /**
+   * Adds [scopeContext] to [firstReloadedScopes]. The scope of a project goes in only while its project is open. It
+   * leaves the set again at the disposal of the project, see [forgetFirstReload]. So a project that opens again waits
+   * for its new first reload. Call under [vaultWriteMutex].
+   *
+   * @return `false` when the project of [scopeContext] is not open or is disposed during the add, so the scope stays
+   *   out of the set. The caller then drops the held pushes under the scope. They belong to the project that closed,
+   *   and they must not apply after the first reload of a project that opens again.
+   */
+  private fun markFirstReloaded(scopeContext: SettingsContext): Boolean {
+    val identity = scopeContext.identity
+    val projectAware = scopeContext as? ProjectAware
+    val project = projectAware?.project
+    if (projectAware != null && project == null) return false
+    synchronized(notificationLock) {
+      if (identity in firstReloadedScopes) return true
+      if (project != null && !Disposer.tryRegister(project) { forgetFirstReload(identity) }) return false
+      firstReloadedScopes.add(identity)
+      return true
+    }
+  }
+
+  /**
+   * Removes the scope of [identity] from [firstReloadedScopes], so its contexts get dirty. The removal is under
+   * [notificationLock], see [queuedNotifications].
+   */
+  private fun forgetFirstReload(identity: String) {
+    synchronized(notificationLock) { firstReloadedScopes.remove(identity) }
+    loadingGeneration.update { it + 1 }
   }
 
   /** Returns whether the context of the store of [layerData] is [dirty][isDirty]. Then the vault holds a push of it. */
@@ -624,7 +693,8 @@ internal class SettingsVaultImpl(private val scope: CoroutineScope) : SettingsVa
    * Applies [requested] atomically under a single lock hold, in order. Each entry applies to the batch model before
    * the next one, and the batch model swaps in once. First every mutation is validated and its key confirmed, so a
    * rejected entry fails the whole batch before anything applies. Then a mutation at a context of a project that is
-   * not open is dropped with a warning ([isAtNotOpenProject]).
+   * not open is dropped with a warning ([isAtNotOpenProject]). The drop runs again after each wait for readiness, so
+   * a mutation whose project closes while it waits is dropped too, and the rest of the batch still applies.
    *
    * The two kinds of entry apply differently. A [SetMutation] is routed to one layer, which [planMutation] resolves up
    * front. It is skipped by its [StoreCondition] (see [applySet]). A
@@ -634,14 +704,7 @@ internal class SettingsVaultImpl(private val scope: CoroutineScope) : SettingsVa
   private suspend fun applyMutations(requested: List<Mutation>) {
     requested.forEach { it.validate() }
     confirmKeys(requested)
-    val mutations = requested.filter { mutation ->
-      val dropped = isAtNotOpenProject(mutation.context)
-      if (dropped) {
-        val identity = mutation.context.realContext.identity
-        LOG.warn("Dropping a mutation of '${mutation.key.identity}' at '$identity': its project is not open")
-      }
-      !dropped
-    }
+    var mutations = dropAtNotOpenProjects(requested)
     if (mutations.isEmpty()) return
     // Slot ops broadcast, so only the set entries need a target.
     val setPlans = HashMap<SetMutation<*>, MutationPlan>()
@@ -651,7 +714,12 @@ internal class SettingsVaultImpl(private val scope: CoroutineScope) : SettingsVa
     // Outside the lock on purpose: this waits for the covering reload to finish, and the reload finishes by
     // installing under vaultWriteMutex — waiting while holding it would deadlock. Once the writes apply below,
     // pendingSaves guards them from a reload that starts afterward.
-    awaitAllReady(mutations.map { it.context })
+    while (true) {
+      awaitAllReadyOrNotOpen(mutations.map { it.context })
+      mutations = dropAtNotOpenProjects(mutations)
+      if (mutations.isEmpty()) return
+      if (mutations.none { isDirty(it.context) }) break
+    }
     val settingsChangeEvents = SettingsChangeEvents()
     val storageUnitsToSave = LinkedHashSet<Pair<SettingsContext, LayerCoordinate>>()
     vaultWriteMutex.withLock {
@@ -668,6 +736,20 @@ internal class SettingsVaultImpl(private val scope: CoroutineScope) : SettingsVa
     notifyListeners(settingsChangeEvents)
     storageUnitsToSave.forEach { (storage, coordinate) -> scheduleSave(storage, coordinate) }
   }
+
+  /**
+   * Returns [mutations] without the ones at a project that is not open ([isAtNotOpenProject]). It logs a warning for
+   * each dropped mutation.
+   */
+  private fun dropAtNotOpenProjects(mutations: List<Mutation>): List<Mutation> =
+    mutations.filter { mutation ->
+      val dropped = isAtNotOpenProject(mutation.context)
+      if (dropped) {
+        val identity = mutation.context.realContext.identity
+        LOG.warn("Dropping a mutation of '${mutation.key.identity}' at '$identity': its project is not open")
+      }
+      !dropped
+    }
 
   /**
    * Returns whether [context] belongs to a project that is not open, such as a closed project or the default project.

@@ -8,8 +8,6 @@ import com.intellij.formatting.service.FormattingServiceUtil;
 import com.intellij.lang.ImportOptimizer;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ReadAction;
-import com.intellij.openapi.command.CommandProcessor;
-import com.intellij.openapi.command.UndoConfirmationPolicy;
 import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.editor.impl.ImaginaryEditor;
@@ -41,7 +39,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
-import java.util.concurrent.FutureTask;
+import java.util.concurrent.Callable;
 import java.util.function.BooleanSupplier;
 
 import static com.intellij.codeInsight.actions.OptimizeImportsProcessor.NotificationInfo.NOTHING_CHANGED_NOTIFICATION;
@@ -67,7 +65,7 @@ public class OptimizeImportsProcessor extends AbstractLayoutCodeProcessor {
   }
 
   public OptimizeImportsProcessor(@NotNull Project project, @NotNull PsiFile file) {
-    this(project, new SingleFileTarget(file), getCommandName(), null, false, true);
+    this(project, new SinglePsiFileTarget(file), getCommandName(), null, false, true);
   }
 
   public OptimizeImportsProcessor(@NotNull Project project, PsiFile @NotNull [] files, @Nullable Runnable postRunnable) {
@@ -91,16 +89,17 @@ public class OptimizeImportsProcessor extends AbstractLayoutCodeProcessor {
                                   @NotNull @NlsContexts.Command String commandName,
                                   @Nullable Runnable postRunnable,
                                   boolean addUnambiguousImports) {
-    this(project, new FilesTarget(Arrays.asList(files)), commandName, postRunnable, false, addUnambiguousImports);
+    this(project, new PsiFilesTarget(Arrays.asList(files)), commandName, postRunnable, false, addUnambiguousImports);
   }
 
   private OptimizeImportsProcessor(@NotNull Project project,
-                                   @NotNull Target target,
+                                   @NotNull LayoutCodeTarget target,
                                    @NotNull @NlsContexts.Command String commandName,
                                    @Nullable Runnable postRunnable,
                                    boolean processChangedTextOnly,
                                    boolean addUnambiguousImports) {
-    super(project, target, getProgressText(), commandName, postRunnable, processChangedTextOnly);
+    super(project, target, getProgressText(), commandName, processChangedTextOnly);
+    setPostRunnable(postRunnable);
     myAddUnambiguousImports = addUnambiguousImports;
   }
 
@@ -115,36 +114,23 @@ public class OptimizeImportsProcessor extends AbstractLayoutCodeProcessor {
   }
 
   /**
-   * Honours {@link ImportOptimizer#getActionMode} for the file:
+   * Ensures {@link ImportOptimizer#getActionMode} is honoured for the file:
    * <ul>
    *   <li>if every applicable {@link ImportOptimizer} returns the default
-   *   {@link ImportOptimizer.ActionMode#WRITE_COMMAND_ACTION}, the call delegates to
-   *   {@link #runUnderDefaultWriteCommandAction} — behaviour identical to the base
-   *   {@link AbstractLayoutCodeProcessor};</li>
+   *   {@link ImportOptimizer.ActionMode#WRITE_COMMAND_ACTION},
+   *   the result of {@link OptimizeImportsProcessor#prepareWriteTask} is run under write action as usual.</li>
    *   <li>if any optimizer requests {@link ImportOptimizer.ActionMode#EDT}, the platform
-   *   opens only the undo command (no write action). The {@code modifyTask} (i.e. the {@code Runnable} produced by
-   *   {@link ImportOptimizer#processFile}) is then expected to enter a write action itself, e.g. via
+   *   opens only the undo command (no write action). The result of {@link OptimizeImportsProcessor#prepareWriteTask}
+   *   (i.e. the {@code Runnable} produced by {@link ImportOptimizer#processFile})
+   *   is then expected to enter a write action itself, e.g. via
    *   {@link com.intellij.openapi.application.ex.ApplicationEx#runWriteActionWithCancellableProgressInDispatchThread},
    *   so a long unambiguous auto-import resolve can be cancelled instead of freezing EDT (IDEA-388816).</li>
    * </ul>
    */
   @ApiStatus.Experimental
   @Override
-  protected void runTask(@NotNull VirtualFile virtualFile,
-                         @NotNull @NlsContexts.Command String commandName,
-                         @NotNull String groupId,
-                         boolean processAllFilesAsSingleUndoStep,
-                         @NotNull Runnable modifyTask) {
-    if (anyOptimizerRequiresDefaultWriteAction(virtualFile, myProject)) {
-      runUnderDefaultWriteCommandAction(myProject, commandName, groupId, processAllFilesAsSingleUndoStep, modifyTask);
-      return;
-    }
-    ApplicationManager.getApplication().invokeAndWait(() -> {
-      CommandProcessor.getInstance().executeCommand(
-        myProject, modifyTask, commandName, groupId,
-        UndoConfirmationPolicy.DO_NOT_REQUEST_CONFIRMATION,
-        processAllFilesAsSingleUndoStep);
-    });
+  protected final boolean isRunTaskInWriteAction(@NotNull VirtualFile virtualFile) {
+    return anyOptimizerRequiresDefaultWriteAction(virtualFile, myProject);
   }
 
   /**
@@ -179,32 +165,36 @@ public class OptimizeImportsProcessor extends AbstractLayoutCodeProcessor {
   }
 
   @Override
-  protected @NotNull FutureTask<Boolean> prepareTask(@NotNull PsiFile psiFile, boolean processChangedTextOnly) {
-    awaitFileCodeStyleSettings(psiFile);
+  protected @NotNull Callable<Boolean> prepareWriteTask(@NotNull PsiFile psiFile, boolean processChangedTextOnly) {
+    if (ReadAction.computeBlocking(() -> DumbService.isDumb(psiFile.getProject()))) {
+      return emptyCallable();
+    }
+
+    awaitFileCodeStyleSettingsBlocking(psiFile);
 
     if (DumbService.isDumb(psiFile.getProject())) {
-      return emptyTask();
+      return emptyCallable();
     }
 
     final List<Runnable> runnablesSuspendOptimizers = OptimizeImportsSuspendHelper.collectSuspendOptimizers(psiFile);
 
     return ReadAction.nonBlocking(() -> {
       if (DumbService.isDumb(psiFile.getProject()) || !psiFile.isValid()) {
-        return emptyTask();
+        return emptyCallable();
       }
 
       List<Runnable> runnables = new SmartList<>();
       runnables.addAll(collectOptimizers(psiFile));
       runnables.addAll(runnablesSuspendOptimizers);
       if (runnables.isEmpty()) {
-        return emptyTask();
+        return emptyCallable();
       }
 
       List<BooleanSupplier> hints = !myAddUnambiguousImports || ApplicationManager.getApplication().isDispatchThread()
                                     ? Collections.emptyList()
                                     : collectAutoImports(psiFile);
 
-      return new FutureTask<>(() -> {
+      Callable<Boolean> writeTask = () -> {
         ThreadingAssertions.assertEventDispatchThread();
         CoreCodeStyleUtil.setSequentialProcessingAllowed(false);
         try {
@@ -218,7 +208,9 @@ public class OptimizeImportsProcessor extends AbstractLayoutCodeProcessor {
         finally {
           CoreCodeStyleUtil.setSequentialProcessingAllowed(true);
         }
-      }, true);
+        return true;
+      };
+      return writeTask;
     }).executeSynchronously();
   }
 

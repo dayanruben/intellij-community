@@ -46,6 +46,7 @@ import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.Arguments.arguments
 import org.junit.jupiter.params.provider.MethodSource
 import org.junit.jupiter.params.provider.ValueSource
+import java.util.concurrent.Callable
 import java.util.concurrent.FutureTask
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -112,7 +113,7 @@ class ReformatCodeProcessorFormattingServiceTest {
 
     var nextProcessorInvoked = false
     val nextProcessor = object : AbstractLayoutCodeProcessor(processor, "Next action", "Run next action") {
-      override fun prepareTask(psiFile: PsiFile, processChangedTextOnly: Boolean): FutureTask<Boolean> = FutureTask {
+      override fun prepareWriteTask(psiFile: PsiFile, processChangedTextOnly: Boolean): Callable<Boolean> = Callable {
         assertTrue(invoked)
         assertEquals(afterFormatText, document.text)
         assertEquals(CodeInsightBundle.message("hint.text.formatted.line", 1), processor.infoCollector?.reformatCodeNotification)
@@ -132,6 +133,32 @@ class ReformatCodeProcessorFormattingServiceTest {
     assertTrue(invoked)
     assertTrue(nextProcessorInvoked)
     assertEquals(afterFormatText, readAction { document.text })
+  }
+
+  @Test
+  fun `subclass override of prepareTask runs and formats the file`(@TestDisposable disposable: Disposable): Unit = timeoutRunBlocking {
+    val file = fileFixture.get()
+    val document = readAction { requireNotNull(file.viewProvider.document) }
+    val afterFormatText = "after"
+    registerService(MockFormattingService(file) {
+      writeCommandAction(file.project, "Format code") { document.setText(afterFormatText) }
+    }, disposable)
+
+    var prepareTaskInvoked = false
+    val processor = object : ReformatCodeProcessor(file, false) {
+      @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
+      override fun prepareTask(psiFile: PsiFile, processChangedTextOnly: Boolean): FutureTask<Boolean> {
+        prepareTaskInvoked = true
+        return super.prepareTask(psiFile, processChangedTextOnly)
+      }
+    }
+    processor.setCollectInfo(true)
+
+    assertTrue(coroutineToIndicator { processor.processFilesUnderProgress(it) })
+
+    assertTrue(prepareTaskInvoked)
+    assertEquals(afterFormatText, readAction { document.text })
+    assertEquals(CodeInsightBundle.message("hint.text.formatted.line", 1), processor.infoCollector?.reformatCodeNotification)
   }
 
   @ParameterizedTest(name = "{0}, inWriteAction={1}, forceSync={2}, structured={3}")

@@ -274,8 +274,8 @@ internal fun isOptionSupportedByScopePane(project: Project, option: ProjectViewP
       settings.isOptionSelected(ProjectViewPaneOption.ShowModules)
     is ProjectViewPaneOption.HideEmptyMiddlePackages -> settings.isOptionSelected(ProjectViewPaneOption.FlattenPackages)
     is ProjectViewPaneOption.ShowModules -> PlatformUtils.isIntelliJ()
-    is ProjectViewPaneOption.CompactDirectories -> false
-    is ProjectViewPaneOption.ShowExcludedFiles -> false
+    is ProjectViewPaneOption.CompactDirectories -> true
+    is ProjectViewPaneOption.ShowExcludedFiles -> true
     is ProjectViewPaneOption.ShowLibraryContents -> false
     is ProjectViewPaneOption.ShowScratchesAndConsoles -> false
     else -> true

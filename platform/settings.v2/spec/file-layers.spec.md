@@ -9,6 +9,7 @@ targets:
   - ../shared/src/com/intellij/platform/settings/v2/impl/providers/AppLayerService.kt
   - ../shared/src/com/intellij/platform/settings/v2/impl/providers/ProjectLayerProvider.kt
   - ../shared/src/com/intellij/platform/settings/v2/impl/providers/ProjectLayerService.kt
+  - ../shared/src/com/intellij/platform/settings/v2/impl/providers/ProjectLayerProviderDelegate.kt
   - ../shared/src/com/intellij/platform/settings/v2/impl/providers/BaseLayerProvider.kt
   - ../shared/src/com/intellij/platform/settings/v2/impl/providers/BaseLayerService.kt
   - ../shared/src/com/intellij/platform/settings/v2/impl/providers/JsonConfigFile.kt
@@ -18,6 +19,7 @@ targets:
   - ../shared/src/com/intellij/platform/settings/v2/impl/SettingsValueJson.kt
   - ../backend/src/com/intellij/platform/settings/v2/impl/providers/FileLayerService.kt
   - ../backend/src/com/intellij/platform/settings/v2/impl/providers/JsonFileLayerProvider.kt
+  - ../../../../remote-dev/settings/v2/frontend/split/src/com/intellij/platform/settings/v2/impl/rpc/FrontendProjectLayerProviderDelegate.kt
 ---
 
 # File Layers
@@ -75,6 +77,15 @@ This table maps each layer and locality to its file. The requirements below defi
 - The project layer must store in `<basePath>/.jetbrains/project.settings.json` and its locality siblings. It takes
   writes at the project context only. See [ADR 0157](../adr/0157-the-project-layer-stores-its-files-in-the-jetbrains-directory-under-the-base-path.md).
   [@test] ../test/src/com/intellij/platform/settings/v2/SettingsConfigFileCreationTest.kt
+- The project layer must take its layers from the project layer delegate of the project and give it each save. The
+  default delegate uses the project config files. A product mode can register a superseding delegate for a project,
+  and the project layer then reads, writes and watches no project config file. A project save that is pending when a
+  superseding delegate is registered must go to that delegate, so the config file does not get it. See
+  [ADR 00SB2Z](../adr/00SB2Z-every-product-mode-loads-its-own-project-scope-and-the-project-provider-decides-the-source.md).
+  [@test] ../test/src/com/intellij/platform/settings/v2/ProjectLayerDelegateTest.kt
+- On a remote development frontend, the project layer must give no layers and store no save. A project write there
+  must stay in the model until the next reload of the project scope. A light session uses the config files.
+  [@test] ../../../../remote-dev/settings/v2/lambdaTests/src/com/intellij/platform/settings/v2/lambdaTests/FrontendProjectLayerTest.kt
 - A save of the project layer for a project with no base path must be dropped, with a warning that holds the
   dropped settings as JSON. See [ADR 0122](../adr/0122-a-save-to-a-storage-context-that-does-not-exist-is-dropped.md).
   [@test] ../test/src/com/intellij/platform/settings/v2/SettingsNotOpenProjectTest.kt
@@ -207,6 +218,13 @@ This table maps each layer and locality to its file. The requirements below defi
 
 ## Open Questions / Risks
 
+- A remote development frontend has an empty project layer. A project write there stays in the model and in the
+  project snapshot cache, and the first project reload of the next session drops it. How does a frontend get the
+  project layers of the backend, and where does its write go? See
+  [IJPL-263816](https://youtrack.jetbrains.com/issue/IJPL-263816). After the upgrade of a client light session to a
+  frontend, the project layers from the files stay in the model until the next reload of the project scope. Nothing
+  reloads it at the upgrade. The vault installs a newly added layer provider with no reload of the other providers, so
+  the add of a provider that mirrors the backend layers does not remove the layers from the files by itself.
 - The directory configs load only after indexing, also after a branch switch that starts indexing. If the file
   name index can answer before indexing ends, the configs could load earlier. This is not checked yet.
 - While a project indexes, the file bucket of a reload holds the file reload mutex. A second reload then holds the

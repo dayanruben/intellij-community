@@ -32,9 +32,8 @@ import com.intellij.terminal.JBTerminalSystemSettingsProviderBase
 import com.intellij.terminal.TerminalTitle
 import com.intellij.terminal.actions.TerminalPlatformDataKeys
 import com.intellij.terminal.frontend.fus.TerminalCommandCompletionStatistics
-import com.intellij.terminal.frontend.fus.TerminalFusCursorPainterListener
-import com.intellij.terminal.frontend.fus.TerminalFusFirstOutputListener
 import com.intellij.terminal.frontend.fus.TerminalShortcutsPressStatistics
+import com.intellij.terminal.frontend.fus.TerminalStartupTracker
 import com.intellij.terminal.frontend.fus.installTypingLatencyTracker
 import com.intellij.terminal.frontend.view.TerminalKeyEvent
 import com.intellij.terminal.frontend.view.TerminalKeyEventsListener
@@ -74,6 +73,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
@@ -114,6 +114,7 @@ import org.jetbrains.plugins.terminal.view.impl.TerminalOutputModelsSetImpl
 import org.jetbrains.plugins.terminal.view.impl.TerminalSendTextBuilderImpl
 import org.jetbrains.plugins.terminal.view.impl.TerminalSendTextOptions
 import org.jetbrains.plugins.terminal.view.shellIntegration.TerminalBlocksModel
+import org.jetbrains.plugins.terminal.view.shellIntegration.TerminalOutputStatus
 import org.jetbrains.plugins.terminal.view.shellIntegration.TerminalShellIntegration
 import java.awt.Component
 import java.awt.Dimension
@@ -220,7 +221,7 @@ class TerminalViewImpl(
   override val startupOptionsDeferred: CompletableDeferred<TerminalStartupOptions> =
     CompletableDeferred(coroutineScope.coroutineContext.job)
 
-  private val fusCursorPainterListener: TerminalFusCursorPainterListener?
+  private val startupTracker: TerminalStartupTracker?
 
   init {
     sessionModel = TerminalSessionModelImpl()
@@ -235,28 +236,21 @@ class TerminalViewImpl(
 
     encodingManager = TerminalKeyEncodingManager(sessionModel)
 
-    terminalInput = TerminalInput(
-      sessionDeferred,
-      sessionModel,
-      startupFusInfo,
-      coroutineScope.childScope("TerminalInput"),
-      encodingManager
-    )
-    installSessionColorSchemeUpdating(terminalInput, coroutineScope.childScope("TerminalColorSchemeUpdating"))
-    installSessionCursorStateUpdating(terminalInput, coroutineScope.childScope("TerminalCursorStateUpdating"))
-
-    // Use the same instance of the listeners for both editors to report the metrics only once.
+    // Use the same instance of the tracker for both editors to report the metrics only once.
     // Usually, the cursor is painted or output received first in the output editor
     // because it is shown by default on a new session opening.
     // But in the case of session restoration in RemDev, there can be an alternate buffer.
-    fusCursorPainterListener = if (startupFusInfo?.triggerTime != null) {
-      TerminalFusCursorPainterListener(startupFusInfo.triggerTime!!, startupFusInfo.way)
-    }
-    else null
-    val fusFirstOutputListener = if (startupFusInfo?.triggerTime != null) {
-      TerminalFusFirstOutputListener(startupFusInfo.triggerTime!!, startupFusInfo.way)
-    }
-    else null
+    startupTracker = startupFusInfo?.let { TerminalStartupTracker(it) }
+
+    terminalInput = TerminalInput(
+      sessionDeferred,
+      sessionModel,
+      coroutineScope.childScope("TerminalInput"),
+      encodingManager,
+      onInputChannelReady = { startupTracker?.shellStarted() },
+    )
+    installSessionColorSchemeUpdating(terminalInput, coroutineScope.childScope("TerminalColorSchemeUpdating"))
+    installSessionCursorStateUpdating(terminalInput, coroutineScope.childScope("TerminalCursorStateUpdating"))
 
     // The session controller writes to the alternate model before the view switches to it.
     // So the model is created here, and its editor is created on the first switch (see getOrCreateAlternateBufferEditor).
@@ -294,9 +288,15 @@ class TerminalViewImpl(
     installOutputPsiFileSync(outputModel)
 
     // Not a buffer editor feature: the alternate model can get content before its editor exists.
-    if (fusFirstOutputListener != null) {
-      outputModel.addListener(coroutineScope.asDisposable(), fusFirstOutputListener)
-      alternateBufferOutputModel.addListener(coroutineScope.asDisposable(), fusFirstOutputListener)
+    if (startupTracker != null) {
+      outputModel.addListener(coroutineScope.asDisposable(), startupTracker)
+      alternateBufferOutputModel.addListener(coroutineScope.asDisposable(), startupTracker)
+    }
+    if (startupTracker != null) {
+      coroutineScope.launch(CoroutineName("Terminal startup prompt tracking")) {
+        shellIntegrationDeferred.await().outputStatus.first { it == TerminalOutputStatus.TypingCommand }
+        startupTracker.promptReady()
+      }
     }
 
     outputEditor.putUserData(TerminalSessionModel.KEY, sessionModel)
@@ -640,8 +640,8 @@ class TerminalViewImpl(
     editor.highlighter = TerminalTextHighlighter { model.getHighlightings() }
 
     val cursorPainter = TerminalCursorPainter.install(editor, model, sessionModel, coroutineScope.childScope("TerminalCursorPainter"))
-    if (fusCursorPainterListener != null) {
-      cursorPainter.addListener(parentDisposable, fusCursorPainterListener)
+    if (startupTracker != null) {
+      cursorPainter.addListener(parentDisposable, startupTracker)
     }
 
     setupKeyEventsHandling(editor, settings, keyEventsHandler, parentDisposable)

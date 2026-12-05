@@ -2,9 +2,9 @@
 package com.intellij.refactoring.modplan
 
 import com.intellij.model.SymbolPointer
-import com.intellij.openapi.fileTypes.PlainTextLanguage
 import com.intellij.openapi.application.runReadActionBlocking
 import com.intellij.openapi.command.WriteCommandAction
+import com.intellij.openapi.fileTypes.PlainTextLanguage
 import com.intellij.openapi.project.Project
 import com.intellij.patterns.ElementPattern
 import com.intellij.patterns.PlatformPatterns
@@ -15,23 +15,24 @@ import com.intellij.psi.PsiNamedElement
 import com.intellij.psi.SmartPsiFileRange
 import com.intellij.psi.createSmartFileRange
 import com.intellij.psi.impl.light.LightElement
+import com.intellij.refactoring.listeners.RefactoringEventData
 import com.intellij.refactoring.modplan.rename.ModPlanRenameOptions
 import com.intellij.refactoring.modplan.rename.ModPlanRenameProvider
-import com.intellij.refactoring.modplan.rename.ModPlanRenameRefactoring
 import com.intellij.refactoring.modplan.rename.ModPlanRenameProvider.ElementsForRename
 import com.intellij.refactoring.modplan.rename.ModPlanRenameProvider.SubjectUsage
 import com.intellij.refactoring.modplan.rename.ModPlanRenameProvider.Substitution
-import com.intellij.refactoring.listeners.RefactoringEventData
+import com.intellij.refactoring.modplan.rename.ModPlanRenameProviderBase
+import com.intellij.refactoring.modplan.rename.ModPlanRenameRefactoring
 import com.intellij.refactoring.rename.RenameInputValidator
 import com.intellij.refactoring.rename.RenameInputValidatorEx
 import com.intellij.refactoring.rename.naming.AutomaticRenamer
 import com.intellij.refactoring.rename.naming.AutomaticRenamerFactory
-import com.intellij.usageView.UsageInfo
 import com.intellij.testFramework.DumbModeTestUtils
 import com.intellij.testFramework.ExtensionTestUtil
 import com.intellij.testFramework.ModPlanRenameTestSupport
 import com.intellij.testFramework.ModPlanTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import com.intellij.usageView.UsageInfo
 import com.intellij.util.ProcessingContext
 
 class ModPlanRenameEngineTest : BasePlatformTestCase() {
@@ -74,6 +75,7 @@ class ModPlanRenameEngineTest : BasePlatformTestCase() {
     override fun prepare(
       chainBuilder: ModPlanChainBuilder,
       subject: SymbolPointer,
+      owner: ModPlanRenameProvider,
       elementsForRename: ElementsForRename,
     ): ModPlanChain<ElementsForRename> {
       val element = subject.element()?.takeIf(applicable) ?: return chainBuilder.passValue(elementsForRename)
@@ -164,6 +166,7 @@ class ModPlanRenameEngineTest : BasePlatformTestCase() {
     override fun prepare(
       chainBuilder: ModPlanChainBuilder,
       subject: SymbolPointer,
+      owner: ModPlanRenameProvider,
       elementsForRename: ElementsForRename,
     ): ModPlanChain<ElementsForRename> {
       val newName = elementsForRename.newNameOf(subject) ?: return chainBuilder.passValue(elementsForRename)
@@ -191,6 +194,18 @@ class ModPlanRenameEngineTest : BasePlatformTestCase() {
 
     override fun analyze(subject: SymbolPointer, elementsForRename: ElementsForRename, keptUsages: List<SubjectUsage>): ModPlanAnalysisResult =
       throw AssertionError("analyze of a legacy only owner")
+  }
+
+  /** A provider on the base class that claims every subject. It logs each element that it prepares with its [name]. */
+  private inner class ClaimingProvider(private val name: String) : ModPlanRenameProviderBase() {
+    override fun isOwner(subject: SymbolPointer): Boolean = true
+
+    override fun prepareRenaming(element: PsiElement, newName: String, renamed: MutableMap<PsiElement, String>, answers: ModPlanOptionValues) {
+      log.add("prepare $name ${nameOf(element)}")
+    }
+
+    override fun usagesOf(element: PsiElement, newName: String, request: ModPlanRequest, renamed: Map<PsiElement, String>): List<UsageInfo> =
+      emptyList()
   }
 
   /** A factory of the renamers of [target]. Its renamer renames [related] to `related.txt`, or renames nothing if it is null. */
@@ -563,6 +578,37 @@ class ModPlanRenameEngineTest : BasePlatformTestCase() {
     assertEquals(other.virtualFile, refused.location?.virtualFile)
   }
 
+  /** The engine finds the owner of an element once, when the element joins the run, and the final step reads it. */
+  fun testElementWithNoOwnerThatThePreparationAddsIsNotSupportedBeforeTheSearch() {
+    val file = myFixture.configureByText("a.txt", "a")
+    val other = myFixture.addFileToProject("b.txt", "b")
+    var ownerQuestionsOfOther = 0
+    install(applicable = { element ->
+      if (element == other) ownerQuestionsOfOther++
+      element == file
+    }, alsoRenamed = { if (it == file) listOf(other) else emptyList() })
+
+    val refused = plan(file) as ModPlan.RefusedPlan
+
+    assertEquals(ModPlanAnalysisResult.RefusedReason.NOT_SUPPORTED, refused.reason)
+    assertEquals(other.virtualFile, refused.location?.virtualFile)
+    assertEquals(listOf("substitute a.txt readByProvider=false", "prepare a.txt to renamed.txt"), log)
+    assertEquals(1, ownerQuestionsOfOther)
+  }
+
+  /**
+   * The engine gives the owner to each provider. By default only the owner prepares, and the first provider that claims a subject owns it.
+   */
+  fun testOnlyTheFirstProviderThatClaimsTheTargetPreparesIt() {
+    val file = myFixture.configureByText("a.txt", "a")
+    ExtensionTestUtil.maskExtensions(ModPlanRenameProvider.EP_NAME, listOf(ClaimingProvider("first"), ClaimingProvider("second")),
+                                     testRootDisposable)
+
+    plan(file)
+
+    assertEquals(listOf("prepare first a.txt"), log)
+  }
+
   fun testEditsAreInTheOrderOfTheSubjects() {
     val file = myFixture.configureByText("a.txt", "a")
     val other = myFixture.addFileToProject("b.txt", "b")
@@ -687,10 +733,10 @@ class ModPlanRenameEngineTest : BasePlatformTestCase() {
   }
 
   /**
-   * A search reads the renamed elements, so an element that a renamer adds makes the final step search the target again. The added
-   * element is searched once, before the final step, for its collisions.
+   * As in the legacy rename, an element that a renamer adds does not make the final step search the target again. The added element is
+   * searched once, before the final step, for its collisions.
    */
-  fun testElementThatARenamerAddsMakesTheFinalStepSearchTheTargetAgain() {
+  fun testElementThatARenamerAddsLeavesTheSearchOfTheTarget() {
     val file = myFixture.configureByText("a.txt", "a")
     val related = myFixture.addFileToProject("b.txt", "b")
     val usage = myFixture.addFileToProject("usage.txt", "u")
@@ -699,7 +745,7 @@ class ModPlanRenameEngineTest : BasePlatformTestCase() {
 
     val ready = plan(file, options = ModPlanRenameTestSupport.withEveryRenamer(ModPlanOptionValues.EMPTY)) as ModPlan.AcceptedPlan
 
-    assertEquals(listOf("search a.txt", "search b.txt", "search a.txt"), log.filter { it.startsWith("search") })
+    assertEquals(listOf("search a.txt", "search b.txt"), log.filter { it.startsWith("search") })
     assertEquals(listOf("edits a.txt to renamed.txt with 1", "edits b.txt to related.txt with 0"), log.filter { it.startsWith("edits") })
     assertEquals(listOf(usage.virtualFile), ready.usages.map { it.virtualFile })
   }

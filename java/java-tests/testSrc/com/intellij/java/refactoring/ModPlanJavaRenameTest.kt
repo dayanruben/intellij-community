@@ -2,6 +2,7 @@
 package com.intellij.java.refactoring
 
 import com.intellij.JavaTestUtil
+import com.intellij.ide.highlighter.JavaFileType
 import com.intellij.modcommand.ActionContext
 import com.intellij.modcommand.ModCommand
 import com.intellij.openapi.application.ApplicationManager
@@ -16,6 +17,7 @@ import com.intellij.psi.PsiClass
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiField
 import com.intellij.psi.PsiFile
+import com.intellij.psi.PsiFileFactory
 import com.intellij.psi.PsiJavaCodeReferenceElement
 import com.intellij.psi.PsiJavaFile
 import com.intellij.psi.PsiLabeledStatement
@@ -55,6 +57,7 @@ import com.intellij.refactoring.rename.ModPlanJavaRenameOptions
 import com.intellij.refactoring.rename.RenameProcessor
 import com.intellij.refactoring.rename.RenamePsiDirectoryProcessor
 import com.intellij.refactoring.rename.RenamePsiElementProcessorBase
+import com.intellij.refactoring.rename.naming.AutomaticOverloadsRenamerFactory
 import com.intellij.refactoring.rename.naming.AutomaticRenamer
 import com.intellij.refactoring.rename.naming.AutomaticRenamerFactory
 import com.intellij.refactoring.rename.naming.AutomaticVariableRenamerFactory
@@ -1030,6 +1033,44 @@ class ModPlanJavaRenameTest {
   }
 
   /**
+   * The user excludes the colliding import and the reference that comes through it. The import stays, so the form of the reference to the
+   * renamed class keeps the package, and the import on demand is unused. The form sees only the usages that the user kept.
+   */
+  @Test
+  fun testExcludedCollidingImportStaysAndTheRenamedClassIsQualified() {
+    myFixture.addFileToProject("pack1/MyList.java", "package pack1;\n\npublic class MyList {}")
+    val usage = myFixture.addFileToProject("pack2/Usage.java", """
+      package pack2;
+
+      import java.util.List;
+      import pack1.*;
+
+      class Usage {
+        List list;
+        MyList a;
+      }
+      """.trimIndent())
+
+    val plan = plan(findClass("pack1.MyList"), "List") as ModPlan.AcceptedPlan
+    val excludedPlaces = placesAt(plan, usage, textOf(usage).indexOf("java.util.List")) +
+                         placesAt(plan, usage, textOf(usage).indexOf("List list"))
+    val ready = inBackground { planWithout(excludedPlaces) } as ModPlan.AcceptedPlan
+    assertInstanceOf(ModPlanExecutionResult.Applied::class.java, execute(ready))
+
+    assertThat(excludedPlaces).hasSize(2)
+    assertEquals("""
+      package pack2;
+
+      import java.util.List;
+
+      class Usage {
+        List list;
+        pack1.List a;
+      }
+      """.trimIndent(), textOf(usage))
+  }
+
+  /**
    * The plan decides the form on the code before the write, with the colliding import ignored. The write decides it again in the copy,
    * where that import is deleted. Both forms are the same in the data of [RenameClassTest.testCollision].
    */
@@ -1134,6 +1175,56 @@ class ModPlanJavaRenameTest {
         }
       }
       """.trimIndent(), textOf(user))
+  }
+
+  /**
+   * The renamer of the overloads adds the other overload after the search of the target. The analysis sees it, so the static import gets
+   * the new name, as in the legacy rename.
+   */
+  @Test
+  fun testStaticImportOfTwoOverloadsThatTheRenamerRenamesIsRenamedAsTheLegacyRenameDoes() {
+    val aText = """
+      package p;
+
+      public class A {
+        public static void m(int i) {}
+        public static void m(String s) {}
+      }
+      """.trimIndent()
+    val userText = """
+      package q;
+
+      import static p.A.m;
+
+      class User {
+        void f() {
+          m(1);
+          m("s");
+        }
+      }
+      """.trimIndent()
+    val a = myFixture.addFileToProject("p/A.java", aText)
+    val user = myFixture.addFileToProject("q/User.java", userText)
+    fun intOverload(): PsiMethod = runReadActionBlocking {
+      methodsOf("p.A", "m").first { it.parameterList.parameters[0].type.canonicalText == "int" }
+    }
+    runInEdtAndWait {
+      val processor = RenameProcessor(project, intOverload(), "n", false, false)
+      processor.addRenamerFactory(AutomaticOverloadsRenamerFactory())
+      processor.run()
+    }
+    val legacy = textOf(user)
+    WriteCommandAction.runWriteCommandAction(project) {
+      val documents = com.intellij.psi.PsiDocumentManager.getInstance(project)
+      documents.getDocument(a)!!.setText(aText)
+      documents.getDocument(user)!!.setText(userText)
+      documents.commitAllDocuments()
+    }
+
+    rename(intOverload(), "n", ModPlanRenameTestSupport.withRenamersOf(AutomaticOverloadsRenamerFactory::class.java))
+
+    assertEquals(legacy, textOf(user))
+    assertFalse(legacy.contains("p.A.m;"), legacy)
   }
 
   /**
@@ -1370,39 +1461,47 @@ class ModPlanJavaRenameTest {
   }
 
   @Test
-  fun testAReadOnlyUsageIsSkippedWithTheOption() {
+  fun testAUsageOutsideTheProjectIsSkippedWithTheOption() {
     myFixture.addFileToProject("Meter.java", """
       public class Meter {
         int hits;
       }
       """.trimIndent())
-    val viewer = myFixture.addFileToProject("Viewer.java", """
-      public class Viewer {
-        int read(Meter meter) {
-          return meter.hits;
+    // A file with no directory is outside the content of the project, as a file of a library is.
+    val viewer = runReadActionBlocking {
+      PsiFileFactory.getInstance(project).createFileFromText("Viewer.java", JavaFileType.INSTANCE, """
+        public class Viewer {
+          int read(Meter meter) {
+            return meter.hits;
+          }
         }
-      }
-      """.trimIndent())
+        """.trimIndent(), 0, true)
+    }
     val viewerFile = viewer.virtualFile
     val viewerText = textOf(viewer)
+    val field = fieldOf("Meter", "hits")!!
 
-    WriteAction.runAndWait<Exception> { viewerFile.isWritable = false }
-    try {
-      val options = ModPlanOptionValues.EMPTY.with(ModPlanRenameOptions.SKIP_READ_ONLY_USAGES, true)
-      val ready = assertInstanceOf(ModPlan.AcceptedPlan::class.java, plan(fieldOf("Meter", "hits")!!, "count", options))
+    // The project scope does not hold the file, so the request searches the file itself.
+    fun planWithViewerScope(options: ModPlanOptionValues): ModPlan.AcceptedPlan {
+      val plan = inBackground {
+        val request = ModPlanRenameRefactoring.request(project, field, "count", substitute = true, options, LocalSearchScope(viewer))
+        ModPlanRenameRefactoring.getInstance().plan(request)
+      }
+      return assertInstanceOf(ModPlan.AcceptedPlan::class.java, plan)
+    }
 
-      assertFalse(ready.usages.any { it.virtualFile == viewerFile })
-      assertInstanceOf(ModPlanExecutionResult.Applied::class.java, execute(ready))
-    }
-    finally {
-      WriteAction.runAndWait<Exception> { viewerFile.isWritable = true }
-    }
+    val planOfEveryUsage = planWithViewerScope(ModPlanOptionValues.EMPTY)
+    assertTrue(planOfEveryUsage.usages.any { it.virtualFile == viewerFile })
+
+    val planOfProjectUsages = planWithViewerScope(ModPlanOptionValues.EMPTY.with(ModPlanRenameOptions.SKIP_NON_PROJECT_USAGES, true))
+    assertFalse(planOfProjectUsages.usages.any { it.virtualFile == viewerFile })
+    assertInstanceOf(ModPlanExecutionResult.Applied::class.java, execute(planOfProjectUsages))
     assertNotNull(fieldOf("Meter", "count"))
     assertEquals(viewerText, textOf(viewer))
   }
 
   @Test
-  fun testAReadOnlyUsageRefusesTheWriteWithoutTheOption() {
+  fun testAReadOnlyUsageRefusesTheWrite() {
     myFixture.addFileToProject("Meter.java", """
       public class Meter {
         int hits;
@@ -1425,28 +1524,6 @@ class ModPlanJavaRenameTest {
     }
     finally {
       WriteAction.runAndWait<Exception> { viewerFile.isWritable = true }
-    }
-    assertNotNull(fieldOf("Meter", "hits"))
-  }
-
-  @Test
-  fun testAReadOnlyDeclarationRefusesTheWriteWithTheOption() {
-    val meter = myFixture.addFileToProject("Meter.java", """
-      public class Meter {
-        int hits;
-      }
-      """.trimIndent())
-    val meterFile = meter.virtualFile
-
-    WriteAction.runAndWait<Exception> { meterFile.isWritable = false }
-    try {
-      val options = ModPlanOptionValues.EMPTY.with(ModPlanRenameOptions.SKIP_READ_ONLY_USAGES, true)
-      val ready = assertInstanceOf(ModPlan.AcceptedPlan::class.java, plan(fieldOf("Meter", "hits")!!, "count", options))
-
-      assertInstanceOf(ModPlanExecutionResult.ReadOnly::class.java, execute(ready))
-    }
-    finally {
-      WriteAction.runAndWait<Exception> { meterFile.isWritable = true }
     }
     assertNotNull(fieldOf("Meter", "hits"))
   }

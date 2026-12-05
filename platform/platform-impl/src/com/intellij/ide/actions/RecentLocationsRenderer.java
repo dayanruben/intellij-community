@@ -139,7 +139,7 @@ final class RecentLocationsRenderer extends EditorTextFieldCellRenderer.SimpleWi
                                                 boolean hasFocus) {
     myTitle.clear();
     myTimestamp.clear();
-    if (myProject.isDisposed() || getEditor().isDisposed()) return myTitle;
+    if (myProject.isDisposed() || value.project.isDisposed() || getEditor().isDisposed()) return myTitle;
     myCurrentValueForPainting = value;
     myCurrentSelectedForPainting = selected;
 
@@ -149,7 +149,7 @@ final class RecentLocationsRenderer extends EditorTextFieldCellRenderer.SimpleWi
     setForcedBackground(backgroundColor);
     getEditor().setBackgroundColor(backgroundColor);
 
-    customizeTitleComponentText(value.info);
+    customizeTitleComponentText(value);
     customizeEditorComponent(value);
 
     setBorder(index == 0 ? JBUI.Borders.empty() :
@@ -159,7 +159,11 @@ final class RecentLocationsRenderer extends EditorTextFieldCellRenderer.SimpleWi
 
   @NotNull String getSpeedSearchText(@NotNull RecentLocationItem item) {
     String breadcrumb = myModel.getBreadcrumbsMap(myCheckBox.isSelected()).get(item.info);
-    return breadcrumb + " " + item.info.getFile().getName() + " " + item.text;
+    var title = breadcrumb + " " + item.info.getFile().getName();
+    if (item.namesProject) {
+      title += " " + item.project.getName();
+    }
+    return title + " " + item.text;
   }
 
   private static @NotNull Color getBackgroundColor(@NotNull EditorColorsScheme colorsScheme, boolean selected) {
@@ -225,7 +229,8 @@ final class RecentLocationsRenderer extends EditorTextFieldCellRenderer.SimpleWi
     settings.setUseSoftWraps(false);
   }
 
-  private void customizeTitleComponentText(@NotNull PlaceInfo place) {
+  private void customizeTitleComponentText(@NotNull RecentLocationItem item) {
+    PlaceInfo place = item.info;
     String breadcrumbs = myModel.getBreadcrumbsMap(myCheckBox.isSelected()).get(place);
     String fileName = place.getFile().getName();
     myTitle.append(fileName, SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES);
@@ -234,8 +239,12 @@ final class RecentLocationsRenderer extends EditorTextFieldCellRenderer.SimpleWi
       myTitle.append("  ");
       myTitle.append(breadcrumbs, SimpleTextAttributes.GRAYED_ATTRIBUTES);
     }
+    if (item.namesProject) {
+      myTitle.append("  ");
+      myTitle.append(item.project.getName(), SimpleTextAttributes.GRAYED_ATTRIBUTES);
+    }
 
-    Icon icon = IconUtil.getIcon(place.getFile(), Iconable.ICON_FLAG_READ_STATUS, myProject);
+    Icon icon = IconUtil.getIcon(place.getFile(), Iconable.ICON_FLAG_READ_STATUS, item.project);
     myTitle.setIcon(icon);
     myTitle.setIconTextGap(6);
     if (!SystemInfo.isWindows) {
@@ -326,8 +335,8 @@ final class RecentLocationsRenderer extends EditorTextFieldCellRenderer.SimpleWi
     ArrayList<Highlight> result = new ArrayList<>();
     if (lexerHighlights) {
       EditorHighlighter editorHighlighter = EditorHighlighterFactory.getInstance().createEditorHighlighter(
-        info.getFile(), colorsScheme, myProject);
-      editorHighlighter.setEditor(new LightHighlighterClient(fileDocument, myProject));
+        info.getFile(), colorsScheme, item.project);
+      editorHighlighter.setEditor(new LightHighlighterClient(fileDocument, item.project));
       editorHighlighter.setText(fileDocument.getText());
       int rangeIdx = 0;
       int rangeOffset = 0;
@@ -352,7 +361,7 @@ final class RecentLocationsRenderer extends EditorTextFieldCellRenderer.SimpleWi
     else {
       int totalStartOffset = ranges[0].getStartOffset();
       int totalEndOffset = ranges[ranges.length - 1].getEndOffset();
-      DaemonCodeAnalyzerEx.processHighlights(fileDocument, myProject, null, totalStartOffset, totalEndOffset, o -> {
+      DaemonCodeAnalyzerEx.processHighlights(fileDocument, item.project, null, totalStartOffset, totalEndOffset, o -> {
           if (o.getSeverity() != HighlightSeverity.INFORMATION ||
               o.getEndOffset() <= totalStartOffset ||
               o.getStartOffset() >= totalEndOffset) {

@@ -1473,6 +1473,16 @@ public abstract class K2LocalInspectionTestGenerated extends AbstractK2LocalInsp
             runTest("../../../idea/tests/testData/intentions/destructuringVariables/mapEntry.kt");
         }
 
+        @TestMetadata("nameBasedAnnotation.kt")
+        public void testNameBasedAnnotation() throws Exception {
+            runTest("../../../idea/tests/testData/intentions/destructuringVariables/nameBasedAnnotation.kt");
+        }
+
+        @TestMetadata("nameBasedAnnotationSameLine.kt")
+        public void testNameBasedAnnotationSameLine() throws Exception {
+            runTest("../../../idea/tests/testData/intentions/destructuringVariables/nameBasedAnnotationSameLine.kt");
+        }
+
         @TestMetadata("nameBasedSkippedComponents.kt")
         public void testNameBasedSkippedComponents() throws Exception {
             runTest("../../../idea/tests/testData/intentions/destructuringVariables/nameBasedSkippedComponents.kt");
@@ -17092,6 +17102,11 @@ public abstract class K2LocalInspectionTestGenerated extends AbstractK2LocalInsp
                 KotlinTestUtils.runTest(this::doTest, this, testDataFilePath);
             }
 
+            @TestMetadata("componentsPrivateProperty.kt")
+            public void testComponentsPrivateProperty() throws Exception {
+                runTest("testData/inspectionsLocal/convertToValueClass/componentsPrivateProperty.kt");
+            }
+
             @TestMetadata("computedBodyProperty.kt")
             public void testComputedBodyProperty() throws Exception {
                 runTest("testData/inspectionsLocal/convertToValueClass/computedBodyProperty.kt");
@@ -17100,6 +17115,11 @@ public abstract class K2LocalInspectionTestGenerated extends AbstractK2LocalInsp
             @TestMetadata("copyAndComponents.kt")
             public void testCopyAndComponents() throws Exception {
                 runTest("testData/inspectionsLocal/convertToValueClass/copyAndComponents.kt");
+            }
+
+            @TestMetadata("copyAndComponentsVisibility.kt")
+            public void testCopyAndComponentsVisibility() throws Exception {
+                runTest("testData/inspectionsLocal/convertToValueClass/copyAndComponentsVisibility.kt");
             }
 
             @TestMetadata("copyOnly.kt")
@@ -17122,6 +17142,11 @@ public abstract class K2LocalInspectionTestGenerated extends AbstractK2LocalInsp
                 runTest("testData/inspectionsLocal/convertToValueClass/implementsInterface.kt");
             }
 
+            @TestMetadata("implementsInterfaceWithAbstractComponentNPrivate.kt")
+            public void testImplementsInterfaceWithAbstractComponentNPrivate() throws Exception {
+                runTest("testData/inspectionsLocal/convertToValueClass/implementsInterfaceWithAbstractComponentNPrivate.kt");
+            }
+
             @TestMetadata("implementsInterfaceWithComponentN.kt")
             public void testImplementsInterfaceWithComponentN() throws Exception {
                 runTest("testData/inspectionsLocal/convertToValueClass/implementsInterfaceWithComponentN.kt");
@@ -17140,6 +17165,16 @@ public abstract class K2LocalInspectionTestGenerated extends AbstractK2LocalInsp
             @TestMetadata("implementsInterfaceWithComponentN4.kt")
             public void testImplementsInterfaceWithComponentN4() throws Exception {
                 runTest("testData/inspectionsLocal/convertToValueClass/implementsInterfaceWithComponentN4.kt");
+            }
+
+            @TestMetadata("implementsInterfaceWithComponentNInternal.kt")
+            public void testImplementsInterfaceWithComponentNInternal() throws Exception {
+                runTest("testData/inspectionsLocal/convertToValueClass/implementsInterfaceWithComponentNInternal.kt");
+            }
+
+            @TestMetadata("implementsInterfaceWithComponentNPrivate.kt")
+            public void testImplementsInterfaceWithComponentNPrivate() throws Exception {
+                runTest("testData/inspectionsLocal/convertToValueClass/implementsInterfaceWithComponentNPrivate.kt");
             }
 
             @TestMetadata("implementsInterfaceWithComponentNProperty.kt")

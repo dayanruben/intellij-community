@@ -47,8 +47,9 @@ private val LOG: Logger = fileLogger()
 @Rpc
 interface PyEvoSdkApi : RemoteApi<Unit> {
   /**
-   * Every `PyProject` in the project, re-emitted whenever that set changes (a module added or removed, a Python
-   * facet gained or lost, a content root moved).
+   * Every `PyProject` in the project, re-emitted with each generation of the backend structure (a module added or
+   * removed, a Python facet gained or lost, a content root moved, an interpreter changed) and with each change of the
+   * roots of an interpreter. See [EvoPyStructureDto.generation].
    *
    * This is the frontend's whole model of the project's Python structure: which keys exist (so it never asks about
    * one that does not), which is the [EvoPyProjectDto.isMain] one (so a file belonging to no module still has an
@@ -56,7 +57,7 @@ interface PyEvoSdkApi : RemoteApi<Unit> {
    * The frontend cannot compute any of it — `PyProject` is a backend notion — and it is a fact about the project
    * rather than about any one target, so it is pushed once instead of asked per target.
    */
-  suspend fun pyProjects(projectId: ProjectId): Flow<List<EvoPyProjectDto>>
+  suspend fun pyProjects(projectId: ProjectId): Flow<EvoPyStructureDto>
 
   /** The Eel interpreter currently configured for the target, as display-ready data (or `null` if none). */
   suspend fun getCurrentInterpreter(projectId: ProjectId, pyProjectKey: String): PyInterpreterDto?
@@ -83,7 +84,7 @@ interface PyEvoSdkApi : RemoteApi<Unit> {
    * for [traceId] (the frontend's per-tree-build id, shared by all commands of one built popup tree).
    *
    * A `refreshable` tool's result is cached for 10 min; [forceRefresh] (from its reload icon) bypasses and refills
-   * that cache. Non-refreshable tools are never cached here (the frontend's short-lived popup-tree cache covers them).
+   * that cache. A tool that is not refreshable is not cached: each load scans it again, so a new environment shows at once.
    */
   suspend fun loadNode(projectId: ProjectId, pyProjectKey: String, nodeId: String, traceId: String, forceRefresh: Boolean): EvoLoadResultDto
 
@@ -239,7 +240,7 @@ suspend fun <T> evoRpcOrNull(call: suspend () -> T): T? =
   }
 
 @ApiStatus.Internal
-suspend fun requestEvoPyProjects(projectId: ProjectId): Flow<List<EvoPyProjectDto>> =
+suspend fun requestEvoPyProjects(projectId: ProjectId): Flow<EvoPyStructureDto> =
   PyEvoSdkApi().pyProjects(projectId)
 
 @ApiStatus.Internal
@@ -316,8 +317,7 @@ data class PyInterpreterDto(
    *
    * It is what the package-manager rows apply to, so a change to it changes which of them apply. The frontend never
    * opens it: those rows are gated and run on the backend, against the file resolved there — see
-   * [PyEvoSdkApi.listPackageManagerActions]. What it is read for here is telling one interpreter's rendering from
-   * another's, so a popup built before the file changed is rebuilt after it (`interpreterRowsChanged`).
+   * [PyEvoSdkApi.listPackageManagerActions].
    */
   val dependencyFileUrl: @NonNls String? = null,
   /**
@@ -335,6 +335,24 @@ data class PyInterpreterDto(
   val problem: PythonInterpreterProblem? = null,
 )
 
+
+/**
+ * One generation of the Python structure of a project, as [PyEvoSdkApi.pyProjects] pushes it.
+ */
+@ApiStatus.Internal
+@Serializable
+data class EvoPyStructureDto(
+  /** Every `PyProject` of the generation. */
+  val projects: List<EvoPyProjectDto>,
+  /**
+   * The number of this value. It grows with each generation of the structure and with each change of the roots of an
+   * interpreter, also when [projects] stay equal. The backend counts for all its flows together, so a new subscription,
+   * such as after a reconnect, never repeats a number.
+   *
+   * A frontend keeps the answers it asked for one number, and asks again for the next one.
+   */
+  val generation: Long = 0,
+)
 
 /**
  * One `PyProject` as the frontend sees it — see [PyEvoSdkApi.pyProjects].

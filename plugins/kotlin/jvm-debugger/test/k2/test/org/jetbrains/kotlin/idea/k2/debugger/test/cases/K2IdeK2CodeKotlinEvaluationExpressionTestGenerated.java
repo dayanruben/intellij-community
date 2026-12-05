@@ -48,14 +48,44 @@ public class K2IdeK2CodeKotlinEvaluationExpressionTestGenerated extends Abstract
         runTest("../testData/evaluationExpression/capturedArrayElementInLambda.kt");
     }
 
+    @TestMetadata("capturedInAnonymousObject.kt")
+    public void testCapturedInAnonymousObject() throws Exception {
+        runTest("../testData/evaluationExpression/capturedInAnonymousObject.kt");
+    }
+
+    @TestMetadata("capturedInLocalClass.kt")
+    public void testCapturedInLocalClass() throws Exception {
+        runTest("../testData/evaluationExpression/capturedInLocalClass.kt");
+    }
+
+    @TestMetadata("capturedInSuspendLambda.kt")
+    public void testCapturedInSuspendLambda() throws Exception {
+        runTest("../testData/evaluationExpression/capturedInSuspendLambda.kt");
+    }
+
+    @TestMetadata("capturedInSuspendLambdaAfterSuspension.kt")
+    public void testCapturedInSuspendLambdaAfterSuspension() throws Exception {
+        runTest("../testData/evaluationExpression/capturedInSuspendLambdaAfterSuspension.kt");
+    }
+
     @TestMetadata("capturedJavaKeywordNameInLambda.kt")
     public void testCapturedJavaKeywordNameInLambda() throws Exception {
         runTest("../testData/evaluationExpression/capturedJavaKeywordNameInLambda.kt");
     }
 
+    @TestMetadata("capturedKeywordNamedArray.kt")
+    public void testCapturedKeywordNamedArray() throws Exception {
+        runTest("../testData/evaluationExpression/capturedKeywordNamedArray.kt");
+    }
+
     @TestMetadata("capturedShadowedByLocalInLambda.kt")
     public void testCapturedShadowedByLocalInLambda() throws Exception {
         runTest("../testData/evaluationExpression/capturedShadowedByLocalInLambda.kt");
+    }
+
+    @TestMetadata("capturedShadowedByLocalInSuspendLambda.kt")
+    public void testCapturedShadowedByLocalInSuspendLambda() throws Exception {
+        runTest("../testData/evaluationExpression/capturedShadowedByLocalInSuspendLambda.kt");
     }
 
     @TestMetadata("castToClassNamedAsJdkClass.kt")
@@ -111,6 +141,26 @@ public class K2IdeK2CodeKotlinEvaluationExpressionTestGenerated extends Abstract
     @TestMetadata("genericSuperclassNoStarProjection.kt")
     public void testGenericSuperclassNoStarProjection() throws Exception {
         runTest("../testData/evaluationExpression/genericSuperclassNoStarProjection.kt");
+    }
+
+    @TestMetadata("keywordNamedArrayChain.kt")
+    public void testKeywordNamedArrayChain() throws Exception {
+        runTest("../testData/evaluationExpression/keywordNamedArrayChain.kt");
+    }
+
+    @TestMetadata("keywordNamedFieldInJavaFrame.kt")
+    public void testKeywordNamedFieldInJavaFrame() throws Exception {
+        runTest("../testData/evaluationExpression/keywordNamedFieldInJavaFrame.kt");
+    }
+
+    @TestMetadata("keywordNamedFields.kt")
+    public void testKeywordNamedFields() throws Exception {
+        runTest("../testData/evaluationExpression/keywordNamedFields.kt");
+    }
+
+    @TestMetadata("keywordNamedNestedChain.kt")
+    public void testKeywordNamedNestedChain() throws Exception {
+        runTest("../testData/evaluationExpression/keywordNamedNestedChain.kt");
     }
 
     @TestMetadata("mapEntry.kt")

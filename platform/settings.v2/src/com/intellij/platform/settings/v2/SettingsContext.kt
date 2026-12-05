@@ -11,6 +11,7 @@ import com.intellij.platform.settings.v2.SettingsValue.StringValue
 import com.intellij.psi.PsiFile
 import com.intellij.util.concurrency.annotations.RequiresReadLock
 import org.jetbrains.annotations.ApiStatus.Experimental
+import org.jetbrains.annotations.ApiStatus.Internal
 import org.jetbrains.annotations.ApiStatus.NonExtendable
 
 /**
@@ -82,20 +83,29 @@ interface SettingsContext {
 
   /**
    * Returns whether the resolved value of this context may still be stale. It is stale while a reload of it or of a
-   * wider scope has not installed the layers of its kind and of every wider kind (ADR 0160). Only the resolution
-   * chain feeds the value of this context, so a reload of a *descendant* does not make it dirty. A read in this window may return a value that is about to change. So a read-then-write flow, such
-   * as a migration or an import, checks it first.
+   * wider scope has not installed the layers of its kind and of every wider kind (ADR 0160). It is stale also before
+   * the first reload of the application and of its project, if it has one (ADR 00RW6Y). A context of a closed project
+   * or of the default project stays stale. Only the resolution chain feeds the value of this context, so a reload of
+   * a *descendant* does not make it dirty. A read in this window may return a value that is about to change. So a
+   * read-then-write flow, such as a migration or an import, checks it first.
    */
   fun isDirty(): Boolean = SettingsVault.getInstance().isDirty(this)
 
-  /** Returns whether no reload keeps this context dirty, so its resolved value is settled. It is the negation of [isDirty]. */
+  /**
+   * Returns whether this context is not [dirty][isDirty], so its resolved value is settled. It is the negation of
+   * [isDirty].
+   */
   fun isReady(): Boolean = !isDirty()
 
   /**
-   * Suspends until this context is [ready][isReady]. Then every reload that covers it, at it or at an ancestor, has
-   * installed the layers that it reads, and a following read sees settled values. Use it before a read-then-decide flow that must not run on
-   * data in the middle of a load, such as a migration, an import, or a startup activity that branches on a setting.
-   * A plain `key[ctx]` read stays synchronous.
+   * Suspends until this context is [ready][isReady]. Then the application and the project of this context have passed
+   * their first reload. Every reload that covers this context, at it or at an ancestor, has installed the layers that
+   * it reads. A following read sees settled values. Use it before a read-then-decide flow that must not run on data in
+   * the middle of a load, such as a migration, an import, or a startup activity that branches on a setting. A plain
+   * `key[ctx]` read stays synchronous. At a context of a closed project or of the default project it never returns.
+   *
+   * The first reload of a project starts with the post-startup activities of the project. So code that the open of
+   * the project waits for, such as a pre-startup activity, must not call it at a context of that project.
    */
   suspend fun awaitReady(): Unit = SettingsVault.getInstance().awaitReady(this)
 
@@ -133,15 +143,21 @@ interface SettingsContext {
  * narrowest kind, so a [SettingsContextKindRange] compares them by their order.
  */
 @Experimental
-enum class SettingsContextKind {
+enum class SettingsContextKind(
+  /**
+   * Holds whether a context of this kind is ready only after the first reload of its own scope (ADR 00RW6Y). The
+   * application and a project load on their own. A file loads only as a part of its project.
+   */
+  @get:Internal val awaitsFirstReload: Boolean,
+) {
   /** The application context, the widest node. */
-  APPLICATION,
+  APPLICATION(awaitsFirstReload = true),
 
   /** A project context. */
-  PROJECT,
+  PROJECT(awaitsFirstReload = true),
 
   /** The context of a VFS node, which is a file or a directory. */
-  FILE,
+  FILE(awaitsFirstReload = false),
 }
 
 /**

@@ -3,75 +3,83 @@ package com.intellij.python.sdk.frontend.evolution
 import com.intellij.icons.AllIcons
 import com.intellij.ide.ui.icons.icon
 import com.intellij.openapi.actionSystem.DataContext
-import com.intellij.openapi.components.service
+import com.intellij.openapi.application.EDT
+import com.intellij.util.concurrency.annotations.RequiresReadLock
+import com.intellij.openapi.application.readAction
 import com.intellij.openapi.module.Module
 import com.intellij.openapi.module.ModuleManager
-import com.intellij.openapi.project.Project
-import com.intellij.openapi.roots.ModuleRootEvent
-import com.intellij.openapi.roots.ModuleRootListener
 import com.intellij.openapi.roots.ModuleRootManager
-import com.intellij.openapi.roots.ProjectRootModificationTracker
+import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.popup.ListPopup
+import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.wm.StatusBarWidget
 import com.intellij.openapi.wm.StatusBarWidgetFactory
 import com.intellij.openapi.wm.impl.status.EditorBasedStatusBarPopup
+import com.intellij.openapi.workspace.workspace
 import com.intellij.platform.project.projectId
-import com.intellij.python.sdk.common.evolution.EvoLeafDto
+import com.intellij.python.sdk.common.evolution.requestEvoAssociatedInterpreters
+import com.intellij.python.sdk.common.evolution.EvoPyStructureDto
 import com.intellij.python.sdk.common.evolution.EvoNodeDto
+import com.intellij.python.sdk.common.evolution.EvoLeafDto
+import com.intellij.platform.project.ProjectId
 import com.intellij.python.sdk.common.evolution.EvoPyProjectDto
-import com.intellij.python.sdk.common.evolution.PyEvoRegistry
 import com.intellij.python.sdk.common.evolution.PyEvoWidgetCollector
 import com.intellij.python.sdk.common.evolution.PyInterpreterDto
 import com.intellij.python.sdk.common.evolution.evoRpcOrNull
-import com.intellij.python.sdk.common.evolution.requestEvoAssociatedInterpreters
-import org.jetbrains.annotations.ApiStatus
-import org.jetbrains.annotations.NonNls
 import com.intellij.python.sdk.common.evolution.requestEvoCurrentInterpreter
 import com.intellij.python.sdk.common.evolution.requestEvoNodes
+import com.intellij.python.sdk.common.evolution.requestEvoPackageManagerActions
 import com.intellij.python.sdk.common.evolution.requestEvoPyProjects
 import com.intellij.python.sdk.common.evolution.requestEvoSdkConfigurationInProgress
 import com.intellij.python.sdk.common.evolution.requestEvoShortcuts
 import com.intellij.python.sdk.frontend.PySdkFrontendBundle
+import com.intellij.python.sdk.frontend.evolution.components.EvoTreeMessageLeafElement
+import com.intellij.python.sdk.frontend.evolution.components.EvoTreeSection
 import com.intellij.python.sdk.frontend.evolution.components.EvoTreeStaticNodeElement
+import com.intellij.python.sdk.frontend.evolution.components.State
 import com.intellij.ui.AnimatedIcon
-import com.intellij.util.messages.MessageBusConnection
-import java.util.concurrent.ConcurrentHashMap
-import javax.swing.Icon
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.async
-import kotlinx.coroutines.launch
-import com.intellij.openapi.util.Disposer
-import com.intellij.python.sdk.common.evolution.requestEvoPackageManagerActions
 import com.intellij.ui.awt.RelativePoint
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.transformLatest
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
+import org.jetbrains.annotations.ApiStatus
+import org.jetbrains.annotations.Nls
+import org.jetbrains.annotations.NonNls
 import java.awt.Point
+import javax.swing.Icon
+import kotlin.time.Duration.Companion.milliseconds
 
 private const val ID: String = "EvoPySdkStatusBarWidget"
 
-/** How long (ms) after the popup is closed a re-open still reuses the built tree instead of rebuilding (rescanning). */
-private fun popupTreeTtlMs(): Long = PyEvoRegistry.popupTreeCacheSeconds.toLong() * 1000
+/** How long a click waits for the popup data before it shows a "Loading…" popup. */
+private val POPUP_LOADING_DELAY = 200.milliseconds
 
-/**
- * How long (ms) the widget keeps a fetched "Shortcuts" list before it asks the backend again.
- *
- * The suggestions change with the project on disk — a dependency file written, a tool installed — and nothing tells the
- * frontend about it. So they are re-read on a timer instead, as the "no interpreter configured" inspection re-reads them
- * on each of its own runs. Matches the backend cache behind the answer (`PySdkConfiguratorsCache`), which makes a
- * re-read that finds no change cost one RPC call and no probe.
- */
-private const val SHORTCUTS_TTL_MS: Long = 20_000
-
-/**
- * How long to wait before probing the tools again when the last probe found none.
- *
- * A probe run while the IDE is still starting can come back empty for every tool, and that answer used to be cached
- * as final — the popup then offered no "Change Environment" section until an open re-probed for the *next* one
- * (PY-91967). A machine with genuinely no tools installed re-probes on this interval, which `PyExecutableCache`
- * makes cheap.
- */
-private const val EMPTY_NODES_RETRY_MS: Long = 5_000
-
-/** Fading Python logo for the neutral "loading" state (no specific tool yet); configuring uses the tool's own logo. */
+/** Fading Python logo for the "loading" and the "configuring" states. */
 private val PYTHON_FADING_ICON: Icon = AnimatedIcon.Fading(AllIcons.Language.Python)
 
 internal class PySdkStatusBarWidgetFactory : StatusBarWidgetFactory {
@@ -82,257 +90,144 @@ internal class PySdkStatusBarWidgetFactory : StatusBarWidgetFactory {
   override fun createWidget(project: Project, scope: CoroutineScope): StatusBarWidget = EvoPySdkStatusBarWidget(project, scope)
 }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 private class EvoPySdkStatusBarWidget(project: Project, scope: CoroutineScope) : EditorBasedStatusBarPopup(
   project = project,
   isWriteableFileRequired = false,
   scope = scope,
 ) {
-  /**
-   * The project's Python structure, as the backend pushes it: every `PyProject` that exists, which one is the project's
-   * own, and how they group into tool workspaces.
-   *
-   * The frontend cannot derive any of this — `PyProject` is a backend notion — so until the first emission arrives the
-   * widget knows of no target at all and stays hidden. Every later emission replaces this wholesale, so the three
-   * questions below are always answered from one consistent generation.
-   */
-  private class Structure(private val dtos: List<EvoPyProjectDto>) {
-    private val byKey: Map<String, EvoPyProjectDto> = dtos.associateBy { it.key }
-
-    /** The `PyProject` rooted at the project's own base dir; `null` when the project root is not a Python one. */
-    val main: EvoPyProjectDto? = dtos.firstOrNull { it.isMain }
-
-    val keys: Set<String> get() = byKey.keys
-
-    operator fun get(key: String): EvoPyProjectDto? = byKey[key]
-
-    /**
-     * The `PyProject` [module] is, or `null` when it is not a Python module at all.
-     *
-     * Matched by content root rather than by module name: a `PyProject`'s key *is* one of its module's content roots
-     * (see `PyProject.baseDir`), and a path — unlike a name — is not reassigned by a rename. Both sides spell it
-     * system-independently, so this is plain string equality.
-     */
-    fun of(module: Module): EvoPyProjectDto? =
-      ModuleRootManager.getInstance(module).contentRoots.firstNotNullOfOrNull { byKey[it.path] }
-
-    /** The `PyProject` whose module holds [path], by the content roots the backend sent — see [pyProjectForPath]. */
-    fun ofPath(path: String): EvoPyProjectDto? = pyProjectForPath(dtos, path)
-
-    /** Display name of the workspace [target] takes part in, or `null` when it is standalone. */
-    fun workspaceRootName(target: EvoPyProjectDto): String? = target.workspaceRootKey?.let { byKey[it] }?.name
-
-    /**
-     * The project the widget asks about on [target]'s behalf: the root of the workspace it takes part in, or itself
-     * when it is standalone.
-     *
-     * A workspace has one interpreter, so every member answers the same and one of them can answer for all.
-     */
-    fun askedProjectOf(target: EvoPyProjectDto): String = target.workspaceRootKey?.takeIf { it in byKey } ?: target.key
-
-    /**
-     * The key [target]'s data is held under: its interpreter, or the project it is asked about when it has none.
-     *
-     * The widget states an interpreter, so its data belongs to that interpreter. Held per project, two projects on one
-     * interpreter each fetched their own, and moving between them put the widget back into its loading state with
-     * nothing to load (PY-90174). The snapshot states the interpreter, so this needs no fetch to answer — a project
-     * the widget has never asked about renders from what another on the same interpreter already fetched.
-     */
-    fun dataKeyOf(target: EvoPyProjectDto): String =
-      target.interpreterRef?.let { "interpreter:$it" } ?: askedProjectOf(target)
-
-    /** Every key [dataKeyOf] can return, so an entry no project can reach any more is dropped. */
-    val dataKeys: Set<String> get() = byKey.values.mapTo(mutableSetOf()) { dataKeyOf(it) }
-  }
-
-  /** Current Eel interpreter (for display) + popup data (nodes, associated interpreters, shortcuts), fetched asynchronously over RPC. */
-  private data class Cached(
-    /**
-     * The [ProjectRootModificationTracker] value this was computed at. Anything that could change the answers — an SDK
-     * reassigned, a root added — bumps that counter, so a mismatch means the entry is out of date and gets refetched
-     * (while still being shown, so nothing blinks). Changes to the *set* of `PyProject`s do not come through here:
-     * those arrive as a new [Structure].
-     */
-    val stamp: Long,
-    val current: PyInterpreterDto?,
-    val nodes: List<EvoNodeDto>,
-    val associated: List<PyInterpreterDto>,
-    /** When [nodes] was last read (epoch ms); the [EMPTY_NODES_RETRY_MS] window is measured from this moment. */
-    val nodesAt: Long,
-    /** "Shortcuts" rows (autoconfigure suggestions), fetched only when there is no current interpreter. */
-    val shortcuts: List<EvoLeafDto>,
-    /** When [shortcuts] was last read (epoch ms); the [SHORTCUTS_TTL_MS] window is measured from this moment. */
-    val shortcutsAt: Long,
-    /**
-     * The package-manager rows that apply to [current] — the backend's answer, drawn as it comes.
-     *
-     * Which of that group's actions apply is decided on the backend, where the interpreter's package manager and its
-     * dependency file are: the actions are backend classes, so the frontend has nothing to ask (PY-92487). Empty when
-     * there is no interpreter, which is when none of them applies.
-     */
-    val packageManagerActions: List<EvoLeafDto> = emptyList(),
-    /**
-     * The interpreter that the project names while it cannot be used, such as one whose environment is gone, see
-     * [PyInterpreterDto.problem]. [current] is then `null`, so the popup offers the "Shortcuts" rows: the backend gives
-     * the one that installs the tool of the interpreter or makes its environment again.
-     */
-    val unavailable: PyInterpreterDto? = null,
+  private data class Shown(
+    val project: Project,
+    val structure: Structure,
+    val target: EvoPyProjectDto,
+    val data: Data?,
+    /** The data of the popup, or `null` until the backend answers for [data]. */
+    val popup: PopupData?,
+    val configuring: Boolean,
   )
 
-  /**
-   * Data for every interpreter the user has visited, by the key [Structure.dataKeyOf] gives it — so switching back
-   * and forth between two files renders from memory instead of re-running the whole fetch, and two projects on one
-   * interpreter share the entry. Entries are validated on read against the project-model [Cached.stamp], and evicted
-   * once no project can reach them.
-   */
-  private val cache = ConcurrentHashMap<String, Cached>()
-
-  /** Targets a load is currently in flight for. Guards against redundant re-fetches. */
-  private val loading: MutableSet<String> = ConcurrentHashMap.newKeySet()
-
-  /** The pushed project structure; `null` until the backend's first emission. */
-  @Volatile
-  private var structure: Structure? = null
-
-  /** The target [getWidgetState] last rendered a visible state for — the one a popup would be about. */
-  @Volatile
-  private var shownKey: String? = null
-
-  /** Current project-model generation; see [Cached.stamp]. */
-  private fun modelStamp(): Long = ProjectRootModificationTracker.getInstance(project).modificationCount
-
-  /** Hidden, and no target is on show — so a popup cannot be opened against a stale one. */
-  private fun hidden(): WidgetState {
-    shownKey = null
-    return WidgetState.HIDDEN
-  }
+  private data class ConfigurationLock(val configuring: Boolean, val revision: Int)
 
   /**
-   * Set by [expandTools] so that the next popup is built holding every tool, and cleared as soon as it is read.
-   *
-   * One-shot, because the choice belongs to the list the user is looking at rather than to the widget. Held as a
-   * standing flag it outlived the tree it was made for: [dropPopupTree] was the only thing that cleared it, a plain
-   * reopen never calls that, and so one click on "Show more…" left every later popup expanded for as long as the widget
-   * lived. Now it lasts exactly one popup: [createPopup] folds the tree again on every open it is not set for, so every
-   * open the user starts shows the folded list with the "Show more…" row.
+   * What the answers of the backend hold for: a data key, until the next end of a configuration or the next generation
+   * of the structure.
    */
-  private var expandToolsOnce: Boolean = false
+  private data class FetchKey(val dataKey: String, val revision: Int, val generation: Long)
 
-  /**
-   * Forgets the built tree when it was built from the data held under [dataKey].
-   *
-   * The tree is keyed by the target it shows and the data by that target's interpreter, so the two keys differ, and
-   * comparing them directly left a tree standing on data that had just been replaced.
-   */
-  private fun dropPopupTreeBuiltFrom(dataKey: String) {
-    val structure = this.structure ?: return
-    val treeTarget = popupTreeKey?.let { structure[it] } ?: return
-    if (structure.dataKeyOf(treeTarget) == dataKey) dropPopupTree()
-  }
+  /** The answers of the backend for one [key]. [popupOpens] is the value of [opens] that [popup] was asked at. */
+  private data class Fetched(val key: FetchKey, val data: Data, val popup: PopupData?, val popupOpens: Int)
 
-  /** Forgets the built tree, so the next open rebuilds it against current data. */
-  private fun dropPopupTree() {
-    popupTree = null
-    popupTreeKey = null
-    expandToolsOnce = false
-  }
+  private data class Found(val shown: Shown, val revision: Int, val opens: Int)
 
-  /**
-   * Drops every entry whose target no longer exists — and the built tree with it, when it was built from one. Called on
-   * each new [Structure], which is the only thing that can retire a key.
-   */
-  private fun evictUnknown() {
-    val structure = this.structure ?: return
-    // An entry is held under an interpreter, which is not a structure key, so ask the structure which keys it can reach.
-    val reachable = structure.dataKeys
-    cache.keys.removeIf { it !in reachable }
-    if (popupTreeKey?.let { it !in structure.keys } == true) dropPopupTree()
-  }
+  /** What the status bar asks the widget to show. [project] is `null` when no live project is current. */
+  private data class Request(val project: Project?, val file: VirtualFile?)
 
-  /**
-   * The popup tree built from the current [cache] data, reused when the widget is re-opened within the reuse window
-   * (see [popupTreeTtlMs]) of being closed — so a mis-click close-and-reopen does not re-scan every tool. Rebuilt
-   * once the window elapses (to pick up newly created environments) or immediately when [cache] changes. A rebuild
-   * mints a fresh trace root (see `EvoPySdkSwitchPopupFactory.buildTree`).
-   */
+  private val request = MutableStateFlow<Request?>(null)
+
+  private val shown = MutableStateFlow<Shown?>(null)
+
+  /** The number of popup opens that ended. Each end asks the popup data again, so a tool installed since shows next time. */
+  private val opens = MutableStateFlow(0)
+
+  /** The popup open that runs now: it fetches the popup data, then holds the popup until it closes. */
   @Volatile
-  private var popupTree: EvoTreeStaticNodeElement? = null
-
-  /**
-   * The target [popupTree] was built for. Its nodes address the backend by that key (their lazy loaders captured it),
-   * so a tree is only ever reusable for the very target it was built from, never for the next one the user looks at.
-   */
-  @Volatile
-  private var popupTreeKey: String? = null
-
-  /** When the popup was last closed (epoch ms); the [popupTreeTtlMs] reuse window is measured from this moment. */
-  @Volatile
-  private var popupClosedAt: Long = 0
-
-  /** True while the backend SDK-configuration lock is held — the widget then shows a spinner instead of the interpreter. */
-  @Volatile
-  private var configuring: Boolean = false
+  private var session: Job? = null
 
   init {
     scope.launch {
-      requestEvoPyProjects(project.projectId()).collect { dtos ->
-        structure = Structure(dtos)
-        evictUnknown()
-        // Also retire the built tree outright: it was built against the previous structure — its popup title names the
-        // workspace a target takes part in — so reusing it would show what the project looked like a moment ago.
-        dropPopupTree()
-        update()
-      }
-    }
-    // Mirror the backend SDK-configuration lock: while held, show a spinner and disable the popup (no stale
-    // interpreter/actions while a create-or-select is running).
-    scope.launch {
-      requestEvoSdkConfigurationInProgress(project.projectId()).collect { inProgress ->
-        configuring = inProgress
-        if (!inProgress) {
-          project.service<EvoConfiguringTracker>().nodeId = null   // stop attributing the fade to a tool
-          // A configuration can retype an interpreter in place, keeping the SDK's name and every root, so neither the
-          // key this data is held under nor its model stamp moves and nothing else would retire it (PY-92507). Safe to
-          // drop unconditionally: nothing cached is on screen while the lock is held.
-          cache.clear()
-          dropPopupTree()
-        }
+      request.filterNotNull().distinctUntilChangedBy { it.project }.flatMapLatest { it.project?.let(::shownFlow) ?: flowOf(null) }.collect {
+        val previous = shown.value
+        shown.value = it
+        if (it == null || it.configuring || it.address() != previous?.address()) session?.cancel()
         update()
       }
     }
   }
 
   /**
-   * The per-tool fading icon for the "configuring" state: the logo of the tool whose environment is being set up
-   * (recorded by the select/create action in [EvoConfiguringTracker]), or the Python logo when the tool is unknown
-   * (e.g. autoconfigure / associated interpreters).
+   * What the widget shows for [project], as the open file changes.
+   *
+   * The widget asks the backend in the background, so a click finds the popup data ready. It asks first the current
+   * interpreter, then the popup data, then the associated interpreters. It asks again for another data key, after the end
+   * of a configuration (PY-92507), and for each generation of the structure. The members of a workspace share a data
+   * key, so a switch between them asks nothing (PY-90174). While the widget asks again for the same data key, it shows
+   * the previous answer.
    */
-  private fun configuringIcon(cached: Cached?): Icon {
-    val nodeId = project.service<EvoConfiguringTracker>().nodeId
-    val toolIcon = nodeId?.let { id -> cached?.nodes?.firstOrNull { it.id == id }?.icon?.icon() }
-    return AnimatedIcon.Fading(toolIcon ?: AllIcons.Language.Python)
+  private fun shownFlow(project: Project): Flow<Shown?> {
+    if (project.isDisposed) return flowOf(null)
+    val projectId = project.projectId()
+    val files = request.filterNotNull().filter { it.project === project }.map { it.file }
+    var fetched: Fetched? = null
+    val structures = flow { emitAll(requestEvoPyProjects(projectId)) }.map { Structure(it) }
+    return combine(structures, lockFlow(project), files, opens) { structure, lock, file, opens ->
+      readAction { if (project.isDisposed) null else forFile(project, structure, file) }?.let { Found(Shown(project, structure, it, null, null, lock.configuring), lock.revision, opens) }
+    }.distinctUntilChanged().transformLatest { found ->
+      found ?: return@transformLatest emit(null)
+      val next = found.shown
+      val askedProject = next.structure.askedProjectOf(next.target)
+      val key = FetchKey(next.structure.dataKeyOf(next.target), found.revision, next.structure.generation)
+      var answers = fetched?.takeIf { it.key == key }
+      if (answers == null) {
+        emit(next.copy(data = fetched?.takeIf { it.key.dataKey == key.dataKey }?.data))
+        val answer = evoRpcOrNull { requestEvoCurrentInterpreter(projectId, askedProject) }
+        val data = Data(current = answer?.takeIf { it.problem == null }, unavailable = answer?.takeIf { it.problem != null })
+        answers = Fetched(key, data, popup = null, popupOpens = -1)
+        fetched = answers
+      }
+      emit(next.copy(data = answers.data, popup = answers.popup))
+      if (answers.popupOpens != found.opens) {
+        answers = answers.copy(popup = popupData(projectId, askedProject, answers.data.current), popupOpens = found.opens)
+        fetched = answers
+        emit(next.copy(data = answers.data, popup = answers.popup))
+      }
+      val popup = answers.popup ?: return@transformLatest
+      if (popup.associated?.first == next.target.key) return@transformLatest
+      // Asked last, because the popup can open without it: until the answer comes, the popup loads the list when the user
+      // opens its row. The members of a workspace share the other answers, but each member has its own associated
+      // interpreters.
+      val associated = evoRpcOrNull { requestEvoAssociatedInterpreters(projectId, next.target.key) } ?: return@transformLatest
+      answers = answers.copy(popup = popup.copy(associated = next.target.key to associated))
+      fetched = answers
+      emit(next.copy(data = answers.data, popup = answers.popup))
+    }.onStart {
+      // The state of the previous project goes at once, so its popup open ends before the first answer for this project.
+      emit(null)
+    }
   }
 
+  /** The tools and the rows of the popup for [askedProject]. The shortcuts set a first interpreter, and the package manager rows act on [current]. */
+  private suspend fun popupData(projectId: ProjectId, askedProject: String, current: PyInterpreterDto?): PopupData = coroutineScope {
+    val nodes = async { evoRpcOrNull { requestEvoNodes(projectId, askedProject) } }
+    val rows = evoRpcOrNull {
+      if (current == null) requestEvoShortcuts(projectId, askedProject) else requestEvoPackageManagerActions(projectId, askedProject)
+    }.orEmpty()
+    PopupData(nodes.await(), rows, associated = null)
+  }
+
+  /** The SDK-configuration lock of the backend for [project]. [ConfigurationLock.revision] counts the ends of a configuration. */
+  private fun lockFlow(project: Project): Flow<ConfigurationLock> = flow {
+    emit(ConfigurationLock(false, 0))
+    var lock = ConfigurationLock(false, 0)
+    requestEvoSdkConfigurationInProgress(project.projectId()).collect { inProgress ->
+      lock = ConfigurationLock(inProgress, if (lock.configuring && !inProgress) lock.revision + 1 else lock.revision)
+      emit(lock)
+    }
+  }
+
+  /** What an open asks the backend about. A change of it ends the open. */
+  private fun Shown.address(): List<Any> = listOf(project, target.key, structure.dataKeyOf(target), structure.askedProjectOf(target))
+
+  private fun targetProject(): Project? = (getEditor()?.project ?: project.workspace.projects.singleOrNull())?.takeUnless { it.isDisposed }
+
   override fun getWidgetState(file: VirtualFile?): WidgetState {
-    val structure = this.structure ?: return hidden()
-    val target = forFile(file) ?: return hidden()
-    shownKey = target.key
-    val askedProject = structure.askedProjectOf(target)
-    val dataKey = structure.dataKeyOf(target)
-    val cached = cache[dataKey]
-    // Nothing fetched yet, or out of date (an SDK changed under us) — fetch behind whatever we are showing, so the
-    // widget never blinks out. Unlike before, there is no "is this Python at all" question to wait on: the target came
-    // out of the structure, so it *is* a PyProject and the widget can show its loading state right away.
-    if (cached == null || cached.stamp != modelStamp()) refresh(askedProject, dataKey)
-    // The suggestions the popup would show go stale on their own, without anything the checks above can see. Re-read
-    // them here, where the widget is told about the edits that change them, so the next open is built from a fresh list.
-    else if (cached.current == null && System.currentTimeMillis() - cached.shortcutsAt > SHORTCUTS_TTL_MS) {
-      refreshShortcuts(askedProject, dataKey)
-    }
-    // A probe that found no tools is not an answer, it is a probe that ran too early. Ask again rather than wait for
-    // the user to open the popup twice.
-    else if (cached.nodes.isEmpty() && System.currentTimeMillis() - cached.nodesAt > EMPTY_NODES_RETRY_MS) {
-      refreshNodes(askedProject, dataKey)
-    }
+    val targetProject = targetProject()
+    // Also without a project: a closed member project must not keep its flow.
+    request.value = Request(targetProject, file)
+    targetProject ?: return WidgetState.HIDDEN
+    val shown = shown.value?.takeIf { it.project === targetProject } ?: return WidgetState.HIDDEN
+    val target = forFile(shown.project, shown.structure, file) ?: return WidgetState.HIDDEN
+    val configuring = shown.configuring
+    val data = shown.data?.takeIf { shown.structure.dataKeyOf(target) == shown.structure.dataKeyOf(shown.target) }
 
     if (configuring) {
       // Keep the widget enabled so its dynamic (self-animating) icon is painted directly — a disabled widget would
@@ -341,11 +236,10 @@ private class EvoPySdkStatusBarWidget(project: Project, scope: CoroutineScope) :
         PySdkFrontendBundle.message("evo.sdk.status.bar.configuring.description"),
         PySdkFrontendBundle.message("evo.sdk.status.bar.configuring.title"),
         true,
-      ).apply { icon = configuringIcon(cached) }
+      ).apply { icon = PYTHON_FADING_ICON }
     }
 
-    val interpreter = cached?.current
-    if (interpreter == null && askedProject in loading) {
+    if (data == null) {
       // The interpreter is still being fetched — a neutral animated "loading" state, not the "No interpreter" warning.
       return WidgetState(
         PySdkFrontendBundle.message("evo.sdk.loading.description"),
@@ -354,7 +248,8 @@ private class EvoPySdkStatusBarWidget(project: Project, scope: CoroutineScope) :
       ).apply { icon = PYTHON_FADING_ICON }
     }
 
-    val unavailable = cached?.unavailable
+    val interpreter = data.current
+    val unavailable = data.unavailable
     if (interpreter == null && unavailable != null) {
       // The name the project gives its interpreter, crossed out, and why it cannot be used.
       return WidgetState(unavailable.description, unavailable.title, true).apply { icon = unavailable.icon.icon() }
@@ -373,223 +268,109 @@ private class EvoPySdkStatusBarWidget(project: Project, scope: CoroutineScope) :
     }
   }
 
-  /**
-   * (Re)loads the widget data for [askedProject]. The current interpreter — all the status bar needs to render — is fetched
-   * first and shown immediately, and the slower popup data loads afterwards. The previous value stays visible until the
-   * new one arrives, so neither the initial load nor a refresh ever flashes "No interpreter".
-   */
-  private fun refresh(askedProject: String, dataKey: String) {
-    if (!loading.add(askedProject)) return // already in flight
-    scope.launch {
-      // Read the generation before fetching, so a model change *during* the fetch leaves the result marked stale
-      // rather than passing for current.
-      val stamp = modelStamp()
-      val projectId = project.projectId()
-      val prev = cache[dataKey]
-      fun publish(entry: Cached) {
-        cache[dataKey] = entry
-        dropPopupTreeBuiltFrom(dataKey) // the tree was built from what we just replaced
-        update()
-      }
-      try {
-        // The tools a machine has and the interpreter a project uses are unrelated questions, so they are asked at the
-        // same time rather than one after the other.
-        val nodesAsync = async { evoRpcOrNull { requestEvoNodes(projectId, askedProject) }.orEmpty() }
-
-        // Published as soon as it is known, so the widget shows the interpreter without waiting on the tool probes.
-        // Waiting for all of it instead means one slow probe leaves the widget loading for as long as it takes.
-        val fetched = evoRpcOrNull { requestEvoCurrentInterpreter(projectId, askedProject) }
-        val interpreter = fetched?.takeIf { it.problem == null }
-        val unavailable = fetched?.takeIf { it.problem != null }
-        publish(Cached(stamp, interpreter, prev?.nodes.orEmpty(), prev?.associated.orEmpty(),
-                       prev?.nodesAt ?: 0, prev?.shortcuts.orEmpty(), prev?.shortcutsAt ?: 0,
-                       prev?.packageManagerActions.orEmpty(), unavailable))
-
-        // The "Shortcuts" autoconfigure suggestions are only shown (and only worth computing) when there is no interpreter.
-        val shortcuts = if (interpreter == null) evoRpcOrNull { requestEvoShortcuts(projectId, askedProject) }.orEmpty() else emptyList()
-        // The package-manager rows act on the interpreter, so they are only worth asking for once there is one.
-        val packageManagerActions =
-          if (interpreter != null) evoRpcOrNull { requestEvoPackageManagerActions(projectId, askedProject) }.orEmpty() else emptyList()
-        val now = System.currentTimeMillis()
-        publish(Cached(stamp, interpreter, nodesAsync.await(), prev?.associated.orEmpty(), now, shortcuts, now,
-                       packageManagerActions, unavailable))
-        // The associated interpreters fill a submenu, so the widget and the popup never wait for them: reading one
-        // costs a look at its interpreter, and a project with several system Pythons among them used to hold up the
-        // whole load for as long as that took (PY-91967).
-        refreshAssociated(askedProject, dataKey)
-      }
-      finally {
-        loading.remove(askedProject)
-        update()
-      }
-    }
-  }
-
-  /** Guards against stacking concurrent node re-probes (see [refreshNodes]). */
-  @Volatile
-  private var refreshingNodes: Boolean = false
-
-  /** Guards against stacking concurrent associated-interpreter reads (see [refreshAssociated]). */
-  @Volatile
-  private var refreshingAssociated: Boolean = false
-
-  /**
-   * Re-reads the associated interpreters for [askedProject], keeping everything else that is shown.
-   *
-   * They fill a submenu of the popup, so this is deliberately fired and not awaited: nothing the status bar or the
-   * popup's own rows show depends on it, and reading one asks its interpreter for a version.
-   */
-  private fun refreshAssociated(askedProject: String, dataKey: String) {
-    if (refreshingAssociated) return
-    refreshingAssociated = true
-    scope.launch {
-      try {
-        val associated = evoRpcOrNull { requestEvoAssociatedInterpreters(project.projectId(), askedProject) }.orEmpty()
-        val base = cache[dataKey] ?: return@launch
-        if (!interpreterRowsChanged(base.associated, associated)) return@launch
-        cache[dataKey] = base.copy(associated = associated)
-        dropPopupTreeBuiltFrom(dataKey)
-        update()
-      }
-      finally {
-        refreshingAssociated = false
-      }
-    }
-  }
-
-  /**
-   * Re-probes just the available tool nodes for [askedProject] (keeping the shown interpreter and the associated list), so a
-   * tool installed since the last scan appears without redoing the heavier current-interpreter and associated-SDK
-   * scans of a full [refresh]. If the node set actually changed, the built tree is dropped so the next open rebuilds
-   * from the fresh nodes. Skipped while a full refresh or another node re-probe is in flight.
-   */
-  private fun refreshNodes(askedProject: String, dataKey: String) {
-    if (askedProject in loading || refreshingNodes) return
-    refreshingNodes = true
-    scope.launch {
-      try {
-        val nodes = evoRpcOrNull { requestEvoNodes(project.projectId(), askedProject) }.orEmpty()
-        val base = cache[dataKey] ?: return@launch
-        // Compare by node ids (stable identity) — a newly available or removed tool changes this set; icon/label
-        // identity is irrelevant and IconId equality is not guaranteed across fetches.
-        if (base.nodes.map { it.id } == nodes.map { it.id }) return@launch
-        cache[dataKey] = base.copy(nodes = nodes, nodesAt = System.currentTimeMillis())
-        dropPopupTreeBuiltFrom(dataKey)
-        update()
-      }
-      finally {
-        refreshingNodes = false
-      }
-    }
-  }
-
-  /** Guards against stacking concurrent shortcut re-reads (see [refreshShortcuts]). */
-  @Volatile
-  private var refreshingShortcuts: Boolean = false
-
-  /**
-   * Re-reads the "Shortcuts" suggestions for [askedProject] once their [SHORTCUTS_TTL_MS] window has run out, keeping everything
-   * else the entry holds. The read stamps the entry whatever it finds, so an unchanged list costs one call per window;
-   * only a changed list drops the built tree and repaints, so the popup opens on what the IDE would suggest now.
-   *
-   * Skipped while a full [refresh] or another re-read is in flight.
-   */
-  private fun refreshShortcuts(askedProject: String, dataKey: String) {
-    if (askedProject in loading || refreshingShortcuts) return
-    refreshingShortcuts = true
-    scope.launch {
-      try {
-        val shortcuts = evoRpcOrNull { requestEvoShortcuts(project.projectId(), askedProject) }.orEmpty()
-        val base = cache[dataKey] ?: return@launch
-        cache[dataKey] = base.copy(shortcuts = shortcuts, shortcutsAt = System.currentTimeMillis())
-        // Compare by what a row says and what it does: an IconId is not guaranteed to be equal across fetches, so the
-        // DTOs themselves cannot answer this.
-        if (base.shortcuts.map { it.title to it.action } == shortcuts.map { it.title to it.action }) return@launch
-        dropPopupTreeBuiltFrom(dataKey)
-        update()
-      }
-      finally {
-        refreshingShortcuts = false
-      }
-    }
-  }
-
   override fun isEnabledForFile(file: VirtualFile?): Boolean = true
 
-  override fun registerCustomListeners(connection: MessageBusConnection) {
-    connection.subscribe(ModuleRootListener.TOPIC, object : ModuleRootListener {
-      override fun rootsChanged(event: ModuleRootEvent) {
-        // Every entry is now behind the project-model generation, so the next getWidgetState refetches the target in
-        // front of the user while still showing what it has. Nothing needs evicting here: a key can only be retired by
-        // a new Structure, and that arrives on its own.
-        update()
-      }
-    })
-  }
-
+  /**
+   * Starts a popup open and returns no popup: the open shows its popup itself.
+   *
+   * The widget asks the popup data in the background, so the popup usually shows at once. When the data has not come
+   * yet, the popup shows when it comes, and a "Loading…" popup shows in its place after [POPUP_LOADING_DELAY].
+   */
   override fun createPopup(context: DataContext): ListPopup? {
-    if (configuring) return null // no popup while a configuration is in progress
-    // The popup belongs to the target the widget is currently showing. It is re-resolved against the current structure
-    // rather than trusted from the last render: a change between that render and this click may have retired the key,
-    // and opening it would fail every row with "Python project not found".
-    val structure = this.structure ?: return null
-    val target = shownKey?.let { structure[it] } ?: return null
-    val askedProject = structure.askedProjectOf(target)
-    val dataKey = structure.dataKeyOf(target)
-    val cached = cache[dataKey] ?: return null
-    // Reuse the tree only for the target it was built from, and only within the window measured from the last close,
-    // so a quick reopen after a mis-click doesn't rescan; otherwise rebuild. The window restarts on each close.
-    val reusable = popupTree?.takeIf { popupTreeKey == target.key && System.currentTimeMillis() - popupClosedAt < popupTreeTtlMs() }
-    // Outside the reuse window, also re-probe the available tools so one installed since the last scan (e.g. via
-    // Settings | Python | Tools) shows up — otherwise the node list would stay cached for the widget's whole life.
-    // The re-probe is async (takes effect from the next open) and availability is backed by PyExecutableCache, so a
-    // warm cache makes it near-instant; it only does real work after an install invalidated that cache.
-    if (reusable == null) refreshNodes(askedProject, dataKey)
-    PyEvoWidgetCollector.popupOpened(project, hasInterpreter = cached.current != null, toolCount = cached.nodes.size)
-    val expandTools = expandToolsOnce
-    expandToolsOnce = false
-    val factory = EvoPySdkSwitchPopupFactory(project, target.key, target.name, structure.workspaceRootName(target),
-                                             cached.current, cached.nodes, cached.associated, cached.shortcuts, scope,
-                                             expandTools = ::expandTools, cached.packageManagerActions,
-                                             target.toolsEnabled)
-    val tree = reusable ?: factory.buildTree().also { popupTree = it; popupTreeKey = target.key }
-    // Written on every open, not only where it changes: the tree is reused, so a fold left over from the last popup
-    // would decide this one. Every open the user starts is folded; only the reopen the "Show more…" row asks for is
-    // not, and [expandToolsOnce] lasts exactly that long.
-    tree.isFolded = !expandTools
-    return factory.createPopup(tree, context) { popupClosedAt = System.currentTimeMillis() }
+    if (session?.isActive == true) return null
+    val shown = shown.value?.takeUnless { it.configuring } ?: return null
+    if (shown.project !== targetProject()) return null
+    if (forFile(shown.project, shown.structure, getSelectedFile())?.key != shown.target.key) return null
+    session = scope.launch(Dispatchers.EDT) {
+      try {
+        openPopup(shown, context)
+      }
+      finally {
+        opens.value++
+      }
+    }
+    return null
   }
 
   /**
-   * Unfolds the tool list, and opens the popup again over the whole list.
-   *
-   * The tree is kept, because it already holds every tool: unfolding shows the rows it was hiding. Rebuilding instead
-   * threw away whatever the tool nodes had loaded, so a submenu the user had already opened was scanned again.
+   * One open of the popup. The submenus load in this open, so a "Show more…" reopen keeps them, and a user close
+   * cancels them.
    */
-  private fun expandTools() {
-    expandToolsOnce = true
-    reopenPopup()
+  private suspend fun openPopup(shown: Shown, context: DataContext): Unit = coroutineScope {
+    val opening = coroutineContext.job
+    var loading: ListPopup? = null
+    val timer = launch {
+      delay(POPUP_LOADING_DELAY)
+      if (!component.isShowing) return@launch
+      loading = messagePopup(context, PySdkFrontendBundle.message("evo.sdk.status.bar.popup.node.loading"), State.LOADING, this) {
+        if (loading != null) opening.cancel()
+      }.also { show(it) }
+    }
+    var expand = false
+    val loaded = try {
+      popupFactory(shown) { expand = true }
+    }
+    finally {
+      timer.cancel()
+      loading?.let {
+        loading = null
+        it.cancel()
+      }
+    }
+    val factory = loaded
+    val tree = factory.buildTree()
+    PyEvoWidgetCollector.popupOpened(shown.project, hasInterpreter = factory.currentInterpreter != null, toolCount = factory.nodes.orEmpty().size)
+    while (true) {
+      val reopen = CompletableDeferred<Unit>()
+      showUntilClosed(factory.createPopup(tree, context, this) { if (expand) reopen.complete(Unit) else opening.cancel() }, reopen)
+      expand = false
+      tree.isFolded = false
+    }
   }
 
   /**
-   * Shows the popup again, for a row that changed the list it is showing — the "Show more…" row.
+   * The popup of [shown], from the popup data that the widget asked in the background. It waits for the data when the
+   * data has not come yet.
    *
-   * A popup is laid out and placed once, so a list that gained rows has to be reopened rather than grown underneath the
-   * user. Repeats what `EditorBasedStatusBarPopup.showPopup` does, because that method is private and takes the
-   * `MouseEvent` of a real click: the popup's own preferred height, anchored so its bottom sits on the widget.
-   *
-   * Repeats what `EditorBasedStatusBarPopup.showPopup` does, because that method is private and takes the `MouseEvent`
-   * of a real click: the popup's own preferred height, anchored so its bottom sits on the widget.
+   * When the backend could not list the tools, the popup shows without them. The end of the open asks them again.
    */
-  private fun reopenPopup() {
-    val popup = createPopup(context) ?: return
+  private suspend fun popupFactory(shown: Shown, expandTools: () -> Unit): EvoPySdkSwitchPopupFactory {
+    val ready = this.shown.mapNotNull { it?.takeIf { it.address() == shown.address() && it.data != null && it.popup != null } }.first()
+    val structure = ready.structure
+    val target = ready.target
+    val current = ready.data!!.current
+    val popup = ready.popup!!
+    return EvoPySdkSwitchPopupFactory(ready.project, target.key, target.name, structure.workspaceRootName(target), current, popup.nodes,
+                                      shortcuts = if (current == null) popup.rows else emptyList(), scope, expandTools,
+                                      packageManagerActions = if (current == null) emptyList() else popup.rows, target.toolsEnabled,
+                                      associated = popup.associated?.takeIf { it.first == target.key }?.second)
+  }
+
+  /** Shows [popup] until [closed] completes. A cancel of the open closes the popup. */
+  private suspend fun showUntilClosed(popup: ListPopup, closed: CompletableDeferred<Unit> = CompletableDeferred()) {
+    try {
+      if (!component.isShowing) throw CancellationException()
+      show(popup)
+      closed.await()
+    }
+    finally {
+      popup.cancel()
+    }
+  }
+
+  private fun messagePopup(context: DataContext, message: @Nls String, state: State, loadScope: CoroutineScope, onClose: () -> Unit): ListPopup {
+    val row = EvoTreeMessageLeafElement(message, state)
+    val node = EvoTreeStaticNodeElement("", AllIcons.Language.Python, listOf(EvoTreeSection(elements = listOf(row))))
+    return EvoSdkManagerTreePopup(null, node, context, onClose, loadScope)
+  }
+
+  /** Shows [popup] over the widget, as `EditorBasedStatusBarPopup.showPopup` does for a click. */
+  private fun show(popup: ListPopup) {
     popup.show(RelativePoint(component, Point(0, -popup.content.preferredSize.height)))
     Disposer.register(this, popup)
   }
 
   override fun ID(): String = ID
-
-  override fun createInstance(project: Project): StatusBarWidget = EvoPySdkStatusBarWidget(project, scope)
 
   /**
    * The `PyProject` the widget speaks for: the one owning [file], falling back to the project's own.
@@ -608,21 +389,21 @@ private class EvoPySdkStatusBarWidget(project: Project, scope: CoroutineScope) :
    * This copy exists because the frontend holds [EvoPyProjectDto] and not `EvoPyProject`. Change the two together: a
    * surface that answers on its own rule names an interpreter another surface does not (PY-90174).
    *
-   * Which module a file belongs to is asked of the module model first, so where there is one it stays the authority
-   * and a file it owns by nobody still takes the fallback. A JetBrains Client has no module model at all, its
-   * silence is no answer, and the question goes to the content roots the backend sent — [pyProjectForPath], which
+   * Where there is a module model, it is the authority: a file in no module, also a file in an excluded root, takes
+   * the fallback, as in `Snapshot.forFile`. A JetBrains Client and JetBrains Light have no module model,
+   * their silence is no answer, and the question goes to the content roots the backend sent — [pyProjectForPath], which
    * states that rule and is where a unit test reaches it (PY-94235).
    */
-  private fun forFile(file: VirtualFile?): EvoPyProjectDto? {
-    val structure = this.structure ?: return null
+  @RequiresReadLock
+  private fun forFile(project: Project, structure: Structure, file: VirtualFile?): EvoPyProjectDto? {
     file ?: return structure.main
-    findModule(file)?.let { return structure.of(it) }
-    return structure.ofPath(file.path) ?: structure.main
+    val modules = ModuleManager.getInstance(project).modules
+    if (modules.isEmpty()) return structure.ofPath(file.path) ?: structure.main
+    val module = modules.firstOrNull { it.moduleContentScope.contains(file) } ?: return structure.main
+    return structure.of(module)
   }
 
-  private fun findModule(file: VirtualFile): Module? =
-    ModuleManager.getInstance(project).modules.firstOrNull { it.moduleContentScope.contains(file) }
-
+  override fun createInstance(project: Project): StatusBarWidget = EvoPySdkStatusBarWidget(project, scope)
 }
 
 /**
@@ -652,24 +433,65 @@ fun pyProjectForPath(dtos: List<EvoPyProjectDto>, path: @NonNls String): EvoPyPr
     ?.second
 
 /**
- * Whether [fresh] rows would draw differently from the [shown] ones, which is when the popup has to be rebuilt.
- *
- * Everything a row renders counts, except the icon: an [com.intellij.ide.ui.icons.IconId] is not guaranteed to be
- * equal across fetches, so weighing it would rebuild the popup on every read.
- *
- * [PyInterpreterDto.title] is the field this exists for. It carries the version, and a comparison by
- * [PyInterpreterDto.ref] alone missed it: an environment recreated on another Python keeps its SDK name, so the refs
- * still matched, the fresh list was dropped, and the popup went on showing a version that was gone.
- *
- * Keep [rowIdentity] in step with [PyInterpreterDto]. A field added there and not here is a change the popup will
- * not show.
- *
- * Public only to be reachable from `intellij.python.sdk.tests`, which is its own Kotlin module.
+ * The project's Python structure, as the backend pushes it: every `PyProject` that exists, which one is the project's
+ * own, and how they group into tool workspaces.
  */
-@ApiStatus.Internal
-fun interpreterRowsChanged(shown: List<PyInterpreterDto>, fresh: List<PyInterpreterDto>): Boolean =
-  shown.map { it.rowIdentity() } != fresh.map { it.rowIdentity() }
+private class Structure(private val dto: EvoPyStructureDto) {
+  private val byKey: Map<String, EvoPyProjectDto> = dto.projects.associateBy { it.key }
 
-/** Everything [PyInterpreterDto] renders, less the icon. See [interpreterRowsChanged]. */
-private fun PyInterpreterDto.rowIdentity(): List<Any?> =
-  listOf(action, title, description, dependencyFileUrl, activeNodeId, problem)
+  /** The generation of the backend structure, see [EvoPyStructureDto.generation]. */
+  val generation: Long get() = dto.generation
+
+  /** The `PyProject` rooted at the project's own base dir; `null` when the project root is not a Python one. */
+  val main: EvoPyProjectDto? = dto.projects.firstOrNull { it.isMain }
+
+  /** The `PyProject` whose roots hold [path], by the content roots the backend sent, see [pyProjectForPath]. */
+  fun ofPath(path: @NonNls String): EvoPyProjectDto? = pyProjectForPath(dto.projects, path)
+
+  /**
+   * The `PyProject` that resides on [module], by its content roots: the key of a `PyProject` is a content root of its
+   * module. `null` for a module without a `PyProject`, such as a Java module.
+   */
+  fun of(module: Module): EvoPyProjectDto? = ModuleRootManager.getInstance(module).contentRoots.firstNotNullOfOrNull { byKey[it.path] }
+
+  /** Display name of the workspace [target] takes part in, or `null` when it is standalone. */
+  fun workspaceRootName(target: EvoPyProjectDto): String? = target.workspaceRootKey?.let { byKey[it] }?.name
+
+  /**
+   * The project the widget asks about on [target]'s behalf: the root of the workspace it takes part in, or itself
+   * when it is standalone. A workspace has one interpreter, so one member can answer for all.
+   */
+  fun askedProjectOf(target: EvoPyProjectDto): String = target.workspaceRootKey?.takeIf { it in byKey } ?: target.key
+
+  /**
+   * The key the interpreter of [target] is asked under: its interpreter, or the asked project when it has none.
+   *
+   * A ref such as `native:uv:.venv` is relative to the asked project, so the key holds both. The members of a workspace
+   * share the key, so a switch between them asks nothing again (PY-90174).
+   */
+  fun dataKeyOf(target: EvoPyProjectDto): String {
+    val askedProject = askedProjectOf(target)
+    return target.interpreterRef?.let { "interpreter:$askedProject:$it" } ?: askedProject
+  }
+}
+
+/**
+ * The data of the popup for a target.
+ *
+ * [nodes] is `null` when the backend could not list the tools. [rows] are the shortcuts without a current interpreter,
+ * and the package manager rows with one. [associated] holds the associated interpreters with the key of the `PyProject`
+ * that they belong to. It is `null` until the backend answers.
+ */
+private data class PopupData(
+  val nodes: List<EvoNodeDto>?,
+  val rows: List<EvoLeafDto>,
+  val associated: Pair<String, List<PyInterpreterDto>>?,
+)
+
+/**
+ * The interpreter of a target, as the status bar shows it.
+ *
+ * [unavailable] is the interpreter that the project names while it cannot be used, see [PyInterpreterDto.problem].
+ * [current] is then `null`.
+ */
+private data class Data(val current: PyInterpreterDto?, val unavailable: PyInterpreterDto?)

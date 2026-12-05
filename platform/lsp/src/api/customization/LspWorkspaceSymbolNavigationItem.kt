@@ -3,14 +3,9 @@ package com.intellij.platform.lsp.api.customization
 
 import com.intellij.navigation.ItemPresentation
 import com.intellij.navigation.NavigationItem
-import com.intellij.openapi.fileEditor.FileDocumentManager
-import com.intellij.openapi.fileEditor.FileEditorManager
-import com.intellij.openapi.fileEditor.FileEditorOpenRequest
-import com.intellij.openapi.fileEditor.OpenFileDescriptor
-import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.openapi.components.service
 import com.intellij.platform.lsp.api.LspClient
 import com.intellij.platform.lsp.api.LspServer
-import com.intellij.platform.lsp.util.getOffsetInDocument
 import com.intellij.util.PathUtil
 import org.eclipse.lsp4j.WorkspaceSymbol
 import javax.swing.Icon
@@ -29,6 +24,16 @@ data class LspWorkspaceSymbolNavigationItem(
 
   override fun getName(): String = workspaceSymbol.name
 
+  /**
+   * The dot-joined container and symbol name, from the `containerName` of the `workspace/symbol` response.
+   * The name alone when the server sends no container.
+   */
+  val qualifiedName: String
+    get() {
+      val containerName = workspaceSymbol.containerName
+      return if (containerName.isNullOrEmpty()) name else "$containerName.$name"
+    }
+
   override fun getPresentation(): ItemPresentation {
     val symbolKindCustomizer = lspClient.descriptor.lspCustomization.symbolKindCustomizer
     val icon: Icon? = symbolKindCustomizer.getIcon(workspaceSymbol.kind)
@@ -42,29 +47,10 @@ data class LspWorkspaceSymbolNavigationItem(
   }
 
   override fun navigate(requestFocus: Boolean) {
-    val virtualFile = resolveVirtualFile()
-    if (virtualFile == null) return
-    val range = workspaceSymbol.location.left?.range
-    val project = lspClient.project
-    if (range != null) {
-      val document = FileDocumentManager.getInstance().getDocument(virtualFile)
-      val startOffset = document?.let { getOffsetInDocument(it, range.start) } ?: 0
-      val fileEditorManager = FileEditorManager.getInstance(project)
-      val openDescriptor = OpenFileDescriptor(project, virtualFile, startOffset)
-      fileEditorManager.requestOpenTextEditor(openDescriptor, FileEditorOpenRequest.fromDescriptor(openDescriptor)
-        .withRequestFocus(requestFocus))
-    }
-    else {
-      FileEditorManager.getInstance(project).openFile(virtualFile, requestFocus)
-    }
+    service<LspWorkspaceSymbolInternalService>().navigateToWorkspaceSymbol(lspClient, workspaceSymbol, requestFocus)
   }
 
   override fun canNavigate(): Boolean = true
 
   override fun canNavigateToSource(): Boolean = canNavigate()
-
-  private fun resolveVirtualFile(): VirtualFile? {
-    val uri = workspaceSymbol.location.left?.uri ?: workspaceSymbol.location.right?.uri
-    return uri?.let { lspClient.descriptor.findFileByUri(it) }
-  }
 }

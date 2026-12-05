@@ -5,13 +5,14 @@ import com.intellij.lang.findUsages.DescriptiveNameUtil
 import com.intellij.model.SymbolPointer
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
-import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.DumbService
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.roots.ProjectFileIndex
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.pom.PomTargetPsiElement
 import com.intellij.psi.PsiElement
+import com.intellij.psi.PsiFileSystemItem
 import com.intellij.psi.PsiNamedElement
 import com.intellij.psi.SmartPointerManager
 import com.intellij.psi.SmartPsiFileRange
@@ -32,6 +33,7 @@ import com.intellij.refactoring.modplan.ModPlanRefactoring
 import com.intellij.refactoring.modplan.ModPlanRenameableElement
 import com.intellij.refactoring.modplan.ModPlanRequest
 import com.intellij.refactoring.modplan.rename.ModPlanRenameProvider.ElementsForRename
+import com.intellij.refactoring.modplan.rename.ModPlanRenameProvider.SubjectUsage
 import com.intellij.refactoring.modplan.rename.ModPlanRenameProvider.SubjectUsage.CollisionKind
 import com.intellij.refactoring.modplan.rename.ModPlanRenameProvider.Substitution
 import com.intellij.refactoring.rename.PsiElementRenameHandler
@@ -66,8 +68,8 @@ private typealias RenameChain = ModPlanChain<ModPlanFinalStep<ModPlan>>
  *
  * A question that is answered in the request is not asked, so a caller that asked with its own UI, such as the legacy rename dialog, puts
  * its answers in the options, and a headless caller is asked nothing. As in the legacy rename, what is renamed is computed once in a run; a
- * run that starts again computes it again. The request does not change: only what is renamed so far, [ElementsForRename], goes from one
- * step to the next.
+ * run that starts again computes it again. The request does not change: only what is renamed so far with the owners, [RenamedSubjects],
+ * goes from one step to the next. The engine finds the owner of a subject once, when the subject joins the run.
  */
 @Service(Service.Level.APP)
 class ModPlanRenameRefactoring : ModPlanRefactoring {
@@ -111,14 +113,19 @@ class ModPlanRenameRefactoring : ModPlanRefactoring {
       val targetElement = target.element()
                           ?: return@andThen chainEndingWithRefusedPlan(afterRequested, ModPlanAnalysisResult.RefusedReason.NOT_APPLICABLE, subject)
       // The owner may rename an element of another provider instead, such as a base method in another language.
-      val targetOwner = ownerOf(target)
+      val targetOwner = (if (target === subject) owner else ownerOf(target))
                         ?: return@andThen chainEndingWithRefusedPlan(afterRequested, ModPlanAnalysisResult.RefusedReason.NOT_SUPPORTED, subject)
       val questions = ModPlanRenameUtil.renameQuestions(targetElement, targetOwner.searchStorage(target))
-      afterRequested.askAll(questions) { afterQuestions -> renameTarget(afterQuestions, subject, substitution) }
+      afterRequested.askAll(questions) { afterQuestions -> renameTarget(afterQuestions, subject, substitution, targetOwner) }
     }
   }
 
-  private fun renameTarget(afterQuestions: ModPlanChainBuilder, subject: SymbolPointer, substitution: Substitution): RenameChain {
+  private fun renameTarget(
+    afterQuestions: ModPlanChainBuilder,
+    subject: SymbolPointer,
+    substitution: Substitution,
+    targetOwner: ModPlanRenameProvider,
+  ): RenameChain {
     val target = substitution.target
     if (target.element() == null) {
       return chainEndingWithRefusedPlan(afterQuestions, ModPlanAnalysisResult.RefusedReason.NOT_APPLICABLE, subject)
@@ -135,9 +142,9 @@ class ModPlanRenameRefactoring : ModPlanRefactoring {
     }
     val elements = ElementsForRename.of(target, substitution.newName).plus(additionalRenames)
     val searches = ModPlanRenameSearches()
-    return prepareSubject(afterQuestions, target, elements)
+    return prepareSubject(afterQuestions, target, RenamedSubjects.of(elements, target, targetOwner))
       .andThen { afterPrepare, prepared -> addRelatedRenames(afterPrepare, prepared, searches) }
-      .andThen { afterRenamers, allElements -> searchAndCreatePlan(afterRenamers, allElements, searches) }
+      .andThen { afterRenamers, allSubjects -> searchAndCreatePlan(afterRenamers, allSubjects, searches) }
   }
 
   private fun unchangedPlan(
@@ -166,11 +173,12 @@ class ModPlanRenameRefactoring : ModPlanRefactoring {
   }
 
   /**
-   * Ends with the final step that searches every subject of [elements] and creates the plan from the usages. The searches run in the
-   * final step, after every question. A subject that is gone, read-only or has no owner refuses the run. The first subject is the
+   * Ends with the final step that searches every subject of [renamedSubjects] and creates the plan from the usages. The searches run in
+   * the final step, after every question. A subject that is gone, read-only or has no owner refuses the run. The first subject is the
    * target. A subject of [searches] is not searched again: it gets the usages of its search.
    */
-  private fun searchAndCreatePlan(chainBuilder: ModPlanChainBuilder, elements: ElementsForRename, searches: ModPlanRenameSearches): RenameChain {
+  private fun searchAndCreatePlan(chainBuilder: ModPlanChainBuilder, renamedSubjects: RenamedSubjects, searches: ModPlanRenameSearches): RenameChain {
+    val elements = renamedSubjects.elements
     val subjects = elements.subjects()
     if (subjects.isEmpty()) {
       return chainBuilder.passValue(ModPlanFinalStep { ELEMENT_GONE_PLAN })
@@ -182,7 +190,7 @@ class ModPlanRenameRefactoring : ModPlanRefactoring {
       if (element == null || ModPlanRefactoring.isInReadOnlyContainer(element)) {
         return chainEndingWithRefusedPlan(chainBuilder, ModPlanAnalysisResult.RefusedReason.NOT_APPLICABLE, subject)
       }
-      val owner = ownerOf(subject)
+      val owner = renamedSubjects.ownerOf(subject)
                   ?: return chainEndingWithRefusedPlan(chainBuilder, ModPlanAnalysisResult.RefusedReason.NOT_SUPPORTED, subject)
       owners.add(subject to owner)
     }
@@ -196,7 +204,8 @@ class ModPlanRenameRefactoring : ModPlanRefactoring {
    *
    * [searches] gives the usages, so each subject is searched once in a run. The final step runs again for an exclusion, see
    * [ModPlanRefactoring.EXCLUDED_USAGES]. Then each owner gets the usages that are left, as the legacy rename gives `renameElement` the
-   * usages that are left. With [ModPlanRenameOptions.SKIP_READ_ONLY_USAGES] a usage in a read-only file is left out as an excluded one.
+   * usages that are left. With [ModPlanRenameOptions.SKIP_NON_PROJECT_USAGES] a usage in a file outside the content of the project is left
+   * out as an excluded one.
    */
   private fun createPlanFromUsages(
     request: ModPlanRequest,
@@ -208,30 +217,33 @@ class ModPlanRenameRefactoring : ModPlanRefactoring {
     fun keyOf(place: SmartPsiFileRange): Triple<VirtualFile?, Int, Int>? =
       place.range?.let { range -> Triple(place.virtualFile, range.startOffset, range.endOffset) }
 
+    val foundUsages = owners.map { [subject, owner] -> searches.findOrReuseUsages(subject, owner, elementsForRename, request) }
+    val renamed = elementsForRename.elements()
+                  ?: return ELEMENT_GONE_PLAN
+    // The place that the preview shows. The final set of the renamed elements decides whether the preview shows the usage.
+    fun shownPlaceOf(usage: SubjectUsage): SmartPsiFileRange? = usage.place()?.takeIf { usage.isShownWith(renamed) }
+
     // A place that an earlier subject found is its own; the usages of one subject may share a place, such as a collision and a reference.
     val placesOfEarlierSubjects = HashSet<Triple<VirtualFile?, Int, Int>>()
-    val skipReadOnlyUsages = request.optionValues().get(ModPlanRenameOptions.SKIP_READ_ONLY_USAGES)
-    val keptUsages = owners.map { [subject, owner] ->
-      val usagesOfSubject = searches.usagesOf(subject, owner, elementsForRename, request).filter { usage ->
-        usage.collisionKind() == CollisionKind.RESOLVABLE || usage.place()?.let { keyOf(it) } !in placesOfEarlierSubjects
+    val skipNonProjectUsages = request.optionValues().get(ModPlanRenameOptions.SKIP_NON_PROJECT_USAGES)
+    val projectFileIndex = ProjectFileIndex.getInstance(request.project())
+    val keptUsages = foundUsages.map { foundUsagesOfSubject ->
+      val usagesOfSubject = foundUsagesOfSubject.filter { usage ->
+        usage.collisionKind() == CollisionKind.RESOLVABLE || shownPlaceOf(usage)?.let { keyOf(it) } !in placesOfEarlierSubjects
       }
       usagesOfSubject.filterNot { it.collisionKind() == CollisionKind.RESOLVABLE }
-        .mapNotNullTo(placesOfEarlierSubjects) { usage -> usage.place()?.let { keyOf(it) } }
+        .mapNotNullTo(placesOfEarlierSubjects) { usage -> shownPlaceOf(usage)?.let { keyOf(it) } }
       usagesOfSubject.filter { usage ->
-        val place = usage.place()
+        val place = shownPlaceOf(usage)
         val file = place?.virtualFile
         when {
           place == null -> true
           ModPlanRefactoring.isExcluded(request, place) -> false
-          // The same check as in ModPlanExecutor.run.
-          skipReadOnlyUsages && file != null &&
-          (!file.isWritable || FileDocumentManager.getInstance().getCachedDocument(file)?.isWritable == false) -> false
+          skipNonProjectUsages && file != null && !projectFileIndex.isInContent(file) -> false
           else -> true
         }
       }
     }
-    val renamed = elementsForRename.elements()
-                  ?: return ELEMENT_GONE_PLAN
     val edits = ArrayList<ModPlanEdit>()
     var usageConflicts = ModPlanConflicts.EMPTY
     owners.forEachIndexed { index, [subject, owner] ->
@@ -244,7 +256,8 @@ class ModPlanRenameRefactoring : ModPlanRefactoring {
       }
     }
     // A provider can edit a file of a language that the ModPlan rename does not support, such as an import of a Go file.
-    if (ModPlanRenameLanguages.firstUnsupportedFile(edits) != null) {
+    val filesOfSubjects = renamed.keys.mapNotNullTo(HashSet()) { (it as? PsiFileSystemItem)?.virtualFile }
+    if (ModPlanRenameLanguages.firstUnsupportedFile(edits, filesOfSubjects) != null) {
       return ModPlan.RefusedPlan(ModPlanAnalysisResult.RefusedReason.NOT_SUPPORTED, renamed.keys.first(), null)
     }
     val elements = renamed.keys.toList()
@@ -256,7 +269,7 @@ class ModPlanRenameRefactoring : ModPlanRefactoring {
     return try {
       val commandName = RefactoringBundle.message("renaming.0.1.to.2", UsageViewUtil.getType(targetElement),
                                                   DescriptiveNameUtil.getDescriptiveName(targetElement), renamed.getValue(targetElement))
-      val usagePlaces = keptUsages.flatten().mapNotNull { it.place() }.distinctBy { keyOf(it) ?: it }
+      val usagePlaces = keptUsages.flatten().mapNotNull { shownPlaceOf(it) }.distinctBy { keyOf(it) ?: it }
       ModPlan.createPlan(edits, conflicts, commandName, REFACTORING_ID, targetElement, false, usagePlaces,
                          writeEventsForListeners(renamed, usagePlaces))
     }
