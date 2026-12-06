@@ -7,6 +7,7 @@ import com.intellij.execution.filters.HyperlinkInfo
 import com.intellij.execution.filters.InvisibleHyperlinkFilterProvider
 import com.intellij.execution.impl.InlayProvider
 import com.intellij.execution.impl.createEditorTextDecorationApplier
+import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.application.asContextElement
@@ -27,9 +28,12 @@ import com.intellij.psi.search.GlobalSearchScope
 import com.intellij.terminal.frontend.view.hyperlinks.installHyperlinksProcessing
 import com.intellij.terminal.tests.reworked.util.TerminalTestUtil
 import com.intellij.testFramework.ExtensionTestUtil
+import com.intellij.testFramework.IndexingTestUtil
 import com.intellij.testFramework.common.DEFAULT_TEST_TIMEOUT
 import com.intellij.testFramework.common.timeoutRunBlocking
-import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import com.intellij.testFramework.junit5.TestApplication
+import com.intellij.testFramework.junit5.TestDisposable
+import com.intellij.testFramework.junit5.fixture.projectFixture
 import com.intellij.util.AwaitCancellationAndInvoke
 import com.intellij.util.awaitCancellationAndInvoke
 import kotlinx.coroutines.CoroutineScope
@@ -60,8 +64,12 @@ import kotlin.time.Duration.Companion.milliseconds
  * The shared fixture of the hyperlink processing tests: a terminal output model with its editor,
  * the hyperlinks processing wired to an in-process backend, and helpers to drive and assert it.
  */
-internal abstract class TerminalHyperlinksProcessingTestBase : BasePlatformTestCase() {
-  override fun runInDispatchThread(): Boolean = false
+@TestApplication
+internal abstract class TerminalHyperlinksProcessingTestBase {
+  protected val project: Project get() = projectFixture.get()
+
+  @TestDisposable
+  protected lateinit var testRootDisposable: Disposable
 
   protected fun withFixture(
     timeout: Duration = DEFAULT_TEST_TIMEOUT,
@@ -74,6 +82,8 @@ internal abstract class TerminalHyperlinksProcessingTestBase : BasePlatformTestC
       context = Dispatchers.EDT + ModalityState.any().asContextElement(),
       coroutineName = "BackendTerminalHyperlinkHighlighterTest"
     ) {
+      // CompositeFilter skips the filters that are not DumbAware in dumb mode, and the project can still index after it opens.
+      IndexingTestUtil.suspendUntilIndexesAreReady(project)
       val fixtureScope = childScope("Fixture")
       try {
         val fixture = Fixture(project, fixtureScope, maxOutputLength)
@@ -501,6 +511,10 @@ internal abstract class TerminalHyperlinksProcessingTestBase : BasePlatformTestC
         }
       }
     }
+  }
+
+  companion object {
+    private val projectFixture = projectFixture(openAfterCreation = true)
   }
 }
 

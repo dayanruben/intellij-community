@@ -7,6 +7,8 @@ import com.intellij.execution.filters.Filter.ResultItem
 import com.intellij.execution.filters.HyperlinkInfo
 import com.intellij.execution.impl.EditorHyperlinkSupport
 import com.intellij.idea.TestFor
+import com.intellij.openapi.Disposable
+import com.intellij.openapi.application.EDT
 import com.intellij.openapi.editor.Document
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.Project
@@ -18,16 +20,15 @@ import com.intellij.terminal.TerminalTitle
 import com.intellij.terminal.tests.block.testApps.SimpleTextRepeater
 import com.intellij.terminal.tests.block.util.TerminalSessionTestUtil
 import com.intellij.terminal.tests.block.util.TerminalSessionTestUtil.toCommandLine
-import com.intellij.testFramework.DisposableRule
-import com.intellij.testFramework.EdtRule
 import com.intellij.testFramework.ExtensionTestUtil
 import com.intellij.testFramework.PlatformTestUtil
-import com.intellij.testFramework.ProjectRule
-import com.intellij.testFramework.RuleChain
-import com.intellij.testFramework.RunsInEdt
+import com.intellij.testFramework.common.timeoutRunBlocking
+import com.intellij.testFramework.junit5.TestApplication
+import com.intellij.testFramework.junit5.TestDisposable
+import com.intellij.testFramework.junit5.fixture.projectFixture
 import com.jediterm.core.util.TermSize
 import com.jediterm.terminal.TerminalCustomCommandListener
-import junit.framework.TestCase.failNotEquals
+import kotlinx.coroutines.Dispatchers
 import org.jetbrains.plugins.terminal.JBTerminalSystemSettingsProvider
 import org.jetbrains.plugins.terminal.block.BlockTerminalView
 import org.jetbrains.plugins.terminal.block.output.CommandBlock
@@ -37,37 +38,46 @@ import org.jetbrains.plugins.terminal.block.output.withCommand
 import org.jetbrains.plugins.terminal.block.output.withOutput
 import org.jetbrains.plugins.terminal.block.prompt.ShellEditorBufferReportShellCommandListener
 import org.jetbrains.plugins.terminal.block.session.BlockTerminalSession
+import org.jetbrains.plugins.terminal.block.session.KeyBinding
 import org.jetbrains.plugins.terminal.util.ShellType
-import org.junit.Assert
-import org.junit.Assume
-import org.junit.Assume.assumeTrue
-import org.junit.Rule
-import org.junit.Test
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assumptions
+import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.fail
-import org.junit.runner.RunWith
-import org.junit.runners.Parameterized
+import org.junit.jupiter.params.ParameterizedClass
+import org.junit.jupiter.params.provider.MethodSource
+import org.opentest4j.AssertionFailedError
 import java.nio.file.Path
 import java.util.Objects
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit.MILLISECONDS
+import java.util.concurrent.TimeoutException
 import java.util.function.BiPredicate
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
-@RunsInEdt
-@RunWith(Parameterized::class)
+@TestApplication
+@ParameterizedClass(name = "{0}")
+@MethodSource("shells")
 internal class BlockTerminalCommandExecutionTest(private val shellPath: Path) {
+  @TestDisposable
+  private lateinit var testDisposable: Disposable
 
-  private val projectRule: ProjectRule = ProjectRule()
-  private val disposableRule = DisposableRule()
+  /** The disposable of the current test. [runTestOnEdt] sets one that it disposes on the EDT. */
+  private lateinit var disposable: Disposable
 
-  @Rule
-  @JvmField
-  val ruleChain: RuleChain = RuleChain(EdtRule(), projectRule, disposableRule)
+  @BeforeEach
+  fun setUp() {
+    disposable = testDisposable
+  }
 
   @Test
-  fun `commands are executed in order`() {
+  fun `commands are executed in order`(): Unit = runTestOnEdt {
     IoTestUtil.assumeUnix()
 
     val (session, view) = startSessionAndCreateView()
@@ -81,15 +91,17 @@ internal class BlockTerminalCommandExecutionTest(private val shellPath: Path) {
     }
     awaitBlocksFinalized(view.outputView.controller.outputModel, count, 60.seconds)
     val actual = view.outputView.controller.outputModel.collectCommandResults()
-    Assert.assertEquals(expected, actual)
+    assertEquals(expected, actual)
   }
 
   @TestFor(issues = ["IJPL-156363"])
   @Test
-  fun `multiline commands with bracketed mode`() {
+  fun `multiline commands with bracketed mode`(): Unit = runTestOnEdt {
     IoTestUtil.assumeUnix()
 
-    val (session, view) = startSessionAndCreateView()
+    val shellEvents = CopyOnWriteArrayList<String?>()
+    val (session, view) = startSessionAndCreateView { shellEvents.add(it.getOrNull(0)) }
+    awaitLineEditorReadsInput(session, shellEvents)
     assumeTrue(session.model.isBracketedPasteMode)
     val expected = listOf(
       CommandResult("echo 1\necho 2", "1\n2")
@@ -99,16 +111,18 @@ internal class BlockTerminalCommandExecutionTest(private val shellPath: Path) {
     }
     awaitBlocksFinalized(view.outputView.controller.outputModel, expected.size)
     val actual = view.outputView.controller.outputModel.collectCommandResults()
-    Assert.assertEquals(expected, actual)
+    assertEquals(expected, actual)
   }
 
   @TestFor(issues = ["IJPL-156274"])
   @Test
-  fun `multiline commands without bracketed mode`() {
+  fun `multiline commands without bracketed mode`(): Unit = runTestOnEdt {
     IoTestUtil.assumeUnix()
 
-    val (session, view) = startSessionAndCreateView()
-    Assume.assumeFalse(session.model.isBracketedPasteMode)
+    val shellEvents = CopyOnWriteArrayList<String?>()
+    val (session, view) = startSessionAndCreateView { shellEvents.add(it.getOrNull(0)) }
+    awaitLineEditorReadsInput(session, shellEvents)
+    Assumptions.assumeFalse(session.model.isBracketedPasteMode)
     session.commandExecutionManager.sendCommandToExecute("echo 1\necho 2")
     val expected = listOf(
       // The first block is created when the command is sent to execute.
@@ -132,7 +146,7 @@ internal class BlockTerminalCommandExecutionTest(private val shellPath: Path) {
   fun `shell integration sends correct events`() {
     IoTestUtil.assumeUnix()
 
-    val actual = mutableListOf<String?>()
+    val actual = CopyOnWriteArrayList<String?>()
     val session = startBlockTerminalSession(disableSavingHistory = false) {
       val eventName = it.getOrNull(0)
       actual.add(eventName)
@@ -143,6 +157,11 @@ internal class BlockTerminalCommandExecutionTest(private val shellPath: Path) {
     session.commandExecutionManager.sendCommandToExecute("exit")
 
     session.terminalStarterFuture.get()!!.ttyConnector.waitFor()
+    // The emulator thread can still read the last events after the shell exits.
+    val deadline = System.nanoTime() + 10.seconds.inWholeNanoseconds
+    while (actual.count { it == "command_started" } < 3 && System.nanoTime() < deadline) {
+      Thread.sleep(10)
+    }
 
     val expected = listOf(
       "command_history",
@@ -189,14 +208,42 @@ internal class BlockTerminalCommandExecutionTest(private val shellPath: Path) {
     }
   }
 
+  /**
+   * Bash runs `precmd` with the tty in canonical mode, and readline starts after it.
+   * A report request in that time gets lost: the request ends with the tty kill character, which erases the request.
+   * The added `precmd` function sleeps after the `prompt_state_updated` event, so the case does not depend on timing.
+   */
+  @TestFor(issues = ["IJPL-263920"], classes = [ShellEditorBufferReportShellCommandListener::class])
   @Test
-  fun `basic hyperlinks are found`() {
+  fun `bash reports the shell editor buffer after a slow precmd`() {
+    IoTestUtil.assumeUnix()
+
+    val session = startBlockTerminalSession()
+    assumeTrue(session.shellIntegration.shellType == ShellType.BASH)
+    val setUpResult = TerminalSessionTestUtil.getCommandResultFuture(session)
+    session.commandExecutionManager.sendCommandToExecute("__slow_precmd() { sleep 1; }; precmd_functions+=(__slow_precmd)")
+    TerminalSessionTestUtil.assertCommandResult(0, "", setUpResult)
+
+    val reported = CompletableFuture<String>()
+    session.commandManager.addListener(ShellEditorBufferReportShellCommandListener(session) { reported.complete(it) }, disposable)
+    session.terminalOutputStream.sendString("echo 1\nfoo", true)
+
+    try {
+      reported.get(10_000, MILLISECONDS)
+    }
+    catch (e: TimeoutException) {
+      fail("Buffer was not reported", e)
+    }
+  }
+
+  @Test
+  fun `basic hyperlinks are found`(): Unit = runTestOnEdt {
     IoTestUtil.assumeUnix()
 
     ExtensionTestUtil.maskExtensions<ConsoleFilterProvider>(
       ConsoleFilterProvider.FILTER_PROVIDERS,
       listOf(ConsoleFilterProvider { arrayOf(MyHyperlinkFilter("foo")) }),
-      disposableRule.disposable)
+      disposable)
 
     val (session, view) = startSessionAndCreateView()
     val fooItem = SimpleTextRepeater.Item("foo", true, true, 5)
@@ -207,16 +254,16 @@ internal class BlockTerminalCommandExecutionTest(private val shellPath: Path) {
     awaitBlocksFinalized(outputModel, 1)
     val expected = listOf(CommandResult(commandLine, SimpleTextRepeater.Helper.getExpectedOutput(listOf(fooItem)).trimEnd()))
     val actual = view.outputView.controller.outputModel.collectCommandResults()
-    Assert.assertEquals(expected, actual)
+    assertEquals(expected, actual)
 
     val hyperlinkSupport = EditorHyperlinkSupport.get(outputModel.editor)
     hyperlinkSupport.waitForPendingFilters(10_000)
     val links = hyperlinkSupport.getAllHyperlinks(0, outputModel.editor.document.textLength)
-    Assert.assertEquals(fooItem.count, links.size)
+    assertEquals(fooItem.count, links.size)
   }
 
   @Test
-  fun `command with empty output`() {
+  fun `command with empty output`(): Unit = runTestOnEdt {
     IoTestUtil.assumeUnix()
 
     val (session, view) = startSessionAndCreateView()
@@ -227,16 +274,59 @@ internal class BlockTerminalCommandExecutionTest(private val shellPath: Path) {
     awaitBlocksFinalized(outputModel, 1)
     val expected = listOf(CommandResult(commandLine, ""))
     val actual = view.outputView.controller.outputModel.collectCommandResults()
-    Assert.assertEquals(expected, actual)
+    assertEquals(expected, actual)
   }
 
-  private fun startSessionAndCreateView(): Pair<BlockTerminalSession, BlockTerminalView> {
-    val session = startBlockTerminalSession()
-    val view = BlockTerminalView(projectRule.project, session, JBTerminalSystemSettingsProvider(), TerminalTitle())
-    Disposer.register(disposableRule.disposable, view)
+  /**
+   * Runs [test] on the EDT, as the block terminal view and the event dispatching waits need it.
+   * Disposes the view and the session of [test] on the EDT too.
+   */
+  private fun runTestOnEdt(test: suspend () -> Unit) {
+    timeoutRunBlocking(5.minutes, context = Dispatchers.EDT) {
+      val edtDisposable = Disposer.newDisposable(testDisposable, "BlockTerminalCommandExecutionTest")
+      disposable = edtDisposable
+      try {
+        test()
+      }
+      finally {
+        Disposer.dispose(edtDisposable)
+      }
+    }
+  }
+
+  private fun startSessionAndCreateView(
+    terminalCustomCommandListener: TerminalCustomCommandListener = TerminalCustomCommandListener { },
+  ): Pair<BlockTerminalSession, BlockTerminalView> {
+    val session = startBlockTerminalSession(terminalCustomCommandListener = terminalCustomCommandListener)
+    val view = BlockTerminalView(projectFixture.get(), session, JBTerminalSystemSettingsProvider(), TerminalTitle())
+    Disposer.register(disposable, view)
     view.outputView.controller.finishCommandBlock(0) // emulate `initialized` event as it's consumed in `startBlockTerminalSession()`
     awaitFirstBlockFinalizedOrRemoved(view.outputView.controller.outputModel)
     return Pair(session, view)
+  }
+
+  /**
+   * Waits until the line editor of the shell reads input. [shellEvents] holds the names of the shell events since the session start.
+   * The line editor turns the bracketed paste mode on before it reads input.
+   * So after this wait, [org.jetbrains.plugins.terminal.block.session.TerminalModel.isBracketedPasteMode] holds the mode of the prompt.
+   *
+   * Readline prints the prompt after it starts, and the Bash prompt holds the `prompt_shown` event.
+   * Zsh has no such event, so the test asks the Zsh line editor for its buffer.
+   * The Bash buffer report cannot replace `prompt_shown`: the tty discards the request if it comes before readline starts.
+   * Other shells do not wait.
+   */
+  private fun awaitLineEditorReadsInput(session: BlockTerminalSession, shellEvents: List<String?>, duration: Duration = 10.seconds) {
+    val expectedEvent = when (session.shellIntegration.shellType) {
+      ShellType.BASH -> "prompt_shown"
+      ShellType.ZSH -> {
+        // The key binding of the shell integration, see ShellEditorBufferReportShellCommandListener.
+        session.commandExecutionManager.sendKeyBinding(KeyBinding("\u001bo".toByteArray(Charsets.UTF_8)))
+        "shell_editor_buffer_reported"
+      }
+      else -> return
+    }
+    val error = { "Timed out waiting for the `$expectedEvent` event; the shell sent: $shellEvents" }
+    PlatformTestUtil.waitWithEventsDispatching(error, { expectedEvent in shellEvents }, duration.inWholeSeconds.toInt())
   }
 
   private fun awaitFirstBlockFinalizedOrRemoved(outputModel: TerminalOutputModel, duration: Duration = 5.seconds) {
@@ -272,17 +362,18 @@ internal class BlockTerminalCommandExecutionTest(private val shellPath: Path) {
     disableSavingHistory: Boolean = true,
     terminalCustomCommandListener: TerminalCustomCommandListener = TerminalCustomCommandListener { }
   ) = TerminalSessionTestUtil.startBlockTerminalSession(
-    projectRule.project,
+    projectFixture.get(),
     shellPath.toString(),
-    disposableRule.disposable,
+    disposable,
     termSize,
     disableSavingHistory,
     terminalCustomCommandListener
   )
 
   companion object {
+    private val projectFixture = projectFixture(openAfterCreation = true)
+
     @JvmStatic
-    @Parameterized.Parameters(name = "{0}")
     fun shells(): List<Path> = TerminalSessionTestUtil.getShellPaths()
 
     fun <T> assertListEquals(
@@ -290,8 +381,8 @@ internal class BlockTerminalCommandExecutionTest(private val shellPath: Path) {
       actual: List<T>,
       equals: BiPredicate<T, T> = BiPredicate { a, b -> Objects.equals(a, b) },
     ) {
-      if (expected.size != actual.size) failNotEquals("", expected, actual)
-      if (expected.zip(actual).any { !equals.test(it.first, it.second) }) failNotEquals("", expected, actual)
+      if (expected.size != actual.size) failNotEquals(expected, actual)
+      if (expected.zip(actual).any { !equals.test(it.first, it.second) }) failNotEquals(expected, actual)
     }
   }
 
@@ -348,7 +439,7 @@ private fun assertListEquals(expected: List<String?>, actual: List<String?>, ign
       actualIndex++
     }
     else {
-      failNotEquals(null, expected, actual)
+      failNotEquals(expected, actual)
     }
   }
   while (actualIndex < actual.size && actual[actualIndex] in ignoreUnexpectedEntriesOf) {
@@ -356,6 +447,11 @@ private fun assertListEquals(expected: List<String?>, actual: List<String?>, ign
   }
   // fail if some list is not ingested yet
   if (actualIndex < actual.size || expectedIndex < expected.size) {
-    failNotEquals(null, expected, actual)
+    failNotEquals(expected, actual)
   }
+}
+
+/** Fails with the message of the JUnit 3 `TestCase.failNotEquals`. */
+private fun failNotEquals(expected: Any?, actual: Any?): Nothing {
+  throw AssertionFailedError("expected:<$expected> but was:<$actual>", expected, actual)
 }

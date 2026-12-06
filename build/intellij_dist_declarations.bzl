@@ -10,11 +10,13 @@ tables name the community products and the community tables in `community`, see 
 """
 
 load("//platform/build-scripts/bazel-rules:content_module_jar.bzl", "dist_platform_jar")
+load("//platform/build-scripts/bazel-rules:dist_archive_tree.bzl", "dist_archive_tree")
 load("//platform/build-scripts/bazel-rules:dist_content.bzl", "dist_platform_payload")
-load("//platform/build-scripts/bazel-rules:dist_product_files.bzl", "MAC_APP_FILES", "build_txt_destination", "dist_product_files", "home_prefix", "mac_app_icon_roles", "product_info_destination", "vm_options_file_name")
+load("//platform/build-scripts/bazel-rules:dist_product_files.bzl", "MAC_APP_FILES", "build_txt_destination", "dist_product_files", "home_file_output", "home_prefix", "mac_app_icon_roles", "product_info_destination", "vm_options_file_name")
 load("//platform/build-scripts/bazel-rules:dist_runtime_module_repository.bzl", "dist_runtime_layout_parts", "dist_runtime_module_repository")
 load("//platform/build-scripts/bazel-rules:intellij_dist.bzl", "intellij_components_dist", "intellij_packed_jars_component")
-load(":download_rules.bzl", "EXECUTABLE_LIST_NAME")
+load("//platform/build-scripts/bazel-rules/ij-ide-build-settings:defs.bzl", "ide_build_marker")
+load(":download_rules.bzl", "EXECUTABLE_FILES_NAME", "EXECUTABLE_LIST_NAME", "LINK_FILES_NAME")
 load(":host_platforms.bzl", "HOST_PLATFORMS", "platform_parts")
 load(":intellij_dev.bzl", "dist_build_test", "export_vm_options", "intellij_dev_java_launcher_binary", "intellij_dist_config")
 
@@ -152,6 +154,22 @@ def _product_descriptor(tables, product):
         fail("The plan of '%s' names no product descriptor, so its runtime module repository has no core plugin descriptor" % product)
     return prefix.removesuffix(".plugin-classpath-prefix") + ".classpath.xml"
 
+def _plugin_variant_ranks(entries, platform):
+    """The rank of each per-platform plugin of `entries` on `platform`, as `orderBundledPluginDescriptors` sorts them.
+
+    A variant for one OS and architecture is `1`, and a variant for one OS is `2`. A variant serves one OS when its
+    component serves the other architecture of that OS too. A plugin of every platform has no rank.
+    """
+    os = platform_parts(platform).os
+    result = {}
+    for entry in entries:
+        if entry.labels == None or platform not in entry.labels:
+            continue
+        same_os = [other for other in HOST_PLATFORMS if other != platform and platform_parts(other).os == os]
+        os_only = [other for other in same_os if entry.labels.get(other) == entry.labels[platform]]
+        result[entry.main_module] = "2" if os_only else "1"
+    return result
+
 def _plugin_components(target_platform, entries, selected_modules = None):
     """Selects the generated components of the given catalogue entries.
 
@@ -253,7 +271,41 @@ _LAUNCHER_REPOSITORY = "@launcher_extracted//:"
 _LAUNCHER_ARCHIVE_OS = {"darwin": "macOS", "linux": "Linux", "windows": "Windows"}
 _LAUNCHER_ARCHIVE_ARCH = {"aarch64": "AArch64", "x64": "X86_64"}
 
-def _launcher_files(launcher, platform):
+def _launcher_archive_directory(platform):
+    """The directory of the launcher archive with the launchers of one host platform, with a trailing `/`."""
+    parts = platform_parts(platform)
+    return _LAUNCHER_REPOSITORY + _LAUNCHER_ARCHIVE_OS[parts.os] + "-" + _LAUNCHER_ARCHIVE_ARCH[parts.arch] + "/"
+
+def _windows_launchers(launcher):
+    """The Windows launchers of a product, as `struct(kind, archive_file, path)` entries.
+
+    `launcher` is the `launch.launcher` struct of a plan. `WindowsDistributionBuilder.buildWinLauncher` writes the GUI
+    launcher `bin/<base>64.exe` and the console launcher `bin/<base>.exe`, each one when its flag is set. A language server
+    adds no `64`. `archive_file` names the template in the launcher archive.
+    """
+    base = launcher.base_file_name
+    launchers = []
+    if launcher.windows_gui:
+        launchers.append(struct(kind = "gui", archive_file = "xplat-launcher.exe", path = "bin/%s.exe" % (base if launcher.language_server else base + "64")))
+    if launcher.windows_console:
+        launchers.append(struct(kind = "console", archive_file = "xplat-launcher-win-con.exe", path = "bin/%s.exe" % base))
+    return launchers
+
+def _embedded_frontend_launchers(tables, plan):
+    """The Windows launchers of the embedded frontend of `plan`, as `struct(product, plan, launchers)`, or `None`.
+
+    `WindowsDistributionBuilder.copyFilesForOsDistribution` writes the launchers of the embedded frontend into the home
+    of the product, with the build context of the frontend. `launchers` holds the `_windows_launchers` entries of the
+    frontend. The plan names the frontend of a product with the runtime module repository, which every installer
+    product has.
+    """
+    frontend = getattr(plan, "embedded_frontend", "")
+    if not frontend:
+        return None
+    frontend_plan = _plan(tables, frontend)
+    return struct(product = frontend, plan = frontend_plan, launchers = _windows_launchers(frontend_plan.launch.launcher))
+
+def _launcher_files(launcher, platform, windows_launcher_sources, frontend_launchers = []):
     """The native launcher files of one host platform, as `struct(source, path, executable)` entries.
 
     `launcher` is the `launch.launcher` struct of a plan. It states the base file name, the language server flag and the
@@ -261,33 +313,38 @@ def _launcher_files(launcher, platform):
 
     - `LinuxDistributionBuilder.addNativeLauncher` places `bin/<base>`.
     - `MacDistributionBuilder.layoutMacApp` places `MacOS/<base>`, and `layoutMacCli` places `bin/<base>` for a language
-      server. A dev home starts through `bin`, so macOS always gets `bin/<base>`. An app also gets `MacOS/<base>`,
-      which the restarter starts.
-    - `WindowsDistributionBuilder.patchLauncher` writes the GUI launcher `bin/<base>64.exe` and the console launcher
-      `bin/<base>.exe`, each one when its flag is set. A language server adds no `64`.
+      server.
+    - `WindowsDistributionBuilder.buildWinLauncher` writes the launchers of `_windows_launchers`, and those of
+      `frontend_launchers` for the embedded frontend. The product files action patches them, and
+      `windows_launcher_sources` maps the path of each one to the output of that action.
 
-    Every platform also gets the launcher license at `license/launcher-third-party-libraries.html`. The OS builders patch
-    the launcher, and this component places the archive bytes as they are.
+    Every platform also gets the launcher license at `license/launcher-third-party-libraries.html`. The launchers of
+    Linux and macOS are the archive bytes as they are.
+
+    `launcher.copies` maps the OS token to the launcher copies of the customizers (`DistLauncherCopy`), each with the
+    destination of its license copy. `copyDeclaredDistFiles` copies them the same way.
     """
     parts = platform_parts(platform)
-    directory = _LAUNCHER_REPOSITORY + _LAUNCHER_ARCHIVE_OS[parts.os] + "-" + _LAUNCHER_ARCHIVE_ARCH[parts.arch] + "/"
+    directory = _launcher_archive_directory(platform)
     base = launcher.base_file_name
     launchers = []
     if parts.os == "windows":
-        if launcher.windows_gui:
-            launchers.append((directory + "xplat-launcher.exe", "bin/%s.exe" % (base if launcher.language_server else base + "64")))
-        if launcher.windows_console:
-            launchers.append((directory + "xplat-launcher-win-con.exe", "bin/%s.exe" % base))
+        for windows_launcher in _windows_launchers(launcher) + frontend_launchers:
+            launchers.append((windows_launcher_sources[windows_launcher.path], windows_launcher.path))
     else:
-        launchers.append((directory + "xplat-launcher", "bin/" + base))
-        if parts.os == "darwin" and not launcher.language_server:
-            launchers.append((directory + "xplat-launcher", "MacOS/" + base))
-    files = [struct(source = source, path = path, executable = True) for source, path in launchers]
-    files.append(struct(
-        source = _LAUNCHER_REPOSITORY + "license/xplat-launcher-third-party-licenses.html",
-        path = "license/launcher-third-party-libraries.html",
-        executable = False,
-    ))
+        launchers.append((directory + "xplat-launcher", _posix_launcher(launcher, parts.os)))
+    license = _LAUNCHER_REPOSITORY + "license/xplat-launcher-third-party-licenses.html"
+
+    # `copyDeclaredDistFiles`: a copy of the launcher under another name, such as `bin/remote-dev-server`, with a copy of
+    # the license. Windows copies the console launcher and adds `.exe`.
+    for path, license_path in getattr(launcher, "copies", {}).get(parts.os, {}).items():
+        if parts.os == "windows":
+            launchers.append((directory + "xplat-launcher-win-con.exe", path + ".exe"))
+        else:
+            launchers.append((directory + "xplat-launcher", path))
+        launchers.append((license, license_path))
+    files = [struct(source = source, path = path, executable = source != license) for source, path in launchers]
+    files.append(struct(source = license, path = "license/launcher-third-party-libraries.html", executable = False))
     return files
 
 # The directory of the bundled runtime in a distribution home. On macOS the runtime is a bundle with `Contents/Home`.
@@ -355,12 +412,21 @@ def _launch_destinations(plan, os):
         frontend_vm_options = "bin/" + frontend_vmoptions[os] if frontend_vmoptions else None,
     )
 
+def _posix_launcher(launcher, os):
+    """The native launcher of a home of macOS or Linux: `MacOS/<base>` of a macOS app, else `bin/<base>`.
+
+    `launcher` is the `launch.launcher` struct of a plan. A language server on macOS keeps `bin`, as `layoutMacCli` does.
+    """
+    if os == "darwin" and not launcher.language_server:
+        return "MacOS/" + launcher.base_file_name
+    return "bin/" + launcher.base_file_name
+
 def _launcher_destinations(launcher):
     """The destination of the native launcher that a launch target starts, for each OS token.
 
-    `launcher` is the `launch.launcher` struct of a plan. macOS and Linux start `bin/<base>`, which every home of these
-    OSes has. Windows starts the console launcher, so `bazel run` keeps a console. A product without one starts its GUI
-    launcher.
+    `launcher` is the `launch.launcher` struct of a plan. macOS and Linux start the launcher of `_posix_launcher`, the one
+    that production places. Windows starts the console launcher, so `bazel run` keeps a console. A product without one
+    starts its GUI launcher.
     """
     base = launcher.base_file_name
     if launcher.windows_console:
@@ -369,7 +435,7 @@ def _launcher_destinations(launcher):
         windows = "bin/%s.exe" % (base if launcher.language_server else base + "64")
     else:
         fail("The launcher '%s' has no Windows launcher" % base)
-    return {"darwin": "bin/" + base, "linux": "bin/" + base, "windows": windows}
+    return {"darwin": _posix_launcher(launcher, "darwin"), "linux": _posix_launcher(launcher, "linux"), "windows": windows}
 
 def _env_var_base_name(launch, program_args):
     """The base of the variables that the native launcher reads for a row with `program_args`.
@@ -461,12 +527,22 @@ def _platform_components(tables, product, runtime_module_repository = False, pla
         component_names = component_names,
     )
 
-def _platform_set(tables, product, name, target_platform, visibility):
+def _platform_set(tables, product, name, target_platform, visibility, installer = False, builtin_modules = None):
     """The platform set of one split product. The factory result documents it as `platform_set`."""
     if _community_product(tables, product) != None:
         fail("Product '%s' is a community product, so the community half declares its platform set; compose it through platform_components" % product)
     name = name or tables.product(product).platform_set
     plan = _plan(tables, product)
+    if installer and not (_has_runtime_module_repository(tables, product) and getattr(plan, "third_party_libraries", False)):
+        fail("The generated distribution plan of '%s' is no installer plan: set `installer` of its `SplitDistribution` and run the plan generator" % product)
+    if installer and not target_platform:
+        fail("Only a platform set of a target platform is the set of an installer; the host set of '%s' composes the repository for the rows that ask" % product)
+    if builtin_modules and not installer:
+        fail("Only the platform set of an installer takes `builtin_modules`; '%s' is no installer set" % name)
+
+    # The `product-info.json` with the built-in modules of an installer, by its destination: `replacement_files` of the
+    # installer export. `product_files_component` fills it.
+    installer_product_info = {}
 
     def per_platform(value_of):
         # `value_of` the target platform, or a `select` of it over the host platforms when the set has no target platform.
@@ -526,6 +602,7 @@ def _platform_set(tables, product, name, target_platform, visibility):
         order = tables.platform_jar_orders[product]
         dist_runtime_module_repository(
             name = repository,
+            plugin_variant_ranks = per_platform(lambda platform: _plugin_variant_ranks(catalogue.bundled, platform)),
             platform_payload = ":" + name + "_platform_payload",
             core_module = plan.application_info_module,
             core_descriptor = _product_descriptor(tables, product),
@@ -622,26 +699,112 @@ def _platform_set(tables, product, name, target_platform, visibility):
         def on_mac(platform, value, other):
             return value if mac_bundle and platform_parts(platform).os == "darwin" else other
 
+        # The scripts, the readme, the template files and the icons of the home, which the action renders for the OS of the
+        # platform. A set for an explicit target platform declares the files of its OS. A set of the host platforms
+        # declares the files of every OS, and the rule writes those of the other OSes empty.
+        home_files = getattr(plan.launch, "home_files", {})
+        home_icons = getattr(plan.launch, "icons", {})
+
+        # The embedded frontend: its Windows launchers take its application info, its product code and its Windows icon.
+        # `LinuxDistributionBuilder.copyFilesForOsDistribution` also writes its launcher script into the Linux home. The
+        # base file name of the script comes from the plan of the frontend.
+        frontend = _embedded_frontend_launchers(tables, plan)
+        frontend_base_file_name = frontend.plan.launch.launcher.base_file_name if frontend else None
+
+        def home_paths(os):
+            paths = dict(home_files.get(os, {}))
+            if frontend_base_file_name and os == "linux":
+                paths["bin/%s.sh" % frontend_base_file_name] = True
+            return paths | {path: False for path in home_icons.get(os, {})}
+
+        home_oses = [platform_parts(target_platform).os] if target_platform else _OS_TOKENS
+        has_home_outputs = len([path for os in home_oses for path in home_paths(os)]) > 0
+
+        def home_icon_roles(platform):
+            roles = {}
+            for path, labels in home_icons.get(platform_parts(platform).os, {}).items():
+                for role, label in [("release", labels.release), ("eap", labels.eap)]:
+                    roles[label] = roles[label] + "," + role + ":" + path if label in roles else role + ":" + path
+            return roles
+
+        # The Windows launchers that the action patches, below `<files>/` at their paths in the distribution. The launcher
+        # archive gives the template on a Windows platform only, so the action writes the outputs empty on another one. The
+        # icon of the launchers is the Windows icon of the home, `bin/<base>.ico` of `icons`.
+        windows_launchers = {entry.kind: entry for entry in _windows_launchers(plan.launch.launcher)}
+
+        def windows_template(kind, launchers = windows_launchers):
+            entry = launchers.get(kind)
+            if entry == None:
+                return None
+            return per_platform(lambda platform: _launcher_archive_directory(platform) + entry.archive_file if platform_parts(platform).os == "windows" else None)
+
+        def windows_out(kind, files, launchers = windows_launchers):
+            entry = launchers.get(kind)
+            return "%s/%s" % (files, entry.path) if entry else None
+
+        frontend_launchers = {entry.kind: entry for entry in frontend.launchers} if frontend else {}
+        frontend_icon = None
+        frontend_info = None
+        if frontend_launchers:
+            frontend_icon_path = "bin/%s.ico" % frontend.plan.launch.launcher.base_file_name
+            frontend_icon = getattr(frontend.plan.launch, "icons", {}).get("windows", {}).get(frontend_icon_path)
+            if frontend_icon == None:
+                fail("%s: the plan of the embedded frontend %s names no Windows icon %s" % (product, frontend.product, frontend_icon_path))
+            frontend_info = tables.application_infos[frontend.product]
+
         application_info = tables.application_infos[product]
-        dist_product_files(
-            name = files,
-            tags = ["manual"],
-            model = _launch_model(tables, product),
-            application_info = application_info.source,
-            host_application_info = getattr(application_info, "host", None),
-            replacements = getattr(application_info, "replacements", []),
-            idea_properties = plan.launch.idea_properties,
-            platform = per_platform(lambda platform: platform),
-            build_txt = files + "/build.txt",
-            idea_properties_out = files + "/idea.properties",
-            vmoptions = files + "/vmoptions",
-            product_info = files + "/product-info.json",
-            frontend_vmoptions = files + "/frontend.vmoptions" if frontend_vmoptions else None,
-            platform_payload = None if _modular_loader(tables, product) else ":" + name + "_platform_payload",
-            mac_app_files = mac_app_files.values(),
-            mac_app_template = per_platform(lambda platform: on_mac(platform, Label("//platform/build-scripts:mac_app_template"), None)),
-            mac_app_icons = per_platform(lambda platform: on_mac(platform, mac_app_icon_roles(mac_bundle.icons) if mac_bundle else {}, {})),
-        )
+
+        # The attributes of the product files target whose outputs are below `files`.
+        def product_files_attrs(files):
+            return dict(
+                tags = ["manual"],
+                model = _launch_model(tables, product),
+                application_info = application_info.source,
+                host_application_info = getattr(application_info, "host", None),
+                replacements = getattr(application_info, "replacements", []),
+                idea_properties = plan.launch.idea_properties,
+                platform = per_platform(lambda platform: platform),
+                build_txt = files + "/build.txt",
+                idea_properties_out = files + "/idea.properties",
+                vmoptions = files + "/vmoptions",
+                product_info = files + "/product-info.json",
+                frontend_vmoptions = files + "/frontend.vmoptions" if frontend_vmoptions else None,
+                platform_payload = None if _modular_loader(tables, product) else ":" + name + "_platform_payload",
+                runtime_module_repository = installer,
+                third_party_libraries = "%s/dist-launch:%s.third-party-libraries.json" % (tables.build_package, tables.case_safe_names.get(product, product)) if installer else None,
+                third_party_libraries_html = files + "/third-party-libraries.html" if installer else None,
+                third_party_libraries_json = files + "/third-party-libraries.json" if installer else None,
+                mac_app_files = ["%s/Contents/%s" % (files, path) for path in mac_app_paths],
+                mac_app_template = per_platform(lambda platform: on_mac(platform, Label("//platform/build-scripts:mac_app_template"), None)),
+                mac_app_icons = per_platform(lambda platform: on_mac(platform, mac_app_icon_roles(mac_bundle.icons) if mac_bundle else {}, {})),
+                home_files = [home_file_output(files, os, path) for os in home_oses for path in home_paths(os)],
+                templates = {label: key for key, label in getattr(plan.launch, "templates", {}).items()},
+                home_icons = per_platform(home_icon_roles) if has_home_outputs else {},
+                windows_gui_launcher = windows_template("gui"),
+                windows_gui_launcher_out = windows_out("gui", files),
+                windows_console_launcher = windows_template("console"),
+                windows_console_launcher_out = windows_out("console", files),
+                frontend_windows_gui_launcher = windows_template("gui", frontend_launchers),
+                frontend_windows_gui_launcher_out = windows_out("gui", files, frontend_launchers),
+                frontend_windows_console_launcher = windows_template("console", frontend_launchers),
+                frontend_windows_console_launcher_out = windows_out("console", files, frontend_launchers),
+                frontend_application_info = frontend_info.source if frontend_info else None,
+                frontend_replacements = getattr(frontend_info, "replacements", []) if frontend_info else [],
+                frontend_product_code = frontend.plan.launch.product_code if frontend_info else "",
+                frontend_base_file_name = frontend_base_file_name,
+                frontend_windows_launcher_icon = frontend_icon.release if frontend_icon else None,
+                frontend_windows_launcher_eap_icon = frontend_icon.eap if frontend_icon else None,
+            )
+
+        dist_product_files(name = files, **product_files_attrs(files))
+
+        # The installer export takes `product-info.json` with the built-in modules of `listBundledPlugins` from a second
+        # target. The run of the lister reads the distribution of this set, so this set cannot place that file itself.
+        if builtin_modules:
+            installer_files = name + "_installer_product_files"
+            dist_product_files(name = installer_files, builtin_modules = builtin_modules, **product_files_attrs(installer_files))
+            destination = _launch_destinations(plan, platform_parts(target_platform).os).product_info
+            installer_product_info[destination] = ":%s/product-info.json" % installer_files
 
         def placed(platform):
             destinations = _launch_destinations(plan, platform_parts(platform).os)
@@ -656,7 +819,28 @@ def _platform_set(tables, product, name, target_platform, visibility):
             if on_mac(platform, True, False):
                 for path, output in mac_app_files.items():
                     result[path] = ":" + output
+            os = platform_parts(platform).os
+            for path, executable in home_paths(os).items():
+                if not executable:
+                    result[path] = ":" + home_file_output(files, os, path)
+            if installer:
+                result["license/third-party-libraries.html"] = ":%s/third-party-libraries.html" % files
+                result["license/third-party-libraries.json"] = ":%s/third-party-libraries.json" % files
             return result
+
+        def placed_executables(platform):
+            os = platform_parts(platform).os
+            return {path: ":" + home_file_output(files, os, path) for path, executable in home_paths(os).items() if executable}
+
+        # `lib/build-marker-<product code>-<build number>` of a Linux distribution, with the `ide_build_number` flag only.
+        # The plan generator loads this package before it writes the product code, so a plan without it gets no marker.
+        build_marker = files + "_build_marker"
+        product_code = getattr(plan.launch, "product_code", None)
+        if product_code:
+            ide_build_marker(name = build_marker, product_code = product_code, tags = ["manual"])
+
+        def directory_files(platform):
+            return {"lib": ":" + build_marker} if product_code and platform_parts(platform).os == "linux" else {}
 
         intellij_packed_jars_component(
             name = name + "_" + _component_suffix(_PLATFORM_RESOURCES_COMPONENT),
@@ -667,6 +851,8 @@ def _platform_set(tables, product, name, target_platform, visibility):
             platform_prefix = product,
             target_platform = target_platform,
             files = per_platform(placed),
+            executable_files = per_platform(placed_executables),
+            directory_files = per_platform(directory_files),
             main_class = plan.launch.main_class,
         )
 
@@ -675,8 +861,17 @@ def _platform_set(tables, product, name, target_platform, visibility):
         # `_launcher_files` adds the launcher files in the same shape. The rule takes the files as two path-to-label
         # dicts, one per executable bit. The path is the key, so one source can go to two paths. The bundled runtime goes
         # in as an unpacked archive, and the rule refuses a runtime file at the path of an explicit asset.
+        # The product files action patches the Windows launchers, see `product_files_component`.
+        frontend = _embedded_frontend_launchers(tables, plan)
+        frontend_launchers = frontend.launchers if frontend else []
+        windows_launcher_sources = {
+            entry.path: ":%s_product_files/%s" % (name, entry.path)
+            for entry in _windows_launchers(plan.launch.launcher) + frontend_launchers
+        }
+
         def platform_files(platform):
-            entries = getattr(plan, "platform_assets", {}).get(platform, []) + _launcher_files(plan.launch.launcher, platform)
+            launchers = _launcher_files(plan.launch.launcher, platform, windows_launcher_sources, frontend_launchers)
+            entries = getattr(plan, "platform_assets", {}).get(platform, []) + launchers
             paths = {}
             for entry in entries:
                 if entry.path in paths:
@@ -689,6 +884,29 @@ def _platform_set(tables, product, name, target_platform, visibility):
 
         def selected(executable):
             return per_platform(lambda platform: asset_files(platform_files(platform), executable))
+
+        # The generated plan states each archive tree as `struct(repository, directory, includes, executables)` per host
+        # platform: the files of an unpacked archive that an `archive-tree` asset of the platform layout selects. A
+        # Windows target reads no executable list, as for the runtime.
+        archive_trees = {}
+        for platform in [target_platform] if target_platform else HOST_PLATFORMS:
+            trees = {}
+            for index, tree in enumerate(getattr(plan, "platform_archives", {}).get(platform, [])):
+                tree_name = "%s_archive_tree_%s_%d" % (name, platform, index)
+                repository = "@%s//:" % tree.repository
+                listed = platform_parts(platform).os != "windows"
+                dist_archive_tree(
+                    name = tree_name,
+                    tags = ["manual"],
+                    files = repository + "files",
+                    executable_files = repository + EXECUTABLE_FILES_NAME if listed else None,
+                    link_files = repository + LINK_FILES_NAME if listed else None,
+                    executable_list = repository + EXECUTABLE_LIST_NAME if listed else None,
+                    includes = tree.includes,
+                    executables = tree.executables,
+                )
+                trees[":" + tree_name] = tree.directory
+            archive_trees[platform] = trees
 
         intellij_packed_jars_component(
             name = name + "_assets",
@@ -703,6 +921,7 @@ def _platform_set(tables, product, name, target_platform, visibility):
             unpacked_archives = per_platform(lambda platform: {jbr_runtime_repository_label(platform): _RUNTIME_DIRECTORY}),
             unpacked_archive_executables = per_platform(_runtime_executables),
             unpacked_archive_executable_lists = per_platform(_runtime_executable_lists),
+            archive_trees = per_platform(lambda platform: archive_trees[platform]),
         )
 
     # Declared in the layout's order, which is the composition order the returned lists state.
@@ -720,14 +939,15 @@ def _platform_set(tables, product, name, target_platform, visibility):
     # Declared after the layout and returned apart from it: only a row that asks for the runtime module repository
     # composes the component. Every row is a host row, so a set for an explicit target platform declares it only for a
     # product that needs it at every start.
-    runtime_module_repository = None
-    if _has_runtime_module_repository(tables, product) and (not target_platform or _modular_loader(tables, product)):
-        runtime_module_repository = runtime_module_repository_component()
+    repository_component = None
+    if _has_runtime_module_repository(tables, product) and (not target_platform or installer or _modular_loader(tables, product)):
+        repository_component = runtime_module_repository_component()
 
     return struct(
         components = [":" + name + "_" + entry.suffix for entry in layout],
         component_names = [entry.component_name for entry in layout],
-        runtime_module_repository = runtime_module_repository,
+        runtime_module_repository = repository_component,
+        installer_product_info = installer_product_info,
     )
 
 def _declare_components_dist(
@@ -1120,7 +1340,7 @@ def intellij_dist_declarations(tables):
     Returns a struct of the macros and the helpers below.
     """
 
-    def platform_set(product, name = None, target_platform = "", visibility = None):
+    def platform_set(product, name = None, target_platform = "", visibility = None, installer = False, builtin_modules = None):
         """The platform set of one split product: its components for one target platform, which its distributions share.
 
         `product` is the `build/dev-build.json` key and a product entry. The community rules take it as `platform_prefix`.
@@ -1135,8 +1355,17 @@ def intellij_dist_declarations(tables):
         `components`: only a row that asks for the repository composes it, or every row of a product the plan marks
         `modular_loader`. A set with a `target_platform` has none unless the product is `modular_loader`, because every
         row is a host row.
+
+        A set of an installer platform states `installer`. It has the runtime module repository, as
+        `BuildContext.generateRuntimeModuleRepository` gives every installer one, and its `product-info.json` names the
+        repository, so every distribution of the set must compose it. Its product files also hold
+        `license/third-party-libraries.{html,json}`, as `createBuildThirdPartyLibraryListJob` writes them.
+
+        `builtin_modules`, for an installer set only, is the output of `listBundledPlugins`. The set then declares a
+        second `product-info.json` with its lists, and `installer_product_info` of the result maps the destination of
+        `product-info.json` to it. The installer export takes it in `replacement_files`.
         """
-        return _platform_set(tables, product, name, target_platform, visibility)
+        return _platform_set(tables, product, name, target_platform, visibility, installer, builtin_modules)
 
     def platform_components(product, runtime_module_repository = False, platform_set = None):
         """The platform component labels of one split product. See `_platform_components`."""
@@ -1156,7 +1385,8 @@ def intellij_dist_declarations(tables):
             additional_modules,
             target_platform,
             create_local_launch,
-            catalogue):
+            catalogue,
+            export_attrs = {}):
         """Declares the distribution `name` and, with `create_local_launch`, `<name>_launch` over `catalogue`."""
         _declare_components_dist(
             tables = tables,
@@ -1169,6 +1399,7 @@ def intellij_dist_declarations(tables):
             target_platform = target_platform,
             create_local_launch = create_local_launch,
             catalogue = catalogue,
+            export_attrs = export_attrs,
         )
 
     def check_plan(name, product):

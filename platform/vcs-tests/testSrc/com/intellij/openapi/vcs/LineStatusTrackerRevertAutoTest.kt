@@ -1,16 +1,23 @@
 // Copyright 2000-2020 JetBrains s.r.o. Use of this source code is governed by the Apache 2.0 license that can be found in the LICENSE file.
 package com.intellij.openapi.vcs
 
-import com.intellij.diff.DiffTestCase
+import com.intellij.diff.DiffTestUtil
 import com.intellij.openapi.application.runWriteAction
 import com.intellij.openapi.diagnostic.Logger
+import com.intellij.testFramework.junit5.TestApplication
+import com.intellij.testFramework.junit5.fixture.projectFixture
 import com.intellij.util.ui.UIUtil
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Test
 import java.util.BitSet
 import java.util.Random
 import java.util.concurrent.atomic.AtomicLong
 
-class LineStatusTrackerRevertAutoTest : BaseLineStatusTrackerTestCase() {
+@TestApplication
+class LineStatusTrackerRevertAutoTest {
   companion object {
+    private val projectFixture = projectFixture(openAfterCreation = true)
+
     private val LOG = Logger.getInstance(LineStatusTrackerRevertAutoTest::class.java)
 
     private const val TEST_RUNS = 100
@@ -19,37 +26,46 @@ class LineStatusTrackerRevertAutoTest : BaseLineStatusTrackerTestCase() {
     private const val CHANGE_LENGTH = 10
   }
 
+  private val fixture by lineStatusTrackerFixture(projectFixture)
+
   private lateinit var myRng: Random
 
-  fun testSimple() {
+  @Test
+  fun testSimple(): Unit = fixture.runTest {
     doTest(System.currentTimeMillis(), TEST_RUNS, MODIFICATIONS, TEXT_LENGTH, CHANGE_LENGTH, -1, false)
   }
 
-  fun testComplex() {
+  @Test
+  fun testComplex(): Unit = fixture.runTest {
     doTest(System.currentTimeMillis(), TEST_RUNS, MODIFICATIONS, TEXT_LENGTH, CHANGE_LENGTH, 5, false)
   }
 
-  fun testInitial() {
+  @Test
+  fun testInitial(): Unit = fixture.runTest {
     doTestInitial(System.currentTimeMillis(), TEST_RUNS, TEXT_LENGTH, false)
   }
 
-  fun testSimpleSmart() {
+  @Test
+  fun testSimpleSmart(): Unit = fixture.runTest {
     doTest(System.currentTimeMillis(), TEST_RUNS, MODIFICATIONS, TEXT_LENGTH, CHANGE_LENGTH, -1, true)
   }
 
-  fun testComplexSmart() {
+  @Test
+  fun testComplexSmart(): Unit = fixture.runTest {
     doTest(System.currentTimeMillis(), TEST_RUNS, MODIFICATIONS, TEXT_LENGTH, CHANGE_LENGTH, 5, true)
   }
 
-  fun testInitialSmart() {
+  @Test
+  fun testInitialSmart(): Unit = fixture.runTest {
     doTestInitial(System.currentTimeMillis(), TEST_RUNS, TEXT_LENGTH, true)
   }
 
-  fun testUnfreeze() {
+  @Test
+  fun testUnfreeze(): Unit = fixture.runTest {
     doTestUnfreeze(System.currentTimeMillis(), TEST_RUNS, TEXT_LENGTH)
   }
 
-  private fun doTest(seed: Long, testRuns: Int, modifications: Int, textLength: Int, changeLength: Int, iterations: Int, smart: Boolean) {
+  private fun LineStatusTrackerTestFixture.doTest(seed: Long, testRuns: Int, modifications: Int, textLength: Int, changeLength: Int, iterations: Int, smart: Boolean) {
     myRng = Random(seed)
     for (i in 0 until testRuns) {
       val currentSeed = getCurrentSeed()
@@ -95,7 +111,7 @@ class LineStatusTrackerRevertAutoTest : BaseLineStatusTrackerTestCase() {
     }
   }
 
-  fun doTestInitial(seed: Long, testRuns: Int, textLength: Int, smart: Boolean) {
+  fun LineStatusTrackerTestFixture.doTestInitial(seed: Long, testRuns: Int, textLength: Int, smart: Boolean) {
     myRng = Random(seed)
     for (i in 0 until testRuns) {
       if (i % 1000 == 0) LOG.debug(i.toString())
@@ -121,7 +137,7 @@ class LineStatusTrackerRevertAutoTest : BaseLineStatusTrackerTestCase() {
     }
   }
 
-  fun doTestUnfreeze(seed: Long, testRuns: Int, textLength: Int) {
+  fun LineStatusTrackerTestFixture.doTestUnfreeze(seed: Long, testRuns: Int, textLength: Int) {
     myRng = Random(seed)
     for (i in 0 until testRuns) {
       if (i % 1000 == 0) LOG.debug(i.toString())
@@ -144,10 +160,10 @@ class LineStatusTrackerRevertAutoTest : BaseLineStatusTrackerTestCase() {
         UIUtil.dispatchAllInvocationEvents()
       }
       catch (e: Throwable) {
-        println("Text: " + DiffTestCase.textToReadableFormat(initial))
-        println("Vcs: " + DiffTestCase.textToReadableFormat(initialVcs))
-        println("New Text: " + DiffTestCase.textToReadableFormat(newText))
-        println("New Vcs: " + DiffTestCase.textToReadableFormat(newTextVcs))
+        println("Text: " + DiffTestUtil.textToReadableFormat(initial))
+        println("Vcs: " + DiffTestUtil.textToReadableFormat(initialVcs))
+        println("New Text: " + DiffTestUtil.textToReadableFormat(newText))
+        println("New Vcs: " + DiffTestUtil.textToReadableFormat(newTextVcs))
         println("Seed: $seed")
         println("TestRuns: $testRuns")
         println("TextLength: $textLength")

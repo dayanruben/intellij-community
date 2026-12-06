@@ -6,8 +6,9 @@ use serde_json::Value;
 use testkit::{read_text, testdata};
 
 use super::*;
+use crate::builtin_modules::parse_builtin_modules;
 use crate::model::{JvmArguments, JvmArgumentsRef, LaunchModel, VmOptions, parse_launch_model};
-use crate::tests::{EAP_BLOCK, EAP_LINE, Fixture, IDEA, SERVER, strings, test_model};
+use crate::tests::{EAP_BLOCK, EAP_LINE, Fixture, IDEA, SERVER, json_strings, mac_idea_properties, strings, test_model};
 
 const HOST_PLATFORMS: [&str; 6] = [
     "darwin_aarch64",
@@ -119,6 +120,7 @@ fn jvm_arguments_follow_the_system_conventions() {
         },
         &strings(&["--add-opens=x"]),
         false,
+        false,
     );
     let expected = strings(&[
         r"-Xbootclasspath/a:%IDE_HOME%\lib\nio-fs.jar",
@@ -144,6 +146,7 @@ fn jvm_arguments_follow_the_system_conventions() {
         },
         &[],
         true,
+        false,
     );
     assert!(
         !qodana[0].starts_with("-Xbootclasspath"),
@@ -209,6 +212,110 @@ fn product_info_matches_the_recorded_bytes_on_every_platform() {
     }
 }
 
+/// Renders `product-info.json` of the IDEA model on Linux, with a custom property, a flavor and `builtin_modules`.
+fn product_info_with(builtin_modules: Option<&str>) -> String {
+    let mut model: Value = serde_json::from_str(&read_text(testdata(IDEA.model))).unwrap();
+    model["customProperties"] = serde_json::json!([{"key": "k", "value": "v"}]);
+    model["flavors"] = serde_json::json!(["minimal"]);
+    let model = parse_launch_model(model.to_string().as_bytes()).unwrap();
+    let builtin_modules = builtin_modules.map(|text| parse_builtin_modules(text.as_bytes()).unwrap());
+    let application_info = IDEA.read_application_info();
+    let core_class_path = crate::tests::test_core_class_path();
+    let product = Product {
+        model: &model,
+        application_info: &application_info,
+        build_number: "263.SNAPSHOT",
+        build_date: "202601010000",
+        core_class_path: Some(&core_class_path),
+        git_revision: None,
+        plugin_repository_artifacts_url: None,
+        builtin_modules: builtin_modules.as_ref(),
+    };
+    render_product_info(&product, parse_platform("linux_x64").unwrap(), &[]).unwrap()
+}
+
+/// `productInfoJsonWithBuiltinModules` puts `bundledPlugins`, `modules` and `fileExtensions` after `customProperties`
+/// and before `flavors`, and `layout` last. `modules` names the plugin aliases of the layout. A layout item without a
+/// class path states none.
+#[test]
+fn product_info_states_the_builtin_modules_at_the_kotlin_positions() {
+    let builtin_modules = r#"{
+      "layout": [
+        {"name": "com.intellij", "kind": "plugin", "classPath": ["lib/app.jar", "lib/util.jar"]},
+        {"name": "com.intellij.modules.platform", "kind": "pluginAlias"},
+        {"name": "intellij.platform.vcs", "kind": "productModuleV2", "classPath": ["lib/modules/vcs.jar"]},
+        {"name": "com.intellij.modules.lang", "kind": "pluginAlias"},
+        {"name": "intellij.git", "kind": "moduleV2", "classPath": []}
+      ],
+      "plugins": ["com.intellij", "Git4Idea"],
+      "fileExtensions": ["*.java", "*.kt"]
+    }"#;
+    let lists = r#",
+  "bundledPlugins": [
+    "com.intellij",
+    "Git4Idea"
+  ],
+  "modules": [
+    "com.intellij.modules.platform",
+    "com.intellij.modules.lang"
+  ],
+  "fileExtensions": [
+    "*.java",
+    "*.kt"
+  ]"#;
+    let layout = r#",
+  "layout": [
+    {
+      "name": "com.intellij",
+      "kind": "plugin",
+      "classPath": [
+        "lib/app.jar",
+        "lib/util.jar"
+      ]
+    },
+    {
+      "name": "com.intellij.modules.platform",
+      "kind": "pluginAlias"
+    },
+    {
+      "name": "intellij.platform.vcs",
+      "kind": "productModuleV2",
+      "classPath": [
+        "lib/modules/vcs.jar"
+      ]
+    },
+    {
+      "name": "com.intellij.modules.lang",
+      "kind": "pluginAlias"
+    },
+    {
+      "name": "intellij.git",
+      "kind": "moduleV2"
+    }
+  ]"#;
+    let without = product_info_with(None);
+    let flavors = without.find(",\n  \"flavors\": ").expect("the model states a flavor");
+    assert!(without[..flavors].contains("\n  \"customProperties\": "), "{without}");
+    let end = without.strip_suffix("\n}").expect("the object ends the text");
+    let expected = format!("{}{lists}{}{layout}\n}}", &without[..flavors], &end[flavors..]);
+    assert_eq!(product_info_with(Some(builtin_modules)), expected);
+}
+
+/// `productInfoJsonWithBuiltinModules` writes no key for an empty list.
+#[test]
+fn product_info_leaves_out_an_empty_list_of_the_builtin_modules() {
+    let without = product_info_with(None);
+    for text in ["{}", r#"{"layout": [], "plugins": [], "fileExtensions": []}"#] {
+        assert_eq!(product_info_with(Some(text)), without, "{text}");
+    }
+    let info = product_info_with(Some(r#"{"layout": [{"name": "com.intellij", "kind": "plugin"}], "plugins": []}"#));
+    let end = without.strip_suffix("\n}").unwrap();
+    assert_eq!(
+        info,
+        format!("{end},\n  \"layout\": [\n    {{\n      \"name\": \"com.intellij\",\n      \"kind\": \"plugin\"\n    }}\n  ]\n}}")
+    );
+}
+
 #[test]
 fn full_model_renders_the_other_three_files() {
     // The server is a release build and a language server, so it gets no EAP line and no fatal error block.
@@ -216,7 +323,8 @@ fn full_model_renders_the_other_three_files() {
     let windows = SERVER.render(&model, "windows_x64", "", "a=@@settings_dir@@\n").unwrap();
     assert_eq!(windows.build_txt, "IIS-263.1234");
     assert_eq!(windows.vm_options, "-Xmx4g\r\n-Dwindows=\"1\"\r\n-Djava.awt.headless=true\r\n");
-    assert_eq!(windows.idea_properties, "a=IntelliJServer\n\nx=IntelliJServer/x\n");
+    // Windows converts the line separators to CRLF.
+    assert_eq!(windows.idea_properties, "a=IntelliJServer\r\n\r\nx=IntelliJServer/x\r\n");
     // The model states no Linux lines, so the file has the memory lines and the headless line.
     let linux = SERVER.render(&model, "linux_x64", "", "").unwrap();
     assert_eq!(linux.vm_options, "-Xmx4g\n-Djava.awt.headless=true\n");
@@ -310,6 +418,9 @@ fn launch_boot_class_path_follows_the_production_order() {
             build_number: "263.SNAPSHOT",
             build_date: "202601010000",
             core_class_path: core,
+            git_revision: None,
+            plugin_repository_artifacts_url: None,
+            builtin_modules: None,
         }
     }
     let mut model = test_model(IDEA.model);
@@ -392,14 +503,6 @@ fn custom_commands_extend_the_boot_class_path_of_the_launch() {
     );
 }
 
-/// The JVM arguments of a JSON array at `pointer`, or none when the field is absent.
-fn json_strings(info: &Value, pointer: &str) -> Vec<String> {
-    info.pointer(pointer)
-        .and_then(Value::as_array)
-        .map(|values| values.iter().map(|value| value.as_str().unwrap().to_owned()).collect())
-        .unwrap_or_default()
-}
-
 /// A custom command renders the block it names, and the build number replaces the token in its extra arguments.
 #[test]
 fn custom_commands_resolve_the_jvm_arguments_block() {
@@ -448,6 +551,25 @@ fn qodana_custom_command_renders_the_pinned_build_date() {
     );
 }
 
+/// Each system writes `idea.properties` as `osIdeaProperties` does: Linux as it is, Windows with CRLF, and macOS with its
+/// own lines and the custom properties of the customizer. A language server on macOS gets no macOS lines.
+#[test]
+fn idea_properties_follow_the_system() {
+    let mut model = test_model(IDEA.model);
+    model.idea_properties.mac_additions = strings(&["ide.mac.custom=1"]);
+    let text = format!("a=IntelliJIdea\n\nb=1{EAP_BLOCK}");
+    let linux = IDEA.render(&model, "linux_x64", "", "a=@@settings_dir@@\n").unwrap();
+    assert_eq!(linux.idea_properties, text);
+    let windows = IDEA.render(&model, "windows_aarch64", "", "a=@@settings_dir@@\r\n").unwrap();
+    assert_eq!(windows.idea_properties, text.replace('\n', "\r\n"));
+    let mac = IDEA.render(&model, "darwin_x64", "", "a=@@settings_dir@@\n").unwrap();
+    assert_eq!(mac.idea_properties, format!("{}\nide.mac.custom=1", mac_idea_properties(&text)));
+
+    let server = test_model(SERVER.model);
+    let mac = SERVER.render(&server, "darwin_aarch64", "", "a=@@settings_dir@@\n").unwrap();
+    assert_eq!(mac.idea_properties, "a=IntelliJServer\n\nx=IntelliJServer/x\n");
+}
+
 /// The EAP flag of the application info decides the vmoptions line and the fatal error block. The model states neither.
 #[test]
 fn eap_parts_follow_the_application_info() {
@@ -458,11 +580,17 @@ fn eap_parts_follow_the_application_info() {
         .insert(OS_MAC.to_owned(), strings(&["-XX:+A", "-ea", "-Dx=mac"]));
     let eap = IDEA.render(&model, "darwin_aarch64", "", "a=@@settings_dir@@\n").unwrap();
     assert_eq!(eap.vm_options, format!("-Xmx2048m\n-XX:+A\n{EAP_LINE}\n-ea\n-Dx=mac\n"));
-    assert_eq!(eap.idea_properties, format!("a=IntelliJIdea\n\nb=1{EAP_BLOCK}"));
+    assert_eq!(
+        eap.idea_properties,
+        mac_idea_properties(&format!("a=IntelliJIdea\n\nb=1{EAP_BLOCK}"))
+    );
 
     let release = RELEASE.render(&model, "darwin_aarch64", "", "a=@@settings_dir@@\n").unwrap();
     assert_eq!(release.vm_options, "-Xmx2048m\n-XX:+A\n-ea\n-Dx=mac\n");
-    assert_eq!(release.idea_properties, format!("a=IntelliJIdea\n\nb=1{RELEASE_BLOCK}"));
+    assert_eq!(
+        release.idea_properties,
+        mac_idea_properties(&format!("a=IntelliJIdea\n\nb=1{RELEASE_BLOCK}"))
+    );
     let info: Value = serde_json::from_str(&release.product_info).unwrap();
     assert_eq!(
         (&info["versionSuffix"], &info["majorVersionReleaseDate"]),
@@ -472,7 +600,7 @@ fn eap_parts_follow_the_application_info() {
     // A model without the flag gets no block, whatever the application info states.
     model.idea_properties.fatal_error_notification = false;
     let eap = IDEA.render(&model, "darwin_aarch64", "", "a=@@settings_dir@@\n").unwrap();
-    assert_eq!(eap.idea_properties, "a=IntelliJIdea\n\nb=1");
+    assert_eq!(eap.idea_properties, mac_idea_properties("a=IntelliJIdea\n\nb=1"));
 
     // With neither `-ea` nor a `-D` line, the EAP line goes to the end.
     let mut lines = strings(&["-Xmx2048m", "-XX:+A"]);

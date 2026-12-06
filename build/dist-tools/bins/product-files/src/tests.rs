@@ -2,14 +2,14 @@
 
 use appinfo::{ApplicationInfo, Replacement};
 use serde_json::Value;
-use testkit::{Run, read_text, testdata};
+use testkit::{Run, read_text, testdata, testdata_dir};
 
 use crate::model::{LaunchModel, parse_launch_model};
 use crate::render::{LaunchFiles, Product, parse_platform, render_launch_files};
 use crate::run;
 
 /// `DIST_PINNED_BUILD_DATE_IN_SECONDS`: 2026-01-01T00:00:00Z.
-const PINNED_BUILD_DATE_SECONDS: i64 = 1_767_225_600;
+pub(crate) const PINNED_BUILD_DATE_SECONDS: i64 = 1_767_225_600;
 
 pub(crate) fn test_model(name: &str) -> LaunchModel {
     parse_launch_model(read_text(testdata(name)).as_bytes()).unwrap()
@@ -18,7 +18,7 @@ pub(crate) fn test_model(name: &str) -> LaunchModel {
 /// The core classpath of the test distribution, in the sorted order of the payload. It holds `nio-fs.jar`.
 const CORE_CLASS_PATH_FILE: &str = "core-classpath.txt";
 
-fn test_core_class_path() -> Vec<String> {
+pub(crate) fn test_core_class_path() -> Vec<String> {
     read_text(testdata(CORE_CLASS_PATH_FILE)).lines().map(str::to_owned).collect()
 }
 
@@ -44,6 +44,20 @@ pub(crate) const EAP_BLOCK: &str = "\n#-----------------------------------------
 # about fatal errors that happen to an IDE or plugins installed.\n\
 #-----------------------------------------------------------------------\n\
 idea.fatal.error.notification=enabled\n";
+
+/// The lines that `osIdeaProperties` appends on macOS, joined by a line feed.
+const MAC_BLOCK: &str = "\n#---------------------------------------------------------------------\n\
+# macOS-specific system properties\n\
+#---------------------------------------------------------------------\n\
+com.apple.mrj.application.live-resize=false\n\
+apple.awt.fileDialogForDirectories=true\n\
+apple.awt.graphics.UseQuartz=true\n\
+apple.awt.fullscreencapturealldisplays=false";
+
+/// The `idea.properties` of macOS for the text of the other systems: the lines of `text`, then the macOS lines.
+pub(crate) fn mac_idea_properties(text: &str) -> String {
+    format!("{text}\n{MAC_BLOCK}")
+}
 
 /// The line that an EAP build inserts into the vmoptions.
 pub(crate) const EAP_LINE: &str = "-XX:MaxJavaStackTraceDepth=10000";
@@ -101,12 +115,15 @@ impl Fixture {
                 .boot_class_path_jar_names
                 .is_none()
                 .then_some(core_class_path.as_slice()),
+            git_revision: None,
+            plugin_repository_artifacts_url: None,
+            builtin_modules: None,
         };
         render_launch_files(&product, parse_platform(platform)?, opened, idea_properties, common)
     }
 
     /// The options of the tool, without the model and the outputs.
-    fn inputs(&self) -> Vec<String> {
+    pub(crate) fn inputs(&self) -> Vec<String> {
         let mut args = vec![
             format!("--application-info={}", self.application_info_file()),
             format!("--build-number={}", testdata(self.build_number).display()),
@@ -121,46 +138,39 @@ pub(crate) fn strings(values: &[&str]) -> Vec<String> {
     values.iter().map(|value| (*value).to_owned()).collect()
 }
 
+/// The JVM arguments of a JSON array at `pointer`, or none when the field is absent.
+pub(crate) fn json_strings(info: &Value, pointer: &str) -> Vec<String> {
+    info.pointer(pointer)
+        .and_then(Value::as_array)
+        .map(|values| values.iter().map(|value| value.as_str().unwrap().to_owned()).collect())
+        .unwrap_or_default()
+}
+
 fn run_tool(args: &[String]) -> Run {
     testkit::run_tool(run, args)
 }
 
 #[test]
 fn the_tool_writes_the_four_files() {
-    let dir = tempfile::tempdir().unwrap();
-    let write = |name: &str, content: &str| {
-        let path = dir.path().join(name);
-        std::fs::write(&path, content).unwrap();
-        path.display().to_string()
-    };
-    let out = |name: &str| dir.path().join(name).display().to_string();
-    let model = write("model.json", &read_text(testdata("model.json")));
-    let mut args = vec![
-        format!("--model={model}"),
-        "--platform=darwin_aarch64".to_owned(),
-        format!(
-            "--opened-packages={}",
-            write("opened.txt", "--add-opens=java.base/java.lang=ALL-UNNAMED\n")
-        ),
-        format!("--idea-properties={}", write("idea.properties", "a=@@settings_dir@@\n")),
-        format!("--common-vmoptions={}", write("common.vmoptions", "# A note.\n-XX:+Common\n")),
-        format!("--build-txt-out={}", out("build.txt")),
-        format!("--idea-properties-out={}", out("out.properties")),
-        format!("--vmoptions-out={}", out("out.vmoptions")),
-        format!("--product-info-out={}", out("product-info.json")),
-        format!("--core-classpath-jar-names={}", testdata(CORE_CLASS_PATH_FILE).display()),
-    ];
+    let tool = ToolRun::new();
+    let mut args = tool.args_with(
+        &testdata("model.json").display().to_string(),
+        "darwin_aarch64",
+        "--add-opens=java.base/java.lang=ALL-UNNAMED\n",
+        "a=@@settings_dir@@\n",
+        "# A note.\n-XX:+Common\n",
+    );
     args.extend(IDEA.inputs());
     let result = run_tool(&args);
     assert_eq!((result.code, result.errors.as_str()), (0, ""), "a run that succeeds writes nothing");
     assert_eq!(
-        std::fs::read_to_string(out("out.vmoptions")).unwrap(),
+        std::fs::read_to_string(tool.out("out.vmoptions")).unwrap(),
         format!("-Xmx2048m\n-XX:+Common\n{EAP_LINE}\n-Dx=mac\n")
     );
-    assert_eq!(std::fs::read_to_string(out("build.txt")).unwrap(), "IU-263.SNAPSHOT");
+    assert_eq!(std::fs::read_to_string(tool.out("build.txt")).unwrap(), "IU-263.SNAPSHOT");
     assert_eq!(
-        std::fs::read_to_string(out("out.properties")).unwrap(),
-        format!("a=IntelliJIdea\n\nb=1{EAP_BLOCK}")
+        std::fs::read_to_string(tool.out("out.properties")).unwrap(),
+        mac_idea_properties(&format!("a=IntelliJIdea\n\nb=1{EAP_BLOCK}"))
     );
 
     let result = run_tool(&args[..1]);
@@ -175,6 +185,122 @@ fn the_tool_writes_the_four_files() {
         result.errors,
         "ERROR: \"solaris_x64\" is not a host platform such as darwin_aarch64\n"
     );
+}
+
+/// An installer build passes the commit hash and the artifacts URL of its TeamCity build. `product-info.json` states the
+/// first 13 characters of the hash as the first custom property. The vmoptions file states the plugin repository of the
+/// product code below the artifacts URL, after the product lines. The distribution of an installer platform composes the
+/// runtime module repository, and the launch names it. `product-info.json` states the lists of `listBundledPlugins`.
+#[test]
+fn the_tool_writes_the_values_of_an_installer_build() {
+    let tool = ToolRun::new();
+    let mut model: Value = serde_json::from_str(&read_text(testdata("model.json"))).unwrap();
+    model["customProperties"] = serde_json::json!([{"key": "product.property", "value": "1"}]);
+    let model = tool.write("model.json", &model.to_string());
+    let urls = "https://example.com/1:id/IU-plugins/plugins.xml,https://example.com/1:id/IU-plugins/auto-uploading/plugins.xml";
+    let mut args = tool.args_with(&model, "linux_x64", "", "a=@@settings_dir@@\n", "-XX:+Common\n");
+    args.extend([
+        "--git-revision=897abcac7e67d9c3f2b0a1e4d5c6b7a8f9e0d1c2".to_owned(),
+        "--plugin-repository-artifacts-url=https://example.com/1:id".to_owned(),
+        "--runtime-module-repository".to_owned(),
+        format!("--third-party-libraries={}", testdata("third-party-libraries/table.json").display()),
+        format!("--third-party-libraries-html-out={}", tool.out("third-party-libraries.html")),
+        format!("--third-party-libraries-json-out={}", tool.out("third-party-libraries.json")),
+        format!(
+            "--builtin-modules={}",
+            tool.write(
+                "builtin-modules.json",
+                r#"{"layout": [{"name": "a", "kind": "pluginAlias"}], "plugins": ["p"], "fileExtensions": ["*.x"]}"#
+            )
+        ),
+    ]);
+    args.extend(IDEA.inputs());
+    let result = run_tool(&args);
+    assert_eq!((result.code, result.errors.as_str()), (0, ""));
+    // The table is the JSON of the installer, and the HTML renders its entries.
+    assert_eq!(
+        std::fs::read_to_string(tool.out("third-party-libraries.json")).unwrap(),
+        read_text(testdata("third-party-libraries/table.json"))
+    );
+    // A final line feed of the checked-in table does not reach the installer, which has none.
+    let table = tool.write(
+        "table.json",
+        &format!("{}\n", read_text(testdata("third-party-libraries/table.json"))),
+    );
+    let mut with_line_feed = args.clone();
+    let index = with_line_feed
+        .iter()
+        .position(|arg| arg.starts_with("--third-party-libraries="))
+        .unwrap();
+    with_line_feed[index] = format!("--third-party-libraries={table}");
+    assert_eq!(run_tool(&with_line_feed).code, 0);
+    assert_eq!(
+        std::fs::read_to_string(tool.out("third-party-libraries.json")).unwrap(),
+        read_text(testdata("third-party-libraries/table.json"))
+    );
+    assert_eq!(
+        std::fs::read_to_string(tool.out("third-party-libraries.html")).unwrap(),
+        read_text(testdata("third-party-libraries/table.html"))
+    );
+    assert_eq!(
+        std::fs::read_to_string(tool.out("out.vmoptions")).unwrap(),
+        format!("-Xmx2048m\n-XX:+Common\n{EAP_LINE}\n-Dintellij.plugins.custom.built.in.repository.url={urls}\n-Dx=linux\n")
+    );
+    let info: Value = serde_json::from_str(&std::fs::read_to_string(tool.out("product-info.json")).unwrap()).unwrap();
+    assert_eq!(
+        info["customProperties"],
+        serde_json::json!([{"key": "source.git.revision", "value": "897abcac7e67d"}, {"key": "product.property", "value": "1"}])
+    );
+    // The distribution composes the runtime module repository, so the launch names it.
+    assert!(
+        json_strings(&info, "/launch/0/additionalJvmArguments")
+            .contains(&"-Dintellij.platform.runtime.repository.path=$IDE_HOME/modules/module-descriptors.dat".to_owned()),
+        "{info}"
+    );
+    assert_eq!(
+        (&info["bundledPlugins"], &info["modules"], &info["fileExtensions"], &info["layout"]),
+        (
+            &serde_json::json!(["p"]),
+            &serde_json::json!(["a"]),
+            &serde_json::json!(["*.x"]),
+            &serde_json::json!([{"name": "a", "kind": "pluginAlias"}])
+        )
+    );
+
+    // A product without `prepareCustomPluginRepositoryForPublishedPlugins` gets no repository line.
+    let mut model: Value = serde_json::from_str(&read_text(testdata("model.json"))).unwrap();
+    model["customPluginRepository"] = Value::Bool(false);
+    let mut without_repository = args.clone();
+    without_repository[0] = format!("--model={}", tool.write("no-repository.json", &model.to_string()));
+    assert_eq!(run_tool(&without_repository).code, 0);
+    assert_eq!(
+        std::fs::read_to_string(tool.out("out.vmoptions")).unwrap(),
+        format!("-Xmx2048m\n-XX:+Common\n{EAP_LINE}\n-Dx=linux\n")
+    );
+
+    let url_error = "ERROR: --plugin-repository-artifacts-url must be a URL that does not start with http: and does not end with /";
+    let revision_error = "ERROR: --git-revision must be a commit hash of at least 13 lowercase hex digits";
+    for (option, message) in [
+        (
+            "--plugin-repository-artifacts-url=http://example.com/1:id",
+            format!("{url_error}: \"http://example.com/1:id\"\n"),
+        ),
+        (
+            "--plugin-repository-artifacts-url=https://example.com/1:id/",
+            format!("{url_error}: \"https://example.com/1:id/\"\n"),
+        ),
+        ("--git-revision=897abcac7e67", format!("{revision_error}: \"897abcac7e67\"\n")),
+        ("--git-revision=897ABCAC7E67D", format!("{revision_error}: \"897ABCAC7E67D\"\n")),
+    ] {
+        let mut refused = args.clone();
+        let index = refused
+            .iter()
+            .position(|arg| arg.starts_with(option.split('=').next().unwrap()))
+            .unwrap();
+        refused[index] = option.to_owned();
+        let result = run_tool(&refused);
+        assert_eq!((result.code, result.errors.as_str()), (2, message.as_str()), "{option}");
+    }
 }
 
 /// A model with `frontendVmOptions` needs `--frontend-vmoptions-out`, and a model without it refuses the option.
@@ -200,6 +326,24 @@ fn the_tool_writes_the_frontend_vmoptions_file_when_the_model_states_it() {
         std::fs::read_to_string(tool.out("frontend.vmoptions")).unwrap(),
         format!("-Xmx1024m\n{EAP_LINE}\n-Dx=frontend\n")
     );
+
+    // An installer build names the repository of the frontend product code in the frontend file, as the frontend
+    // context does, and the repository of the product in the product file.
+    model["frontendPluginRepositoryProductCode"] = Value::from("JBC");
+    let repository_model = tool.write("repository-model.json", &model.to_string());
+    let artifacts = "--plugin-repository-artifacts-url=https://example.com/1:id".to_owned();
+    let result = run_tool(&args_of(&repository_model, &[frontend_out.clone(), artifacts]));
+    assert_eq!(result.code, 0, "{}", result.errors);
+    let line = |code: &str| {
+        format!(
+            "-Dintellij.plugins.custom.built.in.repository.url=https://example.com/1:id/{code}-plugins/plugins.xml,https://example.com/1:id/{code}-plugins/auto-uploading/plugins.xml"
+        )
+    };
+    assert_eq!(
+        std::fs::read_to_string(tool.out("frontend.vmoptions")).unwrap(),
+        format!("-Xmx1024m\n{EAP_LINE}\n{}\n-Dx=frontend\n", line("JBC"))
+    );
+    assert!(std::fs::read_to_string(tool.out("out.vmoptions")).unwrap().contains(&line("IU")));
 
     for (model, extra, want) in [
         (
@@ -232,7 +376,7 @@ fn the_tool_writes_the_frontend_vmoptions_file_when_the_model_states_it() {
 /// The files of the macOS app template of the repository, which Bazel puts in the runfiles five directories above
 /// `testdata/`.
 fn mac_template_files() -> Vec<String> {
-    let root = testkit::testdata_dir().join("../../../../../platform/build-scripts/resources/mac/Contents");
+    let root = testdata_dir().join("../../../../../platform/build-scripts/resources/mac/Contents");
     let mut files = vec![root.join("Info.plist").display().to_string()];
     for language in ["en", "ja", "ko", "zh-Hans", "zh-Hant"] {
         files.push(
@@ -528,12 +672,12 @@ fn product_info_takes_the_facts_of_the_application_info() {
 }
 
 /// The files of the tool in a temporary directory, with the model and the platform of [`IDEA`].
-struct ToolRun {
+pub(crate) struct ToolRun {
     dir: tempfile::TempDir,
 }
 
 impl ToolRun {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             dir: tempfile::tempdir().unwrap(),
         }
@@ -545,7 +689,7 @@ impl ToolRun {
         path.display().to_string()
     }
 
-    fn out(&self, name: &str) -> String {
+    pub(crate) fn out(&self, name: &str) -> String {
         self.dir.path().join(name).display().to_string()
     }
 
@@ -571,12 +715,24 @@ impl ToolRun {
 
     /// The model, the platform, the base files and the outputs, without the application info options.
     fn base_args(&self) -> Vec<String> {
+        self.args_with(&testdata("model.json").display().to_string(), "linux_x64", "", "", "")
+    }
+
+    /// The options of [`ToolRun::base_args`] with the model path, the platform and the texts of the three base files.
+    pub(crate) fn args_with(
+        &self,
+        model: &str,
+        platform: &str,
+        opened_packages: &str,
+        idea_properties: &str,
+        common_vmoptions: &str,
+    ) -> Vec<String> {
         vec![
-            format!("--model={}", testdata("model.json").display()),
-            "--platform=linux_x64".to_owned(),
-            format!("--opened-packages={}", self.write("opened.txt", "")),
-            format!("--idea-properties={}", self.write("idea.properties", "")),
-            format!("--common-vmoptions={}", self.write("common.vmoptions", "")),
+            format!("--model={model}"),
+            format!("--platform={platform}"),
+            format!("--opened-packages={}", self.write("opened.txt", opened_packages)),
+            format!("--idea-properties={}", self.write("idea.properties", idea_properties)),
+            format!("--common-vmoptions={}", self.write("common.vmoptions", common_vmoptions)),
             format!("--build-txt-out={}", self.out("build.txt")),
             format!("--idea-properties-out={}", self.out("out.properties")),
             format!("--vmoptions-out={}", self.out("out.vmoptions")),

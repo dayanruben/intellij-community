@@ -9,6 +9,7 @@ scrambling require both component layouts in one process.
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@community//build:project_model_manifest.bzl", "write_project_model_manifest")
 load("//build:host_platforms.bzl", "platform_parts")
+load(":dist_archive_tree.bzl", "DistArchiveTreeInfo")
 load(":dist_content.bzl", "DistPlatformPayloadInfo")
 load(":dist_plugin_descriptor.bzl", "dist_stamp_class_consumer_transition")
 load(":ij_plugin_component.bzl", "IJ_PLUGIN_COMPONENTS_ATTR", "ij_plugin_component")
@@ -402,12 +403,51 @@ def _place_unpacked_archives(ctx, files, records, destinations, executables):
             fail("%s: unpacked_archive_executable_lists names '%s', which is no directory of unpacked_archives" % (ctx.label, directory))
     return lists.values()
 
+def _place_archive_trees(ctx, files, records, destinations, executables):
+    """Places the files of each `archive_trees` target at `<directory>/<path in the archive>`.
+
+    Two trees can go to one directory, as the `LLDB` and `LLDBFrontend` rows of the CIDR build do, but not to one file.
+    A file takes the executable bit that its tree states. With an executable list, a record also states `executableList`
+    and `archivePath`, so the collector writes a link of the archive as a link. Returns the executable lists, which
+    are inputs of the collector.
+    """
+    lists = {}
+    for target, directory in ctx.attr.archive_trees.items():
+        if not directory or directory.startswith("/") or directory.endswith("/"):
+            fail("%s: %s needs a relative directory without a final '/', not '%s'" % (ctx.label, target.label, directory))
+        tree = target[DistArchiveTreeInfo]
+        tree_executables = {path: True for path in tree.executables}
+        if tree.executable_list:
+            lists[tree.executable_list.path] = tree.executable_list
+        for file in tree.files:
+            if not file.is_source:
+                fail("%s: %s provides the generated file %s; an archive tree provides source files" % (ctx.label, target.label, file.path))
+            archive_path = file.owner.name
+            relative_path = directory + "/" + archive_path
+            if relative_path in destinations:
+                fail("%s: duplicate destination: %s" % (ctx.label, relative_path))
+            destinations[relative_path] = file
+            executable = archive_path in tree_executables
+            if executable:
+                executables.append(relative_path)
+            files.append(file)
+            record = {
+                "source": file.path,
+                "relativePath": relative_path,
+                "executable": executable,
+            }
+            if tree.executable_list:
+                record["executableList"] = tree.executable_list.path
+                record["archivePath"] = archive_path
+            records.append(record)
+    return lists.values()
+
 def _packed_jars_component_impl(ctx):
     if ctx.attr.plugin_classpath_prefix and not ctx.attr.platform_payload:
         fail("%s: plugin_classpath_prefix needs platform_payload" % ctx.label)
     if ctx.attr.platform_payload:
-        if ctx.attr.files or ctx.attr.executable_files or ctx.attr.unpacked_archives or ctx.attr.unpacked_archive_executable_lists:
-            fail("%s: files, executable_files and unpacked_archives cannot be combined with platform_payload" % ctx.label)
+        if ctx.attr.files or ctx.attr.executable_files or ctx.attr.unpacked_archives or ctx.attr.unpacked_archive_executable_lists or ctx.attr.directory_files or ctx.attr.archive_trees:
+            fail("%s: files, executable_files, directory_files, unpacked_archives and archive_trees cannot be combined with platform_payload" % ctx.label)
         jars = ctx.attr.platform_payload[DistPlatformPayloadInfo].packed_jars.to_list()
         records = ctx.attr.platform_payload[DistPlatformPayloadInfo].packed_metadata.to_list()
         trees = [record.native_tree for record in records if record.native_tree]
@@ -438,8 +478,10 @@ def _packed_jars_component_impl(ctx):
             main_class = ctx.attr.main_class,
         )
 
-    if not ctx.attr.files and not ctx.attr.executable_files and not ctx.attr.unpacked_archives:
-        fail("%s: either platform_payload or nonempty files, executable_files or unpacked_archives is required" % ctx.label)
+    if not ctx.attr.files and not ctx.attr.executable_files and not ctx.attr.unpacked_archives and not ctx.attr.archive_trees:
+        fail("%s: either platform_payload or nonempty files, executable_files, unpacked_archives or archive_trees is required" % ctx.label)
+    if ctx.attr.directory_files and not ctx.attr.files:
+        fail("%s: directory_files needs files" % ctx.label)
     if ctx.attr.unpacked_archive_executables and not ctx.attr.unpacked_archives:
         fail("%s: unpacked_archive_executables needs unpacked_archives" % ctx.label)
     files = []
@@ -462,7 +504,19 @@ def _packed_jars_component_impl(ctx):
                 "relativePath": relative_path,
                 "executable": executable,
             })
+    for directory, target in ctx.attr.directory_files.items():
+        # A file whose name the analysis of its target decides, such as the build marker of a build number.
+        for output in target[DefaultInfo].files.to_list():
+            if output.is_directory:
+                fail("%s: %s provides the directory %s; directory_files take ordinary files" % (ctx.label, target.label, output.path))
+            relative_path = directory + "/" + output.basename
+            if relative_path in destinations:
+                fail("%s: duplicate destination: %s" % (ctx.label, relative_path))
+            destinations[relative_path] = output
+            files.append(output)
+            records.append({"source": output.path, "relativePath": relative_path, "executable": False})
     executable_lists = _place_unpacked_archives(ctx, files, records, destinations, executables)
+    executable_lists = list(executable_lists) + list(_place_archive_trees(ctx, files, records, destinations, executables))
     metadata = ctx.actions.declare_file(ctx.label.name + ".files.json")
     ctx.actions.write(metadata, json.encode(records))
     args = ctx.actions.args()
@@ -490,6 +544,9 @@ intellij_packed_jars_component = rule(
     path in the archive. unpacked_archive_executables names the destinations that get the executable bit. The collector
     refuses an archive file with an executable bit that this list does not name, on macOS and Linux. It reads the bit
     from the executable list of the archive in unpacked_archive_executable_lists, never from the file on disk.
+
+    The file mode also takes archive_trees: the files of an unpacked archive that a `dist_archive_tree` target selects,
+    each below one directory at its path in the archive, with the executable bits that the target states.
     """,
     implementation = _packed_jars_component_impl,
     attrs = _COLLECTOR_ATTRS | {
@@ -499,6 +556,11 @@ intellij_packed_jars_component = rule(
         ),
         "files": attr.string_keyed_label_dict(allow_files = True, doc = "Maps each distribution path to its source label. The composer copies the file as is."),
         "executable_files": attr.string_keyed_label_dict(allow_files = True, doc = "Maps each distribution path to its source label. The composer copies the file with the executable bit."),
+        "directory_files": attr.string_keyed_label_dict(
+            allow_files = True,
+            doc = "Maps a distribution directory to a label. Each file of the label goes to `<directory>/<its base name>`, " +
+                  "and a label can give no file. The composer copies each file as is. Only with `files`.",
+        ),
         "unpacked_archives": attr.label_keyed_string_dict(
             allow_files = True,
             doc = "Maps the `:files` filegroup of a `extracted_download_repo` to a distribution directory. " +
@@ -513,6 +575,11 @@ intellij_packed_jars_component = rule(
             doc = "Maps a directory of `unpacked_archives` to the executable list of its archive, " +
                   "`executables.json` of a `extracted_download_repo` with `executable_list`. " +
                   "A directory without a list gets no check of the executable bits.",
+        ),
+        "archive_trees": attr.label_keyed_string_dict(
+            providers = [DistArchiveTreeInfo],
+            doc = "Maps a `dist_archive_tree` target to a distribution directory. Each file goes to " +
+                  "`<directory>/<path in the archive>`. Two targets can map to one directory.",
         ),
         "plugin_classpath_prefix": attr.label(
             allow_single_file = True,
@@ -661,8 +728,31 @@ def _ij_plugin_views(targets, stamp_class):
         views.append(struct(info = component, placement = component.placement, output_groups = component.output_groups))
     return views
 
+def _replacements(ctx):
+    """The replacement files and trees of the rule as `struct(files, trees)`.
+
+    `files` is a list of `(destination, file)`, and `trees` is a list of directory artifacts. A local launch copies no
+    component file, so it takes no replacement.
+    """
+    files = []
+    for destination, target in ctx.attr.replacement_files.items():
+        sources = target.files.to_list()
+        if len(sources) != 1 or sources[0].is_directory:
+            fail("%s: the replacement of '%s' must be exactly one file, got %s" % (ctx.label, destination, sources), attr = "replacement_files")
+        files.append((destination, sources[0]))
+    trees = []
+    for target in ctx.attr.replacement_trees:
+        sources = target.files.to_list()
+        if len(sources) != 1 or not sources[0].is_directory:
+            fail("%s: the replacement tree %s must give exactly one directory, got %s" % (ctx.label, target.label, sources), attr = "replacement_trees")
+        trees.append(sources[0])
+    if ctx.attr.local_launch and (files or trees):
+        fail("%s: a local launch copies no component file, so it takes no replacement" % ctx.label, attr = "replacement_files" if files else "replacement_trees")
+    return struct(files = files, trees = trees)
+
 def _compose(ctx, component_views):
     local_launch = ctx.attr.local_launch
+    replacements = _replacements(ctx)
     home = ctx.actions.declare_directory(ctx.label.name + (".metadata" if local_launch else ".dist"))
     sibling_vm_options = _sibling_vm_options(ctx, home)
     ide_config = ctx.actions.declare_file(ctx.label.name + ".ide.config")
@@ -713,6 +803,8 @@ def _compose(ctx, component_views):
             "sourceDirectoryRunfiles": {file.path: _runfile_path(ctx, file) for file in component_files.to_list() if file.is_directory},
             "sourceBindings": source_bindings.path if source_bindings else None,
             "placement": _placement_spec(placement) if placement else None,
+            "replacements": [{"destination": destination, "source": file.path} for destination, file in replacements.files],
+            "replacementTrees": [tree.path for tree in replacements.trees],
         }),
     )
 
@@ -734,7 +826,8 @@ def _compose(ctx, component_views):
     ctx.actions.run(
         inputs = depset(
             direct = [composition_spec] + ([source_bindings] if source_bindings else []) +
-                     [component.manifest for component in components] + parts + prefixes,
+                     [component.manifest for component in components] + parts + prefixes +
+                     [file for _, file in replacements.files] + replacements.trees,
             transitive = [component.payload for component in components if component.payload] if not local_launch else [],
         ),
         outputs = [home, ide_config, fingerprint] + metadata_files + ([spans] if spans else []),
@@ -841,6 +934,20 @@ every product of one stamp class.""",
         ),
         "output_base": attr.string(
             doc = "The absolute output base of the workspace. The rule needs it when a line of `sibling_vm_options` names `${EXPORT}`.",
+        ),
+        "replacement_files": attr.string_keyed_label_dict(
+            allow_files = True,
+            doc = "Maps the destination of a component file below the home to a label of exactly one file. The composer " +
+                  "copies that file in place of the bytes of the component file, with the mode of the component file. The " +
+                  "fingerprint hashes the bytes of the replacement. The destination must be a component file that is not a " +
+                  "Mach-O file. A local launch refuses the attribute.",
+        ),
+        "replacement_trees": attr.label_list(
+            allow_files = True,
+            doc = "Labels that each give exactly one directory artifact. Each regular file of a tree replaces the component " +
+                  "file whose destination below the home is the path of the file in the tree, as `replacement_files` does. " +
+                  "A tree can be empty, and a link in a tree fails. A destination can have one replacement only. A local " +
+                  "launch refuses the attribute.",
         ),
     } | _TRACE_SPANS_ATTR,
 )

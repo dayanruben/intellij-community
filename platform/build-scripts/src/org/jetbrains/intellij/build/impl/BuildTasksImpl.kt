@@ -5,6 +5,7 @@ package org.jetbrains.intellij.build.impl
 
 import com.intellij.openapi.util.SystemInfoRt
 import com.intellij.openapi.util.io.NioFiles
+import com.intellij.openapi.util.text.StringUtilRt
 import com.intellij.platform.buildData.productInfo.ProductInfoLaunchData
 import com.intellij.platform.buildScripts.concurrency.Joiner
 import com.intellij.platform.buildScripts.concurrency.taskScope
@@ -256,6 +257,37 @@ internal fun ideaPropertiesFatalErrorNotification(isEap: Boolean): String {
   }
 }
 
+/**
+ * The `bin/idea.properties` text that the distribution of [os] writes from [ideaProperties], see [createIdeaPropertyFile].
+ *
+ * macOS appends the system properties of the platform and [macCustomProperties], except for a language server. Windows
+ * converts the line separators to CRLF. Linux writes the text as it is.
+ */
+internal fun osIdeaProperties(os: OsFamily, ideaProperties: CharSequence, isLanguageServer: Boolean, macCustomProperties: Map<String, String>): String {
+  return when (os) {
+    OsFamily.MACOS -> if (isLanguageServer) {
+      ideaProperties.toString()
+    }
+    else {
+      val platformProperties = MAC_IDEA_PROPERTIES + macCustomProperties.map { (key, value) -> "$key=$value" }
+      (ideaProperties.lineSequence() + platformProperties).joinToString(separator = "\n")
+    }
+    OsFamily.WINDOWS -> StringUtilRt.convertLineSeparators(ideaProperties.toString(), "\r\n")
+    else -> ideaProperties.lineSequence().joinToString("\n")
+  }
+}
+
+/** The lines that a macOS distribution appends to `idea.properties`. */
+private val MAC_IDEA_PROPERTIES: List<String> = listOf(
+  "\n#---------------------------------------------------------------------",
+  "# macOS-specific system properties",
+  "#---------------------------------------------------------------------",
+  "com.apple.mrj.application.live-resize=false",
+  "apple.awt.fileDialogForDirectories=true",
+  "apple.awt.graphics.UseQuartz=true",
+  "apple.awt.fullscreencapturealldisplays=false",
+)
+
 private fun layoutShared(context: BuildContext) {
   spanBuilder("copy files shared among all distributions").use {
     val licenseOutDir = context.paths.distAllDir.resolve("license")
@@ -388,7 +420,7 @@ private fun buildOsSpecificDistributions(context: BuildContext): List<Distributi
   } ?: emptyList()
 }
 
-private fun copyDependenciesFile(context: BuildContext): Path {
+internal fun copyDependenciesFile(context: BuildContext): Path {
   val outputFile = context.paths.artifactDir.resolve("dependencies.txt")
   Files.createDirectories(outputFile.parent)
   context.dependenciesProperties.copy(outputFile)
@@ -403,10 +435,11 @@ private fun checkProjectLibraries(names: Collection<String>, fieldName: String, 
   }
 }
 
-private fun buildSourcesArchive(contentReport: ContentReport, context: BuildContext) {
+/** Writes the sources archive of the open source modules of [modules], see [org.jetbrains.intellij.build.ProductProperties.includeIntoSourcesArchiveFilter]. */
+internal fun buildSourcesArchive(modules: Sequence<String>, context: BuildContext) {
   val productProperties = context.productProperties
   val archiveName = "${productProperties.getBaseArtifactName(context.applicationInfo, context.buildNumber)}-sources.zip"
-  val openSourceModules = getIncludedModules(contentReport.bundled()).filter { moduleName ->
+  val openSourceModules = modules.filter { moduleName ->
     productProperties.includeIntoSourcesArchiveFilter.test(context.outputProvider.findRequiredModule(moduleName), context)
   }.toList()
   zipSourcesOfModules(modules = openSourceModules, targetFile = context.paths.artifactDir.resolve(archiveName), includeLibraries = true, context = context)
@@ -480,18 +513,7 @@ fun buildDistributions(context: BuildContext): ProjectedContentReport? = block("
   if (context.options.planOnlyPackaging) {
     checkPlanOnlyPackagingPreconditions(context)
   }
-  context.reportDistributionBuildNumber()
-
-  taskScope {
-    fork("check product properties") { checkProductProperties(context) }
-
-    fork("copy dependencies file") { copyDependenciesFile(context) }
-    join()
-  }
-
-  logFreeDiskSpace("before compilation", context)
-  context.compileProductionModules()
-  logFreeDiskSpace("after compilation", context)
+  prepareDistributionBuild(context)
 
   val distributionState = context.distributionState()
 
@@ -539,7 +561,7 @@ fun buildDistributions(context: BuildContext): ProjectedContentReport? = block("
     val contentReport = spanBuilder("build platform and plugin JARs").use {
       val contentReport = buildDistribution(context)
       if (context.productProperties.buildSourcesArchive) {
-        buildSourcesArchive(contentReport, context)
+        buildSourcesArchive(modules = getIncludedModules(contentReport.bundled()), context = context)
       }
       contentReport
     }
@@ -575,6 +597,25 @@ fun buildDistributions(context: BuildContext): ProjectedContentReport? = block("
     logFreeDiskSpace("after building distributions", context)
     projectedContentReport
   }
+}
+
+/**
+ * The steps that every distribution build runs first: the build number report, the check of the product properties,
+ * `dependencies.txt` and the compilation of the production modules.
+ */
+internal fun prepareDistributionBuild(context: BuildContext) {
+  context.reportDistributionBuildNumber()
+
+  taskScope {
+    fork("check product properties") { checkProductProperties(context) }
+
+    fork("copy dependencies file") { copyDependenciesFile(context) }
+    join()
+  }
+
+  logFreeDiskSpace("before compilation", context)
+  context.compileProductionModules()
+  logFreeDiskSpace("after compilation", context)
 }
 
 /**
@@ -957,7 +998,7 @@ private fun buildCrossPlatformOnlyPlugins(context: BuildContext): Pair<Path?, Li
   return targetDir to descriptorsOfBuiltPlugins
 }
 
-private fun checkClassFiles(root: Path, isDistAll: Boolean, context: BuildContext) {
+internal fun checkClassFiles(root: Path, isDistAll: Boolean, context: BuildContext) {
   // version checking patterns are only for dist all (all non-os and non-arch specific files)
   if (!isDistAll) {
     return
@@ -1213,7 +1254,7 @@ private fun crossPlatformZip(
   }
 }
 
-private fun lookForJunkFiles(context: BuildContext, paths: List<Path>) {
+internal fun lookForJunkFiles(context: BuildContext, paths: List<Path>) {
   val junk = CollectionFactory.createCaseInsensitiveStringSet(setOf("__MACOSX", ".DS_Store"))
   val result = Collections.synchronizedSet(mutableSetOf<Path>())
 

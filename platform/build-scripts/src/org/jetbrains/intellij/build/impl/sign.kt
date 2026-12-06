@@ -123,14 +123,153 @@ private fun signAndRepackZipIfMacSignaturesAreMissing(zip: Path, context: BuildC
 
   signMacBinaries(filesToBeSigned.values.toList(), context, checkPermissions = false)
 
-  copyZipReplacing(origin = zip, entries = filesToBeSigned, context)
+  copyZipReplacing(origin = zip, entries = filesToBeSigned, lastModifiedTimeInSeconds = context.options.buildDateInSeconds)
 
   for (file in filesToBeSigned.values) {
     Files.deleteIfExists(file)
   }
 }
 
-private fun copyZipReplacing(origin: Path, entries: Map<String, Path>, context: BuildContext) {
+/**
+ * Signs the Windows binaries of the Windows IDE home [home] that the signing of its `bin` directory leaves out: each `.exe`
+ * and `.dll` file below `lib` and `plugins`. [signNativesInJar] signs the binaries inside the jars.
+ *
+ * The signing replaces an existing signature. A home of a Bazel distribution export needs it, because the export holds
+ * the natives as the libraries ship them, and no presigned file replaces them.
+ */
+internal fun signWindowsBinariesOutsideBin(home: Path, context: BuildContext) {
+  val files = ArrayList<Path>()
+  for (dirName in listOf("lib", "plugins")) {
+    val dir = home.resolve(dirName)
+    if (!Files.isDirectory(dir)) {
+      continue
+    }
+    Files.walkFileTree(dir, object : SimpleFileVisitor<Path>() {
+      override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+        if (attrs.isRegularFile && isWindowsBinaryName(file.fileName.toString())) {
+          files.add(file)
+        }
+        return FileVisitResult.CONTINUE
+      }
+    })
+  }
+
+  Span.current().setAttribute(AttributeKey.stringArrayKey("files"), files.map { home.relativize(it).invariantSeparatorsPathString })
+  if (files.isNotEmpty()) {
+    context.signFiles(files, WINDOWS_REPLACING_SIGN_OPTIONS)
+  }
+}
+
+/** The sign options of a Windows binary whose existing signature the new one replaces. */
+private val WINDOWS_REPLACING_SIGN_OPTIONS: PersistentMap<String, String>
+  get() = BuildOptions.WIN_SIGN_OPTIONS.putAll(mapOf("contentType" to "application/x-exe", "jsign_replace" to "true"))
+
+/** Returns `true` when an entry of [jar] has the name of a native binary that [signNativesInJar] signs. */
+internal fun hasNativeBinaryEntry(jar: Path): Boolean {
+  var found = false
+  readZipFile(jar) { name, _ ->
+    if (isMacLibrary(name) || isWindowsBinaryName(name)) {
+      found = true
+      ZipEntryProcessorResult.STOP
+    }
+    else {
+      ZipEntryProcessorResult.CONTINUE
+    }
+  }
+  return found
+}
+
+/**
+ * Signs the native binaries inside [jar] and writes the jar again with the signed binaries. With [signMac], each unsigned
+ * Mach-O entry gets a macOS signature. With [signWindows], each `.exe` and `.dll` entry gets an Authenticode signature that
+ * replaces an existing one. Returns `true` when the jar changed.
+ */
+internal fun signNativesInJar(jar: Path, signMac: Boolean, signWindows: Boolean, context: BuildContext): Boolean {
+  val macEntries = LinkedHashMap<String, Path>()
+  val windowsEntries = LinkedHashMap<String, Path>()
+  readZipFile(jar) { name, dataSupplier ->
+    if (signMac && isMacLibrary(name)) {
+      val data = dataSupplier()
+      val byteChannel = ByteBufferChannel(data)
+      data.mark()
+      if (isMacBinary(byteChannel)) {
+        data.reset()
+        if (!isSigned(byteChannel, name)) {
+          data.reset()
+          macEntries.put(name, writeEntryToTempFile(name, data, context))
+        }
+      }
+    }
+    else if (signWindows && isWindowsBinaryName(name)) {
+      windowsEntries.put(name, writeEntryToTempFile(name, dataSupplier(), context))
+    }
+    ZipEntryProcessorResult.CONTINUE
+  }
+  if (macEntries.isEmpty() && windowsEntries.isEmpty()) {
+    return false
+  }
+
+  try {
+    if (macEntries.isNotEmpty()) {
+      signMacBinaries(macEntries.values.toList(), context, checkPermissions = false)
+    }
+    if (windowsEntries.isNotEmpty()) {
+      context.signFiles(windowsEntries.values.toList(), WINDOWS_REPLACING_SIGN_OPTIONS)
+    }
+    copyZipReplacing(origin = jar, entries = macEntries + windowsEntries, lastModifiedTimeInSeconds = context.options.buildDateInSeconds)
+  }
+  finally {
+    for (file in macEntries.values + windowsEntries.values) {
+      Files.deleteIfExists(file)
+    }
+  }
+  return true
+}
+
+/**
+ * Signs the native binaries of the plugin directory [dir]: with [signMac], each unsigned Mach-O file and each unsigned Mach-O
+ * entry of a jar; with [signWindows], each `.exe` and `.dll` file and entry of a jar. Returns `true` when a file changed.
+ */
+internal fun signNativesInDirectory(dir: Path, signMac: Boolean, signWindows: Boolean, context: BuildContext): Boolean {
+  val inputs = collectMacSigningInputs(dir)
+  val macFiles = if (signMac) inputs.binaries.filter { !isSigned(it) } else emptyList()
+  val windowsFiles = if (signWindows) {
+    Files.walk(dir).use { stream -> stream.filter { Files.isRegularFile(it) && isWindowsBinaryName(it.fileName.toString()) }.sorted().toList() }
+  }
+  else {
+    emptyList()
+  }
+  if (macFiles.isNotEmpty()) {
+    signMacBinaries(macFiles, context, checkPermissions = false)
+  }
+  if (windowsFiles.isNotEmpty()) {
+    context.signFiles(windowsFiles, WINDOWS_REPLACING_SIGN_OPTIONS)
+  }
+  var changed = macFiles.isNotEmpty() || windowsFiles.isNotEmpty()
+  for (jar in inputs.archives) {
+    if (jar.fileName.toString().endsWith(".jar") && signNativesInJar(jar = jar, signMac = signMac, signWindows = signWindows, context = context)) {
+      changed = true
+    }
+  }
+  return changed
+}
+
+/** Writes the entry [name] with [data] into a temporary file that keeps the extension of the entry, for a sign tool. */
+private fun writeEntryToTempFile(name: String, data: java.nio.ByteBuffer, context: BuildContext): Path {
+  val fileName = name.substringAfterLast('/')
+  val extension = fileName.substringAfterLast('.', missingDelimiterValue = "")
+  val file = Files.createTempFile(context.paths.tempDir, fileName.substringBeforeLast('.').takeLast(64), if (extension.isEmpty()) "" else ".$extension")
+  FileChannel.open(file, WRITE_OPEN_OPTION).use { writeToFileChannelFully(it, data) }
+  return file
+}
+
+private fun isWindowsBinaryName(name: String): Boolean = name.endsWith(".exe") || name.endsWith(".dll")
+
+/**
+ * Rewrites the zip [origin] with the file of [entries] in place of each entry of the same name. The package index of the zip
+ * is written again. [lastModifiedTimeInSeconds], when given, becomes the modification time of the zip.
+ */
+internal fun copyZipReplacing(origin: Path, entries: Map<String, Path>, lastModifiedTimeInSeconds: Long?) {
   spanBuilder("replacing unsigned entries in zip")
     .setAttribute("zip", origin.toString())
     .setAttribute(AttributeKey.stringArrayKey("unsigned"), entries.keys.toList())
@@ -148,7 +287,9 @@ private fun copyZipReplacing(origin: Path, entries: Map<String, Path>, context: 
           ZipEntryProcessorResult.CONTINUE
         }
       }
-      Files.setLastModifiedTime(origin, FileTime.from(context.options.buildDateInSeconds, TimeUnit.SECONDS))
+      if (lastModifiedTimeInSeconds != null) {
+        Files.setLastModifiedTime(origin, FileTime.from(lastModifiedTimeInSeconds, TimeUnit.SECONDS))
+      }
     }
 }
 

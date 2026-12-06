@@ -5,6 +5,8 @@ load(":dist_product_content_test.bzl", "dist_product_content_test_suite")
 load(":dist_tool.bzl", "dist_tool")
 load(":java_glob_test.bzl", "java_glob_test_suite")
 
+exports_files(["dist_app_starter_run.sh"])
+
 # Whether the packaging actions of a dev distribution write a Jaeger-JSON span file beside each of their outputs.
 #
 # Off by default, and off means *absent*: no rule declares a span output and no argument mentions one, so every action
@@ -61,6 +63,12 @@ dist_tool(
 )
 
 dist_tool(
+    name = "rpm_tree",
+    tool = "//build/dist-tools/bins/rpm-tree",
+    visibility = ["//visibility:public"],
+)
+
+dist_tool(
     name = "runtime_layout",
     tool = "//build/dist-tools/bins/runtime-layout",
     visibility = ["//visibility:public"],
@@ -85,10 +93,14 @@ test_suite(
         "//platform/build-scripts/bazel-rules/context-plugin-dir-tests:context_plugin_dir_tests",
         "//platform/build-scripts/bazel-rules/dev-plugin-remainder-tests:dev_plugin_remainder_tests",
         "//platform/build-scripts/bazel-rules/dev-plugin-tests:dev_plugin_tests",
+        "//platform/build-scripts/bazel-rules/ij-ide-build-settings:build_number_file_tests",
         "//platform/build-scripts/bazel-rules/ij-plugin-component-tests:ij_plugin_component_tests",
         "//platform/build-scripts/bazel-rules/ij-plugin-packager/tests:ij-plugin-packager-tests",
         "//platform/build-scripts/bazel-rules/ij-plugin-packager/tests/smoke:non-classpath-data-attributes-tests",
         "//platform/build-scripts/bazel-rules/ij-plugin-packager/tests/smoke:packed-deps-entry-renaming-tests",
+        "//platform/build-scripts/bazel-rules/product-application-info-tests:dist_frontend_application_info_tests",
+        "//platform/build-scripts/bazel-rules/product-application-info-tests:dist_product_application_info_tests",
+        "//platform/build-scripts/bazel-rules/product-files-tests:dist_product_files_tests",
         "@jps_to_bazel//:bazel-generator-integration-tests",
         "@jps_to_bazel//:kotlinc-project-defaults-tests",
     ],

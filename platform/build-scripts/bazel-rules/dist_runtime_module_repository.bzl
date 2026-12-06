@@ -91,18 +91,21 @@ def _dist_runtime_module_repository_impl(ctx):
         descriptors[ctx.attr.frontend_core_module] = ctx.file.frontend_core_descriptor
         inputs.append(ctx.file.frontend_core_descriptor)
 
-    # Sorted by descriptor module, as the reference states them. The order is in the bytes: a module that several
-    # plugins include takes its ID from the last of them, see `generateRuntimePluginHeaders`.
+    # In the order of `orderBundledPluginDescriptors`: the plugins of every platform first, then the plugins of one OS and
+    # architecture, then the plugins of one OS, each group sorted by descriptor module. The order is in the bytes: a
+    # frontend-only plugin takes the ID of a module that several plugins include from the last of them, see
+    # `generateRuntimePluginHeaders`.
+    ranks = ctx.attr.plugin_variant_ranks
     for plugins, destination in [(ctx.attr.plugins, parts), (ctx.attr.frontend_plugins, frontend_parts)]:
         infos = plugins[DistRuntimeLayoutPartsInfo].plugins if plugins else []
-        for info in sorted(infos, key = lambda info: info.descriptor_module):
+        for info in sorted(infos, key = lambda info: (ranks.get(info.descriptor_module, "0"), info.descriptor_module)):
             if info.descriptor_module in descriptors:
                 fail("%s: two plugins have the descriptor module '%s'" % (ctx.label, info.descriptor_module))
             descriptors[info.descriptor_module] = info.descriptor
             destination.append(info.part)
             inputs.append(info.descriptor)
 
-    layout = ctx.actions.declare_file(ctx.label.name + ".runtime-module-repository-layout.json")
+    layout = ctx.outputs.layout
     selected_facts = ctx.actions.declare_file(ctx.label.name + ".runtime-module-facts.json")
     layout_args = ctx.actions.args()
     layout_args.add_all(parts, format_each = "--part=%s")
@@ -198,12 +201,14 @@ dist_runtime_module_repository = rule(
 
 The two files are predeclared outputs, `<name>.home/modules/module-descriptors.dat` and `.jar`, so a component places
 them by label. The output group `runtime_module_repository_layout` holds the layout and the selected module facts that
-the repository is generated from.
+the repository is generated from. The layout is a predeclared output too, `<name>.runtime-module-repository-layout.json`:
+the installer build reads it as the jars of an export with their modules and libraries.
 """,
     implementation = _dist_runtime_module_repository_impl,
     outputs = {
         "compact": "%{name}.home/modules/module-descriptors.dat",
         "jar": "%{name}.home/modules/module-descriptors.jar",
+        "layout": "%{name}.runtime-module-repository-layout.json",
     },
     attrs = {
         "platform_payload": attr.label(mandatory = True, providers = [DistPlatformPayloadInfo], doc = "The payload of the platform `lib/` jars."),
@@ -212,6 +217,10 @@ the repository is generated from.
         "first_jars": attr.string_list(doc = "The platform jars before the sorted range, from `DIST_PLATFORM_JAR_ORDERS`."),
         "last_jars": attr.string_list(doc = "The platform jars after the sorted range, with every library-only jar."),
         "plugins": attr.label(providers = [DistRuntimeLayoutPartsInfo], doc = "The layout parts of the bundled plugins."),
+        "plugin_variant_ranks": attr.string_dict(
+            doc = "The rank of each per-platform plugin by its main module: `1` for a variant of one OS and architecture, " +
+                  "`2` for a variant of one OS. A plugin of every platform has none and takes `0`.",
+        ),
         "frontend_platform_payload": attr.label(providers = [DistPlatformPayloadInfo], doc = "The platform payload of the embedded frontend, or none."),
         "frontend_core_module": attr.string(doc = "The application-info module of the embedded frontend."),
         "frontend_core_descriptor": attr.label(allow_single_file = [".xml"], doc = "The product descriptor of the embedded frontend."),

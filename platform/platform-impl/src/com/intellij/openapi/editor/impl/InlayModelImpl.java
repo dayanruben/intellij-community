@@ -99,6 +99,7 @@ public final class InlayModelImpl implements InlayModel, InlayModelEx, Prioritiz
   private boolean myConsiderCaretPositionOnDocumentUpdates = true;
   private List<Inlay<?>> myInlaysAtCaret;
   private boolean myInBatchMode;
+  private boolean myUpdatingAllInlays; // true while reinitSettings updates the inlays
 
   InlayModelImpl(@NotNull EditorImpl editor) {
     myEditor = editor;
@@ -191,17 +192,43 @@ public final class InlayModelImpl implements InlayModel, InlayModelEx, Prioritiz
     }
   }
 
+  /**
+   * Updates all inlays without a repaint of each one.
+   * It updates the inline inlays first, then the block inlays, then the after-line-end inlays.
+   * The caller repaints the whole editor after the call.
+   */
   void reinitSettings() {
-    if (mySnapshotMarkerStorage == null) {
-      getInlineElementsTree().processAll(UPDATE_PROCESSOR);
-      getBlockElementsTree().processAll(UPDATE_PROCESSOR);
-      getAfterLineEndElementsTree().processAll(UPDATE_PROCESSOR);
+    boolean wasUpdatingAllInlays = myUpdatingAllInlays;
+    myUpdatingAllInlays = true;
+    try {
+      if (mySnapshotMarkerStorage == null) {
+        getInlineElementsTree().processAll(UPDATE_PROCESSOR);
+        getBlockElementsTree().processAll(UPDATE_PROCESSOR);
+        getAfterLineEndElementsTree().processAll(UPDATE_PROCESSOR);
+      } else {
+        List<EditorInlay<?>> inlays = mySnapshotMarkerStorage.allInlays();
+        updateInlays(inlays, InlineInlay.class);
+        updateInlays(inlays, BlockInlay.class);
+        updateInlays(inlays, AfterLineEndInlay.class);
+      }
+    } finally {
+      myUpdatingAllInlays = wasUpdatingAllInlays;
     }
-    else {
-      for (EditorInlay<?> inlay : mySnapshotMarkerStorage.allInlays()) {
+  }
+
+  private static void updateInlays(List<EditorInlay<?>> inlays, Class<?> placementType) {
+    for (EditorInlay<?> inlay : inlays) {
+      if (placementType.isInstance(inlay)) {
         inlay.update();
       }
     }
+  }
+
+  /**
+   * Tells whether {@link #reinitSettings()} updates the inlays now, so that an inlay need not repaint itself.
+   */
+  boolean isUpdatingAllInlays() {
+    return myUpdatingAllInlays;
   }
 
   @Override

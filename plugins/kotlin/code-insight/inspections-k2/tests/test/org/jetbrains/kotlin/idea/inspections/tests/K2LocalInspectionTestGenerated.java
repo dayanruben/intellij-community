@@ -5296,6 +5296,16 @@ public abstract class K2LocalInspectionTestGenerated extends AbstractK2LocalInsp
         public void testValueClassHashCodeOnly() throws Exception {
             runTest("../../../idea/tests/testData/inspectionsLocal/equalsOrHashCode/valueClassHashCodeOnly.kt");
         }
+
+        @TestMetadata("valueClassWithBothEquals.kt")
+        public void testValueClassWithBothEquals() throws Exception {
+            runTest("../../../idea/tests/testData/inspectionsLocal/equalsOrHashCode/valueClassWithBothEquals.kt");
+        }
+
+        @TestMetadata("valueClassWithBothEqualsWithoutHashCode.kt")
+        public void testValueClassWithBothEqualsWithoutHashCode() throws Exception {
+            runTest("../../../idea/tests/testData/inspectionsLocal/equalsOrHashCode/valueClassWithBothEqualsWithoutHashCode.kt");
+        }
     }
 
     @RunWith(JUnit3RunnerWithInners.class)
@@ -14375,6 +14385,11 @@ public abstract class K2LocalInspectionTestGenerated extends AbstractK2LocalInsp
                 runTest("testData/inspectionsLocal/collapseCollectionLiteralChainCall/chainCall.kt");
             }
 
+            @TestMetadata("distinct.kt")
+            public void testDistinct() throws Exception {
+                runTest("testData/inspectionsLocal/collapseCollectionLiteralChainCall/distinct.kt");
+            }
+
             @TestMetadata("getter.kt")
             public void testGetter() throws Exception {
                 runTest("testData/inspectionsLocal/collapseCollectionLiteralChainCall/getter.kt");
@@ -14383,6 +14398,16 @@ public abstract class K2LocalInspectionTestGenerated extends AbstractK2LocalInsp
             @TestMetadata("parentheses.kt")
             public void testParentheses() throws Exception {
                 runTest("testData/inspectionsLocal/collapseCollectionLiteralChainCall/parentheses.kt");
+            }
+
+            @TestMetadata("reversed.kt")
+            public void testReversed() throws Exception {
+                runTest("testData/inspectionsLocal/collapseCollectionLiteralChainCall/reversed.kt");
+            }
+
+            @TestMetadata("sorted.kt")
+            public void testSorted() throws Exception {
+                runTest("testData/inspectionsLocal/collapseCollectionLiteralChainCall/sorted.kt");
             }
 
             @TestMetadata("toIntArray.kt")
@@ -21113,6 +21138,16 @@ public abstract class K2LocalInspectionTestGenerated extends AbstractK2LocalInsp
                 runTest("testData/inspectionsLocal/redundantSemicolon/betweenTypeAndNotOperator.kt");
             }
 
+            @TestMetadata("classBeforeCompanionBlock.kt")
+            public void testClassBeforeCompanionBlock() throws Exception {
+                runTest("testData/inspectionsLocal/redundantSemicolon/classBeforeCompanionBlock.kt");
+            }
+
+            @TestMetadata("classWithParametersBeforeCompanionBlock.kt")
+            public void testClassWithParametersBeforeCompanionBlock() throws Exception {
+                runTest("testData/inspectionsLocal/redundantSemicolon/classWithParametersBeforeCompanionBlock.kt");
+            }
+
             @TestMetadata("companionBeforeFun.kt")
             public void testCompanionBeforeFun() throws Exception {
                 runTest("testData/inspectionsLocal/redundantSemicolon/companionBeforeFun.kt");
@@ -21153,6 +21188,11 @@ public abstract class K2LocalInspectionTestGenerated extends AbstractK2LocalInsp
                 runTest("testData/inspectionsLocal/redundantSemicolon/escapedStringInjection.kt");
             }
 
+            @TestMetadata("genericClassBeforeCompanionBlock.kt")
+            public void testGenericClassBeforeCompanionBlock() throws Exception {
+                runTest("testData/inspectionsLocal/redundantSemicolon/genericClassBeforeCompanionBlock.kt");
+            }
+
             @TestMetadata("ifElse.kt")
             public void testIfElse() throws Exception {
                 runTest("testData/inspectionsLocal/redundantSemicolon/ifElse.kt");
@@ -21186,6 +21226,11 @@ public abstract class K2LocalInspectionTestGenerated extends AbstractK2LocalInsp
             @TestMetadata("localClass5.kt")
             public void testLocalClass5() throws Exception {
                 runTest("testData/inspectionsLocal/redundantSemicolon/localClass5.kt");
+            }
+
+            @TestMetadata("objectBeforeCompanionBlock.kt")
+            public void testObjectBeforeCompanionBlock() throws Exception {
+                runTest("testData/inspectionsLocal/redundantSemicolon/objectBeforeCompanionBlock.kt");
             }
 
             @TestMetadata("startOfLine.kt")
@@ -28214,6 +28259,11 @@ public abstract class K2LocalInspectionTestGenerated extends AbstractK2LocalInsp
     public static class ReplaceWithImportAlias extends AbstractK2LocalInspectionTest {
         private void runTest(String testDataFilePath) throws Exception {
             KotlinTestUtils.runTest(this::doTest, this, testDataFilePath);
+        }
+
+        @TestMetadata("aliasOnItself.kt")
+        public void testAliasOnItself() throws Exception {
+            runTest("../../../idea/tests/testData/inspectionsLocal/replaceWithImportAlias/aliasOnItself.kt");
         }
 
         @TestMetadata("class.kt")

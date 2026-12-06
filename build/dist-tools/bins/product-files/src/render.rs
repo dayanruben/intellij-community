@@ -4,9 +4,9 @@ use anyhow::bail;
 use appinfo::{ApplicationInfo, linux_frame_class};
 use serde::Serialize;
 
+use crate::builtin_modules::{BuiltinModules, LayoutItem};
 use crate::model::{
-    BUILD_DATE_TOKEN, BUILD_NUMBER_TOKEN, CustomCommand, IdeaProperties, JvmArguments, JvmArgumentsRef, LaunchModel, LaunchProperty,
-    VmOptions,
+    BUILD_DATE_TOKEN, BUILD_NUMBER_TOKEN, CustomCommand, IdeaProperties, JvmArguments, JvmArgumentsRef, LaunchModel, VmOptions,
 };
 
 // OS names are `OsFamily.osName`, and architecture names are `JvmArchitecture.dirName`.
@@ -61,7 +61,19 @@ pub(crate) struct Product<'a> {
     pub build_date: &'a str,
     /// The `lib/` jars of the core classpath. A classic-loader launch needs them, and a modular-loader launch reads none.
     pub core_class_path: Option<&'a [String]>,
+    /// The short hash of the source commit. `generateGitRevisionProperty` writes it as the first custom property.
+    pub git_revision: Option<&'a str>,
+    /// The artifacts URL of the build, without a final `/`. The plugin repository of a product is below it.
+    pub plugin_repository_artifacts_url: Option<&'a str>,
+    /// The lists that the IDE command `listBundledPlugins` reports. `product-info.json` states them.
+    pub builtin_modules: Option<&'a BuiltinModules>,
 }
+
+/// `CustomPropertyNames.GIT_REVISION`.
+const GIT_REVISION_PROPERTY: &str = "source.git.revision";
+
+/// `CUSTOM_BUILT_IN_PLUGIN_REPOSITORY_PROPERTY`, which `customPluginRepositoryOptions` of `VmOptionsGenerator.kt` writes.
+const BUILT_IN_PLUGIN_REPOSITORY_PROPERTY: &str = "intellij.plugins.custom.built.in.repository.url";
 
 /// `CORE_CLASSPATH_LEADING_JARS` of `classpath.kt`: the jars that start the boot class path of a launch, in this order.
 const LEADING_JARS: [&str; 4] = ["platform-loader.jar", "util-8.jar", "util.jar", "product-backend.jar"];
@@ -79,21 +91,47 @@ pub(crate) fn render_launch_files(
 ) -> anyhow::Result<LaunchFiles> {
     let model = product.model;
     let is_eap = product.application_info.is_eap;
-    let vm_options = render_vm_options(&model.vm_options, target, common_vm_options_file, is_eap, model.language_server)?;
+    // `customPluginRepositoryOptions` of the product context.
+    let product_code = model.custom_plugin_repository.then_some(model.product_code.as_str());
+    let product_repository_lines = plugin_repository_vm_options(product.plugin_repository_artifacts_url, product_code);
+    let vm_options = render_vm_options(
+        &model.vm_options,
+        &product_repository_lines,
+        target,
+        common_vm_options_file,
+        is_eap,
+        model.language_server,
+    )?;
     // The production writer reads the EAP flag of the frontend context. The plan generator checks that it is the flag
     // of the product. The generator also refuses a frontend that is a language server, so the headless rule is off.
     let frontend_vm_options = match &model.frontend_vm_options {
-        Some(parts) => Some(render_vm_options(parts, target, common_vm_options_file, is_eap, false)?),
+        // `customPluginRepositoryOptions` of the frontend context, whose product code names its own repository.
+        Some(parts) => Some(render_vm_options(
+            parts,
+            &plugin_repository_vm_options(
+                product.plugin_repository_artifacts_url,
+                model.frontend_plugin_repository_product_code.as_deref(),
+            ),
+            target,
+            common_vm_options_file,
+            is_eap,
+            false,
+        )?),
         None => None,
     };
     let product_info = render_product_info(product, target, &opened_packages(opened_packages_file, target.os)?)?;
     Ok(LaunchFiles {
         build_txt: format!("{}-{}", model.product_code, product.build_number),
-        idea_properties: render_idea_properties(
+        idea_properties: render_os_idea_properties(
             &model.idea_properties,
-            idea_properties_base,
-            &model.data_directory_base_name,
-            is_eap,
+            target,
+            model.language_server,
+            render_idea_properties(
+                &model.idea_properties,
+                idea_properties_base,
+                &model.data_directory_base_name,
+                is_eap,
+            ),
         ),
         vm_options,
         frontend_vm_options,
@@ -101,10 +139,27 @@ pub(crate) fn render_launch_files(
     })
 }
 
-/// `generateVmOptions` of `VmOptionsGenerator.kt` for one OS: the memory lines, the common lines, the product lines and
-/// the OS lines of `parts`, then the EAP line and the headless rule. Each line ends with the separator of the OS.
+/// The line of `customPluginRepositoryOptions` of `VmOptionsGenerator.kt`: the `plugins.xml` of `<productCode>-plugins`
+/// (`BuildContext.nonBundledPlugins`) and of its `auto-uploading` directory (`nonBundledPluginsToBePublished`), below the
+/// artifacts URL of the build. A build without the URL and a product without a repository get no line.
+fn plugin_repository_vm_options(artifacts_url: Option<&str>, product_code: Option<&str>) -> Vec<String> {
+    match (artifacts_url, product_code) {
+        (Some(url), Some(code)) => {
+            let directory = format!("{url}/{code}-plugins");
+            vec![format!(
+                "-D{BUILT_IN_PLUGIN_REPOSITORY_PROPERTY}={directory}/plugins.xml,{directory}/auto-uploading/plugins.xml"
+            )]
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// `generateVmOptions` of `VmOptionsGenerator.kt` for one OS: the memory lines, the common lines, the product lines of
+/// `parts` and `plugin_repository`, the OS lines of `parts`, then the EAP line and the headless rule. Each line ends with
+/// the separator of the OS.
 fn render_vm_options(
     parts: &VmOptions,
+    plugin_repository: &[String],
     target: Platform,
     common_vm_options_file: &str,
     is_eap: bool,
@@ -114,6 +169,7 @@ fn render_vm_options(
     let mut lines = parts.memory.clone();
     lines.extend(common_vm_options(common_vm_options_file));
     lines.extend(parts.product.iter().cloned());
+    lines.extend(plugin_repository.iter().cloned());
     if let Some(os_vm_options) = parts.os.get(target.os) {
         lines.extend(os_vm_options.iter().cloned());
     }
@@ -137,7 +193,7 @@ fn render_vm_options(
 /// The data directory name of the product: the base name, then the major version and the main part of the minor version.
 ///
 /// It equals `ProductProperties.getSystemSelector`. The plan generator checks that for every product.
-fn data_directory_name(product: &Product<'_>) -> String {
+pub(crate) fn data_directory_name(product: &Product<'_>) -> String {
     let application_info = product.application_info;
     format!(
         "{}{}.{}",
@@ -185,6 +241,51 @@ const FATAL_ERROR_NOTIFICATION_RELEASE: &str = "\n#-----------------------------
 #-----------------------------------------------------------------------\n\
 idea.fatal.error.notification=disabled\n";
 
+/// The lines that `osIdeaProperties` of `BuildTasksImpl.kt` appends on macOS.
+const MAC_IDEA_PROPERTIES: [&str; 7] = [
+    "\n#---------------------------------------------------------------------",
+    "# macOS-specific system properties",
+    "#---------------------------------------------------------------------",
+    "com.apple.mrj.application.live-resize=false",
+    "apple.awt.fileDialogForDirectories=true",
+    "apple.awt.graphics.UseQuartz=true",
+    "apple.awt.fullscreencapturealldisplays=false",
+];
+
+/// `osIdeaProperties` of `BuildTasksImpl.kt`: the text that the distribution of `target` writes.
+///
+/// macOS appends its lines and the custom properties of the customizer, except for a language server. The lines are the
+/// lines of Kotlin `lineSequence`, joined by a line feed, so a text that ends with a line feed gets an empty line first.
+/// Windows converts every line separator to CRLF. Linux keeps the lines and joins them by a line feed.
+fn render_os_idea_properties(properties: &IdeaProperties, target: Platform, language_server: bool, text: String) -> String {
+    let lines = kotlin_line_sequence(&text);
+    match target.os {
+        OS_MAC if !language_server => lines
+            .into_iter()
+            .chain(MAC_IDEA_PROPERTIES.iter().copied())
+            .chain(properties.mac_additions.iter().map(String::as_str))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        OS_MAC => text,
+        OS_WINDOWS => lines.join("\r\n"),
+        _ => lines.join("\n"),
+    }
+}
+
+/// Kotlin `CharSequence.lineSequence`: the lines between `\r\n`, `\n` and `\r`, with an empty last line after a final
+/// separator.
+fn kotlin_line_sequence(text: &str) -> Vec<&str> {
+    let mut lines = Vec::new();
+    let mut rest = text;
+    while let Some(index) = rest.find(['\r', '\n']) {
+        lines.push(&rest[..index]);
+        let separator = if rest[index..].starts_with("\r\n") { 2 } else { 1 };
+        rest = &rest[index + separator..];
+    }
+    lines.push(rest);
+    lines
+}
+
 fn render_idea_properties(properties: &IdeaProperties, base: &str, data_directory_base_name: &str, is_eap: bool) -> String {
     let mut text = base.to_owned();
     for addition in &properties.additions {
@@ -229,15 +330,17 @@ pub(crate) fn opened_packages(text: &str, os: &str) -> anyhow::Result<Vec<String
     Ok(result)
 }
 
-/// `renderAdditionalJvmArguments` of `ProductLaunchRenderer.kt`, for a launcher that is not a script and a
-/// distribution that is not portable.
+/// `renderAdditionalJvmArguments` of `ProductLaunchRenderer.kt`, for a distribution that is not portable. A script
+/// (`is_script`) puts each argument that holds a path macro in quotes.
 pub(crate) fn additional_jvm_arguments(
     jvm: &JvmArguments,
     names: &LaunchNames<'_>,
     target: Platform,
     opened_packages: &[String],
     qodana: bool,
+    is_script: bool,
 ) -> Vec<String> {
+    let quote = |argument: String| if is_script { format!("\"{argument}\"") } else { argument };
     let mut result = Vec::new();
     let macro_name = match target.os {
         OS_WINDOWS => "%IDE_HOME%",
@@ -247,7 +350,10 @@ pub(crate) fn additional_jvm_arguments(
 
     if !qodana && jvm.multi_routing_file_system {
         let separator = if target.os == OS_WINDOWS { "\\" } else { "/" };
-        result.push(format!("-Xbootclasspath/a:{}", [macro_name, "lib", NIO_FS_JAR].join(separator)));
+        result.push(quote(format!(
+            "-Xbootclasspath/a:{}",
+            [macro_name, "lib", NIO_FS_JAR].join(separator)
+        )));
     }
     if let Some(class_loader) = &jvm.class_loader {
         result.push(format!("-Djava.system.class.loader={class_loader}"));
@@ -256,21 +362,24 @@ pub(crate) fn additional_jvm_arguments(
     result.push(format!("-Didea.vendor.name={}", names.vendor_name));
     result.push(format!("-Didea.paths.selector={}", names.data_directory_name));
     if let Some(jna_native_dir) = &jvm.jna_native_dir {
-        result.push(format!("-Djna.boot.library.path={macro_name}/{jna_native_dir}/{}", target.arch));
+        result.push(quote(format!(
+            "-Djna.boot.library.path={macro_name}/{jna_native_dir}/{}",
+            target.arch
+        )));
         result.push("-Djna.nosys=true".to_owned());
         result.push("-Djna.noclasspath=true".to_owned());
     }
     if let Some(pty4j_native_dir) = &jvm.pty4j_native_dir {
-        result.push(format!("-Dpty4j.preferred.native.folder={macro_name}/{pty4j_native_dir}"));
+        result.push(quote(format!("-Dpty4j.preferred.native.folder={macro_name}/{pty4j_native_dir}")));
     }
     result.push("-Dio.netty.allocator.type=pooled".to_owned());
     if let Some(skiko_native_dir) = &jvm.skiko_native_dir {
-        result.push(format!("-Dskiko.library.path={macro_name}/{skiko_native_dir}"));
+        result.push(quote(format!("-Dskiko.library.path={macro_name}/{skiko_native_dir}")));
     }
     if jvm.runtime_module_repository {
-        result.push(format!(
+        result.push(quote(format!(
             "-Dintellij.platform.runtime.repository.path={macro_name}/modules/module-descriptors.dat"
-        ));
+        )));
     }
     if let Some(root_module) = &jvm.root_module {
         result.push(format!("-Dintellij.platform.root.module={root_module}"));
@@ -301,10 +410,11 @@ pub(crate) struct LaunchNames<'a> {
     pub data_directory_name: &'a str,
 }
 
-/// `ProductInfoData` of `ProductInfoGenerator.kt` for a launch that bundles a runtime, with no built-in modules.
+/// `ProductInfoData` of `ProductInfoGenerator.kt` for a launch that bundles a runtime.
 ///
 /// The fields keep the declaration order of the Kotlin class. A field that kotlinx leaves out at its default value
-/// skips serialization at that value.
+/// skips serialization at that value. `productInfoJsonWithBuiltinModules` also leaves out an empty list of the built-in
+/// modules.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ProductInfo<'a> {
@@ -322,10 +432,23 @@ struct ProductInfo<'a> {
     major_version_release_date: &'a str,
     min_required_java_version: i32,
     launch: [Launch<'a>; 1],
-    #[serde(skip_serializing_if = "<[_]>::is_empty")]
-    custom_properties: &'a [LaunchProperty],
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    custom_properties: Vec<CustomProperty<'a>>,
+    #[serde(skip_serializing_if = "is_empty")]
+    bundled_plugins: &'a [String],
+    /// `builtinPluginAliases`: the Kotlin class calls the plugin aliases `modules`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    modules: Vec<&'a str>,
+    #[serde(skip_serializing_if = "is_empty")]
+    file_extensions: &'a [String],
     #[serde(skip_serializing_if = "Vec::is_empty")]
     flavors: Vec<Flavor<'a>>,
+    #[serde(skip_serializing_if = "is_empty")]
+    layout: &'a [LayoutItem],
+}
+
+const fn is_empty<T>(items: &&[T]) -> bool {
+    items.is_empty()
 }
 
 #[derive(Serialize)]
@@ -367,6 +490,13 @@ struct Command<'a> {
     data_directory_name: Option<&'a str>,
 }
 
+/// `CustomProperty` of `ProductInfoData.kt`.
+#[derive(Serialize)]
+struct CustomProperty<'a> {
+    key: &'a str,
+    value: &'a str,
+}
+
 #[derive(Serialize)]
 struct Flavor<'a> {
     id: &'a str,
@@ -376,6 +506,8 @@ struct Flavor<'a> {
 ///
 /// The names, the version, the build number, the icon, the vendor, the release date and the window class come from
 /// the application info and `build.txt`, as `ProductInfoGenerator.kt` takes them from `appInfo` and the build context.
+/// The lists of the built-in modules come from the file of `listBundledPlugins`, as `productInfoJsonWithBuiltinModules`
+/// merges them.
 ///
 /// `serde_json::to_string_pretty` indents by two spaces and escapes as kotlinx does: the quote, the backslash and the
 /// control characters, with lowercase hex digits.
@@ -403,7 +535,7 @@ fn render_product_info(product: &Product<'_>, target: Platform, opened_packages:
         ),
     };
     let boot_class_path_jar_names = launch_boot_class_path(product)?;
-    let launch_jvm_arguments = additional_jvm_arguments(&model.launch.jvm_arguments, &names, target, opened_packages, false);
+    let launch_jvm_arguments = additional_jvm_arguments(&model.launch.jvm_arguments, &names, target, opened_packages, false, false);
     let launch = Launch {
         os: target.os,
         arch: target.arch,
@@ -437,8 +569,23 @@ fn render_product_info(product: &Product<'_>, target: Platform, opened_packages:
         major_version_release_date: &application_info.major_release_date,
         min_required_java_version: model.min_required_java_version,
         launch: [launch],
-        custom_properties: &model.custom_properties,
+        custom_properties: product
+            .git_revision
+            .map(|revision| CustomProperty {
+                key: GIT_REVISION_PROPERTY,
+                value: revision,
+            })
+            .into_iter()
+            .chain(model.custom_properties.iter().map(|property| CustomProperty {
+                key: &property.key,
+                value: &property.value,
+            }))
+            .collect(),
+        bundled_plugins: product.builtin_modules.map_or(&[], |modules| &modules.plugins),
+        modules: product.builtin_modules.map_or_else(Vec::new, BuiltinModules::plugin_aliases),
+        file_extensions: product.builtin_modules.map_or(&[], |modules| &modules.file_extensions),
         flavors: model.flavors.iter().map(|id| Flavor { id }).collect(),
+        layout: product.builtin_modules.map_or(&[], |modules| &modules.layout),
     };
     Ok(serde_json::to_string_pretty(&info)?)
 }
@@ -515,7 +662,7 @@ fn render_custom_command<'a>(
         }
     };
     if let Some(jvm) = jvm {
-        arguments.extend(additional_jvm_arguments(jvm, names, target, opened_packages, command.qodana));
+        arguments.extend(additional_jvm_arguments(jvm, names, target, opened_packages, command.qodana, false));
     }
     if target.os == OS_MAC {
         arguments.extend(command.mac_jvm_arguments.iter().cloned());

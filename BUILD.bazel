@@ -7,6 +7,18 @@ load("@rules_kotlin//kotlin:core.bzl", "kt_plugin_cfg")
 load("//build:compiler-options.bzl", "create_kotlinc_options")
 load("//build:source_tree.bzl", "source_tree_files")
 
+# The license texts that every distribution copies into `license/` (`BuildTasksImpl.layoutShared`). The
+# `platform_assets` component of a split distribution places each file. The plan generator names each file.
+exports_files(
+    [
+        "license/javahelp_license.txt",
+        "license/javolution_license.txt",
+        "license/saxon-conditions.html",
+        "license/yourkit-license-redist.txt",
+    ],
+    visibility = ["//visibility:public"],
+)
+
 BAZEL_TARGETS_JSON = current_bazel_targets_json()
 
 buildifier(
@@ -36,7 +48,11 @@ buildifier(
 )
 
 exports_files(
-    glob(["**/*.iml"]),
+    # An IDE writes an `.iml` file into the `.idea` folder of an opened nested project
+    glob(
+        ["**/*.iml"],
+        exclude = ["**/.idea/**"],
+    ),
     visibility = ["//visibility:public"],
 )
 
@@ -590,6 +606,7 @@ jvm_library(
         "//plugins/devkit/intellij.devkit.gradle:gradle-tests_test_lib",
         "//plugins/devkit/intellij.devkit.i18n:i18n-tests_test_lib",
         "//plugins/devkit/intellij.devkit.ide:ide-tests_test_lib",
+        "//plugins/devkit/updateFromSources:updateFromSources-tests_test_lib",
         "//plugins/eclipse:eclipse-tests_test_lib",
         "//plugins/editorconfig/backend:backend-tests_test_lib",
         "//plugins/findUsagesMl:findUsagesMl-tests_test_lib",

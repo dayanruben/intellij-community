@@ -1,6 +1,7 @@
 """The launch files of a product, rendered by the tool `product-files` from the launch model of the product."""
 
-load(":dist_build_date.bzl", "DIST_PINNED_BUILD_DATE_IN_SECONDS")
+load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
+load(":dist_build_date.bzl", "DIST_PINNED_BUILD_DATE_IN_SECONDS", "IDE_BUILD_DATE_ATTR", "ide_build_date_in_seconds")
 load(":dist_content.bzl", "DistPlatformPayloadInfo")
 load(":dist_tool_info.bzl", "dist_tool_inputs")
 
@@ -128,6 +129,114 @@ def _mac_app_args(ctx, args, inputs, outputs):
     inputs.extend(template)
     outputs.extend(mac_files)
 
+# The templates of the scripts of `bin` and of `Install-Linux-tar.txt`, each with its key: the path below
+# `platform/build-scripts/resources`. The tool renders the files of one OS from the templates of that OS.
+_SCRIPT_TEMPLATES = [
+    "linux/Install-Linux-tar.txt",
+    "linux/scripts/executable-template.sh",
+    "linux/scripts/format.sh",
+    "linux/scripts/inspect.sh",
+    "linux/scripts/ltedit.sh",
+    "mac/scripts/format.sh",
+    "mac/scripts/inspect.sh",
+    "mac/scripts/ltedit.sh",
+    "win/scripts/executable-template.bat",
+    "win/scripts/format.bat",
+    "win/scripts/inspect.bat",
+    "win/scripts/ltedit.bat",
+]
+
+# The directory of the outputs of the home files below the directory of the rule, with one subdirectory per OS token.
+HOME_FILES_DIRECTORY = "home"
+
+def home_file_output(name, os, path):
+    """The output of the home file `path` of the OS token `os`, for the `home_files` of the `dist_product_files` target `name`."""
+    return "%s/%s/%s/%s" % (name, HOME_FILES_DIRECTORY, os, path)
+
+def _home_args(ctx, args, inputs, outputs):
+    """Adds the home files of the target OS to the action, and writes the declared files of the other OSes empty.
+
+    A distribution of another OS places none of these files, so no build reads the empty files.
+    """
+    if not ctx.outputs.home_files:
+        if ctx.attr.templates or ctx.attr.home_icons:
+            fail("%s: templates and home_icons need home_files" % ctx.label)
+        return
+    os = ctx.attr.platform.partition("_")[0]
+    marker = "/%s/%s/%s/" % (ctx.label.name, HOME_FILES_DIRECTORY, os)
+    directory = None
+    for file in ctx.outputs.home_files:
+        if marker not in file.path:
+            ctx.actions.write(file, "")
+            continue
+        root, _, relative = file.path.partition(marker)
+        directory = root + marker[:-1]
+        args.add("--home-file=" + relative)
+        outputs.append(file)
+    if directory == None:
+        return
+    args.add("--home-files-out=" + directory)
+    if ctx.attr.frontend_base_file_name:
+        args.add("--frontend-base-file-name=" + ctx.attr.frontend_base_file_name)
+    for target, key in (ctx.attr.templates | ctx.attr._script_templates).items():
+        files = target[DefaultInfo].files.to_list()
+        if len(files) != 1:
+            fail("%s: the template %s must be one file" % (ctx.label, target.label), attr = "templates")
+        args.add("--template=%s=%s" % (key, files[0].path))
+        inputs.append(files[0])
+    for target, roles in ctx.attr.home_icons.items():
+        files = target[DefaultInfo].files.to_list()
+        if len(files) != 1:
+            fail("%s: the icon %s must be one file" % (ctx.label, target.label), attr = "home_icons")
+        inputs.append(files[0])
+        for entry in roles.split(","):
+            role, _, path = entry.partition(":")
+            if role not in ("release", "eap") or not path:
+                fail("%s: '%s' is not <release|eap>:<path>" % (ctx.label, entry), attr = "home_icons")
+            args.add("--home-%s=%s=%s" % ("icon" if role == "release" else "eap-icon", path, files[0].path))
+
+def _windows_launcher_args(ctx, args, inputs, outputs):
+    """Adds the Windows launchers to the action, or writes the declared launchers empty on another platform.
+
+    A distribution of another OS places no launcher of these outputs, so no build reads the empty files. The icon of the
+    launchers of the product is the Windows icon of the home, which `home_icons` names. The launchers of the embedded
+    frontend take the application info, the product code and the icon of the frontend.
+    """
+    launchers = [
+        ("windows-gui", ctx.outputs.windows_gui_launcher_out, ctx.file.windows_gui_launcher),
+        ("windows-console", ctx.outputs.windows_console_launcher_out, ctx.file.windows_console_launcher),
+    ]
+    frontend_launchers = [
+        ("frontend-windows-gui", ctx.outputs.frontend_windows_gui_launcher_out, ctx.file.frontend_windows_gui_launcher),
+        ("frontend-windows-console", ctx.outputs.frontend_windows_console_launcher_out, ctx.file.frontend_windows_console_launcher),
+    ]
+    if not any([template for _, _, template in launchers + frontend_launchers]):
+        for _, out, _ in launchers + frontend_launchers:
+            if out:
+                ctx.actions.write(out, "")
+        return
+    for option, out, template in launchers + frontend_launchers:
+        if (out == None) != (template == None):
+            fail("%s: the template and the output of the %s launcher go together" % (ctx.label, option))
+        if template:
+            args.add("--%s-launcher=%s" % (option, template.path))
+            args.add("--%s-launcher-out=%s" % (option, out.path))
+            inputs.append(template)
+            outputs.append(out)
+    args.add("--windows-resource-header=" + ctx.file.windows_resource_header.path)
+    inputs.append(ctx.file.windows_resource_header)
+    if any([template for _, _, template in frontend_launchers]):
+        icons = [ctx.file.frontend_windows_launcher_icon, ctx.file.frontend_windows_launcher_eap_icon]
+        if not ctx.file.frontend_application_info or not ctx.attr.frontend_product_code or None in icons:
+            fail("%s: a frontend launcher needs frontend_application_info, frontend_product_code and both frontend icons" % ctx.label)
+        args.add("--frontend-application-info=" + ctx.file.frontend_application_info.path)
+        args.add_all(ctx.attr.frontend_replacements, format_each = "--frontend-replacement=%s")
+        args.add("--frontend-product-code=" + ctx.attr.frontend_product_code)
+        args.add("--frontend-windows-icon=" + icons[0].path)
+        args.add("--frontend-windows-eap-icon=" + icons[1].path)
+        inputs.append(ctx.file.frontend_application_info)
+        inputs.extend(icons)
+
 def _dist_product_files_impl(ctx):
     outputs = [ctx.outputs.build_txt, ctx.outputs.idea_properties_out, ctx.outputs.vmoptions, ctx.outputs.product_info]
     args = ctx.actions.args()
@@ -148,7 +257,31 @@ def _dist_product_files_impl(ctx):
     for replacement in ctx.attr.replacements:
         args.add("--replacement=" + replacement)
     args.add("--build-number=" + ctx.file.build_number.path)
-    args.add("--build-date-seconds=" + DIST_PINNED_BUILD_DATE_IN_SECONDS)
+
+    # Without the flags of an installer build, the arguments are the ones of a build before the flags existed.
+    args.add("--build-date-seconds=" + (ide_build_date_in_seconds(ctx.attr._build_date) or DIST_PINNED_BUILD_DATE_IN_SECONDS))
+    git_revision = ctx.attr._git_revision[BuildSettingInfo].value
+    if git_revision:
+        args.add("--git-revision=" + git_revision)
+    if ctx.attr.runtime_module_repository:
+        args.add("--runtime-module-repository")
+    licenses = [ctx.outputs.third_party_libraries_html, ctx.outputs.third_party_libraries_json]
+    if ctx.file.third_party_libraries:
+        if None in licenses:
+            fail("%s: third_party_libraries needs third_party_libraries_html and third_party_libraries_json" % ctx.label)
+        args.add("--third-party-libraries=" + ctx.file.third_party_libraries.path)
+        args.add("--third-party-libraries-html-out=" + ctx.outputs.third_party_libraries_html.path)
+        args.add("--third-party-libraries-json-out=" + ctx.outputs.third_party_libraries_json.path)
+        inputs.append(ctx.file.third_party_libraries)
+        outputs.extend(licenses)
+    elif licenses != [None, None]:
+        fail("%s: third_party_libraries_html and third_party_libraries_json need third_party_libraries" % ctx.label)
+    if ctx.file.builtin_modules:
+        args.add("--builtin-modules=" + ctx.file.builtin_modules.path)
+        inputs.append(ctx.file.builtin_modules)
+    plugin_repository_artifacts_url = ctx.attr._plugin_repository_artifacts_url[BuildSettingInfo].value
+    if plugin_repository_artifacts_url:
+        args.add("--plugin-repository-artifacts-url=" + plugin_repository_artifacts_url)
     args.add("--opened-packages=" + ctx.file.opened_packages.path)
     args.add("--idea-properties=" + ctx.file.idea_properties.path)
     args.add("--common-vmoptions=" + ctx.file.common_vm_options.path)
@@ -169,6 +302,8 @@ def _dist_product_files_impl(ctx):
         args.add("--core-classpath-jar-names=" + core_classpath.path)
         inputs.append(core_classpath)
     _mac_app_args(ctx, args, inputs, outputs)
+    _home_args(ctx, args, inputs, outputs)
+    _windows_launcher_args(ctx, args, inputs, outputs)
     ctx.actions.run(
         executable = ctx.executable.tool,
         tools = dist_tool_inputs(ctx.attr.tool),
@@ -187,8 +322,9 @@ dist_product_files = rule(
     The outputs have fixed names, because the vmoptions file names depend on the OS and a `select` cannot name an
     output. The component that places them maps each one to its path in the distribution. `product_info_destination`
     and `build_txt_destination` state the paths of `product-info.json` and `build.txt`. The action reads the launch
-    model, the application info sources, `build.txt`, `OpenedPackages.txt`, one `idea.properties` and
-    `common.vmoptions`, and nothing else. So it does not read the project model. The launch model states no fact of the
+    model, the application info sources, `build.txt`, `OpenedPackages.txt`, one `idea.properties`, `common.vmoptions`
+    and the templates and icons of the home, and nothing else. So it does not read the project model. An installer build
+    also passes the build date, the commit hash and the artifacts URL of its TeamCity build as flags. The launch model states no fact of the
     application info and no build number. The action derives them from the declared sources. So an edit of the version,
     the suffix, the release date or the EAP flag changes no generated file. An edit of a common vmoptions line changes
     only `common.vmoptions`.
@@ -196,10 +332,24 @@ dist_product_files = rule(
     A classic-loader launch also reads the core classpath of the platform payload, as a file that the rule writes at
     analysis. The tool renders the `bootClassPathJarNames` of the launch from it, as production does.
 
+    With `builtin_modules`, the action also reads the file of the IDE command `listBundledPlugins`. `product-info.json`
+    then states `bundledPlugins`, `modules`, `fileExtensions` and `layout` from it, as production merges them.
+
+    The rule also writes the home files of the build scripts: the scripts of `bin`, `Install-Linux-tar.txt`, the template
+    files of the launch model and the icons of the home. `home_files` declares them for each OS token, and the action
+    writes those of the target OS. It takes the release or the EAP variant of each icon by the EAP flag.
+
     A product with a macOS app also gets `Info.plist`, the `InfoPlist.strings` files of `MAC_APP_FILES` and the icons of
     the app. On macOS the action reads the template and writes them. The year of the copyright line is the year of the
     pinned build date. The action takes the release or the EAP variant of each icon by the EAP flag of the application
     info, so the macOS icons follow the flag too.
+
+    A product with a Windows launcher also gets its GUI launcher, its console launcher, or both. On Windows the action
+    patches the launcher of the launcher archive with the names, the version and the Windows icon of the home, as
+    `WindowsDistributionBuilder.buildWinLauncher` does. The year of the copyright is the year of the build date.
+    A language server has no icon of the home, and its launchers keep the icon of the archive. A product with an embedded
+    frontend also gets the launchers of the frontend, as `copyFilesForOsDistribution` writes them with the build context
+    of the frontend.
     """,
     implementation = _dist_product_files_impl,
     attrs = {
@@ -222,12 +372,21 @@ dist_product_files = rule(
         "replacements": attr.string_list(doc = "`ProductProperties.appInfoXmlReplacements` as `KEY=VALUE`, in their order."),
         "build_number": attr.label(
             allow_single_file = True,
-            default = Label("@community//:build.txt"),
+            default = Label("@community//platform/build-scripts/bazel-rules/ij-ide-build-settings:ide_build_number_file"),
             doc = "The file whose text is the build number of the distribution.",
         ),
         "opened_packages": attr.label(
             allow_single_file = True,
             default = Label("//platform/platform-impl:resources/META-INF/OpenedPackages.txt"),
+        ),
+        "_build_date": IDE_BUILD_DATE_ATTR,
+        "_git_revision": attr.label(
+            default = Label("//platform/build-scripts/bazel-rules/ij-ide-build-settings:ide_git_revision"),
+            providers = [BuildSettingInfo],
+        ),
+        "_plugin_repository_artifacts_url": attr.label(
+            default = Label("//platform/build-scripts/bazel-rules/ij-ide-build-settings:ide_plugin_repository_artifacts_url"),
+            providers = [BuildSettingInfo],
         ),
         "idea_properties": attr.label(allow_single_file = True, mandatory = True, doc = "The base `idea.properties` that the model names."),
         "common_vm_options": attr.label(
@@ -239,6 +398,18 @@ dist_product_files = rule(
         "idea_properties_out": attr.output(mandatory = True),
         "vmoptions": attr.output(mandatory = True),
         "product_info": attr.output(mandatory = True),
+        "third_party_libraries": attr.label(
+            allow_single_file = [".json"],
+            doc = "The table of the third-party libraries that the plan generator writes for an installer product. It is " +
+                  "`license/third-party-libraries.json`, and the tool renders `license/third-party-libraries.html` from it.",
+        ),
+        "builtin_modules": attr.label(
+            allow_single_file = [".json"],
+            doc = "The file that the IDE command `listBundledPlugins` writes. The tool writes its plugins, plugin aliases, " +
+                  "file extensions and layout into `product-info.json`.",
+        ),
+        "third_party_libraries_html": attr.output(doc = "`license/third-party-libraries.html`. Set it with `third_party_libraries`."),
+        "third_party_libraries_json": attr.output(doc = "`license/third-party-libraries.json`. Set it with `third_party_libraries`."),
         "frontend_vmoptions": attr.output(
             doc = "The vmoptions file of the embedded frontend. Set it when the launch model states `frontendVmOptions`, and only then.",
         ),
@@ -253,6 +424,69 @@ dist_product_files = rule(
         "mac_app_template": attr.label(
             allow_files = True,
             doc = "The macOS app template, `//platform/build-scripts:mac_app_template`. Set it on macOS for a product with `mac_app_files`.",
+        ),
+        "home_files": attr.output_list(
+            doc = "The text files and the icons of the home that the tool writes, each at `home_file_output` of its OS token " +
+                  "and its home path. The action writes those of the target OS, and the rule writes the others empty.",
+        ),
+        "frontend_base_file_name": attr.string(
+            doc = "The base file name of the embedded frontend, from the plan of the frontend. The Linux home then has the " +
+                  "launcher script `bin/<name>.sh` of the frontend, which `home_files` must name.",
+        ),
+        "templates": attr.label_keyed_string_dict(
+            allow_files = True,
+            doc = "The template files of the launch model, each with its `template` key.",
+        ),
+        "home_icons": attr.label_keyed_string_dict(
+            allow_files = True,
+            doc = "The icons of the home of the target OS, each with its roles, as `<release|eap>:<home path>,...`.",
+        ),
+        "_script_templates": attr.label_keyed_string_dict(
+            allow_files = True,
+            default = {"//platform/build-scripts:resources/" + key: key for key in _SCRIPT_TEMPLATES},
+        ),
+        "runtime_module_repository": attr.bool(
+            doc = "The distribution composes the runtime module repository, so the launch names `modules/module-descriptors.dat`. " +
+                  "A platform set of an installer platform sets it.",
+        ),
+        "windows_gui_launcher": attr.label(
+            allow_single_file = [".exe"],
+            doc = "The GUI launcher of the launcher archive. Set it on Windows for a product with `windows_gui_launcher_out`.",
+        ),
+        "windows_gui_launcher_out": attr.output(doc = "The patched GUI launcher, `bin/<base>64.exe`, or `bin/<base>.exe` for a language server."),
+        "windows_console_launcher": attr.label(
+            allow_single_file = [".exe"],
+            doc = "The console launcher of the launcher archive. Set it on Windows for a product with `windows_console_launcher_out`.",
+        ),
+        "windows_console_launcher_out": attr.output(doc = "The patched console launcher, `bin/<base>.exe`."),
+        "frontend_windows_gui_launcher": attr.label(
+            allow_single_file = [".exe"],
+            doc = "The GUI launcher of the launcher archive for the embedded frontend. Set it on Windows with `frontend_windows_gui_launcher_out`.",
+        ),
+        "frontend_windows_gui_launcher_out": attr.output(doc = "The patched GUI launcher of the embedded frontend, `bin/<frontend base>64.exe`."),
+        "frontend_windows_console_launcher": attr.label(
+            allow_single_file = [".exe"],
+            doc = "The console launcher of the launcher archive for the embedded frontend. Set it on Windows with `frontend_windows_console_launcher_out`.",
+        ),
+        "frontend_windows_console_launcher_out": attr.output(doc = "The patched console launcher of the embedded frontend, `bin/<frontend base>.exe`."),
+        "frontend_application_info": attr.label(
+            allow_single_file = [".xml"],
+            doc = "The application info source of the embedded frontend. The application info of the product is its host.",
+        ),
+        "frontend_replacements": attr.string_list(doc = "`ProductProperties.appInfoXmlReplacements` of the embedded frontend as `KEY=VALUE`."),
+        "frontend_product_code": attr.string(doc = "The product code of the embedded frontend, such as `JBC`."),
+        "frontend_windows_launcher_icon": attr.label(
+            allow_single_file = [".ico"],
+            doc = "The icon of the launchers of the embedded frontend in a release build.",
+        ),
+        "frontend_windows_launcher_eap_icon": attr.label(
+            allow_single_file = [".ico"],
+            doc = "The icon of the launchers of the embedded frontend in an EAP build.",
+        ),
+        "windows_resource_header": attr.label(
+            allow_single_file = True,
+            default = Label("@community//native/XPlatLauncher:resources/windows/resource.h"),
+            doc = "The resource header of the native launcher, which names the identifier of the launcher icon.",
         ),
         "platform_payload": attr.label(
             providers = [DistPlatformPayloadInfo],

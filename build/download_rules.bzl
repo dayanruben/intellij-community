@@ -20,6 +20,12 @@ _MANIFEST_HEADER = "intellij-build-downloads\t1"
 # The executable list of an `extracted_download_repo`. See `_executable_files`.
 EXECUTABLE_LIST_NAME = "executables.json"
 
+# The filegroups of an `extracted_download_repo` with the files of `files` that the executable list names as
+# executable, without the links, and as links. Analysis reads them, because an action cannot tell analysis the mode of
+# a file.
+EXECUTABLE_FILES_NAME = "executable_files"
+LINK_FILES_NAME = "link_files"
+
 def write_downloads_repo(repository_ctx, files):
     """Fetches every declared file and materializes the repository the build sees.
 
@@ -155,6 +161,23 @@ def _executable_files(repository_ctx):
         fail("cannot list the executable files of %s: %s" % (repository_ctx.attr.url, result.stderr))
     return sorted([line.removeprefix("./") for line in result.stdout.splitlines() if line])
 
+def _archive_links(repository_ctx):
+    """The links of the extracted archive, each path with its target, or `None` on a Windows host.
+
+    Bazel extracts a link of an archive as a link, but an action reads the file that it names, and the repo contents
+    cache can restore the repository without the link. So the list keeps the links of the archive, as the executable
+    list keeps the modes. `readlink` prints the target as the archive states it.
+    """
+    if repository_ctx.os.name.startswith("windows"):
+        return None
+    result = repository_ctx.execute(["find", ".", "-type", "l", "-exec", "readlink", "{}", ";", "-print"])
+    if result.return_code != 0:
+        fail("cannot list the links of %s: %s" % (repository_ctx.attr.url, result.stderr))
+    lines = result.stdout.splitlines()
+    if len(lines) % 2 != 0:
+        fail("cannot list the links of %s: a link path or target holds a line end" % repository_ctx.attr.url)
+    return {lines[index + 1].removeprefix("./"): lines[index] for index in range(0, len(lines), 2)}
+
 def _extracted_download_repo_impl(repository_ctx):
     urls = [repository_ctx.attr.url]
     result = repository_ctx.download_and_extract(
@@ -166,10 +189,30 @@ def _extracted_download_repo_impl(repository_ctx):
     )
     exported = []
     executables = None
+    executable_files = ""
     if repository_ctx.attr.executable_list:
         executables = _executable_files(repository_ctx)
-        repository_ctx.file(EXECUTABLE_LIST_NAME, json.encode({"executables": executables}) + "\n", executable = False)
+        links = _archive_links(repository_ctx)
+        repository_ctx.file(EXECUTABLE_LIST_NAME, json.encode({"executables": executables, "links": links}) + "\n", executable = False)
         exported.append(EXECUTABLE_LIST_NAME)
+
+        # The filegroups exist on every host, so a query that walks every select branch finds them. On a Windows host
+        # the modes and the links are unknown, so both are empty.
+        executable_files = """
+filegroup(
+    name = "%s",
+    srcs = [path for path in %s if path in files],
+)
+filegroup(
+    name = "%s",
+    srcs = [path for path in %s if path in files],
+)
+""" % (
+            EXECUTABLE_FILES_NAME,
+            repr([path for path in (executables or []) if path not in (links or {})]),
+            LINK_FILES_NAME,
+            repr(sorted((links or {}).keys())),
+        )
     repository_ctx.file(
         "BUILD",
         """
@@ -180,7 +223,7 @@ filegroup(
     name = "files",
     srcs = files,
 )
-""" % (repr(["BUILD", "BUILD.bazel", "REPO.bazel"] + exported + repository_ctx.attr.excludes), repr(exported)),
+""" % (repr(["BUILD", "BUILD.bazel", "REPO.bazel"] + exported + repository_ctx.attr.excludes), repr(exported)) + executable_files,
     )
 
     # A repository with an unknown executable list stays out of the repo contents cache, so a Windows fetch cannot
@@ -198,8 +241,10 @@ extracted_download_repo = repository_rule(
     archive carries, such as `.DS_Store`.
 
     With `executable_list`, the repository also exports its executable list, `executables.json`, apart from
-    `files`. The list names each file that the archive gives an executable mode bit, as `{"executables": [<path>, ...]}`.
-    On a Windows host the value is `null`, and the repository is not reproducible.
+    `files`. The list names each file that the archive gives an executable mode bit, and each link of the archive with its
+    target, as `{"executables": [<path>, ...], "links": {<path>: <target>, ...}}`. On a Windows host both values are
+    `null`, and the repository is not reproducible. The `executable_files` filegroup holds the files of `files` that
+    the list names as executable, without the links, and `link_files` holds the links. On a Windows host both are empty.
     """,
     implementation = _extracted_download_repo_impl,
     environ = [DEFAULT_CANONICAL_ID_ENV],

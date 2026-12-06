@@ -78,6 +78,9 @@ fn render(model: &LaunchModel, application_info: &ApplicationInfo, platform: &st
         build_number: "263.SNAPSHOT",
         build_date: "",
         core_class_path: None,
+        git_revision: None,
+        plugin_repository_artifacts_url: None,
+        builtin_modules: None,
     };
     let bundle = model.mac_bundle.as_ref().unwrap();
     render_mac_bundle(
@@ -189,6 +192,9 @@ fn the_year_is_the_year_of_the_pinned_build_date() {
         build_number: "263.1",
         build_date: "",
         core_class_path: None,
+        git_revision: None,
+        plugin_repository_artifacts_url: None,
+        builtin_modules: None,
     };
     let bundle = model.mac_bundle.as_ref().unwrap();
     let platform = parse_platform("darwin_aarch64").unwrap();
@@ -289,6 +295,9 @@ fn the_template_must_hold_one_info_plist() {
         build_number: "263.SNAPSHOT",
         build_date: "",
         core_class_path: None,
+        git_revision: None,
+        plugin_repository_artifacts_url: None,
+        builtin_modules: None,
     };
     let bundle = model.mac_bundle.as_ref().unwrap();
     let platform = parse_platform("darwin_aarch64").unwrap();

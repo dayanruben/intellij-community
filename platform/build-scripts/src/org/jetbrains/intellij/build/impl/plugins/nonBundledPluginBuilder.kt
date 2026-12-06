@@ -223,15 +223,8 @@ private fun buildNonBundledPlugins(
           json = json,
         )
 
-        if (isPluginValidationEnabled && pluginBuildResult.mainModule != "intellij.air.plugin") {
-          spanBuilder("plugin validation").use { span ->
-            if (Files.notExists(destFile)) {
-              span.addEvent("doesn't exist, skipped", Attributes.of(AttributeKey.stringKey("path"), destFile.invariantSeparatorsPathString))
-            }
-            else {
-              validatePlugin(file = destFile, span = span, context = context)
-            }
-          }
+        if (isPluginValidationEnabled) {
+          validatePublishedPlugin(file = destFile, mainModule = pluginBuildResult.mainModule, context = context)
         }
       }
 
@@ -264,25 +257,31 @@ private fun buildNonBundledPlugins(
   }
 
   if (prepareCustomPluginRepository) {
-    val list = pluginSpecs.sortedBy { it.pluginZip }
-    if (list.isNotEmpty()) {
-      tasks.fork("generate plugin repository meta file") {
-        generatePluginRepositoryMetaFile(pluginSpecs = list, targetDir = context.nonBundledPlugins, buildNumber = context.buildNumber)
-      }
-    }
-
-    val pluginsToBePublished = list.filter { it.pluginZip.startsWith(context.nonBundledPluginsToBePublished) }
-    if (pluginsToBePublished.isNotEmpty()) {
-      tasks.fork("generate plugin repository meta file for the published plugins") {
-        generatePluginRepositoryMetaFile(pluginSpecs = pluginsToBePublished, targetDir = context.nonBundledPluginsToBePublished, buildNumber = context.buildNumber)
-      }
+    tasks.fork("generate plugin repository meta files") {
+      writeCustomPluginRepositories(pluginSpecs = pluginSpecs, context = context)
     }
   }
 
   return mappings
 }
 
-private fun readPluginVersion(pluginXml: ByteArray): String? {
+/**
+ * Writes `plugins.xml` of the custom plugin repository: one in [BuildContext.nonBundledPlugins] for every plugin of
+ * [pluginSpecs], and one in [BuildContext.nonBundledPluginsToBePublished] for the plugins whose zip is in that directory.
+ */
+internal fun writeCustomPluginRepositories(pluginSpecs: Collection<PluginRepositorySpec>, context: BuildContext) {
+  val list = pluginSpecs.sortedBy { it.pluginZip }
+  if (list.isNotEmpty()) {
+    generatePluginRepositoryMetaFile(pluginSpecs = list, targetDir = context.nonBundledPlugins, buildNumber = context.buildNumber)
+  }
+
+  val pluginsToBePublished = list.filter { it.pluginZip.startsWith(context.nonBundledPluginsToBePublished) }
+  if (pluginsToBePublished.isNotEmpty()) {
+    generatePluginRepositoryMetaFile(pluginSpecs = pluginsToBePublished, targetDir = context.nonBundledPluginsToBePublished, buildNumber = context.buildNumber)
+  }
+}
+
+internal fun readPluginVersion(pluginXml: ByteArray): String? {
   return readXmlAsModel(pluginXml).getChild("version")?.content
 }
 
@@ -404,7 +403,7 @@ private fun archivePlugin(
   }
 }
 
-private fun buildKeymapPlugins(targetDir: Path, context: BuildContext): List<Pair<Path, ByteArray>> {
+internal fun buildKeymapPlugins(targetDir: Path, context: BuildContext): List<Pair<Path, ByteArray>> {
   val keymapDir = context.paths.communityHomeDir.resolve("platform/platform-resources/src/keymaps")
   Files.createDirectories(targetDir)
   return spanBuilder("build keymap plugins").use {
@@ -424,7 +423,7 @@ private fun buildKeymapPlugins(targetDir: Path, context: BuildContext): List<Pai
 /**
  * Builds a blockmap and hash files for a plugin.
  */
-private fun buildBlockMap(file: Path, json: JSON) {
+internal fun buildBlockMap(file: Path, json: JSON) {
   val algorithm = "SHA-256"
   val bytes = Files.newInputStream(file).use { input ->
     json.asBytes(BlockMap(input, algorithm))
@@ -440,6 +439,25 @@ private fun buildBlockMap(file: Path, json: JSON) {
   Files.newInputStream(file).use { input ->
     Files.newOutputStream(hashFile, *W_CREATE_NEW.toTypedArray()).use { output ->
       json.write(FileHash(input, algorithm), output)
+    }
+  }
+}
+
+/**
+ * Validates the archive [file] of the published plugin of [mainModule] with the plugin structure checks and
+ * [org.jetbrains.intellij.build.ProductProperties.validatePlugin], and reports each problem as a build problem. The Air
+ * plugin is not validated. A missing archive is skipped.
+ */
+internal fun validatePublishedPlugin(file: Path, mainModule: String, context: BuildContext) {
+  if (mainModule == "intellij.air.plugin") {
+    return
+  }
+  spanBuilder("plugin validation").use { span ->
+    if (Files.notExists(file)) {
+      span.addEvent("doesn't exist, skipped", Attributes.of(AttributeKey.stringKey("path"), file.invariantSeparatorsPathString))
+    }
+    else {
+      validatePlugin(file = file, span = span, context = context)
     }
   }
 }
