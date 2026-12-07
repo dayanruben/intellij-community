@@ -14,18 +14,18 @@ import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiManager
 import com.intellij.psi.PsiNamedElement
 import com.intellij.psi.SmartPsiFileRange
-import com.intellij.psi.createSmartFileRange
 import com.intellij.psi.impl.light.LightElement
 import com.intellij.refactoring.listeners.RefactoringEventData
 import com.intellij.refactoring.modplan.rename.ModPlanRenameOptions
 import com.intellij.refactoring.modplan.rename.ModPlanRenameProvider
 import com.intellij.refactoring.modplan.rename.ModPlanRenameProvider.ElementsForRename
-import com.intellij.refactoring.modplan.rename.ModPlanRenameProvider.SubjectUsage
 import com.intellij.refactoring.modplan.rename.ModPlanRenameProvider.Substitution
 import com.intellij.refactoring.modplan.rename.ModPlanRenameProviderBase
 import com.intellij.refactoring.modplan.rename.ModPlanRenameRefactoring
+import com.intellij.refactoring.rename.CollisionUsageInfo
 import com.intellij.refactoring.rename.RenameInputValidator
 import com.intellij.refactoring.rename.RenameInputValidatorEx
+import com.intellij.refactoring.rename.UnresolvableCollisionUsageInfo
 import com.intellij.refactoring.rename.naming.AutomaticRenamer
 import com.intellij.refactoring.rename.naming.AutomaticRenamerFactory
 import com.intellij.testFramework.DumbModeTestUtils
@@ -58,6 +58,9 @@ class ModPlanRenameEngineTest {
 
   /** What the fake provider was called with, in the order of the calls. */
   private val log = ArrayList<String>()
+
+  /** The usages that the fake provider returned, in the order of the calls. */
+  private val foundUsages = ArrayList<UsageInfo>()
 
   private inner class FakeProvider(
     private val applicable: (PsiElement) -> Boolean,
@@ -99,50 +102,34 @@ class ModPlanRenameEngineTest {
       val newName = elementsForRename.newNameOf(subject) ?: return chainBuilder.passValue(elementsForRename)
       log.add("prepare ${nameOf(element)} to $newName")
       return chainBuilder.passValue(alsoRenamed(element).fold(elementsForRename) { prepared, related ->
-        prepared.plus(ElementsForRename.of(SymbolPointer.of(related), newName + "2"))
+        prepared.plus(SymbolPointer.of(related), newName + "2")
       })
     }
 
-    override fun findUsages(subject: SymbolPointer, elementsForRename: ElementsForRename, request: ModPlanRequest): List<SubjectUsage> {
-      val element = subject.element()
-      if (element != null && elementsForRename.newNameOf(subject) != null) log.add("search ${nameOf(element)}")
-      return element?.let(usagesOf).orEmpty().map { usage -> FakeUsage(usage, usage.createSmartFileRange()) } +
-             element?.let(collisionsOf).orEmpty().map { usage -> FakeUsage(usage, usage.createSmartFileRange(), SubjectUsage.CollisionKind.RESOLVABLE) } +
-             element?.let(usagesWithoutPlaceOf).orEmpty().map { usage -> FakeUsage(usage, null) }
-    }
-
-    override fun renamers(
-      subject: SymbolPointer,
-      elementsForRename: ElementsForRename,
-      factories: List<AutomaticRenamerFactory>,
-      usages: List<SubjectUsage>,
-    ): List<AutomaticRenamer> {
+    override fun findUsages(subject: SymbolPointer, elementsForRename: ElementsForRename, request: ModPlanRequest): List<UsageInfo> {
       val element = subject.element() ?: return emptyList()
-      val newName = elementsForRename.newNameOf(subject) ?: return emptyList()
-      log.add("renamers ${nameOf(element)} with ${usages.size}")
-      return factories.filter { it.isApplicable(element) }.map { it.createRenamer(element, newName, emptyList()) }
+      if (elementsForRename.newNameOf(subject) != null) log.add("search ${nameOf(element)}")
+      val usages = usagesOf(element).map { usage -> UsageInfo(usage) } +
+                   collisionsOf(element).map { usage -> CollisionUsageInfo(usage, element) } +
+                   usagesWithoutPlaceOf(element).map { usage ->
+                     object : UnresolvableCollisionUsageInfo(usage, element) {
+                       override fun getDescription(): String = "A collision that no edit resolves"
+                     }
+                   }
+      foundUsages.addAll(usages)
+      return usages
     }
 
-    override fun analyze(subject: SymbolPointer, elementsForRename: ElementsForRename, keptUsages: List<SubjectUsage>): ModPlanAnalysisResult {
+    override fun analyze(subject: SymbolPointer, elementsForRename: ElementsForRename, keptUsages: List<UsageInfo>): ModPlanAnalysisResult {
       val element = subject.element()
       val newName = elementsForRename.newNameOf(subject)
       if (element == null || newName == null) return ModPlanAnalysisResult.Refused(ModPlanAnalysisResult.RefusedReason.NOT_APPLICABLE)
       log.add("edits ${nameOf(element)} to $newName with ${keptUsages.size}")
       val result = edits(element, newName)
       if (result !is ModPlanAnalysisResult.Found) return result
-      val usageEdits = keptUsages.map { (it as FakeUsage).element }.distinct().map { ModPlanEdit.delete(it) }
+      val usageEdits = keptUsages.mapNotNull { it.element }.distinct().map { ModPlanEdit.delete(it) }
       return ModPlanAnalysisResult.Found(result.edits + usageEdits, result.conflicts)
     }
-  }
-
-  private class FakeUsage(
-    val element: PsiElement,
-    private val place: SmartPsiFileRange?,
-    private val collisionKind: SubjectUsage.CollisionKind? = null,
-  ) : SubjectUsage {
-    override fun place(): SmartPsiFileRange? = place
-
-    override fun collisionKind(): SubjectUsage.CollisionKind? = collisionKind
   }
 
   /** An element that is gone once [isGone] is set, as an element that a write deletes. */
@@ -187,13 +174,13 @@ class ModPlanRenameEngineTest {
       elementsForRename: ElementsForRename,
     ): ModPlanChain<ElementsForRename> {
       val newName = elementsForRename.newNameOf(subject) ?: return chainBuilder.passValue(elementsForRename)
-      return chainBuilder.passValue(elementsForRename.plus(ElementsForRename.of(SymbolPointer.of(related), newName + "3")))
+      return chainBuilder.passValue(elementsForRename.plus(SymbolPointer.of(related), newName + "3"))
     }
 
-    override fun findUsages(subject: SymbolPointer, elementsForRename: ElementsForRename, request: ModPlanRequest): List<SubjectUsage> =
+    override fun findUsages(subject: SymbolPointer, elementsForRename: ElementsForRename, request: ModPlanRequest): List<UsageInfo> =
       throw AssertionError("findUsages of a provider that is not the owner")
 
-    override fun analyze(subject: SymbolPointer, elementsForRename: ElementsForRename, keptUsages: List<SubjectUsage>): ModPlanAnalysisResult =
+    override fun analyze(subject: SymbolPointer, elementsForRename: ElementsForRename, keptUsages: List<UsageInfo>): ModPlanAnalysisResult =
       throw AssertionError("analyze of a provider that is not the owner")
   }
 
@@ -206,10 +193,10 @@ class ModPlanRenameEngineTest {
     override fun substituteRequest(chainBuilder: ModPlanChainBuilder, subject: SymbolPointer, newName: String): ModPlanChain<Substitution?> =
       throw AssertionError("substituteRequest of a legacy only owner")
 
-    override fun findUsages(subject: SymbolPointer, elementsForRename: ElementsForRename, request: ModPlanRequest): List<SubjectUsage> =
+    override fun findUsages(subject: SymbolPointer, elementsForRename: ElementsForRename, request: ModPlanRequest): List<UsageInfo> =
       throw AssertionError("findUsages of a legacy only owner")
 
-    override fun analyze(subject: SymbolPointer, elementsForRename: ElementsForRename, keptUsages: List<SubjectUsage>): ModPlanAnalysisResult =
+    override fun analyze(subject: SymbolPointer, elementsForRename: ElementsForRename, keptUsages: List<UsageInfo>): ModPlanAnalysisResult =
       throw AssertionError("analyze of a legacy only owner")
   }
 
@@ -221,12 +208,12 @@ class ModPlanRenameEngineTest {
       log.add("prepare $name ${nameOf(element)}")
     }
 
-    override fun usagesOf(element: PsiElement, newName: String, request: ModPlanRequest, renamed: Map<PsiElement, String>): List<UsageInfo> =
+    override fun findUsagesOf(element: PsiElement, newName: String, request: ModPlanRequest, renamed: Map<PsiElement, String>): List<UsageInfo> =
       emptyList()
   }
 
   /** A factory of the renamers of [target]. Its renamer renames [related] to `related.txt`, or renames nothing if it is null. */
-  private class FakeRenamerFactory(private val target: PsiElement, private val related: PsiNamedElement?) : AutomaticRenamerFactory {
+  private inner class FakeRenamerFactory(private val target: PsiElement, private val related: PsiNamedElement?) : AutomaticRenamerFactory {
     override fun isApplicable(element: PsiElement): Boolean = element == target
 
     override fun getOptionName(): String? = null
@@ -236,8 +223,9 @@ class ModPlanRenameEngineTest {
     override fun setEnabled(enabled: Boolean) {
     }
 
-    override fun createRenamer(element: PsiElement, newName: String, usages: Collection<UsageInfo>): AutomaticRenamer =
-      object : AutomaticRenamer() {
+    override fun createRenamer(element: PsiElement, newName: String, usages: Collection<UsageInfo>): AutomaticRenamer {
+      log.add("renamers ${nameOf(element)} with ${usages.size}")
+      return object : AutomaticRenamer() {
         override fun getElements(): List<PsiNamedElement> = listOfNotNull(related)
 
         override fun getNewName(namedElement: PsiNamedElement): String? = if (namedElement == related) { "related.txt" } else { null }
@@ -250,6 +238,7 @@ class ModPlanRenameEngineTest {
 
         override fun entityName(): String = "Related"
       }
+    }
   }
 
   private fun installRenamerFactories(vararg factories: AutomaticRenamerFactory) {
@@ -764,6 +753,7 @@ class ModPlanRenameEngineTest {
       inBackground { withoutExcluded.writeEvents.get() }.beforeData!!.getUserData(RefactoringEventData.USAGE_INFOS_KEY)!!
 
     assertThat(usagesOfAllPlan.map { it.virtualFile }).containsExactlyInAnyOrder(keptUsage.virtualFile, excludedUsage.virtualFile)
+    assertTrue(usagesOfAllPlan.size == foundUsages.size && usagesOfAllPlan.all { reported -> foundUsages.any { it === reported } })
     assertEquals(listOf(keptUsage.virtualFile), usagesOfPlanWithoutExcluded.map { it.virtualFile })
   }
 

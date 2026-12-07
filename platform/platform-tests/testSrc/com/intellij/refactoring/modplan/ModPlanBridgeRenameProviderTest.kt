@@ -27,7 +27,6 @@ import com.intellij.refactoring.modplan.rename.ModPlanBridgeRenameProvider
 import com.intellij.refactoring.modplan.rename.ModPlanRenameOptions
 import com.intellij.refactoring.modplan.rename.ModPlanRenameProvider
 import com.intellij.refactoring.modplan.rename.ModPlanRenameProvider.ElementsForRename
-import com.intellij.refactoring.modplan.rename.ModPlanRenameProvider.SubjectUsage
 import com.intellij.refactoring.modplan.rename.ModPlanRenameRefactoring
 import com.intellij.refactoring.modplan.rename.ModPlanWritableUsageInfo
 import com.intellij.refactoring.rename.BindablePsiReference
@@ -90,14 +89,14 @@ class ModPlanBridgeRenameProviderTest {
   /** The provider of the files with [extraUsagesOf] after the usages that the legacy search finds. */
   private class ExtraUsagesFileProvider(private val extraUsagesOf: (PsiElement) -> List<UsageInfo>)
     : ModPlanBridgeRenameProvider(RenamePsiFileProcessor()) {
-    override fun usagesOf(element: PsiElement, newName: String, request: ModPlanRequest, renamed: Map<PsiElement, String>): List<UsageInfo> =
-      super.usagesOf(element, newName, request, renamed) + extraUsagesOf(element)
+    override fun findUsagesOf(element: PsiElement, newName: String, request: ModPlanRequest, renamed: Map<PsiElement, String>): List<UsageInfo> =
+      super.findUsagesOf(element, newName, request, renamed) + extraUsagesOf(element)
   }
 
   /** The provider of the files with a conflict of the new name for each element that it analyzes. */
   private class NameConflictFileProvider :
     ModPlanBridgeRenameProvider(RenamePsiFileProcessor()) {
-    override fun nameConflicts(element: PsiElement, newName: String, renamed: Map<PsiElement, String>): MultiMap<PsiElement, String> =
+    override fun findNameConflicts(element: PsiElement, newName: String, renamed: Map<PsiElement, String>): MultiMap<PsiElement, String> =
       MultiMap<PsiElement, String>().apply { putValue(element, "name conflict of ${(element as PsiFile).name}") }
   }
 
@@ -318,7 +317,7 @@ class ModPlanBridgeRenameProviderTest {
     val (analysisOfTarget, analysisOfOther) = inBackground {
       val targetSubject = SymbolPointer.of(target)
       val otherSubject = SymbolPointer.of(other)
-      val elementsForRename = ElementsForRename.of(targetSubject, "renamed.txt").plus(ElementsForRename.of(otherSubject, "other2.txt"))
+      val elementsForRename = ElementsForRename.of(targetSubject, "renamed.txt").plus(otherSubject, "other2.txt")
       listOf(provider.analyze(targetSubject, elementsForRename, emptyList()),
              provider.analyze(otherSubject, elementsForRename, emptyList()))
     }
@@ -326,21 +325,5 @@ class ModPlanBridgeRenameProviderTest {
     assertEquals(listOf("name conflict of target.txt"),
                  (analysisOfTarget as ModPlanAnalysisResult.Found).conflicts.conflicts.flatMap { it.messages })
     assertThat((analysisOfOther as ModPlanAnalysisResult.Found).conflicts.conflicts).isEmpty()
-  }
-
-  @Test
-  fun testUsageThatTheProviderDidNotFindIsNotSupported() {
-    val target = myFixture.addFileToProject("target.txt", "t")
-    val fileProvider = ModPlanRenameProvider.EP_NAME.findExtensionOrFail(RenamePsiFileProcessor.ModPlanRenamePsiFileProvider::class.java)
-    val foreignUsage = object : SubjectUsage {
-      override fun place(): SmartPsiFileRange? = null
-    }
-
-    val analysis = inBackground {
-      val subject = SymbolPointer.of(target)
-      fileProvider.analyze(subject, ElementsForRename.of(subject, "renamed.txt"), listOf(foreignUsage))
-    }
-
-    assertEquals(ModPlanAnalysisResult.RefusedReason.NOT_SUPPORTED, (analysis as ModPlanAnalysisResult.Refused).reason)
   }
 }

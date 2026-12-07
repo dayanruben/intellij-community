@@ -1,7 +1,6 @@
 // Copyright 2000-2026 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package org.jetbrains.intellij.build.impl
 
-import com.intellij.openapi.util.SystemInfoRt
 import com.intellij.openapi.util.io.NioFiles
 import com.intellij.platform.bazel.runfiles.BazelRunfiles
 import com.intellij.platform.buildScripts.concurrency.taskScope
@@ -33,6 +32,7 @@ import org.jetbrains.intellij.build.impl.projectStructureMapping.ModuleOutputEnt
 import org.jetbrains.intellij.build.impl.projectStructureMapping.ProjectLibraryEntry
 import org.jetbrains.intellij.build.impl.sbom.SoftwareBillOfMaterialsImpl
 import org.jetbrains.intellij.build.io.ZipEntryProcessorResult
+import org.jetbrains.intellij.build.io.copyDir
 import org.jetbrains.intellij.build.io.readZipFile
 import org.jetbrains.intellij.build.io.runProcess
 import org.jetbrains.intellij.build.telemetry.TraceManager.spanBuilder
@@ -42,7 +42,6 @@ import tools.jackson.jr.ob.JSON
 import java.nio.channels.FileChannel
 import java.nio.file.FileVisitResult
 import java.nio.file.Files
-import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.StandardCopyOption
@@ -66,13 +65,14 @@ private const val LAUNCH_PROPERTY_PREFIX = "intellij.build.bazel.dist.launch."
 /** The prefix of the system property with the `$(rlocationpath)` of the content of the export of one platform, see [BazelDistContent]. */
 private const val CONTENT_PROPERTY_PREFIX = "intellij.build.bazel.dist.content."
 
+/** The prefix of the system property with the `$(rlocationpath)` of the `.tar.gz` of the export of one Linux platform. */
+private const val LINUX_ARCHIVE_PROPERTY_PREFIX = "intellij.build.bazel.dist.linux.archive."
+
 /** The system property with the `$(rlocationpath)` of the plugin index of the published plugins. */
 private const val PLUGIN_INDEX_PROPERTY = "intellij.build.bazel.dist.plugin.index"
 
-/** The system property with the `$(rlocationpath)` of the output of the Bazel run of `listBundledPlugins`. */
-private const val BUILTIN_MODULES_PROPERTY = "intellij.build.bazel.dist.builtin.modules"
-/** The prefix of the system properties with the `$(rlocationpath)` of the artifact directory of each ZKM run of Bazel, see [publishScrambleArtifacts]. */
-private const val SCRAMBLE_ARTIFACTS_PROPERTY_PREFIX = "intellij.build.bazel.dist.zkm.artifacts."
+/** The system property with the `$(rlocationpath)` of the artifact directory of Bazel, see [publishBazelArtifacts]. */
+private const val ARTIFACTS_PROPERTY = "intellij.build.bazel.dist.artifacts"
 
 /** The name of the directory of a macOS app that holds the IDE home. */
 private const val MAC_HOME_DIR_NAME = "Contents"
@@ -82,7 +82,8 @@ private const val MAC_HOME_DIR_NAME = "Contents"
  *
  * [export] is the export directory `<name>.dist`. [layout] is `local-layout.json` of the local launch `<name>_launch` of the
  * same distribution. It holds the modes and the links of the files of the export. [content] is the runtime module repository
- * layout of the export, see [readBazelDistContent].
+ * layout of the export, see [readBazelDistContent]. [linuxArchive] is the `.tar.gz` of a Linux export, which Bazel writes, or
+ * `null` for another OS.
  */
 @ApiStatus.Internal
 class BazelDistExport(
@@ -92,6 +93,7 @@ class BazelDistExport(
   @JvmField val export: Path,
   @JvmField val layout: Path,
   @JvmField val content: Path,
+  @JvmField val linuxArchive: Path? = null,
 )
 
 /**
@@ -99,9 +101,8 @@ class BazelDistExport(
  *
  * [distTool] is the `dist` tool of the build. It stages a home and writes the plugin repository. [pluginIndex] is the plugin
  * index of the published plugins, or `null` when the build publishes no plugin. [pluginRoot] holds the packages of the main
- * repository in the runfiles, and the pools of the index below them. [builtinModules] is the output of the Bazel run of
- * `listBundledPlugins`, whose lists `product-info.json` of each export holds, or `null`. [scrambleArtifacts] are the
- * artifact directories of the ZKM runs of Bazel, empty when Bazel scrambles nothing.
+ * repository in the runfiles, and the pools of the index below them. [artifacts] is the artifact directory of Bazel, or
+ * `null`: the files that the build publishes beside the installers, with their artifact names.
  */
 @ApiStatus.Internal
 class BazelDistInstallerInputs(
@@ -109,29 +110,8 @@ class BazelDistInstallerInputs(
   @JvmField val distTool: Path,
   @JvmField val pluginIndex: Path?,
   @JvmField val pluginRoot: Path?,
-  @JvmField val builtinModules: Path? = null,
-  @JvmField val scrambleArtifacts: List<Path> = emptyList(),
+  @JvmField val artifacts: Path? = null,
 )
-
-/**
- * A file that the installer step fetches at build time and writes into each staged home. The installer step is the only
- * producer of such a file, so the Bazel export does not hold its fresh content.
- */
-@ApiStatus.Internal
-sealed interface StagedHomeData {
-  /** The file [relativePath] of the home with [content]. [relativePath] is relative to the home, with `/` as the separator. */
-  class HomeFile(@JvmField val relativePath: String, @JvmField val content: ByteArray) : StagedHomeData
-
-  /** The entry [entryName] of the jar [jarRelativePath] of the home with [content]. The entry replaces an entry of the same name. */
-  class JarEntry(@JvmField val jarRelativePath: String, @JvmField val entryName: String, @JvmField val content: ByteArray) : StagedHomeData
-
-  /**
-   * The files of [sourceDir] in place of the files of the directory [relativeDir] of the home. Each regular file of that
-   * directory takes the bytes of the file of the same name in [sourceDir], which must exist, and keeps its mode. A home
-   * without the directory gets nothing, because the set of files differs per platform.
-   */
-  class DirectoryFiles(@JvmField val relativeDir: String, @JvmField val sourceDir: Path) : StagedHomeData
-}
 
 /**
  * The platform token of [os] and [arch] in the names of the Bazel distributions and of the system properties, for example
@@ -150,8 +130,8 @@ internal fun bazelDistPlatform(os: OsFamily, arch: JvmArchitecture): String {
 /**
  * Reads the [BazelDistInstallerInputs] from the system properties of a `bazel run` target.
  *
- * Each property holds a `$(rlocationpath)`. An export is optional per platform, and the launch metadata and the content of an
- * export are required. The plugin index, the built-in modules and the ZKM artifacts are optional.
+ * Each property holds a `$(rlocationpath)`. An export is optional per platform. The launch metadata and the content of an
+ * export are required, and so is the archive of a Linux export. The plugin index and the artifact directory are optional.
  */
 @ApiStatus.Internal
 fun readBazelDistInstallerInputs(): BazelDistInstallerInputs {
@@ -165,6 +145,14 @@ fun readBazelDistInstallerInputs(): BazelDistInstallerInputs {
     val content = requireNotNull(System.getProperty(CONTENT_PROPERTY_PREFIX + platform)) {
       "The property $EXPORT_PROPERTY_PREFIX$platform is set, and $CONTENT_PROPERTY_PREFIX$platform is not"
     }
+    val linuxArchive = if (os == OsFamily.LINUX) {
+      requireNotNull(System.getProperty(LINUX_ARCHIVE_PROPERTY_PREFIX + platform)) {
+        "The property $EXPORT_PROPERTY_PREFIX$platform is set, and $LINUX_ARCHIVE_PROPERTY_PREFIX$platform is not"
+      }
+    }
+    else {
+      null
+    }
     BazelDistExport(
       os = os,
       arch = arch,
@@ -172,6 +160,7 @@ fun readBazelDistInstallerInputs(): BazelDistInstallerInputs {
       export = BazelRunfiles.resolveRunfilePath(export),
       layout = localLayoutFile(BazelRunfiles.resolveRunfilePath(launch)),
       content = BazelRunfiles.resolveRunfilePath(content),
+      linuxArchive = linuxArchive?.let { BazelRunfiles.resolveRunfilePath(it) },
     )
   }
   val pluginIndexLocation = System.getProperty(PLUGIN_INDEX_PROPERTY)
@@ -181,9 +170,7 @@ fun readBazelDistInstallerInputs(): BazelDistInstallerInputs {
     distTool = distTool,
     pluginIndex = pluginIndex,
     pluginRoot = pluginIndex?.let { runfilesRepositoryRoot(file = it, rlocationPath = pluginIndexLocation) },
-    builtinModules = System.getProperty(BUILTIN_MODULES_PROPERTY)?.let { BazelRunfiles.resolveRunfilePath(it) },
-    scrambleArtifacts = System.getProperties().stringPropertyNames().filter { it.startsWith(SCRAMBLE_ARTIFACTS_PROPERTY_PREFIX) }.sorted()
-      .map { BazelRunfiles.resolveRunfilePath(System.getProperty(it)) },
+    artifacts = System.getProperty(ARTIFACTS_PROPERTY)?.let { BazelRunfiles.resolveRunfilePath(it) },
   )
 }
 
@@ -228,40 +215,30 @@ private class StagedHome(
  *
  * The steps run in this order:
  * 1. the steps of every distribution build, see [prepareDistributionBuild];
- * 2. a staged home for each export in its OS and architecture directory, by `dist stage-home`;
- * 3. the data that the installer step fetches at build time: `bin/brokenPlugins.db` and [additionalHomeData];
- * 4. the built-in modules of the Bazel run of `listBundledPlugins` as a build artifact; the export holds them in
- *    `product-info.json` already, and the searchable options in its jars;
- * 5. the artifacts of the ZKM runs of Bazel; the exports and the plugin pools hold the scrambled jars already;
- * 6. the published plugins and their repository, by `dist plugin-repository`;
- * 7. the signing of the natives inside the jars, once per jar content, and of the Windows natives outside `bin`;
- * 8. the installers of each home, the software bill of materials, the sources archive and the Maven artifacts.
+ * 2. a staged home for each export in its OS and architecture directory, by `dist stage-home`; the export holds the final
+ *    bytes, also `bin/brokenPlugins.db` and the IJent executables that a CI build gives to Bazel;
+ * 3. the files of the artifact directory of Bazel, such as the built-in modules and the ZKM logs, see [publishBazelArtifacts];
+ * 4. the published plugins and their repository, by `dist plugin-repository`;
+ * 5. the signing of the natives inside the jars, once per jar content, and of the Windows natives outside `bin`;
+ * 6. the installers of each macOS and Windows home, the Linux archive of Bazel with its signed checksums, the software bill
+ *    of materials, the sources archive and the Maven artifacts.
  *
- * The steps 3-7 change the jars of the homes, so the installers come last. The build of each other product keeps
- * [buildDistributions].
+ * The step 5 changes the jars of the macOS and Windows homes, so their installers come last. The Linux archive holds the jars
+ * of the export, see [LinuxDistributionBuilder.publishBazelArchive]. Bazel checks each export for junk files. The
+ * build of each other product keeps [buildDistributions].
  */
 @ApiStatus.Internal
 fun buildDistributionsFromBazelDist(
   context: BuildContext,
   inputs: BazelDistInstallerInputs = readBazelDistInstallerInputs(),
-  additionalHomeData: (BuildContext) -> List<StagedHomeData> = { emptyList() },
 ): Unit = block("build distributions from Bazel dist") {
   prepareDistributionBuild(context)
 
   val homes = stageHomes(inputs, context)
-  val hostHome = homes.firstOrNull { it.os == OsFamily.currentOs && it.arch == JvmArchitecture.currentJvmArch }
-  val homeData = spanBuilder("fetch the data of the installer step").use {
-    listOfNotNull(fetchBrokenPluginsData(context)) + additionalHomeData(context)
-  }
-  writeStagedHomeData(homes = homes.map { it.home }, data = homeData, tempDir = context.paths.tempDir)
 
-  publishBuiltinModules(context = context, builtinModules = inputs.builtinModules)
+  publishBazelArtifacts(context = context, artifacts = inputs.artifacts)
 
   val platformLayout = context.distributionState().platformLayout
-  publishScrambleArtifacts(inputs = inputs, context = context)
-  if (hostHome != null) {
-    checkClassFiles(root = hostHome.home, isDistAll = true, context = context)
-  }
 
   signNativesInHomeJars(context = context, homes = homes)
 
@@ -276,12 +253,8 @@ fun buildDistributionsFromBazelDist(
         }
       }
     }
-    if (context.productProperties.generateLibraryLicensesTable) {
-      publishThirdPartyLibraryTable(homes = homes, context = context)
-    }
 
     val distributions = buildArtifactsFromHomes(context, homes)
-    lookForJunkFiles(context = context, paths = homes.map { it.dir })
 
     fork("generate software bill of materials") {
       context.executeStep(spanBuilder("generate software bill of materials"), SoftwareBillOfMaterials.STEP_ID) {
@@ -333,118 +306,20 @@ private fun stageHomes(inputs: BazelDistInstallerInputs, context: BuildContext):
   }
 }
 
-/** The fresh `bin/brokenPlugins.db` of the build number, or `null` when the build skips the step or has no data. */
-private fun fetchBrokenPluginsData(context: BuildContext): StagedHomeData? {
-  return context.executeStep(spanBuilder("build broken plugin list").setAttribute("buildNumber", context.fullBuildNumber), BuildOptions.BROKEN_PLUGINS_LIST_STEP) {
-    buildBrokenPlugins(currentBuildString = context.fullBuildNumber, isInDevelopmentMode = context.options.isInDevelopmentMode, session = context.httpSession)
-      ?.let { StagedHomeData.HomeFile(relativePath = "bin/brokenPlugins.db", content = it) }
-  }
-}
-
 /**
- * Writes [data] into each home of [homes]. A [StagedHomeData.HomeFile] replaces the file of the home, and a
- * [StagedHomeData.JarEntry] replaces the entry of the jar. The jar and the entry must exist.
+ * Copies the artifact directory of Bazel [artifacts] into the artifact directory of the build: the built-in modules of the
+ * Bazel run of `listBundledPlugins`, the third-party table, and the artifacts of the ZKM runs of Bazel. The files have their
+ * artifact names already, see `light_installer_artifacts` of `build/light_installers.bzl`.
  */
-internal fun writeStagedHomeData(homes: List<Path>, data: List<StagedHomeData>, tempDir: Path) {
-  if (data.isEmpty()) {
+private fun publishBazelArtifacts(context: BuildContext, artifacts: Path?) {
+  if (artifacts == null) {
+    Span.current().addEvent("no Bazel artifacts to publish")
     return
   }
-
-  spanBuilder("write the data of the installer step").setAttribute("homeCount", homes.size.toLong()).use {
-    Files.createDirectories(tempDir)
-    val entryFiles = LinkedHashMap<StagedHomeData.JarEntry, Path>()
-    try {
-      for (item in data) {
-        if (item is StagedHomeData.JarEntry) {
-          entryFiles.put(item, Files.createTempFile(tempDir, "staged-home-entry", null).also { Files.write(it, item.content) })
-        }
-      }
-
-      for (home in homes) {
-        for (item in data) {
-          when (item) {
-            is StagedHomeData.HomeFile -> {
-              val file = home.resolve(item.relativePath)
-              Files.createDirectories(file.parent)
-              Files.write(file, item.content)
-            }
-            is StagedHomeData.DirectoryFiles -> replaceDirectoryFiles(dir = home.resolve(item.relativeDir), sourceDir = item.sourceDir)
-            is StagedHomeData.JarEntry -> {
-              val jar = home.resolve(item.jarRelativePath)
-              check(Files.isRegularFile(jar)) { "The home $home has no jar ${item.jarRelativePath}" }
-              check(hasZipEntry(jar, item.entryName)) { "The jar $jar has no entry ${item.entryName}" }
-              copyZipReplacing(origin = jar, entries = mapOf(item.entryName to entryFiles.getValue(item)), lastModifiedTimeInSeconds = null)
-            }
-          }
-        }
-      }
-    }
-    finally {
-      for (file in entryFiles.values) {
-        Files.deleteIfExists(file)
-      }
-    }
-  }
-}
-
-private fun replaceDirectoryFiles(dir: Path, sourceDir: Path) {
-  if (!Files.isDirectory(dir)) {
-    return
-  }
-  val files = Files.newDirectoryStream(dir).use { stream -> stream.filter { Files.isRegularFile(it, LinkOption.NOFOLLOW_LINKS) }.sorted() }
-  for (file in files) {
-    val source = sourceDir.resolve(file.fileName.toString())
-    check(Files.isRegularFile(source)) { "The directory $sourceDir has no file ${file.fileName} for $file" }
-    val permissions = if (SystemInfoRt.isUnix) Files.getPosixFilePermissions(file) else null
-    Files.copy(source, file, StandardCopyOption.REPLACE_EXISTING)
-    if (permissions != null) {
-      Files.setPosixFilePermissions(file, permissions)
-    }
-  }
-}
-
-private fun hasZipEntry(zip: Path, entryName: String): Boolean {
-  var found = false
-  readZipFile(zip) { name, _ ->
-    if (name == entryName) {
-      found = true
-      ZipEntryProcessorResult.STOP
-    }
-    else {
-      ZipEntryProcessorResult.CONTINUE
-    }
-  }
-  return found
-}
-
-/**
- * Publishes [builtinModules], the output of the Bazel run of `listBundledPlugins`, as `<product code>-builtinModules.json`, the
- * artifact of [buildProvidedModuleList].
- */
-private fun publishBuiltinModules(context: BuildContext, builtinModules: Path?) {
-  if (builtinModules == null) {
-    Span.current().addEvent("no built-in modules to publish")
-    return
-  }
-  val artifact = context.paths.artifactDir.resolve("${context.applicationInfo.productCode}-builtinModules.json")
-  Files.createDirectories(artifact.parent)
-  Files.copy(builtinModules, artifact, StandardCopyOption.REPLACE_EXISTING)
-  context.notifyArtifactBuilt(artifact)
-}
-
-/**
- * Copies the files of each artifact directory of the ZKM runs of Bazel into the artifact directory of the build: the ZKM
- * logs with the change log in `scramble-logs/`, the jars before the run in `unscrambled/`, and `internalUtilities.zip`. The
- * build of the scripts publishes the same files when it scrambles.
- */
-private fun publishScrambleArtifacts(inputs: BazelDistInstallerInputs, context: BuildContext) {
-  for (dir in inputs.scrambleArtifacts) {
-    Files.walk(dir).use { stream ->
-      for (file in stream.filter { Files.isRegularFile(it) }.toList()) {
-        val target = context.paths.artifactDir.resolve(dir.relativize(file).invariantSeparatorsPathString)
-        Files.createDirectories(target.parent)
-        Files.copy(file, target, StandardCopyOption.REPLACE_EXISTING)
-      }
+  val artifactDir = context.paths.artifactDir
+  for (file in copyDir(sourceDir = artifacts, targetDir = artifactDir, overwrite = true)) {
+    if (file.parent == artifactDir) {
+      context.notifyArtifactBuilt(file)
     }
   }
 }
@@ -786,7 +661,8 @@ private fun runPluginRepository(
 
 /**
  * Builds the artifacts of each home, see [OsSpecificDistributionBuilder.buildArtifactsFromHome]. A Windows home first gets
- * the signatures of its natives outside `bin`.
+ * the signatures of its natives outside `bin`. A Linux home publishes the archive of Bazel, see
+ * [LinuxDistributionBuilder.publishBazelArchive].
  */
 private fun buildArtifactsFromHomes(context: BuildContext, homes: List<StagedHome>): List<DistributionForOsTaskResult> {
   return context.executeStep(spanBuilder("build OS-specific distributions from the staged homes"), BuildOptions.OS_SPECIFIC_DISTRIBUTIONS_STEP) {
@@ -805,7 +681,13 @@ private fun buildArtifactsFromHomes(context: BuildContext, homes: List<StagedHom
               signWindowsBinariesOutsideBin(home.home, context)
             }
           }
-          builder.buildArtifactsFromHome(home.home, home.arch)
+          if (builder is LinuxDistributionBuilder) {
+            val archive = checkNotNull(home.export.linuxArchive) { "The Linux export $home has no archive" }
+            builder.publishBazelArchive(archive = archive, home = home.home, arch = home.arch)
+          }
+          else {
+            builder.buildArtifactsFromHome(home.home, home.arch)
+          }
           // the home, not `Contents` of the app on macOS: the software bill of materials names each file relative to it
           DistributionForOsTaskResult(builder = builder, arch = home.arch, libc = home.export.libc, outDir = home.home)
         }
@@ -814,21 +696,6 @@ private fun buildArtifactsFromHomes(context: BuildContext, homes: List<StagedHom
     // `executeStep` joins its task scope, so the step returns the tasks
     tasks
   }?.map { it.get() } ?: emptyList()
-}
-
-/**
- * Publishes `license/third-party-libraries.{html,json}` of the first home as the third-party table artifacts of the build.
- * The distribution plan declares these files in each export, and the files are the same in each home.
- */
-private fun publishThirdPartyLibraryTable(homes: List<StagedHome>, context: BuildContext) {
-  val home = homes.firstOrNull()?.home ?: return
-  val artifactNamePrefix = context.productProperties.getBaseArtifactName(context)
-  Files.createDirectories(context.paths.artifactDir)
-  for (extension in listOf("html", "json")) {
-    val artifact = context.paths.artifactDir.resolve("$artifactNamePrefix-third-party-libraries.$extension")
-    Files.copy(home.resolve("license/third-party-libraries.$extension"), artifact, StandardCopyOption.REPLACE_EXISTING)
-    context.notifyArtifactBuilt(artifact)
-  }
 }
 
 /**

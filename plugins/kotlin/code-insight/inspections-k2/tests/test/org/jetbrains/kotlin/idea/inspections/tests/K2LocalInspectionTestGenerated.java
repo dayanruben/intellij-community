@@ -28400,6 +28400,31 @@ public abstract class K2LocalInspectionTestGenerated extends AbstractK2LocalInsp
             runTest("../../../idea/tests/testData/inspectionsLocal/kotlinUnreachableCode/aliasedTodoCallNoWarn.kt");
         }
 
+        @TestMetadata("nothingArgumentAfterReachable.kt")
+        public void testNothingArgumentAfterReachable() throws Exception {
+            runTest("../../../idea/tests/testData/inspectionsLocal/kotlinUnreachableCode/nothingArgumentAfterReachable.kt");
+        }
+
+        @TestMetadata("nothingArgumentError.kt")
+        public void testNothingArgumentError() throws Exception {
+            runTest("../../../idea/tests/testData/inspectionsLocal/kotlinUnreachableCode/nothingArgumentError.kt");
+        }
+
+        @TestMetadata("nothingArgumentInInitializer.kt")
+        public void testNothingArgumentInInitializer() throws Exception {
+            runTest("../../../idea/tests/testData/inspectionsLocal/kotlinUnreachableCode/nothingArgumentInInitializer.kt");
+        }
+
+        @TestMetadata("nothingArgumentNamed.kt")
+        public void testNothingArgumentNamed() throws Exception {
+            runTest("../../../idea/tests/testData/inspectionsLocal/kotlinUnreachableCode/nothingArgumentNamed.kt");
+        }
+
+        @TestMetadata("nothingArgumentThrow.kt")
+        public void testNothingArgumentThrow() throws Exception {
+            runTest("../../../idea/tests/testData/inspectionsLocal/kotlinUnreachableCode/nothingArgumentThrow.kt");
+        }
+
         @TestMetadata("qualifiedTodoCallNoWarn.kt")
         public void testQualifiedTodoCallNoWarn() throws Exception {
             runTest("../../../idea/tests/testData/inspectionsLocal/kotlinUnreachableCode/qualifiedTodoCallNoWarn.kt");
@@ -30504,6 +30529,16 @@ public abstract class K2LocalInspectionTestGenerated extends AbstractK2LocalInsp
             runTest("../../../idea/tests/testData/inspectionsLocal/incompleteDestructuringInspection/basic2.kt");
         }
 
+        @TestMetadata("dataClassNameBasedShortForm.kt")
+        public void testDataClassNameBasedShortForm() throws Exception {
+            runTest("../../../idea/tests/testData/inspectionsLocal/incompleteDestructuringInspection/dataClassNameBasedShortForm.kt");
+        }
+
+        @TestMetadata("dataClassNameBasedShortFormNameConflict.kt")
+        public void testDataClassNameBasedShortFormNameConflict() throws Exception {
+            runTest("../../../idea/tests/testData/inspectionsLocal/incompleteDestructuringInspection/dataClassNameBasedShortFormNameConflict.kt");
+        }
+
         @TestMetadata("empty.kt")
         public void testEmpty() throws Exception {
             runTest("../../../idea/tests/testData/inspectionsLocal/incompleteDestructuringInspection/empty.kt");
@@ -30547,6 +30582,11 @@ public abstract class K2LocalInspectionTestGenerated extends AbstractK2LocalInsp
         @TestMetadata("underscore.kt")
         public void testUnderscore() throws Exception {
             runTest("../../../idea/tests/testData/inspectionsLocal/incompleteDestructuringInspection/underscore.kt");
+        }
+
+        @TestMetadata("valueClassNameBased.kt")
+        public void testValueClassNameBased() throws Exception {
+            runTest("../../../idea/tests/testData/inspectionsLocal/incompleteDestructuringInspection/valueClassNameBased.kt");
         }
     }
 

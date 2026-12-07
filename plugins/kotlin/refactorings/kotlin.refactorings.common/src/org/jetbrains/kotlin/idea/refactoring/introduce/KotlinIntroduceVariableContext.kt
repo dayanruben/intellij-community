@@ -10,6 +10,7 @@ import com.intellij.psi.SmartPsiElementPointer
 import com.intellij.psi.createSmartPointer
 import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.psi.util.parents
+import com.intellij.util.containers.ContainerUtil
 import com.intellij.util.containers.addIfNotNull
 import org.jetbrains.kotlin.idea.base.psi.moveInsideParenthesesAndReplaceWith
 import org.jetbrains.kotlin.idea.base.psi.safeDeparenthesize
@@ -35,12 +36,9 @@ import org.jetbrains.kotlin.psi.KtWhenEntry
 import org.jetbrains.kotlin.psi.NotNullablePsiCopyableUserDataProperty
 import org.jetbrains.kotlin.psi.psiUtil.getStrictParentOfType
 import org.jetbrains.kotlin.psi.psiUtil.isLambdaOutsideParentheses
-import org.jetbrains.kotlin.utils.addToStdlib.firstIsInstance
 import org.jetbrains.kotlin.utils.exceptions.checkWithAttachment
 import org.jetbrains.kotlin.utils.exceptions.errorWithAttachment
 import org.jetbrains.kotlin.utils.exceptions.withPsiEntry
-import org.jetbrains.kotlin.utils.sure
-import org.jetbrains.kotlin.utils.zipIfSizesAreEqual
 
 abstract class KotlinIntroduceVariableContext(
     project: Project,
@@ -73,7 +71,7 @@ abstract class KotlinIntroduceVariableContext(
     ) {
         if (commonContainer !is KtDeclarationWithBody) return runRefactoring(expression, commonContainer, commonParent, allReplaces)
 
-        commonContainer.bodyExpression.sure { "Original body is not found: $commonContainer" }
+        if (commonContainer.bodyExpression == null) throw AssertionError("Original body is not found: $commonContainer")
 
         expression.substringContextOrThis.putCopyableUserData(EXPRESSION_KEY, true)
         for (replace in allReplaces) {
@@ -88,7 +86,8 @@ abstract class KotlinIntroduceVariableContext(
             ?.getSubstringExpressionOrThis(expression)
         val newCommonParent = newCommonContainer?.findElementByCopyableDataAndClearIt(COMMON_PARENT_KEY)
         val newAllReplaces = newCommonContainer?.findExpressionsByCopyableDataAndClearIt(REPLACE_KEY)
-            ?.zipIfSizesAreEqual(allReplaces)
+            ?.takeIf { it.size == allReplaces.size }
+            ?.zip(allReplaces)
             ?.map { (newReplace, originalReplace) -> newReplace.getSubstringExpressionOrThis(originalReplace) }
 
         if (newExpression != null && newCommonParent != null && newAllReplaces != null) {
@@ -125,7 +124,7 @@ abstract class KotlinIntroduceVariableContext(
         result = result.removeTemplateEntryBracesIfPossible()
 
         if (addToReferences) {
-            references.addIfNotNull(SmartPointerManager.createPointer(result))
+            ContainerUtil.addIfNotNull(references, SmartPointerManager.createPointer(result))
         }
 
         if (isActualExpression) {
@@ -242,7 +241,7 @@ abstract class KotlinIntroduceVariableContext(
                 }
                 emptyBody = anchor.replace(emptyBody) as KtBlockExpression
             }
-            property = emptyBody.children.firstIsInstance<KtDeclaration>()
+            property = emptyBody.children.firstNotNullOf { it as? KtDeclaration }
 
             if (commonContainer is KtContainerNode) {
                 if (commonContainer.parent is KtIfExpression) {

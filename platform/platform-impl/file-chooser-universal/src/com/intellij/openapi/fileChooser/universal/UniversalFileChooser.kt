@@ -31,6 +31,7 @@ import com.intellij.openapi.fileChooser.FileSaverDescriptor
 import com.intellij.openapi.fileChooser.NioFileChooserDialog
 import com.intellij.openapi.fileChooser.PathChooserDialog
 import com.intellij.openapi.fileChooser.PathValidationException
+import com.intellij.openapi.fileChooser.impl.FileChooserUsageCollector
 import com.intellij.openapi.fileChooser.impl.FileChooserUtil
 import com.intellij.openapi.fileChooser.universal.UniversalFileChooser.Panel
 import com.intellij.openapi.fileChooser.universal.UniversalFileChooser.toVirtualFile
@@ -191,7 +192,7 @@ object UniversalFileChooser {
 
     override fun getDimensionServiceKey(): String? = if (persistLocation) "UniversalFileChooserDialog" else null
 
-    override fun choose(project: Project?, vararg toSelect: VirtualFile?): Array<out VirtualFile?> {
+    override fun choose(project: Project?, vararg toSelect: VirtualFile?): Array<out VirtualFile> {
       val explicit = toSelect.firstOrNull()?.let { toNioPathForPreselect(it) }
       val chosen = chooseWithValidation(explicit) ?: return emptyArray()
       return chosen.toArray(VirtualFile.EMPTY_ARRAY)
@@ -259,6 +260,11 @@ object UniversalFileChooser {
 
     override fun getPreferredFocusedComponent(): JComponent? =
       if (::mainPanel.isInitialized) mainPanel.getPreferredFocusedComponent() else null
+
+    override fun show() {
+      super.show()
+      FileChooserUsageCollector.log(this, descriptor, getSelectedFiles())
+    }
 
     fun getSelectedFiles(): List<Path> = mainPanel.getSelectedFiles()
 

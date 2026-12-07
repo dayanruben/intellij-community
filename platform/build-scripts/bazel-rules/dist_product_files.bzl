@@ -1,6 +1,7 @@
 """The launch files of a product, rendered by the tool `product-files` from the launch model of the product."""
 
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
+load("//platform/build-scripts/bazel-rules/ij-ide-build-settings:defs.bzl", "INSTALLER_STAMPS_ATTRS", "installer_stamps_execution_requirements")
 load(":dist_build_date.bzl", "DIST_PINNED_BUILD_DATE_IN_SECONDS", "IDE_BUILD_DATE_ATTR", "ide_build_date_in_seconds")
 load(":dist_content.bzl", "DistPlatformPayloadInfo")
 load(":dist_tool_info.bzl", "dist_tool_inputs")
@@ -279,6 +280,16 @@ def _dist_product_files_impl(ctx):
     if ctx.file.builtin_modules:
         args.add("--builtin-modules=" + ctx.file.builtin_modules.path)
         inputs.append(ctx.file.builtin_modules)
+    broken_plugins = []
+    lists = ctx.files.broken_plugins
+    if len(lists) > 1:
+        fail("%s: broken_plugins must give one file or none, got %s" % (ctx.label, lists), attr = "broken_plugins")
+    if lists:
+        broken_plugins.append(ctx.actions.declare_file(ctx.label.name + "/brokenPlugins.db"))
+        args.add("--broken-plugins=" + lists[0].path)
+        args.add("--broken-plugins-out=" + broken_plugins[0].path)
+        inputs.append(lists[0])
+        outputs.extend(broken_plugins)
     plugin_repository_artifacts_url = ctx.attr._plugin_repository_artifacts_url[BuildSettingInfo].value
     if plugin_repository_artifacts_url:
         args.add("--plugin-repository-artifacts-url=" + plugin_repository_artifacts_url)
@@ -310,10 +321,11 @@ def _dist_product_files_impl(ctx):
         arguments = [args],
         inputs = inputs,
         outputs = outputs,
+        execution_requirements = installer_stamps_execution_requirements(ctx),
         mnemonic = "DistProductFiles",
         progress_message = "Rendering the launch files of %{label}",
     )
-    return [DefaultInfo(files = depset(outputs))]
+    return [DefaultInfo(files = depset(outputs)), OutputGroupInfo(broken_plugins = depset(broken_plugins))]
 
 dist_product_files = rule(
     doc = """Renders `build.txt`, `bin/idea.properties`, the vmoptions file and `product-info.json` of a product.
@@ -334,6 +346,9 @@ dist_product_files = rule(
 
     With `builtin_modules`, the action also reads the file of the IDE command `listBundledPlugins`. `product-info.json`
     then states `bundledPlugins`, `modules`, `fileExtensions` and `layout` from it, as production merges them.
+
+    With a file of `broken_plugins`, the action also writes `brokenPlugins.db` for the full build number of `build.txt`, as
+    `buildBrokenPlugins` does. The output group `broken_plugins` holds it, and it is empty without the file.
 
     The rule also writes the home files of the build scripts: the scripts of `bin`, `Install-Linux-tar.txt`, the template
     files of the launch model and the icons of the home. `home_files` declares them for each OS token, and the action
@@ -407,6 +422,11 @@ dist_product_files = rule(
             allow_single_file = [".json"],
             doc = "The file that the IDE command `listBundledPlugins` writes. The tool writes its plugins, plugin aliases, " +
                   "file extensions and layout into `product-info.json`.",
+        ),
+        "broken_plugins": attr.label(
+            allow_files = True,
+            doc = "The Marketplace list `brokenPlugins.json`, or a filegroup without a file. `@broken_plugins//:list` gives " +
+                  "the list that a CI build provides.",
         ),
         "third_party_libraries_html": attr.output(doc = "`license/third-party-libraries.html`. Set it with `third_party_libraries`."),
         "third_party_libraries_json": attr.output(doc = "`license/third-party-libraries.json`. Set it with `third_party_libraries`."),
@@ -493,5 +513,5 @@ dist_product_files = rule(
             doc = "The platform payload of the distribution, for its core classpath. Set it for a classic-loader launch, and only then. " +
                   "A modular-loader launch states `platform-loader.jar` in the launch model.",
         ),
-    },
+    } | INSTALLER_STAMPS_ATTRS,
 )

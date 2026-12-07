@@ -91,7 +91,6 @@ import com.intellij.codeInsight.daemon.impl.quickfix.RemoveParameterListFix;
 import com.intellij.codeInsight.daemon.impl.quickfix.RemoveQualifierFix;
 import com.intellij.codeInsight.daemon.impl.quickfix.RemoveUnusedParameterFix;
 import com.intellij.codeInsight.daemon.impl.quickfix.RemoveUnusedVariableFix;
-import com.intellij.codeInsight.daemon.impl.quickfix.RenameElementFix;
 import com.intellij.codeInsight.daemon.impl.quickfix.RenameFileModCommand;
 import com.intellij.codeInsight.daemon.impl.quickfix.RenameToIgnoredFix;
 import com.intellij.codeInsight.daemon.impl.quickfix.RenameWrongRefFix;
@@ -161,6 +160,7 @@ import com.intellij.lang.java.request.CreateMethodFromUsage;
 import com.intellij.modcommand.ActionContext;
 import com.intellij.modcommand.ModCommand;
 import com.intellij.modcommand.ModCommandAction;
+import com.intellij.modcommand.ModCommandService;
 import com.intellij.modcommand.ModPsiUpdater;
 import com.intellij.modcommand.Presentation;
 import com.intellij.modcommand.PsiBasedModCommandAction;
@@ -591,11 +591,11 @@ public final class QuickFixFactoryImpl extends QuickFixFactory {
 
   @Override
   public @NotNull LocalQuickFixAndIntentionActionOnPsiElement createRenameElementFix(@NotNull PsiNamedElement element, @NotNull String newName) {
-    return new RenameElementFix(element, newName);
+    return ModCommandService.getInstance().wrapToLocalQuickFixAndIntentionActionOnPsiElement(new ModPlanRenameFix(element, newName), element);
   }
 
   @Override
-  public @NotNull ModCommandAction createModPlanRenameFix(@NotNull PsiNamedElement element, @NotNull String newName) {
+  public @NotNull ModCommandAction createModCommandRenameFix(@NotNull PsiNamedElement element, @NotNull String newName) {
     return new ModPlanRenameFix(element, newName);
   }
 

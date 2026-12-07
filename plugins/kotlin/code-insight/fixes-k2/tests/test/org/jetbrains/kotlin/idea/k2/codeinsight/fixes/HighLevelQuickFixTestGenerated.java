@@ -3985,6 +3985,39 @@ public abstract class HighLevelQuickFixTestGenerated extends AbstractHighLevelQu
         }
 
         @RunWith(JUnit3RunnerWithInners.class)
+        @TestMetadata("../../../idea/tests/testData/quickfix/contextParameter/addNameToContextArgument")
+        public static class AddNameToContextArgument extends AbstractHighLevelQuickFixTest {
+            private void runTest(String testDataFilePath) throws Exception {
+                KotlinTestUtils.runTest(this::doTest, this, testDataFilePath);
+            }
+
+            @TestMetadata("afterValueArgument.kt")
+            public void testAfterValueArgument() throws Exception {
+                runTest("../../../idea/tests/testData/quickfix/contextParameter/addNameToContextArgument/afterValueArgument.kt");
+            }
+
+            @TestMetadata("contextParameterOnly.kt")
+            public void testContextParameterOnly() throws Exception {
+                runTest("../../../idea/tests/testData/quickfix/contextParameter/addNameToContextArgument/contextParameterOnly.kt");
+            }
+
+            @TestMetadata("noContextParameter.kt")
+            public void testNoContextParameter() throws Exception {
+                runTest("../../../idea/tests/testData/quickfix/contextParameter/addNameToContextArgument/noContextParameter.kt");
+            }
+
+            @TestMetadata("notEnabledLanguageFeature.kt")
+            public void testNotEnabledLanguageFeature() throws Exception {
+                runTest("../../../idea/tests/testData/quickfix/contextParameter/addNameToContextArgument/notEnabledLanguageFeature.kt");
+            }
+
+            @TestMetadata("typeMismatch.kt")
+            public void testTypeMismatch() throws Exception {
+                runTest("../../../idea/tests/testData/quickfix/contextParameter/addNameToContextArgument/typeMismatch.kt");
+            }
+        }
+
+        @RunWith(JUnit3RunnerWithInners.class)
         @TestMetadata("../../../idea/tests/testData/quickfix/contextParameter/existingContext")
         public static class ExistingContext extends AbstractHighLevelQuickFixTest {
             private void runTest(String testDataFilePath) throws Exception {
@@ -10465,6 +10498,11 @@ public abstract class HighLevelQuickFixTestGenerated extends AbstractHighLevelQu
             runTest("../../../idea/tests/testData/quickfix/inlineClass/typedEqualsNoReturnType.kt");
         }
 
+        @TestMetadata("typedEqualsNullCheck.kt")
+        public void testTypedEqualsNullCheck() throws Exception {
+            runTest("../../../idea/tests/testData/quickfix/inlineClass/typedEqualsNullCheck.kt");
+        }
+
         @TestMetadata("typedEqualsOtherTypeCheck.kt")
         public void testTypedEqualsOtherTypeCheck() throws Exception {
             runTest("../../../idea/tests/testData/quickfix/inlineClass/typedEqualsOtherTypeCheck.kt");
@@ -10473,6 +10511,11 @@ public abstract class HighLevelQuickFixTestGenerated extends AbstractHighLevelQu
         @TestMetadata("typedEqualsParameterName.kt")
         public void testTypedEqualsParameterName() throws Exception {
             runTest("../../../idea/tests/testData/quickfix/inlineClass/typedEqualsParameterName.kt");
+        }
+
+        @TestMetadata("typedEqualsSafeCall.kt")
+        public void testTypedEqualsSafeCall() throws Exception {
+            runTest("../../../idea/tests/testData/quickfix/inlineClass/typedEqualsSafeCall.kt");
         }
 
         @TestMetadata("typedEqualsSafeCast.kt")

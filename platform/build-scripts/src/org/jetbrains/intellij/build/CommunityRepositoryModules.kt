@@ -78,6 +78,7 @@ fun getCommunityRepositoryPlugins(): PersistentList<PluginLayout> {
       spec.bundlingRestrictions.supportedOs = persistentListOf(OsFamily.WINDOWS)
     },
     CommunityKotlinPluginBuilder.kotlinPlugin(),
+    CommunityKotlinPluginBuilder.kotlinScriptingPlugin(),
     // The relative paths below (`lib/maven3`, `lib/intellij.maven.server3`, ...) are a runtime contract, not an
     // internal packaging detail: the Maven plugin reads them back at runtime through
     // `MavenClasspathBuilder.addMavenServerLibraries` and `MavenDistributionsCache.resolveEmbeddedMavenHome`.
@@ -830,7 +831,7 @@ private const val JSERIALCOMM_NATIVE_HASH: String = "9a7813435b79aa2e23c7f2a78f1
 
 /** The URL of the jSerialComm native zip the serial-monitor plugin unpacks into `bin/`. */
 private fun jSerialCommDownloadUrl(): String =
-  "https://cache-redirector.jetbrains.com/files/p/ij/intellij-build-dependencies/jSerialComm/$JSERIALCOMM_NATIVE_HASH/jSerialComm.zip"
+  "https://cache-redirector.jetbrains.com/files/ij/intellij-build-dependencies/jSerialComm/$JSERIALCOMM_NATIVE_HASH/jSerialComm.zip"
 
 /** The native jSerialComm archive unpacked into the serial-monitor plugin's `bin/`. */
 private fun jSerialCommLayoutAssetSpec(): LayoutAssetSpec {

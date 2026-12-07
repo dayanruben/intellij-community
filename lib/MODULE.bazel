@@ -4159,20 +4159,6 @@ http_file(
 )
 
 http_file(
-    name = "org_jetbrains_kotlin-kotlin-compiler-cli-for-ide-2_5_20-dev-6958_http",
-    downloaded_file_path = "kotlin-compiler-cli-for-ide-2.5.20-dev-6958.jar",
-    sha256 = "f0eec635ec0728f049042a28aaa8340b278878d0754edae8669605a22a9d7180",
-    url = "https://cache-redirector.jetbrains.com/maven/ultimate-public/org/jetbrains/kotlin/kotlin-compiler-cli-for-ide/2.5.20-dev-6958/kotlin-compiler-cli-for-ide-2.5.20-dev-6958.jar",
-)
-
-http_file(
-    name = "org_jetbrains_kotlin-kotlin-compiler-cli-for-ide-2_5_20-dev-6958-sources_http",
-    downloaded_file_path = "kotlin-compiler-cli-for-ide-2.5.20-dev-6958-sources.jar",
-    sha256 = "2b5ba582cfe6160ad8e69a7679c80bb6691495d89b974f2de08de7f96621a483",
-    url = "https://cache-redirector.jetbrains.com/maven/ultimate-public/org/jetbrains/kotlin/kotlin-compiler-cli-for-ide/2.5.20-dev-6958/kotlin-compiler-cli-for-ide-2.5.20-dev-6958-sources.jar",
-)
-
-http_file(
     name = "org_jetbrains_kotlin-kotlin-compiler-tests-for-ide-2_5_20-dev-6958_http",
     downloaded_file_path = "kotlin-compiler-tests-for-ide-2.5.20-dev-6958.jar",
     sha256 = "6bf5a83ab6789f3b7fda0505a573e561e30c804261a2eb5d81065d3dfa6414e7",
@@ -9094,48 +9080,6 @@ http_file(
 )
 
 http_file(
-    name = "org_jetbrains_kotlin-analysis-api-k2-for-ide-2_5_20-dev-6958_http",
-    downloaded_file_path = "analysis-api-k2-for-ide-2.5.20-dev-6958.jar",
-    sha256 = "384e6e42cb8b832db003f053e33168fb8e656d4ac8db55e8e3a0522f7b1156e3",
-    url = "https://cache-redirector.jetbrains.com/maven/ultimate-public/org/jetbrains/kotlin/analysis-api-k2-for-ide/2.5.20-dev-6958/analysis-api-k2-for-ide-2.5.20-dev-6958.jar",
-)
-
-http_file(
-    name = "org_jetbrains_kotlin-analysis-api-k2-for-ide-2_5_20-dev-6958-sources_http",
-    downloaded_file_path = "analysis-api-k2-for-ide-2.5.20-dev-6958-sources.jar",
-    sha256 = "f2d45116fb930543ff17856d4fb16ef1f2da7f74068f9fee4bb7de305f55a4a4",
-    url = "https://cache-redirector.jetbrains.com/maven/ultimate-public/org/jetbrains/kotlin/analysis-api-k2-for-ide/2.5.20-dev-6958/analysis-api-k2-for-ide-2.5.20-dev-6958-sources.jar",
-)
-
-http_file(
-    name = "org_jetbrains_kotlin-analysis-api-for-ide-2_5_20-dev-6958_http",
-    downloaded_file_path = "analysis-api-for-ide-2.5.20-dev-6958.jar",
-    sha256 = "ec1295cdbff635b4fae8dbe4d8a4cb725926f792fd3983cd1a1cd37af71827d1",
-    url = "https://cache-redirector.jetbrains.com/maven/ultimate-public/org/jetbrains/kotlin/analysis-api-for-ide/2.5.20-dev-6958/analysis-api-for-ide-2.5.20-dev-6958.jar",
-)
-
-http_file(
-    name = "org_jetbrains_kotlin-analysis-api-for-ide-2_5_20-dev-6958-sources_http",
-    downloaded_file_path = "analysis-api-for-ide-2.5.20-dev-6958-sources.jar",
-    sha256 = "2940fe642a841a63214d056e0c445e8463be8c2ea1d330bc7ead126805c18d86",
-    url = "https://cache-redirector.jetbrains.com/maven/ultimate-public/org/jetbrains/kotlin/analysis-api-for-ide/2.5.20-dev-6958/analysis-api-for-ide-2.5.20-dev-6958-sources.jar",
-)
-
-http_file(
-    name = "org_jetbrains_kotlin-analysis-api-platform-interface-for-ide-2_5_20-dev-6958_http",
-    downloaded_file_path = "analysis-api-platform-interface-for-ide-2.5.20-dev-6958.jar",
-    sha256 = "afb845f45a49376508b4e36a629517e33d62fcddddcb1db2073bde23aafd55d5",
-    url = "https://cache-redirector.jetbrains.com/maven/ultimate-public/org/jetbrains/kotlin/analysis-api-platform-interface-for-ide/2.5.20-dev-6958/analysis-api-platform-interface-for-ide-2.5.20-dev-6958.jar",
-)
-
-http_file(
-    name = "org_jetbrains_kotlin-analysis-api-platform-interface-for-ide-2_5_20-dev-6958-sources_http",
-    downloaded_file_path = "analysis-api-platform-interface-for-ide-2.5.20-dev-6958-sources.jar",
-    sha256 = "8592c852ca902e2eba5bd6ec7121e6b9599f5c805ef887b72b75c7c8fe9d3b83",
-    url = "https://cache-redirector.jetbrains.com/maven/ultimate-public/org/jetbrains/kotlin/analysis-api-platform-interface-for-ide/2.5.20-dev-6958/analysis-api-platform-interface-for-ide-2.5.20-dev-6958-sources.jar",
-)
-
-http_file(
     name = "org_jetbrains_kotlin-assignment-compiler-plugin-for-ide-2_5_20-dev-6958_http",
     downloaded_file_path = "assignment-compiler-plugin-for-ide-2.5.20-dev-6958.jar",
     sha256 = "0f405709a3bdf76eee361fad052537e1189a44c1be6dd078d90d96230ab3fa57",
@@ -9178,45 +9122,157 @@ http_file(
 )
 
 http_file(
-    name = "org_jetbrains_kotlin-kotlin-compiler-common-for-ide-2_5_20-dev-6958_http",
-    downloaded_file_path = "kotlin-compiler-common-for-ide-2.5.20-dev-6958.jar",
-    sha256 = "80de7b901c002852940f635da7ed2f0cc82c2931cdd3b0baf589cd7a058b055d",
-    url = "https://cache-redirector.jetbrains.com/maven/ultimate-public/org/jetbrains/kotlin/kotlin-compiler-common-for-ide/2.5.20-dev-6958/kotlin-compiler-common-for-ide-2.5.20-dev-6958.jar",
+    name = "org_jetbrains_kotlin-kotlin-analysis-api-fir-diagnostics-2_5_20-dev-6958_http",
+    downloaded_file_path = "kotlin-analysis-api-fir-diagnostics-2.5.20-dev-6958.jar",
+    sha256 = "c543ccd8f5ab80945ce42c2e0f5d7d9a4ca519a947b1371de0a396bf9d5e57b5",
+    url = "https://cache-redirector.jetbrains.com/maven/ultimate-public/org/jetbrains/kotlin/kotlin-analysis-api-fir-diagnostics/2.5.20-dev-6958/kotlin-analysis-api-fir-diagnostics-2.5.20-dev-6958.jar",
 )
 
 http_file(
-    name = "org_jetbrains_kotlin-kotlin-compiler-common-for-ide-2_5_20-dev-6958-sources_http",
-    downloaded_file_path = "kotlin-compiler-common-for-ide-2.5.20-dev-6958-sources.jar",
-    sha256 = "b7f4c6c3945b42c4377900b7e57be060e4f651679149b87fbd92d601f72087bd",
-    url = "https://cache-redirector.jetbrains.com/maven/ultimate-public/org/jetbrains/kotlin/kotlin-compiler-common-for-ide/2.5.20-dev-6958/kotlin-compiler-common-for-ide-2.5.20-dev-6958-sources.jar",
+    name = "org_jetbrains_kotlin-kotlin-analysis-api-fir-diagnostics-2_5_20-dev-6958-sources_http",
+    downloaded_file_path = "kotlin-analysis-api-fir-diagnostics-2.5.20-dev-6958-sources.jar",
+    sha256 = "bd5f44f641474b0dbd3b97052bd34a2df78740a00ec8c891b12b036ee0f4e241",
+    url = "https://cache-redirector.jetbrains.com/maven/ultimate-public/org/jetbrains/kotlin/kotlin-analysis-api-fir-diagnostics/2.5.20-dev-6958/kotlin-analysis-api-fir-diagnostics-2.5.20-dev-6958-sources.jar",
 )
 
 http_file(
-    name = "org_jetbrains_kotlin-kotlin-compiler-fir-for-ide-2_5_20-dev-6958_http",
-    downloaded_file_path = "kotlin-compiler-fir-for-ide-2.5.20-dev-6958.jar",
-    sha256 = "11a7a0c5177292bb061310dd56d6d5fdb4f668d62d4bc2a63dda6b761542f04a",
-    url = "https://cache-redirector.jetbrains.com/maven/ultimate-public/org/jetbrains/kotlin/kotlin-compiler-fir-for-ide/2.5.20-dev-6958/kotlin-compiler-fir-for-ide-2.5.20-dev-6958.jar",
+    name = "org_jetbrains_kotlin-kotlin-analysis-api-implementation-cli-options-2_5_20-dev-6958_http",
+    downloaded_file_path = "kotlin-analysis-api-implementation-cli-options-2.5.20-dev-6958.jar",
+    sha256 = "0214cc3686fe1e5f2bd654602bc15ec97082d72984e15a3a52e371b6cd4f49db",
+    url = "https://cache-redirector.jetbrains.com/maven/ultimate-public/org/jetbrains/kotlin/kotlin-analysis-api-implementation-cli-options/2.5.20-dev-6958/kotlin-analysis-api-implementation-cli-options-2.5.20-dev-6958.jar",
 )
 
 http_file(
-    name = "org_jetbrains_kotlin-kotlin-compiler-fir-for-ide-2_5_20-dev-6958-sources_http",
-    downloaded_file_path = "kotlin-compiler-fir-for-ide-2.5.20-dev-6958-sources.jar",
-    sha256 = "32c796fac89d9fea2457d11e2609b2ec00e58fc5a66f5836f5ce68ba5cbd37f7",
-    url = "https://cache-redirector.jetbrains.com/maven/ultimate-public/org/jetbrains/kotlin/kotlin-compiler-fir-for-ide/2.5.20-dev-6958/kotlin-compiler-fir-for-ide-2.5.20-dev-6958-sources.jar",
+    name = "org_jetbrains_kotlin-kotlin-analysis-api-implementation-cli-options-2_5_20-dev-6958-sources_http",
+    downloaded_file_path = "kotlin-analysis-api-implementation-cli-options-2.5.20-dev-6958-sources.jar",
+    sha256 = "453cc0cb0ab625e0b2bd248a7a8d6ccd64f04c6f60456d38b9ec80276bbbbe9f",
+    url = "https://cache-redirector.jetbrains.com/maven/ultimate-public/org/jetbrains/kotlin/kotlin-analysis-api-implementation-cli-options/2.5.20-dev-6958/kotlin-analysis-api-implementation-cli-options-2.5.20-dev-6958-sources.jar",
 )
 
 http_file(
-    name = "org_jetbrains_kotlin-kotlin-compiler-ir-for-ide-2_5_20-dev-6958_http",
-    downloaded_file_path = "kotlin-compiler-ir-for-ide-2.5.20-dev-6958.jar",
-    sha256 = "f3e03b30554b99b3b064b9d0a8f47b7e890b0b81ec1f757962c3220897216adc",
-    url = "https://cache-redirector.jetbrains.com/maven/ultimate-public/org/jetbrains/kotlin/kotlin-compiler-ir-for-ide/2.5.20-dev-6958/kotlin-compiler-ir-for-ide-2.5.20-dev-6958.jar",
+    name = "org_jetbrains_kotlin-kotlin-analysis-api-implementation-2_5_20-dev-6958_http",
+    downloaded_file_path = "kotlin-analysis-api-implementation-2.5.20-dev-6958.jar",
+    sha256 = "430416265fb7250f83d3db64146ae3fc2c3c2a63150bd9495991b60c742191bb",
+    url = "https://cache-redirector.jetbrains.com/maven/ultimate-public/org/jetbrains/kotlin/kotlin-analysis-api-implementation/2.5.20-dev-6958/kotlin-analysis-api-implementation-2.5.20-dev-6958.jar",
 )
 
 http_file(
-    name = "org_jetbrains_kotlin-kotlin-compiler-ir-for-ide-2_5_20-dev-6958-sources_http",
-    downloaded_file_path = "kotlin-compiler-ir-for-ide-2.5.20-dev-6958-sources.jar",
-    sha256 = "19bf08be2b95328cca9ca798dee05e0c626521fccd46f8383b5180a6892486d4",
-    url = "https://cache-redirector.jetbrains.com/maven/ultimate-public/org/jetbrains/kotlin/kotlin-compiler-ir-for-ide/2.5.20-dev-6958/kotlin-compiler-ir-for-ide-2.5.20-dev-6958-sources.jar",
+    name = "org_jetbrains_kotlin-kotlin-analysis-api-implementation-2_5_20-dev-6958-sources_http",
+    downloaded_file_path = "kotlin-analysis-api-implementation-2.5.20-dev-6958-sources.jar",
+    sha256 = "d5df61c5dbbaea691664e967ef837ed413bc7f8ead41d289236019f8ddbe582e",
+    url = "https://cache-redirector.jetbrains.com/maven/ultimate-public/org/jetbrains/kotlin/kotlin-analysis-api-implementation/2.5.20-dev-6958/kotlin-analysis-api-implementation-2.5.20-dev-6958-sources.jar",
+)
+
+http_file(
+    name = "org_jetbrains_kotlin-kotlin-analysis-api-implementation-light-classes-2_5_20-dev-6958_http",
+    downloaded_file_path = "kotlin-analysis-api-implementation-light-classes-2.5.20-dev-6958.jar",
+    sha256 = "75c2c3f326be49624b78561c60e60d4dd0e30885edf65422811f7dd1399c9967",
+    url = "https://cache-redirector.jetbrains.com/maven/ultimate-public/org/jetbrains/kotlin/kotlin-analysis-api-implementation-light-classes/2.5.20-dev-6958/kotlin-analysis-api-implementation-light-classes-2.5.20-dev-6958.jar",
+)
+
+http_file(
+    name = "org_jetbrains_kotlin-kotlin-analysis-api-implementation-light-classes-2_5_20-dev-6958-sources_http",
+    downloaded_file_path = "kotlin-analysis-api-implementation-light-classes-2.5.20-dev-6958-sources.jar",
+    sha256 = "f58635c805702df6da7af54c32711c981945a68af8b6249c3a1a04b1ac565a41",
+    url = "https://cache-redirector.jetbrains.com/maven/ultimate-public/org/jetbrains/kotlin/kotlin-analysis-api-implementation-light-classes/2.5.20-dev-6958/kotlin-analysis-api-implementation-light-classes-2.5.20-dev-6958-sources.jar",
+)
+
+http_file(
+    name = "org_jetbrains_kotlin-kotlin-analysis-api-platform-interface-2_5_20-dev-6958_http",
+    downloaded_file_path = "kotlin-analysis-api-platform-interface-2.5.20-dev-6958.jar",
+    sha256 = "7a9f6daed6889d68b3485a867e0f7ec3abd55338b3ce2ffa79865c843ed6855a",
+    url = "https://cache-redirector.jetbrains.com/maven/ultimate-public/org/jetbrains/kotlin/kotlin-analysis-api-platform-interface/2.5.20-dev-6958/kotlin-analysis-api-platform-interface-2.5.20-dev-6958.jar",
+)
+
+http_file(
+    name = "org_jetbrains_kotlin-kotlin-analysis-api-platform-interface-2_5_20-dev-6958-sources_http",
+    downloaded_file_path = "kotlin-analysis-api-platform-interface-2.5.20-dev-6958-sources.jar",
+    sha256 = "5bd67eed99f1f816ac3061400898349e13b2886ee0e7298f59295f7baa373983",
+    url = "https://cache-redirector.jetbrains.com/maven/ultimate-public/org/jetbrains/kotlin/kotlin-analysis-api-platform-interface/2.5.20-dev-6958/kotlin-analysis-api-platform-interface-2.5.20-dev-6958-sources.jar",
+)
+
+http_file(
+    name = "org_jetbrains_kotlin-kotlin-analysis-api-scripting-support-2_5_20-dev-6958_http",
+    downloaded_file_path = "kotlin-analysis-api-scripting-support-2.5.20-dev-6958.jar",
+    sha256 = "517b2fe2bdda88a2b9b12abb6d14beb2c993e2fe251b6fbfd8b8c2fd6437f00b",
+    url = "https://cache-redirector.jetbrains.com/maven/ultimate-public/org/jetbrains/kotlin/kotlin-analysis-api-scripting-support/2.5.20-dev-6958/kotlin-analysis-api-scripting-support-2.5.20-dev-6958.jar",
+)
+
+http_file(
+    name = "org_jetbrains_kotlin-kotlin-analysis-api-scripting-support-2_5_20-dev-6958-sources_http",
+    downloaded_file_path = "kotlin-analysis-api-scripting-support-2.5.20-dev-6958-sources.jar",
+    sha256 = "aec5d9800fc932b5ac3d4b18438e33ab27412ee9e0475e72249fadd24bfb5796",
+    url = "https://cache-redirector.jetbrains.com/maven/ultimate-public/org/jetbrains/kotlin/kotlin-analysis-api-scripting-support/2.5.20-dev-6958/kotlin-analysis-api-scripting-support-2.5.20-dev-6958-sources.jar",
+)
+
+http_file(
+    name = "org_jetbrains_kotlin-kotlin-analysis-api-surface-2_5_20-dev-6958_http",
+    downloaded_file_path = "kotlin-analysis-api-surface-2.5.20-dev-6958.jar",
+    sha256 = "fa6e334cfc18316461e8ff85e283e7858bbe9fc3952ae01f4358140da30fde81",
+    url = "https://cache-redirector.jetbrains.com/maven/ultimate-public/org/jetbrains/kotlin/kotlin-analysis-api-surface/2.5.20-dev-6958/kotlin-analysis-api-surface-2.5.20-dev-6958.jar",
+)
+
+http_file(
+    name = "org_jetbrains_kotlin-kotlin-analysis-api-surface-2_5_20-dev-6958-sources_http",
+    downloaded_file_path = "kotlin-analysis-api-surface-2.5.20-dev-6958-sources.jar",
+    sha256 = "2be5683601dcd08e93c4a7c343311ac80933f51d8c853b0d60e6767dd9ed363d",
+    url = "https://cache-redirector.jetbrains.com/maven/ultimate-public/org/jetbrains/kotlin/kotlin-analysis-api-surface/2.5.20-dev-6958/kotlin-analysis-api-surface-2.5.20-dev-6958-sources.jar",
+)
+
+http_file(
+    name = "org_jetbrains_kotlin-kotlin-analysis-api-syntax-implementation-2_5_20-dev-6958_http",
+    downloaded_file_path = "kotlin-analysis-api-syntax-implementation-2.5.20-dev-6958.jar",
+    sha256 = "2c75b516346504305f495d0baef6c01e6581802492dc64b6b818d9ea172054f2",
+    url = "https://cache-redirector.jetbrains.com/maven/ultimate-public/org/jetbrains/kotlin/kotlin-analysis-api-syntax-implementation/2.5.20-dev-6958/kotlin-analysis-api-syntax-implementation-2.5.20-dev-6958.jar",
+)
+
+http_file(
+    name = "org_jetbrains_kotlin-kotlin-analysis-api-syntax-implementation-2_5_20-dev-6958-sources_http",
+    downloaded_file_path = "kotlin-analysis-api-syntax-implementation-2.5.20-dev-6958-sources.jar",
+    sha256 = "3f66d03ce4ce08ed7fdb6b6c0ffdab72754c327f5200f5b9f967a067dcee897f",
+    url = "https://cache-redirector.jetbrains.com/maven/ultimate-public/org/jetbrains/kotlin/kotlin-analysis-api-syntax-implementation/2.5.20-dev-6958/kotlin-analysis-api-syntax-implementation-2.5.20-dev-6958-sources.jar",
+)
+
+http_file(
+    name = "org_jetbrains_kotlin-kotlin-analysis-api-syntax-surface-2_5_20-dev-6958_http",
+    downloaded_file_path = "kotlin-analysis-api-syntax-surface-2.5.20-dev-6958.jar",
+    sha256 = "cb011c6450c33b881034f5dedad9e43e1aa703b68cf8508a2ea8de6e4cd0f461",
+    url = "https://cache-redirector.jetbrains.com/maven/ultimate-public/org/jetbrains/kotlin/kotlin-analysis-api-syntax-surface/2.5.20-dev-6958/kotlin-analysis-api-syntax-surface-2.5.20-dev-6958.jar",
+)
+
+http_file(
+    name = "org_jetbrains_kotlin-kotlin-analysis-api-syntax-surface-2_5_20-dev-6958-sources_http",
+    downloaded_file_path = "kotlin-analysis-api-syntax-surface-2.5.20-dev-6958-sources.jar",
+    sha256 = "abaa624319cfe7dbb6dbca18aa6153eac7c0cbc06db31aea61c23732a38ffaf7",
+    url = "https://cache-redirector.jetbrains.com/maven/ultimate-public/org/jetbrains/kotlin/kotlin-analysis-api-syntax-surface/2.5.20-dev-6958/kotlin-analysis-api-syntax-surface-2.5.20-dev-6958-sources.jar",
+)
+
+http_file(
+    name = "org_jetbrains_kotlin-kotlin-build-common-for-ide-2_5_20-dev-6958_http",
+    downloaded_file_path = "kotlin-build-common-for-ide-2.5.20-dev-6958.jar",
+    sha256 = "cda3456f50ae6ce859bcacc32d459acc87b1fcc1feb6d80b72106e604115347f",
+    url = "https://cache-redirector.jetbrains.com/maven/ultimate-public/org/jetbrains/kotlin/kotlin-build-common-for-ide/2.5.20-dev-6958/kotlin-build-common-for-ide-2.5.20-dev-6958.jar",
+)
+
+http_file(
+    name = "org_jetbrains_kotlin-kotlin-build-common-for-ide-2_5_20-dev-6958-sources_http",
+    downloaded_file_path = "kotlin-build-common-for-ide-2.5.20-dev-6958-sources.jar",
+    sha256 = "45462c6cae6c5bb1f70d1a886bde747becc392f3d134ff4db32a77b0cfe10ef4",
+    url = "https://cache-redirector.jetbrains.com/maven/ultimate-public/org/jetbrains/kotlin/kotlin-build-common-for-ide/2.5.20-dev-6958/kotlin-build-common-for-ide-2.5.20-dev-6958-sources.jar",
+)
+
+http_file(
+    name = "org_jetbrains_kotlin-kotlin-daemon-client-for-ide-2_5_20-dev-6958_http",
+    downloaded_file_path = "kotlin-daemon-client-for-ide-2.5.20-dev-6958.jar",
+    sha256 = "17d123aa88443e5981b585e648f721a8b6c6be6340865c5f353cdec78692f3af",
+    url = "https://cache-redirector.jetbrains.com/maven/ultimate-public/org/jetbrains/kotlin/kotlin-daemon-client-for-ide/2.5.20-dev-6958/kotlin-daemon-client-for-ide-2.5.20-dev-6958.jar",
+)
+
+http_file(
+    name = "org_jetbrains_kotlin-kotlin-daemon-client-for-ide-2_5_20-dev-6958-sources_http",
+    downloaded_file_path = "kotlin-daemon-client-for-ide-2.5.20-dev-6958-sources.jar",
+    sha256 = "1abe76bebe8d1f532c094af48e2234f98dfe8829435b4f4eead90ef56df1be34",
+    url = "https://cache-redirector.jetbrains.com/maven/ultimate-public/org/jetbrains/kotlin/kotlin-daemon-client-for-ide/2.5.20-dev-6958/kotlin-daemon-client-for-ide-2.5.20-dev-6958-sources.jar",
 )
 
 http_file(
@@ -9346,20 +9402,6 @@ http_file(
 )
 
 http_file(
-    name = "org_jetbrains_kotlin-low-level-api-fir-for-ide-2_5_20-dev-6958_http",
-    downloaded_file_path = "low-level-api-fir-for-ide-2.5.20-dev-6958.jar",
-    sha256 = "bb2b27bdb49bcd7f43658ce414213998121738b83ff7ae8596106d0a2e9fd7c0",
-    url = "https://cache-redirector.jetbrains.com/maven/ultimate-public/org/jetbrains/kotlin/low-level-api-fir-for-ide/2.5.20-dev-6958/low-level-api-fir-for-ide-2.5.20-dev-6958.jar",
-)
-
-http_file(
-    name = "org_jetbrains_kotlin-low-level-api-fir-for-ide-2_5_20-dev-6958-sources_http",
-    downloaded_file_path = "low-level-api-fir-for-ide-2.5.20-dev-6958-sources.jar",
-    sha256 = "58fa50d34762eecfab83948ac0fa7b67e2b994ab9288573d94d4503ca66968a1",
-    url = "https://cache-redirector.jetbrains.com/maven/ultimate-public/org/jetbrains/kotlin/low-level-api-fir-for-ide/2.5.20-dev-6958/low-level-api-fir-for-ide-2.5.20-dev-6958-sources.jar",
-)
-
-http_file(
     name = "org_jetbrains_kotlin-noarg-compiler-plugin-for-ide-2_5_20-dev-6958_http",
     downloaded_file_path = "noarg-compiler-plugin-for-ide-2.5.20-dev-6958.jar",
     sha256 = "e5d7fd92b7c795405fbd284044370bd12b4927ffc0ea6340f8407f059f3f9232",
@@ -9413,20 +9455,6 @@ http_file(
     downloaded_file_path = "scripting-compiler-plugin-for-ide-2.5.20-dev-6958-sources.jar",
     sha256 = "af82a2b17df909515a1f1f4c3ef1bb1dfa27082b8b559b63968bde6205e04768",
     url = "https://cache-redirector.jetbrains.com/maven/ultimate-public/org/jetbrains/kotlin/scripting-compiler-plugin-for-ide/2.5.20-dev-6958/scripting-compiler-plugin-for-ide-2.5.20-dev-6958-sources.jar",
-)
-
-http_file(
-    name = "org_jetbrains_kotlin-symbol-light-classes-for-ide-2_5_20-dev-6958_http",
-    downloaded_file_path = "symbol-light-classes-for-ide-2.5.20-dev-6958.jar",
-    sha256 = "4bd8d7c83f87bb9810fad705878218fe05fc5a91ef3c7fd606e3bc0fd99b06c7",
-    url = "https://cache-redirector.jetbrains.com/maven/ultimate-public/org/jetbrains/kotlin/symbol-light-classes-for-ide/2.5.20-dev-6958/symbol-light-classes-for-ide-2.5.20-dev-6958.jar",
-)
-
-http_file(
-    name = "org_jetbrains_kotlin-symbol-light-classes-for-ide-2_5_20-dev-6958-sources_http",
-    downloaded_file_path = "symbol-light-classes-for-ide-2.5.20-dev-6958-sources.jar",
-    sha256 = "d71247944375f5cf91f8044a7b1365c7cf0bb34e918559063f1f2a06aeabccbb",
-    url = "https://cache-redirector.jetbrains.com/maven/ultimate-public/org/jetbrains/kotlin/symbol-light-classes-for-ide/2.5.20-dev-6958/symbol-light-classes-for-ide-2.5.20-dev-6958-sources.jar",
 )
 
 http_file(
