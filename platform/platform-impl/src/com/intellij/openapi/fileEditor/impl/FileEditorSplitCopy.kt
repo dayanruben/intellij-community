@@ -1,0 +1,77 @@
+// Copyright 2000-2026 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
+package com.intellij.openapi.fileEditor.impl
+
+import com.intellij.diagnostic.rethrowControlFlowException
+import com.intellij.openapi.diagnostic.logger
+import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.project.Project
+import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.openapi.wm.impl.ToolWindowEditorTabService
+import com.intellij.util.concurrency.annotations.RequiresEdt
+import org.jetbrains.annotations.ApiStatus
+
+private val LOG = logger<FileEditorSplitCopy>()
+
+/**
+ * Opens the split copy of a file that is marked with [com.intellij.openapi.fileEditor.FileEditorManagerKeys.FORBID_TAB_SPLIT].
+ *
+ * Such a file cannot show in two editor groups. When a split must show the file next to its open editor,
+ * the platform opens the split copy in the new editor group instead. The split actions of the editor tab and
+ * the navigation in a right split use this object to open the copy.
+ * Only a tool window editor tab has a split copy, see [ToolWindowEditorTabService.createSplitCopy].
+ * @see FileEditorManagerImpl.canOpenInSplit
+ */
+@ApiStatus.Internal
+object FileEditorSplitCopy {
+  /**
+   * Returns `true` if [file] supports creating a split copy.
+   * This does not guarantee that [open] will succeed.
+   * If the check throws, this method logs the exception and returns `false`.
+   *
+   * This method can be called on any thread.
+   */
+  @JvmStatic
+  fun canCreate(project: Project, file: VirtualFile): Boolean {
+    val service = ToolWindowEditorTabService.getInstanceOrNull() ?: return false
+    try {
+      return service.canCreateSplitCopy(project, file)
+    }
+    catch (e: Throwable) {
+      rethrowControlFlowException(e)
+      LOG.error(e)
+      return false
+    }
+  }
+
+  /**
+   * Creates the split copy of [file] and calls [openCopy] with the copy.
+   *
+   * Returns `null` if a split copy cannot be created. Otherwise, returns the result of [openCopy].
+   * If the creation of the copy throws, this method logs the exception and returns `null`.
+   *
+   * The editor that shows the copy owns it and releases it on close.
+   * If no editor shows the copy after [openCopy], also when [openCopy] throws, this method releases the copy.
+   */
+  @JvmStatic
+  @RequiresEdt
+  fun <T> open(project: Project, file: VirtualFile, openCopy: (copy: VirtualFile) -> T): T? {
+    val service = ToolWindowEditorTabService.getInstanceOrNull() ?: return null
+    if (!canCreate(project, file)) return null
+    val copy = try {
+      service.createSplitCopy(project, file)
+    }
+    catch (e: Throwable) {
+      rethrowControlFlowException(e)
+      LOG.error(e)
+      null
+    } ?: return null
+    try {
+      return openCopy(copy)
+    }
+    finally {
+      if (!FileEditorManager.getInstance(project).isFileOpen(copy)) {
+        service.releaseSplitCopy(project, copy)
+      }
+    }
+  }
+}

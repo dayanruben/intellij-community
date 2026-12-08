@@ -1369,8 +1369,13 @@ public final class PersistentFSImpl extends PersistentFS implements Disposable {
       private void writeToDisk(@NotNull NewVirtualFileSystem fs,
                                @NotNull VFileContentChangeEvent event,
                                @NotNull List<VFileEvent> events) throws IOException {
+        boolean writeFails = false;
         try (OutputStream ioFileStream = fs.getOutputStream(file, requestor, modStamp, timeStamp)) {
           ioFileStream.write(buf, 0, count);
+        }
+        catch (Throwable t) {
+          writeFails = true;
+          throw t;
         }
         finally {
           closed = true;
@@ -1381,7 +1386,7 @@ public final class PersistentFSImpl extends PersistentFS implements Disposable {
           //TODO RC: why we even read attribute.length here -- (how) could it be (file.length != count)?
           long newLength = attributes != null ? attributes.length : DEFAULT_LENGTH;
 
-          executeTouch(file, false, event.getModificationStamp(), newLength, newTimestamp);
+          executeTouch(file, /*reloadContentFromFS: */ writeFails, event.getModificationStamp(), newLength, newTimestamp);
           fireAfterEvents(getPublisherEdt(), getPublisherBackgroundable(), AsyncEventSupport.ChangeAppliers.EMPTY, events);
         }
       }
@@ -2649,7 +2654,13 @@ public final class PersistentFSImpl extends PersistentFS implements Disposable {
         VirtualFile file = propertyChangeEvent.getFile();
         Object newValue = propertyChangeEvent.getNewValue();
         switch (propertyChangeEvent.getPropertyName()) {
-          case VirtualFile.PROP_NAME -> executeRename(file, (String)newValue);
+          // A PROP_NAME event with the same old and new name is a reparse request, see FileContentUtilCore.createReparseEvents.
+          // It changes nothing in the VFS, and its file can be outside the persistent FS.
+          case VirtualFile.PROP_NAME -> {
+            if (!newValue.equals(propertyChangeEvent.getOldValue())) {
+              executeRename(file, (String)newValue);
+            }
+          }
           case VirtualFile.PROP_WRITABLE -> {
             executeSetWritable(file, ((Boolean)newValue).booleanValue());
             if (LOG.isDebugEnabled()) {

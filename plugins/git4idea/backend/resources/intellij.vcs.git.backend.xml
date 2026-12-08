@@ -1,4 +1,4 @@
-<idea-plugin package="git4idea" visibility="public">
+<idea-plugin visibility="public">
   <resource-bundle>messages.GitBundle</resource-bundle>
 
   <!-- region Generated dependencies - run `Generate Product Layouts` to regenerate -->
@@ -74,6 +74,7 @@
     <module name="intellij.platform.vcs.log"/>
     <module name="intellij.platform.vcs.log.graph.impl"/>
     <module name="intellij.platform.vcs.log.impl"/>
+    <module name="intellij.platform.vcs.log.impl.shared"/>
     <module name="intellij.vcs.git.rt"/>
     <module name="intellij.vcs.git.shared"/>
   </dependencies>

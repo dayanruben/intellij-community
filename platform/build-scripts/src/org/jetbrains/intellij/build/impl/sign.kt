@@ -31,6 +31,7 @@ import org.jetbrains.intellij.build.io.writeToFileChannelFully
 import org.jetbrains.intellij.build.io.writeZipUsingTempFile
 import org.jetbrains.intellij.build.telemetry.TraceManager.spanBuilder
 import org.jetbrains.intellij.build.telemetry.use
+import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.channels.SeekableByteChannel
 import java.nio.file.FileVisitResult
@@ -91,30 +92,16 @@ internal fun collectMacSigningInputs(root: Path): MacSigningInputs {
   return MacSigningInputs(archives = archives, binaries = binaries)
 }
 
-private const val MACH_O_MAGIC_SIZE = 4L
+private const val MACH_O_MAGIC_SIZE = 4
 
 private fun signAndRepackZipIfMacSignaturesAreMissing(zip: Path, context: BuildContext) {
   val filesToBeSigned = LinkedHashMap<String, Path>()
-  readZipFile(zip) { name, dataSupplier ->
-    if (!isMacLibrary(name)) {
-      return@readZipFile ZipEntryProcessorResult.CONTINUE
+  forEachUnsignedMacEntry(zip) { name, data ->
+    val fileToBeSigned = Files.createTempFile(context.paths.tempDir, name.replace('/', '-').takeLast(128), "")
+    FileChannel.open(fileToBeSigned, WRITE_OPEN_OPTION).use { fileChannel ->
+      writeToFileChannelFully(fileChannel, data)
     }
-
-    val data = dataSupplier()
-    val byteChannel = ByteBufferChannel(data)
-    data.mark()
-    if (isMacBinary(byteChannel)) {
-      data.reset()
-      if (!isSigned(byteChannel, name)) {
-        data.reset()
-        val fileToBeSigned = Files.createTempFile(context.paths.tempDir, name.replace('/', '-').takeLast(128), "")
-        FileChannel.open(fileToBeSigned, WRITE_OPEN_OPTION).use { fileChannel ->
-          writeToFileChannelFully(fileChannel, data)
-        }
-        filesToBeSigned[name] = fileToBeSigned
-      }
-    }
-    ZipEntryProcessorResult.CONTINUE
+    filesToBeSigned[name] = fileToBeSigned
   }
 
   if (filesToBeSigned.isEmpty()) {
@@ -187,23 +174,18 @@ internal fun hasNativeBinaryEntry(jar: Path): Boolean {
 internal fun signNativesInJar(jar: Path, signMac: Boolean, signWindows: Boolean, context: BuildContext): Boolean {
   val macEntries = LinkedHashMap<String, Path>()
   val windowsEntries = LinkedHashMap<String, Path>()
-  readZipFile(jar) { name, dataSupplier ->
-    if (signMac && isMacLibrary(name)) {
-      val data = dataSupplier()
-      val byteChannel = ByteBufferChannel(data)
-      data.mark()
-      if (isMacBinary(byteChannel)) {
-        data.reset()
-        if (!isSigned(byteChannel, name)) {
-          data.reset()
-          macEntries.put(name, writeEntryToTempFile(name, data, context))
-        }
+  if (signMac) {
+    forEachUnsignedMacEntry(jar) { name, data ->
+      macEntries.put(name, writeEntryToTempFile(name, data, context))
+    }
+  }
+  if (signWindows) {
+    readZipFile(jar) { name, dataSupplier ->
+      if (isWindowsBinaryName(name)) {
+        windowsEntries.put(name, writeEntryToTempFile(name, dataSupplier(), context))
       }
+      ZipEntryProcessorResult.CONTINUE
     }
-    else if (signWindows && isWindowsBinaryName(name)) {
-      windowsEntries.put(name, writeEntryToTempFile(name, dataSupplier(), context))
-    }
-    ZipEntryProcessorResult.CONTINUE
   }
   if (macEntries.isEmpty() && windowsEntries.isEmpty()) {
     return false
@@ -254,8 +236,47 @@ internal fun signNativesInDirectory(dir: Path, signMac: Boolean, signWindows: Bo
   return changed
 }
 
+/**
+ * Calls [consumer] with the name and the data of each entry of [zip] that is a Mach-O binary without a signature, see
+ * [isSigned]. Only an entry with the name of a macOS library is read, see [isMacLibrary].
+ *
+ * An entry that starts with a Mach-O magic, but that the Mach-O reader cannot read, fails the scan. Such an entry
+ * stays unsigned, and the notarization rejects it.
+ */
+internal fun forEachUnsignedMacEntry(zip: Path, consumer: (name: String, data: ByteBuffer) -> Unit) {
+  readZipFile(zip) { name, dataSupplier ->
+    if (isMacLibrary(name)) {
+      val data = dataSupplier()
+      val byteChannel = ByteBufferChannel(data)
+      val (type, properties) = byteChannel.DetectFileType()
+      if (type == FileType.MachO) {
+        if (properties.any { it in SIGNED_MACH_O_TYPES } && !isSigned(byteChannel, name)) {
+          consumer(name, data)
+        }
+      }
+      else {
+        check(!hasMachOMagic(data)) { "The Mach-O reader cannot read the entry $name of $zip" }
+      }
+    }
+    ZipEntryProcessorResult.CONTINUE
+  }
+}
+
+/** Returns whether [data] starts with the magic of a thin or a fat Mach-O binary, in either byte order. */
+private fun hasMachOMagic(data: ByteBuffer): Boolean {
+  return data.remaining() >= MACH_O_MAGIC_SIZE && data.getInt(data.position()) in MACH_O_MAGICS
+}
+
+/** The magics of a thin and a fat Mach-O binary. Each magic is also in the set with its bytes in the other order. */
+private val MACH_O_MAGICS: Set<Int> = java.util.Set.of(
+  0xFEEDFACE.toInt(), 0xCEFAEDFE.toInt(), // MH_MAGIC, MH_CIGAM
+  0xFEEDFACF.toInt(), 0xCFFAEDFE.toInt(), // MH_MAGIC_64, MH_CIGAM_64
+  0xCAFEBABE.toInt(), 0xBEBAFECA.toInt(), // FAT_MAGIC, FAT_CIGAM
+  0xCAFEBABF.toInt(), 0xBFBAFECA.toInt(), // FAT_MAGIC_64, FAT_CIGAM_64
+)
+
 /** Writes the entry [name] with [data] into a temporary file that keeps the extension of the entry, for a sign tool. */
-private fun writeEntryToTempFile(name: String, data: java.nio.ByteBuffer, context: BuildContext): Path {
+private fun writeEntryToTempFile(name: String, data: ByteBuffer, context: BuildContext): Path {
   val fileName = name.substringAfterLast('/')
   val extension = fileName.substringAfterLast('.', missingDelimiterValue = "")
   val file = Files.createTempFile(context.paths.tempDir, fileName.substringBeforeLast('.').takeLast(64), if (extension.isEmpty()) "" else ".$extension")
@@ -392,11 +413,13 @@ private fun detectFileType(byteChannel: SeekableByteChannel): Pair<FileType, Enu
 }
 
 /**
- * Assumes [isMacBinary].
+ * Returns whether each architecture of the Mach-O binary in [byteChannel] has a valid signature that the notarization
+ * accepts. The signature of an executable must also enable the hardened runtime, see [hasHardenedRuntime]. Assumes
+ * [isMacBinary].
  */
 internal fun isSigned(byteChannel: SeekableByteChannel, binaryId: String): Boolean {
   val binaries = MachoArch(byteChannel).Extract()
-  return binaries.all { binary ->
+  val hasValidSignatures = binaries.all { binary ->
     val signatureData = try {
       binary.GetSignatureData()
     }
@@ -405,7 +428,31 @@ internal fun isSigned(byteChannel: SeekableByteChannel, binaryId: String): Boole
     }
     isValidSignature(signatureData, binaryId)
   }
+  return hasValidSignatures && (!isMacExecutable(byteChannel) || hasHardenedRuntime(byteChannel))
 }
+
+private fun isMacExecutable(byteChannel: SeekableByteChannel): Boolean {
+  return FileProperties.ExecutableType in byteChannel.DetectFileType().second
+}
+
+/**
+ * Returns whether the code directory of each architecture of the Mach-O binary in [byteChannel] has the flag `CS_RUNTIME`.
+ * The flag enables the hardened runtime, and the notarization requires it for an executable.
+ */
+internal fun hasHardenedRuntime(byteChannel: SeekableByteChannel): Boolean {
+  return MachoArch(byteChannel).Extract().all { binary ->
+    val codeDirectory = try {
+      binary.GetSignatureData().SignedData
+    }
+    catch (_: InvalidDataException) {
+      null
+    }
+    // `CS_CodeDirectory` is big-endian: magic, length, version, then flags
+    codeDirectory != null && codeDirectory.size >= 16 && (ByteBuffer.wrap(codeDirectory).getInt(12) and CS_RUNTIME) != 0
+  }
+}
+
+private const val CS_RUNTIME = 0x10000
 
 /**
  * Collects the `.exe` and `.dll` files under [root], outside [excludedDir], that are Windows PE files without a valid signature.

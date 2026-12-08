@@ -1,0 +1,48 @@
+load("@community//build:jps_module.bzl", "jps_module")
+load("@rules_jvm//:jvm.bzl", "jvm_library")
+load("//platform/build-scripts/bazel-rules:content_module_jar.bzl", "content_module_jar")
+
+### auto-generated section `dev intellij.platform.vcs.log.impl.shared` start
+content_module_jar(module = ":shared")
+### auto-generated section `dev intellij.platform.vcs.log.impl.shared` end
+
+### auto-generated section `build intellij.platform.vcs.log.impl.shared` start
+jvm_library(
+    name = "shared",
+    srcs = glob(
+        [
+            "src/**/*.kt",
+            "src/**/*.java",
+            "src/**/*.form",
+        ],
+        allow_empty = True,
+    ),
+    module_name = "intellij.platform.vcs.log.impl.shared",
+    resource_strip_prefix = "resources",
+    resources = glob(
+        ["resources/**/*"],
+    ),
+    visibility = ["//visibility:public"],
+    deps = [
+        # do not sort,
+        "@lib//:kotlin-stdlib",
+        "//platform/util",
+        "//platform/core-api:core",
+        "//platform/util:util-ui",
+        "//platform/editor-ui-api:editor-ui",
+        "//platform/ide-core",
+        "//platform/platform-api:ide",
+        "//libraries/fastutil",
+        "//platform/core-ui",
+        "//platform/vcs-impl/shared",
+    ],
+)
+### auto-generated section `build intellij.platform.vcs.log.impl.shared` end
+
+### auto-generated section `iml intellij.platform.vcs.log.impl.shared` start
+jps_module(
+    name = "intellij.platform.vcs.log.impl.shared",
+    descriptors = ["resources/intellij.platform.vcs.log.impl.shared.xml"],
+    target = "shared",
+)
+### auto-generated section `iml intellij.platform.vcs.log.impl.shared` end

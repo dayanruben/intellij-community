@@ -7,7 +7,9 @@ import com.intellij.collaboration.ui.LabeledListComponentsFactory
 import com.intellij.collaboration.ui.SingleValueModel
 import com.intellij.collaboration.ui.VerticalListPanel
 import com.intellij.collaboration.ui.bindValueIn
+import com.intellij.collaboration.ui.codereview.commits.CodeReviewCommit
 import com.intellij.collaboration.ui.codereview.commits.CommitsBrowserComponentBuilder
+import com.intellij.collaboration.ui.codereview.commits.toCodeReviewCommit
 import com.intellij.collaboration.ui.codereview.create.CodeReviewCreateReviewLayoutBuilder
 import com.intellij.collaboration.ui.codereview.create.CodeReviewCreateReviewUIUtil
 import com.intellij.collaboration.ui.codereview.create.CodeReviewTitleDescriptionComponentFactory
@@ -17,7 +19,6 @@ import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.UiDataProvider
 import com.intellij.openapi.project.Project
 import com.intellij.ui.dsl.builder.panel
-import com.intellij.vcs.log.VcsCommitMetadata
 import git4idea.ui.branch.MergeDirectionComponentFactory
 import git4idea.ui.branch.MergeDirectionModel
 import kotlinx.coroutines.CoroutineScope
@@ -52,7 +53,7 @@ internal object GitLabMergeRequestCreateComponentFactory {
     }
 
     val directionSelector = createDirectionSelector(directionModel)
-    val commitsLoadingPanel = createCommitsPanel(project, cs, createVm)
+    val commitsLoadingPanel = createCommitsPanel(cs, createVm)
     val textPanel = cs.createTextPanel(project, createVm)
     val metadataPanel = createMetadataPanel(createVm)
     val togglesPanel = createTogglesPanel(createVm)
@@ -151,13 +152,12 @@ internal object GitLabMergeRequestCreateComponentFactory {
     ).create()
   }
 
-  private fun createCommitsPanel(project: Project, cs: CoroutineScope, createVm: GitLabMergeRequestCreateViewModel): JComponent {
-    val commitsModel = SingleValueModel(emptyList<VcsCommitMetadata>()).apply {
-      bindValueIn(cs, createVm.commits.filterNotNull().map { result -> result.getOrDefault(emptyList()) })
+  private fun createCommitsPanel(cs: CoroutineScope, createVm: GitLabMergeRequestCreateViewModel): JComponent {
+    val commitsModel = SingleValueModel(emptyList<CodeReviewCommit>()).apply {
+      bindValueIn(cs, createVm.commits.filterNotNull().map { result -> result.getOrDefault(emptyList()).map { it.toCodeReviewCommit() } })
     }
-    val commitsPanel = CommitsBrowserComponentBuilder(project, commitsModel)
+    val commitsPanel = CommitsBrowserComponentBuilder(commitsModel)
       .setCustomCommitRenderer(CodeReviewCreateReviewUIUtil.createCommitListCellRenderer())
-      .showCommitDetails(false)
       .setEmptyCommitListText(GitLabBundle.message("merge.request.create.commits.empty.text"))
       .create()
 

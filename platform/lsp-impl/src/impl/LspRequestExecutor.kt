@@ -1,5 +1,6 @@
 package com.intellij.platform.lsp.impl
 
+import com.intellij.openapi.application.runReadActionBlocking
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.platform.lsp.api.LspClient.Companion.DEFAULT_REQUEST_TIMEOUT_MS
@@ -17,7 +18,13 @@ import com.intellij.platform.lsp.impl.features.highlighting.TextRangeAndHighligh
 import com.intellij.platform.lsp.impl.features.navigation.LspDefinitionCache
 import com.intellij.platform.lsp.impl.features.navigation.TextRangeAndLocationLinks
 import com.intellij.platform.lsp.impl.features.workspaceSymbol.toWorkspaceSymbol
+import com.intellij.platform.lsp.impl.util.decodeDocumentSymbolsChunk
+import com.intellij.platform.lsp.impl.util.decodeLocationLinksChunk
+import com.intellij.platform.lsp.impl.util.decodeWorkspaceSymbolsChunk
+import com.intellij.platform.lsp.impl.util.decodeTypedChunk
 import com.intellij.platform.lsp.impl.util.toLocationLink
+import com.intellij.psi.PsiManager
+import com.intellij.util.Processor
 import com.intellij.util.concurrency.annotations.RequiresBackgroundThread
 import com.intellij.util.concurrency.annotations.RequiresReadLock
 import org.eclipse.lsp4j.CompletionList
@@ -30,8 +37,10 @@ import org.eclipse.lsp4j.DocumentSymbolParams
 import org.eclipse.lsp4j.Hover
 import org.eclipse.lsp4j.HoverParams
 import org.eclipse.lsp4j.ImplementationParams
+import org.eclipse.lsp4j.Location
 import org.eclipse.lsp4j.LocationLink
 import org.eclipse.lsp4j.Range
+import org.eclipse.lsp4j.ReferenceParams
 import org.eclipse.lsp4j.SelectionRange
 import org.eclipse.lsp4j.SelectionRangeParams
 import org.eclipse.lsp4j.SignatureHelp
@@ -124,11 +133,17 @@ class LspRequestExecutor(
   fun getElementDefinitions(file: VirtualFile, offset: Int): List<LocationLink> {
     return definitionCache.getOrCompute(file, offset) {
       documentMapping.withDocumentAtFileOffset(file, offset) { lspDocument, position ->
-        val params = DefinitionParams(lspDocument.id, position)
-        val lsp4jResponse = sendRequestSync { it.textDocumentService.definition(params) }
-                            ?: return@withDocumentAtFileOffset null
-        val locationLinks = lsp4jResponse.map({ items -> items.map { it.toLocationLink() } }, { it })
-        toHostLocationLinks(locationLinks, file, offset)
+        val result = collectPartialResultsSync(
+          idleTimeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
+          chunkDecoder = ::decodeLocationLinksChunk,
+        ) { server, partialResultToken ->
+          val params = DefinitionParams(lspDocument.id, position)
+          params.partialResultToken = partialResultToken
+          server.textDocumentService.definition(params)
+        }
+        if (result.response == null && result.chunkItems.isEmpty()) return@withDocumentAtFileOffset null
+        val finalLinks = result.response?.map({ items -> items.map { it.toLocationLink() } }, { it }).orEmpty()
+        toHostLocationLinks(result.chunkItems + finalLinks, file, offset)
       }
     }?.locationLinks ?: emptyList()
   }
@@ -149,11 +164,17 @@ class LspRequestExecutor(
   internal fun getTypeDefinitions(file: VirtualFile, offset: Int): List<LocationLink> {
     return typeDefinitionCache.getOrCompute(file, offset) {
       documentMapping.withDocumentAtFileOffset(file, offset) { lspDocument, position ->
-        val params = TypeDefinitionParams(lspDocument.id, position)
-        val lsp4jResponse = sendRequestSync { it.textDocumentService.typeDefinition(params) }
-                            ?: return@withDocumentAtFileOffset null
-        val locationLinks = lsp4jResponse.map({ items -> items.map { it.toLocationLink() } }, { it })
-        toHostLocationLinks(locationLinks, file, offset)
+        val result = collectPartialResultsSync(
+          idleTimeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
+          chunkDecoder = ::decodeLocationLinksChunk,
+        ) { server, partialResultToken ->
+          val params = TypeDefinitionParams(lspDocument.id, position)
+          params.partialResultToken = partialResultToken
+          server.textDocumentService.typeDefinition(params)
+        }
+        if (result.response == null && result.chunkItems.isEmpty()) return@withDocumentAtFileOffset null
+        val finalLinks = result.response?.map({ items -> items.map { it.toLocationLink() } }, { it }).orEmpty()
+        toHostLocationLinks(result.chunkItems + finalLinks, file, offset)
       }
     }?.locationLinks ?: emptyList()
   }
@@ -170,28 +191,98 @@ class LspRequestExecutor(
     return TextRangeAndLocationLinks.fromLocationLinks(hostLocationLinks, document, offset)
   }
 
-  @RequiresReadLock(generateAssertion = false /* IJPL-115548 */)
-  @RequiresBackgroundThread(generateAssertion = false /* IJPL-115548 */)
-  internal fun getImplementations(file: VirtualFile, offset: Int): List<LocationLink> {
+  /**
+   * Streams the implementations at the offset to [processor], in the order the server sends them.
+   * A server that supports partial results delivers them before its final response.
+   * Returns `false` when [processor] stopped the search. The request to the server is then cancelled.
+   */
+  @RequiresReadLock
+  @RequiresBackgroundThread
+  internal fun processImplementations(file: VirtualFile, offset: Int, processor: Processor<in LocationLink>): Boolean {
     return documentMapping.withDocumentAtFileOffset(file, offset) { lspDocument, position ->
-      val params = ImplementationParams(lspDocument.id, position)
-      val lsp4jResponse = sendRequestSync { it.textDocumentService.implementation(params) }
-                          ?: return@withDocumentAtFileOffset emptyList()
-      val locationLinks = lsp4jResponse.map({ items -> items.map { it.toLocationLink() } }, { it })
-      locationLinks.map { documentMapping.findDocumentByUrl(it.targetUri)?.mapLocationLink(it) ?: it }.distinct()
-    } ?: emptyList()
+      val seenLinks = HashSet<LocationLink>()
+      var keepGoing = true
+
+      fun feed(locationLinks: List<LocationLink>) {
+        for (locationLink in locationLinks) {
+          if (!keepGoing) return
+          val hostLink = documentMapping.findDocumentByUrl(locationLink.targetUri)?.mapLocationLink(locationLink) ?: locationLink
+          if (!seenLinks.add(hostLink)) continue
+          if (!processor.process(hostLink)) {
+            keepGoing = false
+          }
+        }
+      }
+
+      val lsp4jResponse = sendRequestWithPartialResultsSync(
+        chunkConsumer = { chunks ->
+          feed(chunks.flatMap(::decodeLocationLinksChunk))
+          keepGoing
+        },
+      ) { server, partialResultToken ->
+        val params = ImplementationParams(lspDocument.id, position)
+        params.partialResultToken = partialResultToken
+        server.textDocumentService.implementation(params)
+      }
+      // A server that streams returns an empty final response. A server that ignores the token answers only here.
+      // `seenLinks` keeps a result that a misbehaving server puts in both places from reaching the processor twice.
+      if (keepGoing && lsp4jResponse != null) {
+        feed(lsp4jResponse.map({ items -> items.map { it.toLocationLink() } }, { it }))
+      }
+      keepGoing
+    } ?: true
   }
 
-  @RequiresBackgroundThread(generateAssertion = false /* IJPL-115548 */)
-  internal fun getWorkspaceSymbolsCaching(query: String, timeoutMs: Int = DEFAULT_REQUEST_TIMEOUT_MS): List<WorkspaceSymbol>? {
-    return workspaceSymbolCache.getOrCompute(query) {
+  /**
+   * Streams the workspace symbols for [query] to [processor], in the order the server sends them.
+   * A cache hit replays the cached list. Returns `false` when [processor] stopped the search.
+   * The request to the server is then cancelled, and the incomplete result is not cached.
+   */
+  @RequiresBackgroundThread
+  internal fun processWorkspaceSymbols(query: String, processor: Processor<in WorkspaceSymbol>): Boolean {
+    workspaceSymbolCache.getCached(query)?.let { cached ->
+      for (symbol in cached) {
+        if (!processor.process(symbol)) return false
+      }
+      return true
+    }
+
+    val psiModificationCount = PsiManager.getInstance(lspClient.project).modificationTracker.modificationCount
+    var keepGoing = true
+    val seenSymbols = LinkedHashSet<WorkspaceSymbol>()
+
+    fun feed(symbols: List<WorkspaceSymbol>) {
+      for (symbol in symbols) {
+        if (!keepGoing) return
+        if (!seenSymbols.add(symbol)) continue
+        if (!processor.process(symbol)) {
+          keepGoing = false
+        }
+      }
+    }
+
+    val lsp4jResponse = sendRequestWithPartialResultsSync(
+      idleTimeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
+      chunkConsumer = { chunks ->
+        feed(chunks.flatMap(::decodeWorkspaceSymbolsChunk))
+        keepGoing
+      },
+    ) { server, partialResultToken ->
       val params = WorkspaceSymbolParams(query)
-      val response = sendRequestSync(timeoutMs) { it.workspaceService.symbol(params) }
-                     ?: return@getOrCompute null
+      params.partialResultToken = partialResultToken
+      server.workspaceService.symbol(params)
+    }
+    // A server that streams returns an empty final response. A server that ignores the token answers only here.
+    if (keepGoing && lsp4jResponse != null) {
+      feed(lsp4jResponse.map({ items -> items.map { it.toWorkspaceSymbol() } }, { it }))
+    }
+    // An incomplete result must not become the cached answer of the query
+    if (keepGoing && (lsp4jResponse != null || seenSymbols.isNotEmpty())) {
       // The ranges of a new list can differ.
       resolvedWorkspaceSymbolRanges.clear()
-      response.map({ items -> items.map { it.toWorkspaceSymbol() } }, { it })
+      workspaceSymbolCache.store(query, seenSymbols.toList(), psiModificationCount)
     }
+    return keepGoing
   }
 
   /**
@@ -209,14 +300,61 @@ class LspRequestExecutor(
     return range
   }
 
+  /**
+   * Streams the references for [params] to [processor] in host coordinates, one list per arrived chunk,
+   * and the final response as the last list. The caller holds no read lock. The mapping to the host
+   * coordinates takes its own read action per batch, and [processor] may also take one.
+   * The request has no idle timeout: a cancellation of the calling progress ends the wait.
+   * Returns `false` when [processor] stopped the search. The request to the server is then cancelled.
+   */
+  @RequiresBackgroundThread
+  internal fun processReferences(params: ReferenceParams, processor: Processor<in List<Location>>): Boolean {
+    val seenLocations = HashSet<Location>()
+    var keepGoing = true
+
+    fun feed(locations: List<Location>) {
+      val hostLocations = runReadActionBlocking {
+        locations.map { documentMapping.findDocumentByUrl(it.uri)?.mapLocation(it) ?: it }
+      }.filter(seenLocations::add)
+      if (hostLocations.isEmpty()) return
+      if (!processor.process(hostLocations)) {
+        keepGoing = false
+      }
+    }
+
+    val lsp4jResponse = sendRequestWithPartialResultsSync(
+      chunkConsumer = { chunks ->
+        feed(chunks.flatMap { decodeTypedChunk(it, Array<Location>::class.java) })
+        keepGoing
+      },
+    ) { server, partialResultToken ->
+      params.partialResultToken = partialResultToken
+      server.textDocumentService.references(params)
+    }
+    // A server that streams returns an empty final response. A server that ignores the token answers only here.
+    if (keepGoing && lsp4jResponse != null) {
+      feed(lsp4jResponse)
+    }
+    return keepGoing
+  }
+
   @RequiresBackgroundThread(generateAssertion = false /* IJPL-115548 */)
   internal fun getDocumentSymbolsCaching(file: VirtualFile): List<DocumentSymbol>? {
     return documentSymbolCache.getOrCompute(file) {
       val lspDocuments = documentMapping.getDocumentsInFileSync(file)
       val perDocument = lspDocuments.map { lspDocument ->
-        val params = DocumentSymbolParams(lspDocument.id)
-        val results = sendRequestSync { it.textDocumentService.documentSymbol(params) } ?: return@map null
-        results.toDocumentSymbols().map(lspDocument::mapDocumentSymbol)
+        val result = collectPartialResultsSync(
+          idleTimeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
+          chunkDecoder = ::decodeDocumentSymbolsChunk,
+        ) { server, partialResultToken ->
+          val params = DocumentSymbolParams(lspDocument.id)
+          params.partialResultToken = partialResultToken
+          server.textDocumentService.documentSymbol(params)
+        }
+        if (result.response == null && result.chunkItems.isEmpty()) return@map null
+        // One tree build over the merged set: `toDocumentSymbols` nests `SymbolInformation` items by containment
+        (result.chunkItems + result.response.orEmpty()).distinct()
+          .toDocumentSymbols().map(lspDocument::mapDocumentSymbol)
       }
       perDocument.aggregatePerDocumentResults()
     }
@@ -227,9 +365,16 @@ class LspRequestExecutor(
   internal fun getDocumentHighlightsCaching(file: VirtualFile, offset: Int): List<TextRangeAndHighlightKind>? {
     return documentHighlightCache.getOrCompute(file, offset) {
       documentMapping.withDocumentAtFileOffset(file, offset) { lspDocument, position ->
-        val params = DocumentHighlightParams(lspDocument.id, position)
-        val highlights = sendRequestSync { it.textDocumentService.documentHighlight(params) }
-                         ?: return@withDocumentAtFileOffset null
+        val result = collectPartialResultsSync(
+          idleTimeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
+          chunkDecoder = { decodeTypedChunk(it, Array<DocumentHighlight>::class.java) },
+        ) { server, partialResultToken ->
+          val params = DocumentHighlightParams(lspDocument.id, position)
+          params.partialResultToken = partialResultToken
+          server.textDocumentService.documentHighlight(params)
+        }
+        if (result.response == null && result.chunkItems.isEmpty()) return@withDocumentAtFileOffset null
+        val highlights = (result.chunkItems + result.response.orEmpty()).distinct()
         val document = FileDocumentManager.getInstance().getDocument(file)
                        ?: return@withDocumentAtFileOffset null
         val hostMappedHighlights = highlights.map { DocumentHighlight(lspDocument.toHostRange(it.range), it.kind) }

@@ -49,13 +49,11 @@ function createFixture() {
 
   const communitySourceDir = join(rootDir, 'community', '.agents', 'skills')
   const agentsDir = join(rootDir, '.agents', 'skills')
-  const claudeDir = join(rootDir, '.claude', 'skills')
-  const communityClaudeDir = join(rootDir, 'community', '.claude', 'skills')
 
   writeSkill(join(communitySourceDir, 'testing'), 'testing', '# Testing\n')
   writeSkill(join(agentsDir, 'platform-deep-dives'), 'platform-deep-dives', '# Platform Deep Dives\n')
 
-  return {rootDir, communitySourceDir, agentsDir, claudeDir, communityClaudeDir}
+  return {rootDir, communitySourceDir, agentsDir}
 }
 
 describe('render-guides skills', () => {
@@ -313,7 +311,7 @@ describe('render-guides skills', () => {
 
     ok(paths.includes('AGENTS.md'), 'the guide should be marked')
     ok(paths.includes('community/.agents/skills/INDEX.md'), 'the community skill index should be marked')
-    ok(paths.includes('.claude/skills/testing/'), 'a skill stub directory should be marked')
+    ok(paths.includes('.agents/skills/testing/'), 'a skill stub directory should be marked')
     ok(!paths.some(path => path.startsWith('community/.agents/skills/') && path.endsWith('/')), 'a skill source should not be marked')
     ok(!paths.includes('.claude/settings.json'), 'settings.json is hand-edited beside its permission arrays')
     for (const path of paths) {
@@ -333,7 +331,7 @@ describe('render-guides skills', () => {
     const repoRoot = join(__dirname, '..', '..')
     const renderedOutputs = await renderGitAttributesOutputs()
 
-    ok(renderedOutputs.has('.claude/skills/.gitattributes'), 'a skill tree should hold the lines of its stubs')
+    ok(renderedOutputs.has('.agents/skills/.gitattributes'), 'a skill tree should hold the lines of its stubs')
     for (const [output, expectedContent] of renderedOutputs) {
       const actualContent = existsSync(join(repoRoot, output)) ? readFileSync(join(repoRoot, output), 'utf8') : ''
       equal(actualContent, expectedContent, `${output} is stale; run ./bazel.cmd run //.ai:render-guides`)
@@ -345,86 +343,48 @@ describe('render-guides skills', () => {
   // which runs as `//tests/agentGuidelines:agentGuidelines-tests_test` in the smoke suite on CI. Keep it the single
   // source of truth for that invariant. The tests below still exercise the generator's rendering behavior directly.
 
-  it('in ULTIMATE, emits ultimate-only stubs and cleans stale generated dirs', async () => {
-    const {rootDir, communitySourceDir, agentsDir, claudeDir, communityClaudeDir} = createFixture()
+  it('in ULTIMATE, keeps ultimate-only sources and cleans stale generated dirs', async () => {
+    const {rootDir, communitySourceDir, agentsDir} = createFixture()
 
     const staleAgentsDir = join(agentsDir, 'stale-generated-in-agents')
-    const staleClaudeDir = join(claudeDir, 'stale-generated-in-claude')
-    const staleCommunityClaudeDir = join(communityClaudeDir, 'stale-generated-in-community-claude')
     try {
       writeSkill(staleAgentsDir, 'stale-agents', 'stale\n', 'community/.agents/skills/testing/SKILL.md')
-      writeSkill(staleClaudeDir, 'stale-claude', 'stale\n', 'community/.agents/skills/testing/SKILL.md')
-      writeSkill(staleCommunityClaudeDir, 'stale-community-claude', 'stale\n', 'community/.agents/skills/testing/SKILL.md')
 
       ok(existsSync(staleAgentsDir))
-      ok(existsSync(staleClaudeDir))
-      ok(existsSync(staleCommunityClaudeDir))
 
       await renderSkills({
         communitySourceDir,
         agentsDir,
-        claudeDir,
-        communityClaudeDir,
         edition: 'ULTIMATE',
       })
 
       ok(!existsSync(staleAgentsDir), 'stale generated stub in .agents/skills was not removed')
-      ok(!existsSync(staleClaudeDir), 'stale generated stub in .claude/skills was not removed')
-      ok(!existsSync(staleCommunityClaudeDir), 'stale generated stub in community/.claude/skills was not removed')
 
       const ultimateSkillPath = join(agentsDir, 'platform-deep-dives', 'SKILL.md')
       const ultimateSkillContent = readFileSync(ultimateSkillPath, 'utf8')
       ok(!ultimateSkillContent.includes(generatedSkillMarker), 'ultimate source skill should not be generated')
 
-      const claudeUltimateStubPath = join(claudeDir, 'platform-deep-dives', 'SKILL.md')
-      ok(existsSync(claudeUltimateStubPath), 'ultimate-only stub is missing in .claude/skills')
-      const claudeUltimateStubContent = readFileSync(claudeUltimateStubPath, 'utf8')
-      ok(
-        claudeUltimateStubContent.includes(generatedSkillMarker),
-        'ultimate-only stub in .claude/skills does not point to the source skill',
-      )
-
-      const communityClaudeUltimateStubPath = join(communityClaudeDir, 'platform-deep-dives', 'SKILL.md')
-      ok(!existsSync(communityClaudeUltimateStubPath), 'ultimate-only stub should not exist in community/.claude/skills')
-
       const agentsCommunityStubPath = join(agentsDir, 'testing', 'SKILL.md')
       ok(existsSync(agentsCommunityStubPath), 'community skill stub is missing in .agents/skills')
-
-      const claudeCommunityStubPath = join(claudeDir, 'testing', 'SKILL.md')
-      ok(existsSync(claudeCommunityStubPath), 'community skill stub is missing in .claude/skills')
-      const claudeCommunityStubContent = readFileSync(claudeCommunityStubPath, 'utf8')
+      const agentsCommunityStubContent = readFileSync(agentsCommunityStubPath, 'utf8')
       ok(
-        claudeCommunityStubContent.includes(generatedSkillMarker),
-        'community skill stub in .claude/skills does not point to community source',
+        agentsCommunityStubContent.includes(generatedSkillMarker),
+        'community skill stub in .agents/skills does not point to community source',
       )
-
-      const communityClaudeTestingStubPath = join(communityClaudeDir, 'testing', 'SKILL.md')
-      ok(existsSync(communityClaudeTestingStubPath), 'community skill stub is missing in community/.claude/skills')
     } finally {
       rmSync(rootDir, {recursive: true, force: true})
     }
   })
 
-  it('in COMMUNITY, skips ultimate-only stubs and removes stale generated ultimate stubs', async () => {
-    const {rootDir, communitySourceDir, agentsDir, claudeDir, communityClaudeDir} = createFixture()
+  it('in COMMUNITY, keeps ultimate-only sources out of the index', async () => {
+    const {rootDir, communitySourceDir, agentsDir} = createFixture()
 
-    const staleUltimateStubDir = join(claudeDir, 'platform-deep-dives')
     try {
-      writeSkill(staleUltimateStubDir, 'platform-deep-dives', 'stale\n', 'community/.agents/skills/testing/SKILL.md')
-      ok(existsSync(staleUltimateStubDir), 'expected stale ultimate stub before render')
-
       await renderSkills({
         communitySourceDir,
         agentsDir,
-        claudeDir,
-        communityClaudeDir,
         edition: 'COMMUNITY',
       })
-
-      ok(!existsSync(staleUltimateStubDir), 'community render should remove stale generated ultimate stub')
-
-      const claudeUltimateStubPath = join(claudeDir, 'platform-deep-dives', 'SKILL.md')
-      ok(!existsSync(claudeUltimateStubPath), 'community render should not emit ultimate-only stub')
 
       const agentsUltimateSourcePath = join(agentsDir, 'platform-deep-dives', 'SKILL.md')
       const agentsUltimateSourceContent = readFileSync(agentsUltimateSourcePath, 'utf8')
@@ -432,12 +392,6 @@ describe('render-guides skills', () => {
 
       const agentsCommunityStubPath = join(agentsDir, 'testing', 'SKILL.md')
       ok(existsSync(agentsCommunityStubPath), 'community skill stub is missing in .agents/skills')
-
-      const claudeCommunityStubPath = join(claudeDir, 'testing', 'SKILL.md')
-      ok(existsSync(claudeCommunityStubPath), 'community skill stub is missing in .claude/skills')
-
-      const communityClaudeTestingStubPath = join(communityClaudeDir, 'testing', 'SKILL.md')
-      ok(existsSync(communityClaudeTestingStubPath), 'community skill stub is missing in community/.claude/skills')
 
       const agentsIndex = readFileSync(join(agentsDir, 'INDEX.md'), 'utf8')
       ok(!agentsIndex.includes('platform-deep-dives'), 'community render should not list an ultimate-only skill in the index')
@@ -447,7 +401,7 @@ describe('render-guides skills', () => {
   })
 
   it('removes bundled files the source skill no longer has', async () => {
-    const {rootDir, communitySourceDir, agentsDir, claudeDir, communityClaudeDir} = createFixture()
+    const {rootDir, communitySourceDir, agentsDir} = createFixture()
 
     try {
       // A skill whose bundle has been renamed: `new.ts` replaced `old.ts`, and a whole directory went away.
@@ -456,7 +410,7 @@ describe('render-guides skills', () => {
       writeFileSync(join(sourceSkillDir, 'scripts', 'new.ts'), 'export const kept = 1\n', 'utf8')
 
       // Seed the harness copies with the previous shape, as an earlier render would have left them.
-      for (const targetDir of [claudeDir, communityClaudeDir]) {
+      for (const targetDir of [agentsDir]) {
         mkdirSync(join(targetDir, 'testing', 'scripts'), {recursive: true})
         writeFileSync(join(targetDir, 'testing', 'scripts', 'old.ts'), 'export const stale = 1\n', 'utf8')
         mkdirSync(join(targetDir, 'testing', 'cache'), {recursive: true})
@@ -466,12 +420,10 @@ describe('render-guides skills', () => {
       await renderSkills({
         communitySourceDir,
         agentsDir,
-        claudeDir,
-        communityClaudeDir,
         edition: 'COMMUNITY',
       })
 
-      for (const targetDir of [claudeDir, communityClaudeDir]) {
+      for (const targetDir of [agentsDir]) {
         ok(
           existsSync(join(targetDir, 'testing', 'scripts', 'new.ts')),
           `render should copy the current bundle into ${targetDir}`,
@@ -494,7 +446,7 @@ describe('render-guides skills', () => {
   })
 
   it('writes a name → description index beside each canonical source tree', async () => {
-    const {rootDir, communitySourceDir, agentsDir, claudeDir, communityClaudeDir} = createFixture()
+    const {rootDir, communitySourceDir, agentsDir} = createFixture()
 
     try {
       writeSkill(join(communitySourceDir, 'piped'), 'piped', '# Piped\n', undefined, '"Handles a | pipe."')
@@ -502,8 +454,6 @@ describe('render-guides skills', () => {
       await renderSkills({
         communitySourceDir,
         agentsDir,
-        claudeDir,
-        communityClaudeDir,
         edition: 'ULTIMATE',
       })
 
@@ -528,8 +478,6 @@ describe('render-guides skills', () => {
       )
       ok(!communityIndex.includes('platform-deep-dives'), 'community index should not list an ultimate-only skill')
 
-      ok(!existsSync(join(claudeDir, 'INDEX.md')), 'the index belongs beside canonical sources, not in generated trees')
-
       const agentsIndexWithoutCatalogue = readFileSync(agentsIndexPath, 'utf8')
       ok(
         !agentsIndexWithoutCatalogue.includes('OPTIONAL.md'),
@@ -541,13 +489,13 @@ describe('render-guides skills', () => {
   })
 
   it('points at the optional-skill catalogue beside the index', async () => {
-    const {rootDir, communitySourceDir, agentsDir, claudeDir, communityClaudeDir} = createFixture()
+    const {rootDir, communitySourceDir, agentsDir} = createFixture()
 
     try {
       writeSkill(join(communitySourceDir, 'testing'), 'testing', 'body')
       writeFileSync(join(agentsDir, 'OPTIONAL.md'), '# Optional skills\n', 'utf8')
 
-      await renderSkills({communitySourceDir, agentsDir, claudeDir, communityClaudeDir, edition: 'ULTIMATE'})
+      await renderSkills({communitySourceDir, agentsDir, edition: 'ULTIMATE'})
 
       const agentsIndex = readFileSync(join(agentsDir, 'INDEX.md'), 'utf8')
       ok(agentsIndex.includes('[OPTIONAL.md](OPTIONAL.md)'), 'the index should point at the catalogue beside it')
@@ -559,8 +507,8 @@ describe('render-guides skills', () => {
     }
   })
 
-  it('renders a replaced community skill only into the community claude tree in ULTIMATE', async () => {
-    const {rootDir, communitySourceDir, agentsDir, claudeDir, communityClaudeDir} = createFixture()
+  it('renders no copy of a replaced community skill in ULTIMATE', async () => {
+    const {rootDir, communitySourceDir, agentsDir} = createFixture()
 
     try {
       writeSkill(join(communitySourceDir, 'tracker-community'), 'tracker-community', 'body', undefined, 'x'.repeat(100))
@@ -572,16 +520,14 @@ describe('render-guides skills', () => {
       )
       writeSkill(join(agentsDir, 'tracker-community'), 'tracker-community', 'stale\n', 'community/.agents/skills/tracker-community/SKILL.md')
 
-      const withReplacement = await renderSkills({communitySourceDir, agentsDir, claudeDir, communityClaudeDir, edition: 'ULTIMATE'})
+      const withReplacement = await renderSkills({communitySourceDir, agentsDir, edition: 'ULTIMATE'})
 
       ok(!existsSync(join(agentsDir, 'tracker-community')), 'the stale agents copy of a replaced skill is pruned')
-      ok(!existsSync(join(claudeDir, 'tracker-community')), 'the claude tree gets no copy of a replaced skill')
-      ok(existsSync(join(communityClaudeDir, 'tracker-community', 'SKILL.md')), 'the community claude tree keeps it')
       ok(!readFileSync(join(agentsDir, 'INDEX.md'), 'utf8').includes('tracker-community'), 'the agents index leaves it out')
       ok(readFileSync(join(communitySourceDir, 'INDEX.md'), 'utf8').includes('tracker-community'), 'the community index keeps it')
 
       writeFileSync(join(agentsDir, 'tracker', 'SKILL.md'), '---\nname: tracker\ndescription: tracker\n---\nbody\n', 'utf8')
-      const withoutReplacement = await renderSkills({communitySourceDir, agentsDir, claudeDir, communityClaudeDir, edition: 'ULTIMATE'})
+      const withoutReplacement = await renderSkills({communitySourceDir, agentsDir, edition: 'ULTIMATE'})
       equal(withoutReplacement.descriptionBytes - withReplacement.descriptionBytes, 100, 'a replaced skill costs no budget')
     } finally {
       rmSync(rootDir, {recursive: true, force: true})
@@ -589,7 +535,7 @@ describe('render-guides skills', () => {
   })
 
   it('fails fast when an ultimate skill replaces an unknown community skill', async () => {
-    const {rootDir, communitySourceDir, agentsDir, claudeDir, communityClaudeDir} = createFixture()
+    const {rootDir, communitySourceDir, agentsDir} = createFixture()
 
     try {
       mkdirSync(join(agentsDir, 'tracker'), {recursive: true})
@@ -600,7 +546,7 @@ describe('render-guides skills', () => {
       )
 
       await rejects(
-        renderSkills({communitySourceDir, agentsDir, claudeDir, communityClaudeDir, edition: 'ULTIMATE'}),
+        renderSkills({communitySourceDir, agentsDir, edition: 'ULTIMATE'}),
         /replaces 'missing-community', but no community skill has this name/,
       )
     } finally {
@@ -609,7 +555,7 @@ describe('render-guides skills', () => {
   })
 
   it('fails fast when community and manual ultimate skill names collide', async () => {
-    const {rootDir, communitySourceDir, agentsDir, claudeDir, communityClaudeDir} = createFixture()
+    const {rootDir, communitySourceDir, agentsDir} = createFixture()
 
     try {
       writeSkill(join(communitySourceDir, 'platform-deep-dives'), 'platform-deep-dives', '# Community Platform Deep Dives\n')
@@ -618,8 +564,6 @@ describe('render-guides skills', () => {
         renderSkills({
           communitySourceDir,
           agentsDir,
-          claudeDir,
-          communityClaudeDir,
           edition: 'ULTIMATE',
         }),
         /Skill name collision for 'platform-deep-dives'/,
@@ -637,7 +581,7 @@ describe('render-guides skills', () => {
   })
 
   it('fails fast when a community source skill has no YAML frontmatter', async () => {
-    const {rootDir, communitySourceDir, agentsDir, claudeDir, communityClaudeDir} = createFixture()
+    const {rootDir, communitySourceDir, agentsDir} = createFixture()
 
     const staleGeneratedTestingDir = join(agentsDir, 'testing')
     try {
@@ -648,8 +592,6 @@ describe('render-guides skills', () => {
         renderSkills({
           communitySourceDir,
           agentsDir,
-          claudeDir,
-          communityClaudeDir,
           edition: 'COMMUNITY',
         }),
         /Invalid community skill source .*[/\\]testing[/\\]SKILL\.md: missing YAML frontmatter\./,
@@ -664,7 +606,7 @@ describe('render-guides skills', () => {
   })
 
   it('fails fast when a manual ultimate source skill has no YAML frontmatter', async () => {
-    const {rootDir, communitySourceDir, agentsDir, claudeDir, communityClaudeDir} = createFixture()
+    const {rootDir, communitySourceDir, agentsDir} = createFixture()
 
     try {
       writeFileSync(join(agentsDir, 'platform-deep-dives', 'SKILL.md'), '# Missing frontmatter\n', 'utf8')
@@ -673,8 +615,6 @@ describe('render-guides skills', () => {
         renderSkills({
           communitySourceDir,
           agentsDir,
-          claudeDir,
-          communityClaudeDir,
           edition: 'ULTIMATE',
         }),
         /Invalid ultimate skill source .*[/\\]platform-deep-dives[/\\]SKILL\.md: missing YAML frontmatter\./,
@@ -685,7 +625,7 @@ describe('render-guides skills', () => {
   })
 
   it('rejects an oversized description before pruning generated stubs', async () => {
-    const {rootDir, communitySourceDir, agentsDir, claudeDir, communityClaudeDir} = createFixture()
+    const {rootDir, communitySourceDir, agentsDir} = createFixture()
     const staleGeneratedDir = join(agentsDir, 'stale-generated')
     try {
       writeSkill(join(communitySourceDir, 'testing'), 'testing', '# Testing\n', undefined, 'x'.repeat(161))
@@ -695,8 +635,6 @@ describe('render-guides skills', () => {
         renderSkills({
           communitySourceDir,
           agentsDir,
-          claudeDir,
-          communityClaudeDir,
           edition: 'COMMUNITY',
         }),
         /description for 'testing' is 161 bytes; maximum is 160/,
@@ -709,7 +647,7 @@ describe('render-guides skills', () => {
   })
 
   it('rejects descriptions whose combined size exceeds the edition budget', async () => {
-    const {rootDir, communitySourceDir, agentsDir, claudeDir, communityClaudeDir} = createFixture()
+    const {rootDir, communitySourceDir, agentsDir} = createFixture()
     try {
       for (let index = 0; index < 39; index++) {
         const name = `budget-${index}`
@@ -720,8 +658,6 @@ describe('render-guides skills', () => {
         renderSkills({
           communitySourceDir,
           agentsDir,
-          claudeDir,
-          communityClaudeDir,
           edition: 'COMMUNITY',
         }),
         /Skill descriptions use 6247 bytes; maximum is 6144 for edition COMMUNITY/,
@@ -732,7 +668,7 @@ describe('render-guides skills', () => {
   })
 
   it('spends no budget on a skill that both Claude Code and Codex invoke only by name', async () => {
-    const {rootDir, communitySourceDir, agentsDir, claudeDir, communityClaudeDir} = createFixture()
+    const {rootDir, communitySourceDir, agentsDir} = createFixture()
     try {
       const skillDir = join(agentsDir, 'migration')
       mkdirSync(join(skillDir, 'agents'), {recursive: true})
@@ -743,18 +679,17 @@ describe('render-guides skills', () => {
       )
       writeFileSync(join(skillDir, 'agents', 'openai.yaml'), 'policy:\n  allow_implicit_invocation: false\n', 'utf8')
 
-      const result = await renderSkills({communitySourceDir, agentsDir, claudeDir, communityClaudeDir, edition: 'ULTIMATE'})
+      const result = await renderSkills({communitySourceDir, agentsDir, edition: 'ULTIMATE'})
 
       equal(result.descriptionBytes, 'testing'.length + 'platform-deep-dives'.length)
       ok(readFileSync(join(agentsDir, 'INDEX.md'), 'utf8').includes('[migration]'), 'the index still lists the skill')
-      ok(existsSync(join(claudeDir, 'migration', 'agents', 'openai.yaml')), 'the claude copy keeps the Codex policy file')
     } finally {
       rmSync(rootDir, {recursive: true, force: true})
     }
   })
 
   it('rejects a skill that disables model invocation for Claude Code but not for Codex', async () => {
-    const {rootDir, communitySourceDir, agentsDir, claudeDir, communityClaudeDir} = createFixture()
+    const {rootDir, communitySourceDir, agentsDir} = createFixture()
     try {
       mkdirSync(join(agentsDir, 'migration'), {recursive: true})
       writeFileSync(
@@ -764,7 +699,7 @@ describe('render-guides skills', () => {
       )
 
       await rejects(
-        renderSkills({communitySourceDir, agentsDir, claudeDir, communityClaudeDir, edition: 'ULTIMATE'}),
+        renderSkills({communitySourceDir, agentsDir, edition: 'ULTIMATE'}),
         /'migration' sets disable-model-invocation, so it also needs agents\/openai\.yaml/,
       )
     } finally {
@@ -773,13 +708,11 @@ describe('render-guides skills', () => {
   })
 
   it('reports the description bytes spent by the rendered edition', async () => {
-    const {rootDir, communitySourceDir, agentsDir, claudeDir, communityClaudeDir} = createFixture()
+    const {rootDir, communitySourceDir, agentsDir} = createFixture()
     try {
       const render = edition => renderSkills({
         communitySourceDir,
         agentsDir,
-        claudeDir,
-        communityClaudeDir,
         edition,
       })
 
@@ -794,7 +727,7 @@ describe('render-guides skills', () => {
   })
 
   it('rejects multiline descriptions', async () => {
-    const {rootDir, communitySourceDir, agentsDir, claudeDir, communityClaudeDir} = createFixture()
+    const {rootDir, communitySourceDir, agentsDir} = createFixture()
     try {
       writeFileSync(
         join(communitySourceDir, 'testing', 'SKILL.md'),
@@ -806,8 +739,6 @@ describe('render-guides skills', () => {
         renderSkills({
           communitySourceDir,
           agentsDir,
-          claudeDir,
-          communityClaudeDir,
           edition: 'COMMUNITY',
         }),
         /description must be a non-empty single-line YAML value/,
@@ -818,7 +749,7 @@ describe('render-guides skills', () => {
   })
 
   it('rejects continued plain-scalar descriptions', async () => {
-    const {rootDir, communitySourceDir, agentsDir, claudeDir, communityClaudeDir} = createFixture()
+    const {rootDir, communitySourceDir, agentsDir} = createFixture()
     try {
       writeFileSync(
         join(communitySourceDir, 'testing', 'SKILL.md'),
@@ -830,8 +761,6 @@ describe('render-guides skills', () => {
         renderSkills({
           communitySourceDir,
           agentsDir,
-          claudeDir,
-          communityClaudeDir,
           edition: 'COMMUNITY',
         }),
         /description must be a non-empty single-line YAML value/,
@@ -843,7 +772,7 @@ describe('render-guides skills', () => {
 
   it('rejects empty and YAML-null descriptions', async () => {
     for (const description of ['""', "''", '"   "', 'null', 'NULL', '~', '# no value', '"" # note', 'null # note']) {
-      const {rootDir, communitySourceDir, agentsDir, claudeDir, communityClaudeDir} = createFixture()
+      const {rootDir, communitySourceDir, agentsDir} = createFixture()
       try {
         writeSkill(join(communitySourceDir, 'testing'), 'testing', '# Testing\n', undefined, description)
 
@@ -851,8 +780,6 @@ describe('render-guides skills', () => {
           renderSkills({
             communitySourceDir,
             agentsDir,
-            claudeDir,
-            communityClaudeDir,
             edition: 'COMMUNITY',
           }),
           /description must be a non-empty single-line YAML value/,
@@ -898,7 +825,7 @@ describe('render-guides skills', () => {
   })
 
   it('accepts CRLF frontmatter in community source skills', async () => {
-    const {rootDir, communitySourceDir, agentsDir, claudeDir, communityClaudeDir} = createFixture()
+    const {rootDir, communitySourceDir, agentsDir} = createFixture()
 
     const crlfSkillDir = join(communitySourceDir, 'crlf-frontmatter')
     try {
@@ -912,8 +839,6 @@ describe('render-guides skills', () => {
       await renderSkills({
         communitySourceDir,
         agentsDir,
-        claudeDir,
-        communityClaudeDir,
         edition: 'COMMUNITY',
       })
 
@@ -930,7 +855,7 @@ describe('render-guides skills', () => {
   })
 
   it('accepts BOM frontmatter with closing delimiter at EOF', async () => {
-    const {rootDir, communitySourceDir, agentsDir, claudeDir, communityClaudeDir} = createFixture()
+    const {rootDir, communitySourceDir, agentsDir} = createFixture()
 
     const eofSkillDir = join(communitySourceDir, 'bom-eof-frontmatter')
     try {
@@ -944,8 +869,6 @@ describe('render-guides skills', () => {
       await renderSkills({
         communitySourceDir,
         agentsDir,
-        claudeDir,
-        communityClaudeDir,
         edition: 'COMMUNITY',
       })
 

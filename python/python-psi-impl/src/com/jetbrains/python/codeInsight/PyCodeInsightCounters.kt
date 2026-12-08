@@ -15,6 +15,7 @@ import java.util.concurrent.atomic.LongAdder
  * tags of a template, and the scans for the calls that get the value of an assignment. For the constraint solver of the
  * native type inference, it counts the constraint problems built and the inference variables added to them, which tell
  * a larger problem from a problem built more than once.
+ * For the pytest support, it counts the stub index scans for the fixture decorators.
  * [Counter] is a closed set, so the counters of a plugin that builds on the Python support are here too.
  *
  * The counting is off by default. Then each hook costs one volatile read. A test turns the counting on with [enable],
@@ -55,6 +56,7 @@ object PyCodeInsightCounters {
     DEFINED_BEFORE_INSTRUCTION_VISITS("flow.definedBefore.instructionVisits"),
     CLASS_DECORATOR_METACLASS_RESOLVES("psi.class.decoratorMetaclass.resolves"),
     PYTEST_FIXTURE_SCANS("testing.pytest.fixtureScans"),
+    FIXTURE_INDEX_SCANS("pytest.fixture.indexScans"),
     /** The computations of [com.jetbrains.python.psi.resolve.isPackageKnownMissing] for one file and one spec. */
     PACKAGE_MISSING_COMPUTATIONS("packaging.missing.computations"),
   }

@@ -60,15 +60,12 @@ jvm_library(
         "//platform/util/diff",
         "//platform/util-ex",
         "//platform/util:util-ui",
-        "//platform/vcs-api:vcs",
         "//platform/vcs-api/vcs-api-core:vcs-core",
         "//platform/dvcs-impl/shared",
-        "//platform/vcs-impl",
         "//platform/vcs-impl/shared",
-        "//platform/vcs-log/api:vcs-log",
-        "//platform/vcs-log/impl",
         "//platform/vcs-api/shared",
         "//libraries/jsoup",
+        "//platform/vcs-log/impl/shared",
     ],
 )
 ### auto-generated section `build intellij.platform.collaborationTools.shared` end

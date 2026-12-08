@@ -2591,6 +2591,11 @@ public abstract class HighLevelQuickFixTestGenerated extends AbstractHighLevelQu
             runTest("../../../idea/tests/testData/quickfix/assignToProperty/qualifiedThis.kt");
         }
 
+        @TestMetadata("qualifiedThisEscapedClassName.kt")
+        public void testQualifiedThisEscapedClassName() throws Exception {
+            runTest("../../../idea/tests/testData/quickfix/assignToProperty/qualifiedThisEscapedClassName.kt");
+        }
+
         @TestMetadata("sameProperty.kt")
         public void testSameProperty() throws Exception {
             runTest("../../../idea/tests/testData/quickfix/assignToProperty/sameProperty.kt");
@@ -3999,6 +4004,11 @@ public abstract class HighLevelQuickFixTestGenerated extends AbstractHighLevelQu
             @TestMetadata("contextParameterOnly.kt")
             public void testContextParameterOnly() throws Exception {
                 runTest("../../../idea/tests/testData/quickfix/contextParameter/addNameToContextArgument/contextParameterOnly.kt");
+            }
+
+            @TestMetadata("escapedContextParameterName.kt")
+            public void testEscapedContextParameterName() throws Exception {
+                runTest("../../../idea/tests/testData/quickfix/contextParameter/addNameToContextArgument/escapedContextParameterName.kt");
             }
 
             @TestMetadata("noContextParameter.kt")
@@ -8886,6 +8896,16 @@ public abstract class HighLevelQuickFixTestGenerated extends AbstractHighLevelQu
         @TestMetadata("entryUsedInLambda.kt")
         public void testEntryUsedInLambda() throws Exception {
             runTest("../../../idea/tests/testData/quickfix/destructingShortForm/entryUsedInLambda.kt");
+        }
+
+        @TestMetadata("escapedEntryNameOnlySyntaxOption.kt")
+        public void testEscapedEntryNameOnlySyntaxOption() throws Exception {
+            runTest("../../../idea/tests/testData/quickfix/destructingShortForm/escapedEntryNameOnlySyntaxOption.kt");
+        }
+
+        @TestMetadata("escapedEntryNamesCompleteOption.kt")
+        public void testEscapedEntryNamesCompleteOption() throws Exception {
+            runTest("../../../idea/tests/testData/quickfix/destructingShortForm/escapedEntryNamesCompleteOption.kt");
         }
 
         @TestMetadata("escapedPropertiesOnlySyntaxOption.kt")

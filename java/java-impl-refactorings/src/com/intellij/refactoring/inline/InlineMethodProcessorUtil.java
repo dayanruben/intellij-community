@@ -106,6 +106,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -233,6 +234,7 @@ public final class InlineMethodProcessorUtil {
     }
     addInaccessibleMemberConflicts(method, usages, new ReferencedElementsCollector(), conflicts, true);
     addInaccessibleSuperCallsConflicts(method, usages, conflicts);
+    addQualifiedSuperCallsConflicts(method, usages, conflicts);
   }
 
   public static void addInaccessibleMemberConflicts(PsiMethod method,
@@ -370,6 +372,7 @@ public final class InlineMethodProcessorUtil {
       @Override
       public void visitSuperExpression(@NotNull PsiSuperExpression expression) {
         super.visitSuperExpression(expression);
+        if (expression.getQualifier() != null) return;
         final PsiType type = expression.getType();
         final PsiClass superClass = PsiUtil.resolveClassInType(type);
         if (superClass != null) {
@@ -389,21 +392,83 @@ public final class InlineMethodProcessorUtil {
               }
             }
           }
-          final PsiMethodCallExpression methodCallExpression = PsiTreeUtil.getParentOfType(expression, PsiMethodCallExpression.class);
-          LOG.assertTrue(methodCallExpression != null);
-          if (!targetContainingClasses.isEmpty()) {
-            String names = StringUtil.join(targetContainingClasses, psiClass -> RefactoringUIUtil.getDescription(psiClass, false), ",");
-            String message = JavaRefactoringBundle.message("inline.method.calls.not.accessible.in", methodCallExpression.getText(), names);
-            conflicts.putValue(expression, message);
-          }
-
-          if (qualifiedCall != null) {
-            conflicts.putValue(expression, JavaRefactoringBundle.message("inline.method.calls.not.accessible.on.qualifier",
-                                                                         methodCallExpression.getText(), qualifiedCall.getText()));
-          }
+          addSuperAccessConflicts(expression, targetContainingClasses, qualifiedCall, conflicts);
         }
       }
     });
+  }
+
+  /**
+   * Reports a conflict for each {@code X.super} expression of the method body that refers to an instance outside the method.
+   * The expression stays valid only when the inlined call keeps the same {@code this}.
+   */
+  private static void addQualifiedSuperCallsConflicts(@NotNull PsiMethod method,
+                                                      UsageInfo @NotNull [] usages,
+                                                      MultiMap<PsiElement, @DialogMessage String> conflicts) {
+    PsiClass containingClass = method.getContainingClass();
+    if (containingClass == null) return;
+    method.accept(new JavaRecursiveElementWalkingVisitor() {
+      @Override
+      public void visitSuperExpression(@NotNull PsiSuperExpression expression) {
+        super.visitSuperExpression(expression);
+        PsiJavaCodeReferenceElement qualifier = expression.getQualifier();
+        if (qualifier == null || !(qualifier.resolve() instanceof PsiClass qualifierClass)) return;
+        boolean isInterface = qualifierClass.isInterface();
+        PsiClass owner = isInterface ? PsiTreeUtil.getParentOfType(expression, PsiClass.class) : qualifierClass;
+        if (owner == null || PsiTreeUtil.isAncestor(method, owner, false)) return;
+        Set<PsiClass> targetContainingClasses = new LinkedHashSet<>();
+        PsiExpression qualifiedCall = null;
+        for (UsageInfo info : usages) {
+          if (!(info.getElement() instanceof PsiReferenceExpression ref)) continue;
+          if (!ExpressionUtil.isEffectivelyUnqualified(ref)) {
+            qualifiedCall = ref.getQualifierExpression();
+            continue;
+          }
+          PsiClass targetContainingClass = PsiTreeUtil.getParentOfType(ref, PsiClass.class);
+          PsiClass thisClass = targetContainingClass;
+          if (ref.getQualifierExpression() == null) {
+            while (thisClass != null && !InheritanceUtil.isInheritorOrSelf(thisClass, containingClass, true)) {
+              thisClass = PsiTreeUtil.getParentOfType(thisClass, PsiClass.class);
+            }
+          }
+          if (targetContainingClass != null &&
+              (thisClass != containingClass || isInterface && targetContainingClass != containingClass)) {
+            targetContainingClasses.add(targetContainingClass);
+          }
+        }
+        addSuperAccessConflicts(expression, targetContainingClasses, qualifiedCall, conflicts);
+      }
+    });
+  }
+
+  /**
+   * Reports that the method call, the field access or the method reference with the super expression as its qualifier
+   * becomes invalid in each of the target containing classes, and on the qualified call.
+   *
+   * @param qualifiedCall the qualifier of a usage, or null if no usage is qualified
+   */
+  private static void addSuperAccessConflicts(@NotNull PsiSuperExpression expression,
+                                              @NotNull Set<PsiClass> targetContainingClasses,
+                                              @Nullable PsiElement qualifiedCall,
+                                              @NotNull MultiMap<PsiElement, @DialogMessage String> conflicts) {
+    PsiElement parent = expression.getParent();
+    boolean isCall = parent.getParent() instanceof PsiMethodCallExpression;
+    boolean isFieldAccess = !isCall && parent instanceof PsiReferenceExpression && !(parent instanceof PsiMethodReferenceExpression);
+    String accessText = (isCall ? parent.getParent() : parent).getText();
+    if (!targetContainingClasses.isEmpty()) {
+      String names = StringUtil.join(targetContainingClasses, psiClass -> RefactoringUIUtil.getDescription(psiClass, false), ",");
+      conflicts.putValue(expression, isFieldAccess
+                                     ? JavaRefactoringBundle.message("inline.method.accesses.not.accessible.in", accessText, names)
+                                     : JavaRefactoringBundle.message("inline.method.calls.not.accessible.in", accessText, names));
+    }
+    if (qualifiedCall != null) {
+      String qualifierText = qualifiedCall.getText();
+      conflicts.putValue(expression, isFieldAccess
+                                     ? JavaRefactoringBundle.message("inline.method.accesses.not.accessible.on.qualifier",
+                                                                     accessText, qualifierText)
+                                     : JavaRefactoringBundle.message("inline.method.calls.not.accessible.on.qualifier",
+                                                                     accessText, qualifierText));
+    }
   }
 
   public static @DialogMessage String checkUnableToInsertCodeBlock(PsiCodeBlock methodBody, PsiElement element) {

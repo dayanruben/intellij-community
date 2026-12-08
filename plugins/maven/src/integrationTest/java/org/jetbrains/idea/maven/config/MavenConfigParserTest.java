@@ -7,8 +7,10 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -89,6 +91,46 @@ public class MavenConfigParserTest {
     writeMavenConfig("-unknown -ZZ --badprop");
     MavenConfig config = MavenConfigParser.parse(myDir.toString());
     assertTrue(config.isEmpty());
+  }
+
+  @Test
+  public void testParseOptionsAfterUnknownArguments() throws IOException {
+    writeMavenConfig("-B -ntp -s user-settings.xml -P release --offline");
+    MavenConfig config = MavenConfigParser.parse(myDir.toString());
+    assertEquals("user-settings.xml", config.getOptionValue(MavenConfigSettings.ALTERNATE_USER_SETTINGS));
+    assertTrue(config.hasOption(MavenConfigSettings.OFFLINE));
+  }
+
+  @Test
+  public void testParseArguments() {
+    List<String> arguments = List.of("clean", "-B", "--settings", "user-settings.xml", "install", "-Dkey=value", "-U");
+    MavenConfig config = MavenConfigParser.parseArguments(arguments, myDir.toString());
+    assertEquals("user-settings.xml", config.getOptionValue(MavenConfigSettings.ALTERNATE_USER_SETTINGS));
+    assertTrue(config.hasOption(MavenConfigSettings.UPDATE_SNAPSHOTS));
+    assertEquals("value", config.getJavaProperties().get("key"));
+  }
+
+  @Test
+  public void testParseArgumentsReadsNoOptionAfterDoubleDash() {
+    MavenConfig config = MavenConfigParser.parseArguments(List.of("-o", "--", "-U"), myDir.toString());
+    assertTrue(config.hasOption(MavenConfigSettings.OFFLINE));
+    assertFalse(config.hasOption(MavenConfigSettings.UPDATE_SNAPSHOTS));
+  }
+
+  @Test
+  public void testOverridingConfigReplacesOptionsAndProperties() {
+    MavenConfig config = MavenConfigParser.parseArguments(List.of("-s", "settings.xml", "-o", "-Dshared=base", "-Dbase=base"),
+                                                          myDir.toString());
+    MavenConfig overriding = MavenConfigParser.parseArguments(List.of("-s", "overriding-settings.xml", "-U", "-Dshared=overriding"),
+                                                              myDir.toString());
+
+    MavenConfig result = config.overriddenBy(overriding);
+
+    assertEquals("overriding-settings.xml", result.getOptionValue(MavenConfigSettings.ALTERNATE_USER_SETTINGS));
+    assertTrue(result.hasOption(MavenConfigSettings.OFFLINE));
+    assertTrue(result.hasOption(MavenConfigSettings.UPDATE_SNAPSHOTS));
+    assertEquals("overriding", result.getJavaProperties().get("shared"));
+    assertEquals("base", result.getJavaProperties().get("base"));
   }
 
   private void writeMavenConfig(String content) throws IOException {

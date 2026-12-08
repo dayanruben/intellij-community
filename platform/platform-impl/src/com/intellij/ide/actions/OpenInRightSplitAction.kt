@@ -89,12 +89,12 @@ class OpenInRightSplitAction : AnAction(), DumbAware, ActionRemoteBehaviorSpecif
     private fun getVirtualFile(e: AnActionEvent): VirtualFile? = e.getData(CommonDataKeys.VIRTUAL_FILE)
 
     /**
-     * A file with [com.intellij.openapi.fileEditor.FileEditorManagerKeys.FORBID_TAB_SPLIT] can be open in one editor window only.
-     * It can open in the right split only while it is closed. An open file stays in its window.
+     * Returns `true` if the right split can show [file] or its split copy.
+     * @see FileEditorManagerImpl.canOpenInSplit
      */
     @Internal
     fun canOpenInRightSplit(project: Project, file: VirtualFile): Boolean {
-      return FileEditorManagerImpl.isRightSplitAvailable(FileEditorManagerEx.getInstanceEx(project), file)
+      return FileEditorManagerImpl.canOpenInSplit(FileEditorManagerEx.getInstanceEx(project), file, allowSplitCopy = true)
     }
 
     /**

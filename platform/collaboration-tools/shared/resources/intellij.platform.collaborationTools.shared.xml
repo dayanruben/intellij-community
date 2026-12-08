@@ -32,13 +32,10 @@
     <module name="intellij.platform.util.diff"/>
     <module name="intellij.platform.util.ex"/>
     <module name="intellij.platform.util.ui"/>
-    <module name="intellij.platform.vcs"/>
     <module name="intellij.platform.vcs.core"/>
     <module name="intellij.platform.vcs.dvcs.impl.shared"/>
-    <module name="intellij.platform.vcs.impl"/>
     <module name="intellij.platform.vcs.impl.shared"/>
-    <module name="intellij.platform.vcs.log"/>
-    <module name="intellij.platform.vcs.log.impl"/>
+    <module name="intellij.platform.vcs.log.impl.shared"/>
     <module name="intellij.platform.vcs.shared"/>
   </dependencies>
   <!-- endregion -->

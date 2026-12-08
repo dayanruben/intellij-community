@@ -4,6 +4,8 @@ package com.jetbrains.python.testing.pyTestFixtures
 import com.intellij.extapi.psi.StubBasedPsiElementBase
 import com.intellij.openapi.module.Module
 import com.intellij.openapi.module.ModuleUtilCore
+import com.intellij.openapi.progress.ProgressManager
+import com.intellij.openapi.roots.ProjectFileIndex
 import com.intellij.psi.PsiDirectory
 import com.intellij.psi.PsiFile
 import com.intellij.psi.search.GlobalSearchScope
@@ -42,6 +44,7 @@ import com.jetbrains.python.sdk.baseDir
 import com.jetbrains.python.testing.PyModuleTestRunnerQuery
 import com.jetbrains.python.testing.isTestElement
 import org.jetbrains.annotations.ApiStatus
+import java.util.concurrent.ConcurrentHashMap
 
 private val PyFunction.asFixture: PyTestFixture?
   get() = decoratorList?.decorators?.firstOrNull { it.name in TEST_FIXTURE_DECORATOR_NAMES }?.let { createFixture(it) }
@@ -168,14 +171,14 @@ private fun findRightFixture(
 
   // search in "conftest.py" in parents directories
   if (!fixtureCandidates.isEmpty()) {
+    // The walk ends at `projectPath` or before a parent outside all project content roots, whichever comes first.
+    val fileIndex = ProjectFileIndex.getInstance(currentFile.project)
     var currentDirectory = currentFile.containingDirectory
-    while (currentDirectory != null && currentDirectory.virtualFile.path != projectPath) {
+    while (currentDirectory != null) {
+      ProgressManager.checkCanceled()
       searchInConftest(fixtureCandidates, currentDirectory, elementName, func)?.let { return it }
-
-      currentDirectory.parentDirectory?.let { currentDirectory = it }
-    }
-    currentDirectory?.let {
-      searchInConftest(fixtureCandidates, currentDirectory, elementName, func)?.let { return it }
+      if (currentDirectory.virtualFile.path == projectPath) break
+      currentDirectory = currentDirectory.parentDirectory?.takeIf { fileIndex.getContentRootForFile(it.virtualFile) != null }
     }
   }
 
@@ -387,14 +390,29 @@ internal fun PyFunction.isFixture() = decoratorList?.hasDecorator(TEST_FIXTURE_D
 data class PyTestFixture(val function: PyFunction? = null, val resolveTarget: PyElement? = function, val name: String)
 
 
+/**
+ * The decorators of [names] in the content and in the libraries of [module].
+ * The result stays on [module] until the PSI changes.
+ */
 @ApiStatus.Internal
-fun findDecoratorsByName(module: Module, names: Iterable<String>): Iterable<PyDecorator> =
-  names.flatMap { name ->
+fun findDecoratorsByName(module: Module, names: Iterable<String>): Iterable<PyDecorator> {
+  val key = names.toList()
+  val byNames = CachedValuesManager.getManager(module.project).getCachedValue(module) {
+    CachedValueProvider.Result.create(ConcurrentHashMap<List<String>, List<PyDecorator>>(),
+                                     PsiModificationTracker.MODIFICATION_COUNT)
+  }
+  return byNames.getOrPut(key) { computeDecoratorsByName(module, key) }
+}
+
+private fun computeDecoratorsByName(module: Module, names: List<String>): List<PyDecorator> {
+  PyCodeInsightCounters.inc(PyCodeInsightCounters.Counter.FIXTURE_INDEX_SCANS)
+  return names.flatMap { name ->
     StubIndex.getElements(PyDecoratorStubIndex.KEY, name, module.project,
                           GlobalSearchScope.union(
                             arrayOf(module.moduleContentScope, GlobalSearchScope.moduleRuntimeScope(module, true))),
                           PyDecorator::class.java)
   }
+}
 
 
 internal fun resolve(expr: PyExpression): PyExpression? {

@@ -21,11 +21,16 @@ follow it.
 - `clippy-preserve-order.toml`: the banned removals of a `serde_json::Map` for a workspace that turns on the feature
   `preserve_order` of `serde_json`. With the feature, `Map::remove` moves the last key into the place of the removed
   key. Without it, the map has no `shift_remove`, so only a workspace that `clippyAdditions` names takes the file.
+- `clippy-air.toml`: the bans of the Air native workspace, such as a direct `Mutex::lock`.
+- `clippy-sans-io.toml`: the banned calls and types of a sans-IO core crate: the file system, the network, the
+  processes, the threads and the clock. Only the crate copies of `clippyCrateCopies` take the file.
 - `sync.mjs`: writes the tables into every workspace `Cargo.toml` of `manifestPaths`, and writes a copy of
   `rustfmt.toml` and `clippy.toml` into the directory of each such manifest. The copy of `clippy.toml` of a workspace
-  that `clippyAdditions` names also gets the banned methods of its added sources. The first line of a copy names its
-  sources. `--check` names a copy that differs or is missing, and writes nothing. A manifest outside the checkout is
-  skipped with a note, and so is a copy that `skippedCopies` names, with its reason. `--render` writes the copy of one
+  that `clippyAdditions` names also gets the bans of its added sources. Each crate directory of `clippyCrateCopies`
+  gets a copy of `clippy.toml` with the bans of the workspace copy and of its own added sources. clippy reads the
+  nearest `clippy.toml`, so such a crate copy replaces the workspace copy for its crate. The first line of a copy names
+  its sources. `--check` names a copy that differs or is missing, and writes nothing. A manifest outside the checkout
+  is skipped with a note, and so is a copy that `skippedCopies` names, with its reason. `--render` writes one copy of a
   workspace to a file that it names, for a Bazel test that compares the copy with it.
 - `defs.bzl`: the lint rules and the macro core. `rust_lints_as_errors` appends `-Dwarnings` to the clippy flags of a
   rendered table. `rust_lints_equal_check` fails when two crate hubs render different tables. The macro core is the
@@ -134,9 +139,9 @@ Each workspace keeps a thin binding with its own signature:
 
 | Binding | Binds | Passes |
 |---|---|---|
-| `dist_rust_crate(name, test_data, closure)` | `rust_tool_crate` | the `@dt` hub, `:lints`, `bins_prefix = "build/dist-tools/bins/"`, `testdata_env = "DT_TESTDATA_DIR"` |
+| `dist_rust_crate(name, test_data, closure)` | `rust_tool_crate` | the `@dt` hub, `:lints`, `bins_prefix = "build/dist-tools/bins/"`, `testdata_env = "DT_TESTDATA_DIR"`, `SMOKE_TAGS` as `tags`, `rust_test_junit` as the test rule with `_libtest` |
 | `bt_rust_crate(name, compile_data)` | `rust_tool_crate` | the `@bt` hub with its `DEP_DATA`, `:lints`, `bins_prefix = "tools/bt/bins/"`, `checkout-files` and `distpath` as `cross_module_crates` |
-| `dist_rust_binary(name, deps, test_deps)` | `rust_tool_binary` | the community `:lints`, `edition = "2024"`, `testdata_env = "DT_TESTDATA_DIR"`, and on Windows the manifest linker arguments as `rustc_flags` |
+| `dist_rust_binary(name, deps, test_deps)` | `rust_tool_binary` | the community `:lints`, `edition = "2024"`, `testdata_env = "DT_TESTDATA_DIR"`, `SMOKE_TAGS` as `tags`, `rust_test_junit` as the test rule with `_libtest`, and on Windows the manifest linker arguments as `rustc_flags` |
 | `avl_crate(portable, closure, compile_data, test_data, test_env, test_size, test_tags, visibility)` | `rust_tool_crate` | the `@avl` hub with its `DEP_DATA`, `:lints`, the BT crates, `checkout-files`, `distpath`, `fscopy` and `dev-launch` as `cross_module_crates`, `rust_test_junit` as the test rule with `-test`, `AVL_PACKAGE` and `AVL_REPO` as `rustc_env`, `NOT_ON_WINDOWS` for a crate that is not portable, and the closure for x86_64 Linux |
 
 ## The checks
@@ -175,7 +180,8 @@ workspaces, and under cargo to every workspace that has the copy. The aspect doe
 its clippy tests read the bans that cargo reads. Bazel then reads a copy, not the sources. So such a workspace also
 has a `diff_test` of its copy against the output of `sync.mjs --render`, which reads `:copy_sources`. The test
 fails when a person edits a source and does not run `sync.mjs`. `//plugins/air/native:clippy-copy_test` is the test
-of the Air native workspace.
+of the Air native workspace. A crate with a crate copy gives that copy as `clippy_config`, and its package has the
+same test of that copy.
 
 ## How a workspace joins
 

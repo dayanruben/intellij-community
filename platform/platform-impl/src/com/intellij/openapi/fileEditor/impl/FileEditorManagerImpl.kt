@@ -547,12 +547,21 @@ open class FileEditorManagerImpl(
     fun forbidSplitFor(file: VirtualFile): Boolean = file.getUserData(FileEditorManagerKeys.FORBID_TAB_SPLIT) == true
 
     /**
-     * A file with [FileEditorManagerKeys.FORBID_TAB_SPLIT] has one editor.
-     * The right split is not available for such a file while it is open.
+     * Returns `true` if [file] can be opened in another editor group, either directly or as a split copy.
+     *
+     * A file marked with [FileEditorManagerKeys.FORBID_TAB_SPLIT] can be open in only one editor group at a time.
+     * If the file is already open, another group can show only a split copy.
+     *
+     * @param manager the file editor manager
+     * @param file the file to open in a new editor group
+     * @param allowSplitCopy `true` if the caller supports opening a split copy via [FileEditorSplitCopy.open]
      */
     @ApiStatus.Internal
     @JvmStatic
-    fun isRightSplitAvailable(manager: FileEditorManager, file: VirtualFile): Boolean = !forbidSplitFor(file) || !manager.isFileOpen(file)
+    fun canOpenInSplit(manager: FileEditorManager, file: VirtualFile, allowSplitCopy: Boolean): Boolean {
+      if (!forbidSplitFor(file) || !manager.isFileOpen(file)) return true
+      return allowSplitCopy && FileEditorSplitCopy.canCreate(manager.project, file)
+    }
 
     internal fun getOriginalFile(file: VirtualFile): VirtualFile {
       return BackedVirtualFile.getOriginFileIfBacked(if (file is VirtualFileWindow) file.delegate else file)
@@ -1257,7 +1266,7 @@ open class FileEditorManagerImpl(
           // the inner open schedules the close only for a reused split window, so schedule it here as well
           val composite = openInRightSplit(file, options.copy(waitForCompositeOpen = false))
           if (composite is EditorComposite && !options.waitForCompositeOpen) {
-            val targetWindow = windows.firstOrNull { it.getComposite(file) === composite }
+            val targetWindow = windows.firstOrNull { it.getComposite(composite.file) === composite }
             if (targetWindow != null) {
               scheduleCloseIfEmpty(targetWindow, composite)
             }
@@ -1441,25 +1450,58 @@ open class FileEditorManagerImpl(
     file: VirtualFile,
     options: FileEditorOpenOptions,
   ): FileEditorComposite? {
-    if (!isRightSplitAvailable(this, file)) {
-      // the file has one editor, so the open editor is selected in its window
+    if (!canOpenInSplit(this, file, allowSplitCopy = false)) {
+      // the file has one editor, so the right split shows its copy
+      openSplitCopyInRightSplit(file, options)?.let {
+        return it
+      }
+      // without a copy, the open editor is selected in its window
       val openWindow = windows.firstOrNull { it.isFileOpen(file) }
       if (openWindow != null) {
         return openFileImpl(window = openWindow, _file = file, entry = null, options = options)
       }
     }
     val window = splitters.currentWindow ?: return null
-    if (window.inSplitter()) {
-      val composite = window.siblings().lastOrNull()?.composites()?.firstOrNull { it.file == file }
-      if (composite != null) {
-        // already in right splitter
-        val target = window.siblings().lastOrNull() ?: return null
-        return openFileImpl(window = target, _file = file, entry = null, options = options)
-      }
+    findLastSiblingWithFile(window, file)?.let { sibling ->
+      return openFileImpl(window = sibling, _file = file, entry = null, options = options)
     }
     // propagate the requestFocus for a split view as well
     return window.owner.openInRightSplit(file, options)
       ?.composites()?.firstOrNull { it.file == file }
+  }
+
+  /**
+   * Returns the last sibling group of [window] if it contains [file],
+   * or `null` otherwise.
+   *
+   * Used by the right split action to select an already open file
+   * instead of opening it again.
+   *
+   * Only the last group returned by [EditorWindow.siblings] is checked.
+   * With two editor groups, this is the only sibling group.
+   * With multiple sibling groups, [file] may be open in another group
+   * that is not checked.
+   */
+  @RequiresEdt
+  private fun findLastSiblingWithFile(window: EditorWindow, file: VirtualFile): EditorWindow? {
+    return window.siblings().lastOrNull()?.takeIf { sibling -> sibling.composites().any { it.file == file } }
+  }
+
+  /**
+   * Opens the [FileEditorSplitCopy] of [file] in the right split and returns the composite of the copy.
+   *
+   * Returns `null` if [findLastSiblingWithFile] finds a group that shows [file], if [file] has no split copy,
+   * or if the copy does not open.
+   */
+  @RequiresEdt
+  private fun openSplitCopyInRightSplit(file: VirtualFile, options: FileEditorOpenOptions): FileEditorComposite? {
+    val window = splitters.currentWindow ?: return null
+    if (findLastSiblingWithFile(window, file) != null) {
+      return null
+    }
+    return FileEditorSplitCopy.open(project, file) { copy ->
+      window.owner.openInRightSplit(copy, options)?.composites()?.firstOrNull { it.file == copy }
+    }
   }
 
   @Suppress("DeprecatedCallableAddReplaceWith")

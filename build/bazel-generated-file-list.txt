@@ -54,6 +54,7 @@ android/android/lang intellij.android.core.lang
 android/android/model intellij.android.core.model
 android/android/modularize intellij.android.core.modularize
 android/android/navigator intellij.android.core.navigator
+android/android/plugin.idea intellij.android.core.plugin.idea
 android/android/project intellij.android.core.project
 android/android/rendering intellij.android.core.rendering
 android/android/res intellij.android.core.res
@@ -942,6 +943,7 @@ platform/lsp-impl/tests intellij.platform.lsp.impl.tests
 platform/lsp/testFramework intellij.platform.lsp.testFramework
 platform/lvcs-api intellij.platform.lvcs
 platform/lvcs-impl intellij.platform.lvcs.impl intellij.platform.lvcs.impl.tests
+platform/lvcs-impl/testFramework intellij.platform.lvcs.impl.testFramework
 platform/macro intellij.platform.macro
 platform/main/intellij.platform.backend.main intellij.platform.backend.main
 platform/main/intellij.platform.frontend.main intellij.platform.frontend.main
@@ -1023,6 +1025,7 @@ platform/platform-tests intellij.platform.tests
 platform/platform-tests/benchmarks intellij.platform.benchmarks
 platform/platform-tests/concurrency intellij.platform.util.concurrency.tests
 platform/platform-tests/concurrency-tests intellij.platform.tests.concurrency
+platform/platform-tests/concurrency-tests/disabled intellij.platform.tests.concurrency.disabled
 platform/platform-tests/debugger intellij.platform.tests.debugger
 platform/platform-tests/durability intellij.platform.durability
 platform/platform-tests/editorStress intellij.platform.tests.editorStress
@@ -1094,6 +1097,7 @@ platform/remote-servers/api intellij.platform.remoteServers
 platform/remote-servers/clouds intellij.platform.clouds
 platform/remote-servers/impl intellij.platform.remoteServers.impl
 platform/remote-servers/target-integration-tests intellij.platform.remoteServers.targetsIntegrationTests
+platform/remote-servers/target-integration-tests/testFramework intellij.platform.remoteServers.targetsIntegrationTests.testFramework
 platform/remote-topics/backend intellij.platform.rpc.topics.backend
 platform/remote-topics/frontend intellij.platform.rpc.topics.frontend
 platform/remote-topics/shared intellij.platform.rpc.topics
@@ -1255,6 +1259,7 @@ platform/vcs-log/graph intellij.platform.vcs.log.graph.impl intellij.platform.vc
 platform/vcs-log/graph-api intellij.platform.vcs.log.graph
 platform/vcs-log/impl intellij.platform.vcs.log.impl intellij.platform.vcs.log.impl.tests
 platform/vcs-log/impl/bookmarks intellij.platform.vcs.log.impl.bookmarks
+platform/vcs-log/impl/shared intellij.platform.vcs.log.impl.shared
 platform/vcs-log/impl/testFramework intellij.platform.vcs.log.impl.testFramework
 platform/vcs-tests intellij.platform.vcs.testFramework intellij.platform.vcs.tests intellij.platform.vcs.tests.main
 platform/vcs/plugin intellij.platform.vcs.plugin
@@ -1342,6 +1347,7 @@ plugins/dev/intellij.dev.core intellij.dev.core
 plugins/dev/intellij.dev.leakDetection intellij.dev.leakDetection intellij.dev.leakDetection.tests
 plugins/dev/intellij.dev.pluginLoading intellij.dev.pluginLoading intellij.dev.pluginLoading.tests
 plugins/dev/intellij.dev.psiViewer intellij.dev.psiViewer
+plugins/dev/intellij.dev.shared intellij.dev.shared
 plugins/dev/intellij.groovy.dev intellij.groovy.dev
 plugins/dev/intellij.java.dev intellij.java.dev
 plugins/dev/intellij.kotlin.dev intellij.kotlin.dev
@@ -1500,6 +1506,7 @@ plugins/gradle/tooling-extension-impl/tests/integration intellij.gradle.toolingE
 plugins/gradle/tooling-extension-impl/tests/util intellij.gradle.toolingExtension.tests.util
 plugins/gradle/tooling-proxy intellij.gradle.toolingProxy intellij.gradle.toolingProxy.tests
 plugins/grazie intellij.grazie
+plugins/grazie/backend intellij.grazie.backend
 plugins/grazie/backend-baseline intellij.grazie.backend.baseline
 plugins/grazie/frontend intellij.grazie.frontend
 plugins/grazie/java intellij.grazie.java

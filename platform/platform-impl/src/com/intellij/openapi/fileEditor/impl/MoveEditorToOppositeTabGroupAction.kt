@@ -11,6 +11,7 @@ import com.intellij.openapi.actionSystem.remoting.ActionRemoteBehaviorSpecificat
 import com.intellij.openapi.fileEditor.FileEditorManagerKeys
 import com.intellij.openapi.fileEditor.ex.FileEditorManagerEx
 import com.intellij.openapi.project.DumbAware
+import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
 
 internal open class MoveEditorToOppositeTabGroupAction(
@@ -30,12 +31,20 @@ internal open class MoveEditorToOppositeTabGroupAction(
       return
     }
 
+    val fileEditorManager = FileEditorManagerEx.getInstanceEx(project) as FileEditorManagerImpl
+    if (!closeSource && FileEditorManagerImpl.forbidSplitFor(vFile)) {
+      FileEditorSplitCopy.open(project, vFile) { copy ->
+        fileEditorManager.openFileImpl(window = siblings.get(0), _file = copy, entry = null, options = FileEditorOpenOptions(requestFocus = true))
+      }
+      return
+    }
+
     val entry = window.selectedComposite?.currentStateAsFileEntry()
     vFile.putUserData(FileEditorManagerKeys.CLOSING_TO_REOPEN, true)
     if (closeSource) {
       window.closeFile(file = vFile, disposeIfNeeded = true, transferFocus = false)
     }
-    (FileEditorManagerEx.getInstanceEx(project) as FileEditorManagerImpl).openFileImpl(
+    fileEditorManager.openFileImpl(
       window = siblings.get(0),
       _file = vFile,
       entry = entry,
@@ -48,6 +57,7 @@ internal open class MoveEditorToOppositeTabGroupAction(
     val presentation = e.presentation
     val dataContext = e.dataContext
     val enabled = isEnabled(
+      project = CommonDataKeys.PROJECT.getData(dataContext) ?: return,
       vFile = CommonDataKeys.VIRTUAL_FILE.getData(dataContext) ?: return,
       window = EditorWindow.DATA_KEY.getData(dataContext) ?: return,
     )
@@ -59,8 +69,8 @@ internal open class MoveEditorToOppositeTabGroupAction(
 
   override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.BGT
 
-  private fun isEnabled(vFile: VirtualFile, window: EditorWindow): Boolean {
-    if (!closeSource && FileEditorManagerImpl.forbidSplitFor(vFile)) {
+  private fun isEnabled(project: Project, vFile: VirtualFile, window: EditorWindow): Boolean {
+    if (!closeSource && !FileEditorManagerImpl.canOpenInSplit(FileEditorManagerEx.getInstanceEx(project), vFile, allowSplitCopy = true)) {
       return false
     }
     return window.getSiblings().size == 1

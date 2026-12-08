@@ -53,6 +53,21 @@ public class K2PlainTextImportsCopyPastePostProcessorTestGenerated extends Abstr
         runTest("testData/copyPaste/plainTextImports/ImportInScript.test");
     }
 
+    @TestMetadata("ImportWithBlockAndLineComment.test")
+    public void testImportWithBlockAndLineComment() throws Exception {
+        runTest("testData/copyPaste/plainTextImports/ImportWithBlockAndLineComment.test");
+    }
+
+    @TestMetadata("ImportWithMultilineBlockComment.test")
+    public void testImportWithMultilineBlockComment() throws Exception {
+        runTest("testData/copyPaste/plainTextImports/ImportWithMultilineBlockComment.test");
+    }
+
+    @TestMetadata("ImportWithMultilineBlockCommentBeforeCode.test")
+    public void testImportWithMultilineBlockCommentBeforeCode() throws Exception {
+        runTest("testData/copyPaste/plainTextImports/ImportWithMultilineBlockCommentBeforeCode.test");
+    }
+
     @TestMetadata("LeadingBlockCommentBeforeImport.test")
     public void testLeadingBlockCommentBeforeImport() throws Exception {
         runTest("testData/copyPaste/plainTextImports/LeadingBlockCommentBeforeImport.test");
@@ -93,9 +108,24 @@ public class K2PlainTextImportsCopyPastePostProcessorTestGenerated extends Abstr
         runTest("testData/copyPaste/plainTextImports/PasteIntoString.test");
     }
 
+    @TestMetadata("SecondBlockCommentOnCommentLine.test")
+    public void testSecondBlockCommentOnCommentLine() throws Exception {
+        runTest("testData/copyPaste/plainTextImports/SecondBlockCommentOnCommentLine.test");
+    }
+
+    @TestMetadata("SecondBlockCommentOnImportLine.test")
+    public void testSecondBlockCommentOnImportLine() throws Exception {
+        runTest("testData/copyPaste/plainTextImports/SecondBlockCommentOnImportLine.test");
+    }
+
     @TestMetadata("TrailingCommentOnDuplicateImport.test")
     public void testTrailingCommentOnDuplicateImport() throws Exception {
         runTest("testData/copyPaste/plainTextImports/TrailingCommentOnDuplicateImport.test");
+    }
+
+    @TestMetadata("TrailingCommentOnFirstOfTwoImports.test")
+    public void testTrailingCommentOnFirstOfTwoImports() throws Exception {
+        runTest("testData/copyPaste/plainTextImports/TrailingCommentOnFirstOfTwoImports.test");
     }
 
     @TestMetadata("TrailingCommentOnImport.test")

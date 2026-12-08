@@ -10,7 +10,9 @@ import org.jetbrains.kotlin.analysis.api.KaSession
 import org.jetbrains.kotlin.analysis.api.resolution.resolveSuccessfulSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaReceiverParameterSymbol
 import org.jetbrains.kotlin.idea.base.psi.replaced
+import org.jetbrains.kotlin.name.render
 import org.jetbrains.kotlin.psi.KtCallExpression
+import org.jetbrains.kotlin.psi.KtCallableReferenceExpression
 import org.jetbrains.kotlin.psi.KtElement
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
@@ -39,7 +41,8 @@ object ThisRebinderForAddingNewReceiver {
 
                 element is KtNameReferenceExpression
                         && (element.parent as? KtCallExpression)?.calleeExpression != element
-                        && (element.parent as? KtQualifiedExpression)?.selectorExpression != element -> {
+                        && (element.parent as? KtQualifiedExpression)?.selectorExpression != element
+                        && (element.parent as? KtCallableReferenceExpression)?.receiverExpression == null -> {
                     nonDotCalls += element
                 }
 
@@ -54,7 +57,7 @@ object ThisRebinderForAddingNewReceiver {
                 // If an element provided the scope is outside our binary expression. Otherwise, the resolution is not affected
                 return@mapNotNull null
             }
-            val label = info.receiverLabel?.asString() ?: return@mapNotNull null
+            val label = info.receiverLabel?.render() ?: return@mapNotNull null
             Context.CallToAddImplicitReceiver(expression.createSmartPointer(), label)
         }
         val thisExpressionsToAddLabels = unlabelledThisExpressions.mapNotNull { thisExpression ->
@@ -63,7 +66,7 @@ object ThisRebinderForAddingNewReceiver {
                 is KaReceiverParameterSymbol -> getLabelToBeReferencedByThis(target.owningCallableSymbol)
                 else -> getLabelToBeReferencedByThis(target)
             }
-            val label = info?.receiverLabel?.asString() ?: return@mapNotNull null
+            val label = info?.receiverLabel?.render() ?: return@mapNotNull null
             if (!info.receiverProvidedBy.isAncestor(element)) {
                 // If an element provided the scope is outside our binary expression. Otherwise, the resolution is not affected
                 return@mapNotNull null
@@ -83,6 +86,13 @@ object ThisRebinderForAddingNewReceiver {
 
         for (call in context.callsToAddImplicitReceiver) {
             val psi = call.call.element ?: continue
+            val callableReference = psi.parent as? KtCallableReferenceExpression
+            if (callableReference != null) {
+                replacements[callableReference] = callableReference.replaced(
+                    ktPsiFactory.createExpression("this@${call.labelToAdd}::${psi.text}")
+                )
+                continue
+            }
             val qualified = psi.replaced(
                 ktPsiFactory.createQualifiedThisAccess(call.labelToAdd, psi)
             )
