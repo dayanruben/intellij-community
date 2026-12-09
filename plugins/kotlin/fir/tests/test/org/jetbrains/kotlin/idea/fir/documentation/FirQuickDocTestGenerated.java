@@ -450,6 +450,11 @@ public abstract class FirQuickDocTestGenerated extends AbstractFirQuickDocTest {
             runTest("../../idea/tests/testData/editor/quickDoc/OnFunctionDeclarationWithInlineHtml.kt");
         }
 
+        @TestMetadata("OnFunctionDeclarationWithLineBreaks.kt")
+        public void testOnFunctionDeclarationWithLineBreaks() throws Exception {
+            runTest("../../idea/tests/testData/editor/quickDoc/OnFunctionDeclarationWithLineBreaks.kt");
+        }
+
         @TestMetadata("OnFunctionDeclarationWithPackage.kt")
         public void testOnFunctionDeclarationWithPackage() throws Exception {
             runTest("../../idea/tests/testData/editor/quickDoc/OnFunctionDeclarationWithPackage.kt");
@@ -739,6 +744,16 @@ public abstract class FirQuickDocTestGenerated extends AbstractFirQuickDocTest {
             @TestMetadata("ClassModifierEInline.kt")
             public void testClassModifierEInline() throws Exception {
                 runTest("../../idea/tests/testData/editor/quickDoc/misc/classes/ClassModifierEInline.kt");
+            }
+
+            @TestMetadata("ClassModifierEInlineValue.kt")
+            public void testClassModifierEInlineValue() throws Exception {
+                runTest("../../idea/tests/testData/editor/quickDoc/misc/classes/ClassModifierEInlineValue.kt");
+            }
+
+            @TestMetadata("ClassModifierEInlineValueUsage.kt")
+            public void testClassModifierEInlineValueUsage() throws Exception {
+                runTest("../../idea/tests/testData/editor/quickDoc/misc/classes/ClassModifierEInlineValueUsage.kt");
             }
 
             @TestMetadata("ClassModifierEValue.kt")

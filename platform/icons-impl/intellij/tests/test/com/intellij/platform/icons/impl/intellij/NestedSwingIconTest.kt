@@ -1,7 +1,6 @@
 // Copyright 2000-2026 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package com.intellij.platform.icons.impl.intellij
 
-import com.intellij.openapi.util.IconLoader
 import com.intellij.platform.icons.IconDescriptor
 import com.intellij.platform.icons.IconManager
 import com.intellij.platform.icons.deferredIconDescriptor
@@ -15,26 +14,29 @@ import com.intellij.platform.icons.impl.intellij.rendering.SwingIcon
 import com.intellij.platform.icons.modifiers.IconModifier
 import com.intellij.platform.icons.modifiers.align
 import com.intellij.platform.icons.modifiers.scale
-import com.intellij.platform.icons.rendering.IconRendererManager
 import com.intellij.platform.icons.scale.factor
 import com.intellij.platform.icons.scale.fitArea
 import com.intellij.platform.icons.impl.intellij.rendering.withZoom
 import com.intellij.platform.icons.impl.layers.SwingIconLayer
 import com.intellij.platform.icons.swing.createSwingIcon
+import com.intellij.platform.icons.swing.swingIcon
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.junit5.TestApplication
 import com.intellij.testFramework.runInEdtAndWait
-import org.junit.jupiter.api.AfterEach
+import com.intellij.ui.DeferredIcon
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.extension.RegisterExtension
 import org.junit.jupiter.api.io.TempDir
 import java.awt.Color
+import java.awt.Component
+import java.awt.Graphics
 import java.awt.Rectangle
 import java.awt.image.BufferedImage
 import java.nio.file.Files
 import java.nio.file.Path
 import javax.swing.Icon
+import javax.swing.ImageIcon
 
 /**
  * A `SwingIcon` that wraps its descriptor in a nested icon: the stroke icon, and a factor on a limited fit.
@@ -43,27 +45,14 @@ import javax.swing.Icon
  */
 @TestApplication
 class NestedSwingIconTest {
-  private var previousIconManager: IconManager? = null
-  private var previousRendererManager: IconRendererManager? = null
+  @JvmField
+  @RegisterExtension
+  val iconManagers: IntelliJIconManagerExtension = IntelliJIconManagerExtension(legacyIconLoader = true)
+
   private val classLoader: ClassLoader = NestedSwingIconTest::class.java.classLoader
 
   @TempDir
   lateinit var dir: Path
-
-  @BeforeEach
-  fun setUp() {
-    previousIconManager = runCatching { IconManager.getInstance() }.getOrNull()
-    previousRendererManager = runCatching { IconRendererManager.getInstance() }.getOrNull()
-    IntelliJIconManager.activate()
-    IconLoader.activate()
-  }
-
-  @AfterEach
-  fun tearDown() {
-    IconLoader.deactivate()
-    previousIconManager?.let { IconManager.activate(it) }
-    previousRendererManager?.let { IconRendererManager.activate(it) }
-  }
 
   @Test
   fun `a deferred icon can be stroked and fitted, and takes the size of the resolved icon`() = runInEdtAndWait {
@@ -176,6 +165,20 @@ class NestedSwingIconTest {
     assertEquals(Rectangle(16, 16, 32, 96), paint(inColumn))
   }
 
+  /** A bridged deferred icon that resolves after the measure and before the paint makes the icon measure again. */
+  @Test
+  fun `a bridged deferred icon that resolves before the paint updates the size`() = runInEdtAndWait {
+    val deferred = ResolvedLater(placeholder = BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB), result = BufferedImage(24, 12, BufferedImage.TYPE_INT_ARGB))
+    val icon = SwingIcon(DefaultLayeredIconDescriptor(listOf(SwingIconLayer(deferred, IconModifier))))
+    assertEquals(16 to 16, icon.iconWidth to icon.iconHeight, "the placeholder")
+
+    deferred.isDone = true
+    paint(icon)
+
+    PlatformTestUtil.waitWithEventsDispatching("the icon was not measured again", { icon.iconWidth == 24 }, 10)
+    assertEquals(12, icon.iconHeight)
+  }
+
   /** A row and a column with a fractional factor paint each layer at the place that they measure, up to the edge. */
   @Test
   fun `a row and a column with a fractional factor paint their right and bottom edge`() = runInEdtAndWait {
@@ -234,6 +237,23 @@ class NestedSwingIconTest {
     }
   }
 
+  /**
+   * A designer that adds a [SwingIcon] with a modifier keeps the factor of the whole icon, so the factor scales a nested
+   * fit that is not relative.
+   */
+  @Test
+  fun `a factor of an added swing icon scales a fit that is not relative`() = runInEdtAndWait {
+    val descriptor = iconDescriptor { image(TEST, classLoader, IconModifier.scale(fitArea(8.dp, 8.dp, relative = false))) }
+    val scaled = SwingIcon(descriptor).scaled(factor(2f)) as Icon
+    val added = iconDescriptor { swingIcon(scaled, IconModifier.align(IconAlign.Center)) }.createSwingIcon() as Icon
+
+    for (zoom in listOf(1f, 1.5f)) {
+      withZoom(zoom) {
+        assertEquals(16 to 16, added.iconWidth to added.iconHeight, "zoom $zoom")
+      }
+    }
+  }
+
   /** A deferred icon in a frame of an animation, alone or deeper in a column, gives the size of the resolved icon. */
   @Test
   fun `a deferred icon in an animation frame updates the size`() = runInEdtAndWait {
@@ -255,6 +275,21 @@ class NestedSwingIconTest {
     assertEquals(16, alone.iconWidth, "the resolved icon is 16x8")
     paint(inColumn)
     assertEquals(16 to 24, inColumn.iconWidth to inColumn.iconHeight, "the column holds the resolved 16x8 icon and a 16x16 icon")
+  }
+
+  /** A deferred icon that is resolved when [isDone] is set. */
+  private class ResolvedLater(placeholder: BufferedImage, result: BufferedImage) : DeferredIcon {
+    override val baseIcon: Icon = ImageIcon(placeholder)
+    private val result: Icon = ImageIcon(result)
+    override var isDone: Boolean = false
+    private val current: Icon get() = if (isDone) result else baseIcon
+
+    override fun evaluate(): Icon = result
+    override fun notifyPaint(c: Component, x: Int, y: Int) = Unit
+    override fun getModificationCount(): Long = if (isDone) 1 else 0
+    override fun paintIcon(c: Component?, g: Graphics, x: Int, y: Int) = current.paintIcon(c, g, x, y)
+    override fun getIconWidth(): Int = current.iconWidth
+    override fun getIconHeight(): Int = current.iconHeight
   }
 
   /** The bounds of the opaque pixels after painting [icon] at density 2. */

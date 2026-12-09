@@ -63,7 +63,17 @@ val activeSvgCache: SvgCacheManager?
   get() = SvgCacheManager.svgCache?.takeIf { it.isActive() }
 
 interface SvgAttributePatcher {
+  /** Patches the attributes of each descendant of the root `<svg>` element. */
   fun patchColors(attributes: MutableMap<String, String>) {
+  }
+
+  /**
+   * Patches the attributes of the root `<svg>` element.
+   *
+   * The default does nothing. So a patcher that does not override this function keeps the root as the SVG file has it.
+   */
+  @Internal
+  fun patchRootAttributes(attributes: MutableMap<String, String>) {
   }
 }
 
@@ -118,7 +128,9 @@ fun loadSvgMaybeWithShape(
   }!!
 }
 
-internal fun colorPatcherDigestShim(colorPatcherProvider: SVGLoader.SvgElementColorPatcherProvider?): LongArray {
+/** The digest of [colorPatcherProvider], also for an older provider implementation that has no `digest`. */
+@Internal
+fun colorPatcherDigestShim(colorPatcherProvider: SVGLoader.SvgElementColorPatcherProvider?): LongArray {
   if (colorPatcherProvider == null) {
     return ArrayUtilRt.EMPTY_LONG_ARRAY
   }
@@ -332,7 +344,7 @@ private fun renderImage(colorPatcher: SvgAttributePatcher?, data: ByteArray, sca
     createJSvgDocument(data)
   }
   else {
-    createJSvgDocument(createXmlStreamReader(data), colorPatcher::patchColors)
+    createJSvgDocument(createXmlStreamReader(data), colorPatcher::patchColors, colorPatcher::patchRootAttributes)
   }
 
   ImageDataLoaderStatisticsService.getInstance()?.svgRendered()

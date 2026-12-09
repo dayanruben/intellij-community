@@ -35,6 +35,10 @@ c:com.intellij.codeInsight.actions.VcsFacade
 *f:com.intellij.codeInsight.codeVision.CodeVisionProvider$Companion
 - sf:EP_NAME:java.lang.String
 - f:getProvidersExtensionPoint():com.intellij.openapi.extensions.ExtensionPointName
+com.intellij.codeInsight.codeVision.CodeVisionProviderFactory
+- *:createApplicableProviders(com.intellij.openapi.project.Project):kotlin.sequences.Sequence
+f:com.intellij.codeInsight.codeVision.CodeVisionProviderFactory$Companion
+- *f:createApplicableProviders(com.intellij.openapi.project.Project):java.util.List
 *a:com.intellij.codeInsight.completion.command.commands.AbstractChangeSignatureCompletionCommandProvider
 - com.intellij.codeInsight.completion.command.commands.ActionCommandProvider
 - <init>():V
@@ -662,6 +666,8 @@ f:com.intellij.find.findUsages.FindUsagesManager
 - a:getTarget():com.intellij.find.usages.api.SearchTarget
 *:com.intellij.find.usages.api.UsageSearcher
 - com.intellij.model.search.Searcher
+*:com.intellij.find.usages.api.UsageWithIcon
+- a:getIcon():javax.swing.Icon
 *:com.intellij.find.usages.symbol.SearchTargetSymbol
 - com.intellij.model.Symbol
 - a:getSearchTarget():com.intellij.find.usages.api.SearchTarget
@@ -894,6 +900,9 @@ f:com.intellij.platform.ide.documentation.ActionsKt
 *f:com.intellij.psi.impl.source.resolve.reference.PsiReferenceUtil
 - s:findReferenceOfClass(com.intellij.psi.PsiReference,java.lang.Class):com.intellij.psi.PsiReference
 - s:unwrapMultiReference(com.intellij.psi.PsiReference):java.util.List
+a:com.intellij.refactoring.RefactoringCodeVisionSupport
+- *s:isChangeSignatureCodeVisionEnabled(com.intellij.openapi.fileTypes.FileType,com.intellij.openapi.project.Project):Z
+- *s:isRenameCodeVisionEnabled(com.intellij.openapi.fileTypes.FileType,com.intellij.openapi.project.Project):Z
 c:com.intellij.refactoring.memberPushDown.PushDownProcessor
 - com.intellij.refactoring.BaseRefactoringProcessor
 - *:<init>(com.intellij.psi.PsiElement,java.util.List,com.intellij.refactoring.util.DocCommentPolicy,Z):V

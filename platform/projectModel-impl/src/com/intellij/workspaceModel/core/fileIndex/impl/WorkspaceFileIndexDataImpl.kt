@@ -424,7 +424,7 @@ internal class WorkspaceFileIndexDataImpl(
   private fun <E : WorkspaceEntity> processChangesByContributor(
     contributor: WorkspaceFileIndexContributor<E>,
     event: VersionedStorageChange,
-    storeRegistrar: StoreFileSetsRegistrarImpl,
+    storeRegistrar: TrackingStoreFileSetsRegistrar,
     removeRegistrar: RemoveFileSetsRegistrarImpl,
   ) {
     val removedEntities = LinkedHashSet<E>()
@@ -596,9 +596,9 @@ internal class WorkspaceFileIndexDataImpl(
     ThreadingAssertions.assertWriteAccess()
     val virtualFileUrlManager = WorkspaceModel.getInstance(project).getVirtualFileUrlManager()
     val removeRegistrar = RemoveFileSetsRegistrarImpl(storageKind, nonExistingFilesRegistry, fileSets, fileSetsByPackagePrefix)
-    val storeRegistrar = StoreFileSetsRegistrarImpl(
+    val storeRegistrar = TrackingStoreFileSetsRegistrar(StoreFileSetsRegistrarImpl(
       virtualFileUrlManager, storageKind, nonExistingFilesRegistry, fileSets, fileSetsByPackagePrefix,
-    )
+    ))
     contributorList.filter { it.storageKind == storageKind }.forEachLoggingErrors(logger) {
       processChangesByContributor(it, event, storeRegistrar, removeRegistrar)
     }
@@ -654,9 +654,9 @@ internal class WorkspaceFileIndexDataImpl(
     val storage = workspaceModel.currentSnapshot
     val virtualFileUrlManager = workspaceModel.getVirtualFileUrlManager()
     val removeRegistrar = RemoveFileSetsRegistrarImpl(EntityStorageKind.MAIN, nonExistingFilesRegistry, fileSets, fileSetsByPackagePrefix)
-    val storeRegistrar = StoreFileSetsRegistrarImpl(
+    val storeRegistrar = TrackingStoreFileSetsRegistrar(StoreFileSetsRegistrarImpl(
       virtualFileUrlManager, EntityStorageKind.MAIN, nonExistingFilesRegistry, fileSets, fileSetsByPackagePrefix,
-    )
+    ))
     val dirty = dirtyEntities.mapNotNull { reference ->
       val entity = reference.resolve(storage) ?: return@mapNotNull null
       val entityContributors = contributors[entity.getEntityInterface()] ?: return@mapNotNull null
@@ -981,6 +981,31 @@ internal fun WorkspaceFileKind.toMask(): Int {
   return mask
 }
 
+/**
+ * Collects the file sets that [delegate] stores, for the change event and for the unscoped exclusion flag.
+ * Call [flush] of this registrar, not of [delegate], so that it sees the stored file sets.
+ */
+private class TrackingStoreFileSetsRegistrar(
+  private val delegate: StoreFileSetsRegistrarImpl,
+) : WorkspaceFileSetRegistrar by delegate {
+
+  private val flushedFileSets: MutableSet<StoredFileSet> = CollectionFactory.createCustomHashingStrategySet(StoredFileSetHashingStrategy)
+
+  /**
+   * The file sets that [flush] applied. A read with not flushed file sets fails.
+   */
+  val registeredFileSets: MutableSet<StoredFileSet>
+    get() {
+      check(!delegate.hasPendingFileSets) { "Flush the registrar before the read of the registered file sets" }
+      return flushedFileSets
+    }
+
+  fun flush() {
+    delegate.forEachPendingFileSet { flushedFileSets.add(it) }
+    delegate.flush()
+  }
+}
+
 private class StoreFileSetsRegistrarImpl(
   private val virtualFileUrlManager: VirtualFileUrlManager,
   private val storageKind: EntityStorageKind,
@@ -989,13 +1014,19 @@ private class StoreFileSetsRegistrarImpl(
   private val fileSetsByPackagePrefix: PackagePrefixStorage,
 ) : WorkspaceFileSetRegistrar {
 
-  val registeredFileSets = CollectionFactory.createCustomHashingStrategySet(StoredFileSetHashingStrategy)
-
   private val pendingAdditions = HashMap<VirtualFile, MutableList<StoredFileSet>>()
+
+  val hasPendingFileSets: Boolean
+    get() = pendingAdditions.isNotEmpty()
 
   private fun store(root: VirtualFile, fileSet: StoredFileSet) {
     pendingAdditions.computeIfAbsent(root) { SmartList() }.add(fileSet)
-    registeredFileSets.add(fileSet)
+  }
+
+  fun forEachPendingFileSet(action: (StoredFileSet) -> Unit) {
+    for (added in pendingAdditions.values) {
+      added.forEach(action)
+    }
   }
 
   fun flush() {

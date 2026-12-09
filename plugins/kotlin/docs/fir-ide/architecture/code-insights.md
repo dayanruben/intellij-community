@@ -49,6 +49,18 @@ Register the directory in `GenerateK2IntentionTests.kt` with a `model(...)` line
 
 Plan the cases before you write code. See [Test data coverage](#test-data-coverage).
 
+### Checks at a call site
+
+These rules apply to intentions and to the shared helpers in `code-insight/utils`, for example `NamedArgumentUtils`.
+Inspections and quick fixes have the same rules in their checklists.
+
+- Gate an action that produces new syntax with `languageVersionSettings.supportsFeature(LanguageFeature.X)`.
+  A shared helper must have the gate too, because each caller trusts its answer.
+  For example, a named context argument needs `LanguageFeature.ExplicitContextArguments`.
+- Compare argument types with the substituted parameters of the call, `call.signature.valueParameters` and `call.signature.contextParameters`.
+  The parameters of `call.symbol` keep the type parameters, so `String` does not match `T` in `gen<String>("")`.
+- Add a test with the feature off for each gate, and a test with a generic callee.
+
 ### `SelfTargetingIntention` and `SelfTargetingRangeIntention`
 - `startInWriteAction()`
     - Indicates whether the action must be invoked inside a write action.
@@ -279,6 +291,7 @@ For each category that applies, add a negative test, a fix, or both.
 | Declarations | Handle `expect` and `actual` declarations together. Do not report "unused" on an `expect` declaration. |
 | Compiler plugins | Take modality and visibility from the symbol, not from the PSI. The all-open and JPA plugins change them. |
 | Language features | Add a test with the feature off for each `supportsFeature` gate. |
+| Generics | Compare argument types with the substituted `call.signature` parameters, not with the `call.symbol` parameters. Test a generic callee with an explicit type argument. |
 | Location | Do not report in import directives, the package directive, or injected fragments if the check is not valid there. |
 | Java interoperability | Test Java getters and setters, Java fields, and SAM conversions. |
 | Suppression | An inspection that inspects other elements in one visit must check suppression for each reported element. |
@@ -525,6 +538,10 @@ Run the tests from the repository root:
 The runner finds a nested class only through its outer class.
 So this command runs all the tests of `HighLevelQuickFixTestGenerated`. It takes about 8 minutes.
 
+To run only one nested class, use the IDE MCP server.
+Call `execute_run_configuration` with `filePath`, the path of the generated class, and `line`, the line of the nested class declaration.
+Run one test class at a time.
+
 ### Quality checklist
 
 These defect categories occur again and again in fixes to existing quick fixes.
@@ -535,6 +552,7 @@ For each category that applies, add a negative test, a fix, or both.
 | Fix does not help | The fix must remove the diagnostic and add no new error. Check error types, existing modifiers, enum entries, generated members such as `copy`, `Unit` and `Unit?`, and smart casts. Use `KaSubtypingErrorTypePolicy.STRICT` for subtype checks. |
 | Type changes | The fix must keep the type of the changed expression, or change the declaration type with it. A diagnostic parameter can list more candidates than the safe ones. For example, RECEIVER_SHADOWED_BY_CONTEXT_PARAMETER matches with the star-projected receiver type, so `Box<Int>` is a candidate for `Box<String>`. Test a generic type with other type arguments. Check that a new call such as `contextOf<T>()` is not ambiguous. |
 | PSI forms | Test the plain, qualified, safe call, infix, nested, type reference, `when` subject, destructuring, constructor, and local forms. For a return value, test the `return` expression, the expression body of a function and of a getter, and an expression in parentheses. |
+| Generics | Compare argument types with the substituted `call.signature` parameters, not with the `call.symbol` parameters. Test a generic callee with an explicit type argument. |
 | Diagnostic changes | The compiler can move or split a diagnostic. Register every diagnostic class, and pin `LANGUAGE_VERSION` in tests that depend on it. |
 | Action text | The text names the real change. It is specific enough for the Fix All label. Names with backticks render correctly. |
 | Priority and duplicates | Set the priority through `Presentation`. Do not offer the same fix from two factories. Remove duplicate targets. |
@@ -566,7 +584,7 @@ Plan the test cases before you write the action. Then write the action until all
 ### Plan the cases
 
 Write a case list before the first line of code. Use these sources in this order:
-1. The quality checklist of the action kind. Add one case for each category that applies.
+1. The quality checklist of the action kind, and the [techniques of the QA team](#techniques-of-the-qa-team). Add one case for each category that applies.
 2. The compiler test data for the same diagnostic or construct. See [Reuse the compiler test data](#reuse-the-compiler-test-data).
 3. The YouTrack issues for the action. Search KTIJ for the action name. Add one regression case for each fixed issue.
 4. The old test data of the same action. A case with `// IGNORE_K2` is a K2 gap.
@@ -584,6 +602,28 @@ Each case is one of these kinds:
 
 A good case list has more negative cases than positive cases.
 Each negative case states one reason in its name, for example `safeCallOnNullableNoWarn.kt`.
+
+### Techniques of the QA team
+
+The JVM Kotlin Plugin QA team finds most defects with these techniques.
+The examples come from the KTIJ issues that the team reported in 2026.
+Apply each technique that fits the action, to the code that the action reads and to the code that it writes.
+
+| Technique | What to vary | Example |
+|---|---|---|
+| Names | A name that needs backticks, such as `in`, `fun`, or `` `my name` ``. The name `_`. A `this@label` with a nested or a qualified class name. Check the result and the action text. | KTIJ-41365, KTIJ-41140, KTIJ-40167 |
+| Comments and formatting | A comment inside the changed range, in a parenthesized receiver, and before an operand. A multiline declaration. A trailing comma. The modifier order. | KTIJ-41355, KTIJ-37930, KTIJ-40853 |
+| Call forms | A safe call, an infix, operator, and indexed call, a bound and an unbound callable reference, a call in a dot-qualified chain, a recursive call, and a call in a default value. | KTIJ-41142, KTIJ-40494, KTIJ-38891 |
+| Binding | The result can bind to another declaration: a shadowing local, a member of a new receiver, an overload with the same signature, or an overload that a wider type selects. | KTIJ-41161, KTIJ-41037 |
+| Language features and modes | Each feature and compiler flag off and on, and each mode of a flag, for example the modes of name-based destructuring. | KTIJ-39208, KTIJ-40820 |
+| Declaration kinds | A companion block and a companion object, an enum entry body, an anonymous function, a lambda, a local and an inner class, a value class, a data class, and an override of a library declaration. | KTIJ-40484, KTIJ-41157, KTIJ-41382 |
+| Types | A type parameter, an explicit and an inferred type argument, a type alias, a nullable type, a function type, `Nothing`, and an unsigned literal. | KTIJ-40479, KTIJ-39738, KTIJ-40552 |
+| Java | A Java caller, a Java overload, and a synthetic Java property. | KTIJ-41165, KTIJ-38076 |
+| Location | Kotlin injected into a Java string, a KDoc code block, a debugger expression, and a Gradle build script. | KTIJ-41410, KTIJ-41409 |
+| Fix All | Apply the fix to all the problems in a file. Check that one problem gets one fix, also with two diagnostics. | KTIJ-40830, KTIJ-40748 |
+| Side effects | A getter with a side effect, and a receiver expression that a bound reference evaluates. | KTIJ-40829, KTIJ-40494 |
+| Kept parts | Annotations, explicit types, and modifiers that the result must keep or must drop, and the visibility of a new declaration. | KTIJ-40822, KTIJ-40482, KTIJ-40485 |
+| Imports and typing | A missing import, an import alias, and code that the user types step by step. | KTIJ-40746, KTIJ-39580, KTIJ-41370 |
 
 ### Reuse the compiler test data
 
@@ -731,6 +771,31 @@ Test data: `community/plugins/kotlin/completion/testData/handlers/charFilter`.
 
 ### Helpful links
 IJ Refresher Course: [Completion by Peter Gromov](https://www.youtube.com/watch?v=tkHN8Dv272w&list=PLYUy7DvA-7IcZ6W2DeHnl03EqOpfb3t1R)
+
+## Parameter Info
+
+### Location
+- `fir/src/org/jetbrains/kotlin/idea/parameterInfo/`. The main handler is `KotlinHighLevelParameterInfoWithCallHandlerBase`.
+- The candidates come from `collectCallCandidates` in `base/analysis-api/analysis-api-utils/.../resolveUtils.kt`.
+  Completion, quick fixes, and UAST also use this function. Run their tests when you change it.
+
+### Implicit `invoke`
+- In `a(1)` and `holder.a(1)`, the callee value `a` is the receiver of `invoke`.
+  The receiver value of the candidate has the callee as its expression.
+- For a value of a function type, the candidate is `FunctionN.invoke`.
+  Its first parameters are the receiver and the context parameters of the function type.
+  The call does not pass them as arguments, so Parameter Info does not show them.
+- An explicit `f.invoke("", 1)` passes the receiver as an argument. Keep all the parameters for it.
+
+### Tests
+
+Put the test data in `idea/tests/testData/parameterInfo/<group>/`.
+- `<case>.kt` has `<caret>` inside the argument list.
+- `<case>.txt` has the expected popup, one `Text: (...)` line for each candidate.
+- `<case>.multiline.txt` has the same popup with one parameter on each line.
+
+Two generated classes use the same test data: `FirParameterInfoTestGenerated` and `FirMultilineParameterInfoTestGenerated`.
+Run both of them.
 
 ## Line Markers or Gutter Icons
 

@@ -283,6 +283,66 @@ public abstract class FirParameterInfoTestGenerated extends AbstractFirParameter
             runTest("../../idea/tests/testData/parameterInfo/functionCall/FunctionalValueGeneric2.kt");
         }
 
+        @TestMetadata("FunctionalValueWithContext.kt")
+        public void testFunctionalValueWithContext() throws Exception {
+            runTest("../../idea/tests/testData/parameterInfo/functionCall/FunctionalValueWithContext.kt");
+        }
+
+        @TestMetadata("FunctionalValueWithContextAndReceiver.kt")
+        public void testFunctionalValueWithContextAndReceiver() throws Exception {
+            runTest("../../idea/tests/testData/parameterInfo/functionCall/FunctionalValueWithContextAndReceiver.kt");
+        }
+
+        @TestMetadata("FunctionalValueWithContextExplicitInvoke.kt")
+        public void testFunctionalValueWithContextExplicitInvoke() throws Exception {
+            runTest("../../idea/tests/testData/parameterInfo/functionCall/FunctionalValueWithContextExplicitInvoke.kt");
+        }
+
+        @TestMetadata("FunctionalValueWithImplicitReceiver.kt")
+        public void testFunctionalValueWithImplicitReceiver() throws Exception {
+            runTest("../../idea/tests/testData/parameterInfo/functionCall/FunctionalValueWithImplicitReceiver.kt");
+        }
+
+        @TestMetadata("FunctionalValueWithReceiver.kt")
+        public void testFunctionalValueWithReceiver() throws Exception {
+            runTest("../../idea/tests/testData/parameterInfo/functionCall/FunctionalValueWithReceiver.kt");
+        }
+
+        @TestMetadata("FunctionalValueWithReceiverArgument.kt")
+        public void testFunctionalValueWithReceiverArgument() throws Exception {
+            runTest("../../idea/tests/testData/parameterInfo/functionCall/FunctionalValueWithReceiverArgument.kt");
+        }
+
+        @TestMetadata("FunctionalValueWithReceiverBacktickName.kt")
+        public void testFunctionalValueWithReceiverBacktickName() throws Exception {
+            runTest("../../idea/tests/testData/parameterInfo/functionCall/FunctionalValueWithReceiverBacktickName.kt");
+        }
+
+        @TestMetadata("FunctionalValueWithReceiverExplicitInvoke.kt")
+        public void testFunctionalValueWithReceiverExplicitInvoke() throws Exception {
+            runTest("../../idea/tests/testData/parameterInfo/functionCall/FunctionalValueWithReceiverExplicitInvoke.kt");
+        }
+
+        @TestMetadata("FunctionalValueWithReceiverNamedParameter.kt")
+        public void testFunctionalValueWithReceiverNamedParameter() throws Exception {
+            runTest("../../idea/tests/testData/parameterInfo/functionCall/FunctionalValueWithReceiverNamedParameter.kt");
+        }
+
+        @TestMetadata("FunctionalValueWithReceiverNullable.kt")
+        public void testFunctionalValueWithReceiverNullable() throws Exception {
+            runTest("../../idea/tests/testData/parameterInfo/functionCall/FunctionalValueWithReceiverNullable.kt");
+        }
+
+        @TestMetadata("FunctionalValueWithReceiverSuspend.kt")
+        public void testFunctionalValueWithReceiverSuspend() throws Exception {
+            runTest("../../idea/tests/testData/parameterInfo/functionCall/FunctionalValueWithReceiverSuspend.kt");
+        }
+
+        @TestMetadata("FunctionalValueWithReceiverTypeAlias.kt")
+        public void testFunctionalValueWithReceiverTypeAlias() throws Exception {
+            runTest("../../idea/tests/testData/parameterInfo/functionCall/FunctionalValueWithReceiverTypeAlias.kt");
+        }
+
         @TestMetadata("InheritedFunctions.kt")
         public void testInheritedFunctions() throws Exception {
             runTest("../../idea/tests/testData/parameterInfo/functionCall/InheritedFunctions.kt");
@@ -301,6 +361,46 @@ public abstract class FirParameterInfoTestGenerated extends AbstractFirParameter
         @TestMetadata("Invoke.kt")
         public void testInvoke() throws Exception {
             runTest("../../idea/tests/testData/parameterInfo/functionCall/Invoke.kt");
+        }
+
+        @TestMetadata("InvokeExtension.kt")
+        public void testInvokeExtension() throws Exception {
+            runTest("../../idea/tests/testData/parameterInfo/functionCall/InvokeExtension.kt");
+        }
+
+        @TestMetadata("InvokeExtensionBacktickName.kt")
+        public void testInvokeExtensionBacktickName() throws Exception {
+            runTest("../../idea/tests/testData/parameterInfo/functionCall/InvokeExtensionBacktickName.kt");
+        }
+
+        @TestMetadata("InvokeExtensionGeneric.kt")
+        public void testInvokeExtensionGeneric() throws Exception {
+            runTest("../../idea/tests/testData/parameterInfo/functionCall/InvokeExtensionGeneric.kt");
+        }
+
+        @TestMetadata("InvokeExtensionOnNullable.kt")
+        public void testInvokeExtensionOnNullable() throws Exception {
+            runTest("../../idea/tests/testData/parameterInfo/functionCall/InvokeExtensionOnNullable.kt");
+        }
+
+        @TestMetadata("InvokeExtensionOverloadsOnSubtype.kt")
+        public void testInvokeExtensionOverloadsOnSubtype() throws Exception {
+            runTest("../../idea/tests/testData/parameterInfo/functionCall/InvokeExtensionOverloadsOnSubtype.kt");
+        }
+
+        @TestMetadata("InvokeExtensionQualified.kt")
+        public void testInvokeExtensionQualified() throws Exception {
+            runTest("../../idea/tests/testData/parameterInfo/functionCall/InvokeExtensionQualified.kt");
+        }
+
+        @TestMetadata("InvokeExtensionSafeCall.kt")
+        public void testInvokeExtensionSafeCall() throws Exception {
+            runTest("../../idea/tests/testData/parameterInfo/functionCall/InvokeExtensionSafeCall.kt");
+        }
+
+        @TestMetadata("InvokeExtensionSmartCast.kt")
+        public void testInvokeExtensionSmartCast() throws Exception {
+            runTest("../../idea/tests/testData/parameterInfo/functionCall/InvokeExtensionSmartCast.kt");
         }
 
         @TestMetadata("lambdaArgument.kt")

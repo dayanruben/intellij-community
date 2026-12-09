@@ -18,9 +18,12 @@ import com.intellij.ui.components.panels.ListLayout.GrowPolicy
 import com.intellij.ui.scale.JBUIScale
 import com.intellij.util.ui.JBDimension
 import com.intellij.util.ui.JBUI
+import com.intellij.util.ui.components.BorderLayoutPanel
+import com.intellij.util.ui.initOnShow
 import com.intellij.vcs.log.CommitId
 import com.intellij.vcs.log.VcsLogBundle
 import com.intellij.vcs.log.ui.frame.CommitPresentationUtil.CommitPresentation
+import java.awt.Rectangle
 import javax.swing.ScrollPaneConstants
 import kotlin.math.roundToInt
 
@@ -33,7 +36,9 @@ private val prefWidth: Int
 internal object CommitMessagePopup {
   /**
    * Creates a resizable popup that shows the messages of [presentations] in the given order.
+   * Each message has a line with the commit hash and the author below it.
    * When [selectedCommitCount] is larger than the list, a label states how many commits are shown.
+   * The popup scrolls to the message of [focusedCommit].
    * A click on a commit link closes the popup and calls [navigate].
    */
   fun createPopup(
@@ -41,6 +46,7 @@ internal object CommitMessagePopup {
     presentations: List<CommitPresentation>,
     navigate: (CommitId) -> Unit,
     selectedCommitCount: Int = presentations.size,
+    focusedCommit: CommitId? = null,
   ): JBPopup {
     var popup: JBPopup? = null
     val messagePanels = presentations.map { presentation ->
@@ -48,16 +54,24 @@ internal object CommitMessagePopup {
         popup?.cancel()
         navigate(commitId)
       }.apply {
-        border = JBUI.Borders.empty(CommitDetailsPanel.INTERNAL_BORDER, CommitDetailsPanel.SIDE_BORDER)
+        border = JBUI.Borders.emptyBottom(CommitDetailsPanel.INTERNAL_BORDER)
         updateMessage(presentation)
+      }
+    }
+    val commitPanels = messagePanels.map { messagePanel ->
+      BorderLayoutPanel().apply {
+        isOpaque = false
+        border = JBUI.Borders.empty(CommitDetailsPanel.INTERNAL_BORDER, CommitDetailsPanel.SIDE_BORDER)
+        addToCenter(messagePanel)
+        addToBottom(HashAndAuthorPanel().apply { presentation = messagePanel.presentation })
       }
     }
 
     val content = ScrollablePanel(ListLayout.vertical(0, horGrow = GrowPolicy.GROW)).apply {
       isOpaque = false
-      messagePanels.forEachIndexed { index, messagePanel ->
+      commitPanels.forEachIndexed { index, commitPanel ->
         if (index != 0) add(SeparatorComponent(0, OnePixelDivider.BACKGROUND, null))
-        add(messagePanel)
+        add(commitPanel)
       }
       if (selectedCommitCount > presentations.size) {
         add(SeparatorComponent(0, OnePixelDivider.BACKGROUND, null))
@@ -72,6 +86,15 @@ internal object CommitMessagePopup {
       horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER
       viewport.background = getCommitDetailsBackground()
       preferredSize = JBDimension(prefWidth, PREF_HEIGHT)
+    }
+
+    val focusedIndex = presentations.indexOfFirst { it.commitId == focusedCommit }
+    if (focusedIndex > 0) {
+      scrollPane.initOnShow("scroll to the focused commit") {
+        val commitPanel = commitPanels[focusedIndex]
+        // with the viewport height, the commit goes to the top of the popup and not to its bottom edge
+        commitPanel.scrollRectToVisible(Rectangle(0, 0, commitPanel.width, scrollPane.viewport.height))
+      }
     }
 
     return JBPopupFactory.getInstance().createComponentPopupBuilder(scrollPane, messagePanels.firstOrNull() ?: content)

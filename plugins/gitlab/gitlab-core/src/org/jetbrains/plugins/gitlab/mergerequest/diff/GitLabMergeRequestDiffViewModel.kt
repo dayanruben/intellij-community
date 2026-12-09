@@ -25,7 +25,6 @@ import com.intellij.openapi.util.Key
 import com.intellij.platform.util.coroutines.childScope
 import git4idea.changes.GitBranchComparisonResult
 import git4idea.changes.GitTextFilePatchWithHistory
-import git4idea.repo.GitRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
@@ -43,7 +42,7 @@ import org.jetbrains.plugins.gitlab.mergerequest.data.GitLabLocalRepository
 import org.jetbrains.plugins.gitlab.mergerequest.data.GitLabMergeRequest
 import org.jetbrains.plugins.gitlab.mergerequest.data.GitLabMergeRequestChanges
 import org.jetbrains.plugins.gitlab.mergerequest.data.loadRevisionsAndParseChanges
-import org.jetbrains.plugins.gitlab.mergerequest.ui.createDiffDataFlow
+import org.jetbrains.plugins.gitlab.mergerequest.ui.GitLabInlayDiffDataUtil
 import org.jetbrains.plugins.gitlab.mergerequest.ui.diff.DiffDataMappedGitLabMergeRequestDiffInlayViewModel
 import org.jetbrains.plugins.gitlab.mergerequest.ui.diff.GitLabMergeRequestDiffDiscussionViewModel
 import org.jetbrains.plugins.gitlab.mergerequest.ui.diff.GitLabMergeRequestDiffDraftNoteViewModel
@@ -92,8 +91,7 @@ internal class GitLabMergeRequestDiffProcessorViewModelImpl(
   parentCs: CoroutineScope,
   currentUser: GitLabUserDTO,
   private val mergeRequest: GitLabMergeRequest,
-  private val gitRepository: GitRepository,
-  localRepository: GitLabLocalRepository,
+  private val localRepository: GitLabLocalRepository,
   private val discussionsContainer: GitLabMergeRequestDiscussionsViewModels,
   private val avatarIconsProvider: IconsProvider<GitLabUserDTO>,
   private val imageLoader: GitLabImageLoader,
@@ -141,7 +139,7 @@ internal class GitLabMergeRequestDiffProcessorViewModelImpl(
     discussionsContainer.discussions.transformConsecutiveSuccesses {
       map { list ->
         list.map { vm ->
-          val diffDataFlow = createDiffDataFlow(vm.position, selectedChanges)
+          val diffDataFlow = GitLabInlayDiffDataUtil.createDiffDataFlow(vm.position, selectedChanges)
           GitLabMergeRequestDiffDiscussionViewModel(vm, diffDataFlow, discussionsViewOption)
         }
       }
@@ -150,7 +148,7 @@ internal class GitLabMergeRequestDiffProcessorViewModelImpl(
     discussionsContainer.draftNotes.transformConsecutiveSuccesses {
       map { list ->
         list.map { vm ->
-          val diffDataFlow = createDiffDataFlow(vm.position, selectedChanges)
+          val diffDataFlow = GitLabInlayDiffDataUtil.createDiffDataFlow(vm.position, selectedChanges)
           GitLabMergeRequestDiffDraftNoteViewModel(vm, diffDataFlow, discussionsViewOption)
         }
       }
@@ -159,7 +157,7 @@ internal class GitLabMergeRequestDiffProcessorViewModelImpl(
   override val newDiscussions: NewDiscussionsFlow =
     discussionsContainer.newDiscussions.map { newDiscussions ->
       newDiscussions.map { vm ->
-        val diffDataFlow = createDiffDataFlow(vm.position.mapState { it.position }, selectedChanges)
+        val diffDataFlow = GitLabInlayDiffDataUtil.createDiffDataFlow(vm.position.mapState { it.position }, selectedChanges)
         GitLabMergeRequestDiffNewDiscussionViewModel(vm, diffDataFlow, discussionsViewOption)
       }
     }.stateInNow(cs, emptyList())
@@ -233,7 +231,7 @@ internal class GitLabMergeRequestDiffProcessorViewModelImpl(
   ) =
     GitLabMergeRequestDiffReviewViewModelImpl(
       project, this,
-      mergeRequest, gitRepository, parsedChanges, diffData, change,
+      mergeRequest, localRepository, parsedChanges, diffData, change,
       this@GitLabMergeRequestDiffProcessorViewModelImpl,
       discussionsContainer, discussionsViewOption, avatarIconsProvider,
       imageLoader

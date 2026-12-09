@@ -13,6 +13,7 @@ import com.intellij.openapi.editor.impl.EditorModelFixture.Companion.TEST_DESCEN
 import com.intellij.openapi.editor.impl.EditorModelFixture.Companion.TEST_LINE_HEIGHT
 import com.intellij.openapi.editor.impl.editorModelFixture
 import com.intellij.platform.testFramework.junit5.codeInsight.fixture.codeInsightModuleFixture
+import com.intellij.testFramework.EditorTestUtil
 import com.intellij.testFramework.MockFontLayoutService
 import com.intellij.testFramework.junit5.TestApplication
 import com.intellij.testFramework.junit5.fixture.projectFixture
@@ -40,6 +41,22 @@ private const val ESTIMATED_WIDTH = NARROW_LETTERS * TEST_CHAR_WIDTH
  * The width of the last line of [NARROW_LAST_LINE_TEXT] after its layout. A letter `i` is half as wide as the other letters.
  */
 private const val EXACT_WIDTH = ESTIMATED_WIDTH / 2
+
+/**
+ * The width of a letter `w`. The editor estimates a line from the width of the letter `W`.
+ * A letter `w` is wider than `W`, so the editor estimates a line of letters `w` too small.
+ */
+private const val WIDE_LETTER_WIDTH = 2 * TEST_CHAR_WIDTH
+
+/**
+ * The visible width at which the soft wraps keep 8 chars on a line, as [EditorTestUtil.configureSoftWraps] computes it.
+ */
+private const val SOFT_WRAP_WIDTH_FOR_8_CHARS = (8 + 1) * 10 + 1
+
+/**
+ * The width of the custom fold region of the soft wrap test. It is more than the width of each text line, also before the soft wraps.
+ */
+private const val CUSTOM_FOLD_REGION_WIDTH = 200
 
 @TestApplication
 internal class EditorSizeManagerTest {
@@ -103,6 +120,52 @@ internal class EditorSizeManagerTest {
     (editor as EditorImpl).validateState()
   }
 
+  /**
+   * The caret is on the first line. The editor estimates the width of the line of letters `w` too small, and the last line is the
+   * widest line. The removal of the second line makes the editor measure only the caret line, and the line of letters `w` then
+   * follows the caret line. During this size query, the caret updates its state and lays out the line after the caret line.
+   */
+  @Test
+  fun `a layout during a size query replaces an estimated width`(): Unit = fixture.runTest {
+    initNarrowLettersText("<caret>aaaa\nbbbb\nwwww\ncccccc")
+    assertEquals(6 * TEST_CHAR_WIDTH, preferredWidth())
+
+    WriteCommandAction.runWriteCommandAction(project) {
+      editor.document.deleteString(4, 9)
+    }
+
+    assertEquals(4 * WIDE_LETTER_WIDTH, preferredWidth())
+    (editor as EditorImpl).validateState()
+  }
+
+  /**
+   * Only the last line is changed, and a smaller soft wrap width makes the soft wraps recalculate at the next mapping.
+   * [EditorView.runWithCachedSizeDuringInlayBatch] queries the size without this preparation.
+   * The recalculation then runs during the measurement, wraps the second line, and changes the numbers of all lines.
+   * The measurement still reads the old number of the changed line, which now belongs to the widest line, the custom fold region.
+   */
+  @Test
+  fun `a soft wrap recalculation during the measurement keeps the changed lines`(): Unit = fixture.runTest {
+    initText("<caret>aaaa\n" + "b".repeat(12) + "\ncc\ndd\nee")
+    configureSoftWraps(20)
+    addCustomFoldRegion(3, 3, CUSTOM_FOLD_REGION_WIDTH, TEST_LINE_HEIGHT)
+    val editorImpl = editor as EditorImpl
+    val softWrapModel = editorImpl.softWrapModel
+    assertEquals(0, softWrapModel.registeredSoftWraps.size)
+    assertEquals(CUSTOM_FOLD_REGION_WIDTH, preferredWidth())
+    val document = editorImpl.document
+    val lastLineStart = document.getLineStartOffset(4)
+    editorImpl.view.invalidateRange(document.documentText, lastLineStart, lastLineStart + 1, true)
+    val applianceManager = softWrapModel.applianceManager
+    (applianceManager.widthProvider as EditorTestUtil.TestWidthProvider).setVisibleAreaWidth(SOFT_WRAP_WIDTH_FOR_8_CHARS)
+    applianceManager.updateAvailableArea()
+
+    editorImpl.view.runWithCachedSizeDuringInlayBatch {
+      assertEquals(1, softWrapModel.registeredSoftWraps.size)
+      editorImpl.validateState()
+    }
+  }
+
   @Test
   fun `a scan of all lines measures a laid out line after the lines with a cached width`(): Unit = fixture.runTest {
     assertWidthAfterMeasurementOfFirstLineAndLayoutOfLastLine(firstLineLetters = NARROW_LETTERS, lastLineLetters = NARROW_LETTERS + 1)
@@ -164,13 +227,15 @@ internal class EditorSizeManagerTest {
     assertEquals(widestLineLetters * TEST_CHAR_WIDTH / 2, preferredWidth())
   }
 
+  /**
+   * Sets [text] with a font where a letter `i` is half as wide as the other letters, and a letter `w` has [WIDE_LETTER_WIDTH].
+   */
   private fun EditorModelFixture.initNarrowLettersText(text: String) {
     val charWidth = IntToDoubleFunction { codePoint ->
-      if (codePoint == 'i'.code) {
-        TEST_CHAR_WIDTH / 2.0
-      }
-      else {
-        TEST_CHAR_WIDTH.toDouble()
+      when (codePoint) {
+        'i'.code -> TEST_CHAR_WIDTH / 2.0
+        'w'.code -> WIDE_LETTER_WIDTH.toDouble()
+        else -> TEST_CHAR_WIDTH.toDouble()
       }
     }
     FontLayoutService.setInstance(MockFontLayoutService(charWidth, TEST_LINE_HEIGHT, TEST_DESCENT))

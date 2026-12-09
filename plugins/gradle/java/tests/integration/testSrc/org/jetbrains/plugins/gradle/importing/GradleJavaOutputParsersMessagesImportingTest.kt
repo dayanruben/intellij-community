@@ -1,7 +1,6 @@
 // Copyright 2000-2026 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package org.jetbrains.plugins.gradle.importing
 
-import com.intellij.gradle.testFramework.annotations.TargetVersions
 import com.intellij.gradle.testFramework.util.createBuildFile
 import com.intellij.gradle.testFramework.util.importProject
 import com.intellij.platform.testFramework.assertion.BuildViewAssertions.assertBuildViewNode
@@ -61,23 +60,13 @@ class GradleJavaOutputParsersMessagesImportingTest : GradleOutputParsersMessages
         assertNode(":api:processResources")
         assertNode(":api:classes")
         assertNode(":api:jar")
-        if (isGradleAtLeast("4.7")) {
-          assertNode(":impl:compileJava") {
-            assertNode("App.java") {
-              assertNode("uses or overrides a deprecated API.")
-            }
-          }
-          assertNode(":impl:processResources")
-          assertNode(":impl:classes")
-        }
-        else {
-          assertNode(":impl:compileJava")
-          assertNode(":impl:processResources")
-          assertNode(":impl:classes")
+        assertNode(":impl:compileJava") {
           assertNode("App.java") {
             assertNode("uses or overrides a deprecated API.")
           }
         }
+        assertNode(":impl:processResources")
+        assertNode(":impl:classes")
       }
     }
 
@@ -98,20 +87,11 @@ class GradleJavaOutputParsersMessagesImportingTest : GradleOutputParsersMessages
     assertBuildViewTree(buildView) {
       assertNode("failed") {
         assertNodeWithDeprecatedGradleWarning()
-        if (isGradleAtLeast("4.7")) {
-          assertNode(":brokenProject:compileJava") {
-            assertNode("App2.java") {
-              assertNode("';' expected")
-              assertNode("invalid method declaration; return type required")
-              assertCompilationReportErrors()
-            }
-          }
-        }
-        else {
-          assertNode(":brokenProject:compileJava")
+        assertNode(":brokenProject:compileJava") {
           assertNode("App2.java") {
             assertNode("';' expected")
             assertNode("invalid method declaration; return type required")
+            assertCompilationReportErrors()
           }
         }
       }
@@ -144,43 +124,6 @@ class GradleJavaOutputParsersMessagesImportingTest : GradleOutputParsersMessages
   }
 
   @Test
-  @TargetVersions("<5.0")
-  fun `test unresolved dependencies errors on Build without repositories for legacy Gradle`() {
-    createProjectSources()
-    importProject {
-      withJavaPlugin()
-      addTestImplementationDependency("junit:junit:4.12")
-    }
-    compileModulesExpectingFailure("project.test")
-    val failureTitle = "Could not resolve all files for configuration ':testCompileClasspath'."
-    assertBuildViewTree(buildView) {
-      assertNode("failed") {
-        assertNodeWithDeprecatedGradleWarning()
-        assertNode(":compileJava")
-        assertNode(":processResources")
-        assertNode(":classes")
-        assertNode(":compileTestJava")
-        assertNode("FAILURE: Build failed with an exception.") {
-          assertNode(failureTitle)
-        }
-      }
-    }
-    assertBuildViewNode(buildView, "FAILURE: Build failed with an exception.") {
-      assertTrue(it.isNodeSelected)
-    }
-    assertBuildViewNode(buildView, failureTitle) {
-      assertEquals("""
-        |Could not resolve all files for configuration ':testCompileClasspath'.
-        |> Cannot resolve external dependency junit:junit:4.12 because no repositories are defined.
-        |  Required by:
-        |      project :
-        |
-      """.trimMargin(), it.consoleText)
-    }
-  }
-
-  @Test
-  @TargetVersions("5.0+")
   fun `test unresolved dependencies errors on Build without repositories`() {
     createProjectSources()
     importProject {
@@ -226,60 +169,13 @@ class GradleJavaOutputParsersMessagesImportingTest : GradleOutputParsersMessages
   }
 
   @Test
-  @TargetVersions("<5.0")
-  fun `test unresolved dependencies errors on Build in offline mode for legacy Gradle`() {
-    GradleSettings.getInstance(myProject).isOfflineWork = true
-    createProjectSources()
-    importProject {
-      withJavaPlugin()
-      withRepository {
-        mavenRepository(MAVEN_REPOSITORY, isGradleAtLeast("6.0"))
-      }
-      addTestImplementationDependency("junit:junit:4.12")
-      addTestImplementationDependency("junit:junit:99.99")
-    }
-    compileModulesExpectingFailure("project.test")
-    val failureTitle = "Could not resolve all files for configuration ':testCompileClasspath'."
-    assertBuildViewTree(buildView) {
-      assertNode("failed") {
-        assertNodeWithDeprecatedGradleWarning()
-        assertNode(":compileJava")
-        assertNode(":processResources")
-        assertNode(":classes")
-        assertNode(":compileTestJava")
-        assertNode("FAILURE: Build failed with an exception.") {
-          assertNode(failureTitle)
-        }
-      }
-    }
-    assertBuildViewNode(buildView, "FAILURE: Build failed with an exception.") {
-      assertTrue(it.isNodeSelected)
-    }
-    assertBuildViewNode(buildView, failureTitle) {
-      assertEquals("""
-        |Could not resolve all files for configuration ':testCompileClasspath'.
-        |> Could not resolve junit:junit:99.99.
-        |  Required by:
-        |      project :
-        |   > No cached version of junit:junit:99.99 available for offline mode.
-        |> Could not resolve junit:junit:99.99.
-        |  Required by:
-        |      project :
-        |   > No cached version of junit:junit:99.99 available for offline mode.
-        |
-      """.trimMargin(), it.consoleText)
-    }
-  }
-
-  @Test
-  @TargetVersions("5.0+")
   fun `test unresolved dependencies errors on Build in offline mode`() {
     GradleSettings.getInstance(myProject).isOfflineWork = true
     createProjectSources()
     importProject {
       withJavaPlugin()
       withRepository {
-        mavenRepository(MAVEN_REPOSITORY, isGradleAtLeast("6.0"))
+        mavenRepositoryWithArtifactMetadata(MAVEN_REPOSITORY)
       }
       addTestImplementationDependency("junit:junit:99.99")
     }
@@ -323,63 +219,12 @@ class GradleJavaOutputParsersMessagesImportingTest : GradleOutputParsersMessages
   }
 
   @Test
-  @TargetVersions("<5.0")
-  fun `test unresolved dependencies errors on Build for legacy Gradle`() {
-    createProjectSources()
-    importProject {
-      withJavaPlugin()
-      withRepository {
-        mavenRepository(MAVEN_REPOSITORY, isGradleAtLeast("6.0"))
-      }
-      addTestImplementationDependency("junit:junit:4.12")
-      addTestImplementationDependency("junit:junit:99.99")
-    }
-    compileModulesExpectingFailure("project.test")
-    val failureTitle = "Could not resolve all files for configuration ':testCompileClasspath'."
-    assertBuildViewTree(buildView) {
-      assertNode("failed") {
-        assertNodeWithDeprecatedGradleWarning()
-        assertNode(":compileJava")
-        assertNode(":processResources")
-        assertNode(":classes")
-        assertNode(":compileTestJava")
-        assertNode("FAILURE: Build failed with an exception.") {
-          assertNode(failureTitle)
-        }
-      }
-    }
-    assertBuildViewNode(buildView, "FAILURE: Build failed with an exception.") {
-      assertTrue(it.isNodeSelected)
-    }
-    val repositoryPrefix = if (isGradleOlderThan("4.8")) " " else "-"
-    assertBuildViewNode(buildView, failureTitle) {
-      assertEquals("""
-        |Could not resolve all files for configuration ':testCompileClasspath'.
-        |> Could not find junit:junit:99.99.
-        |  Searched in the following locations:
-        |    $repositoryPrefix $MAVEN_REPOSITORY/junit/junit/99.99/junit-99.99.pom
-        |    $repositoryPrefix $MAVEN_REPOSITORY/junit/junit/99.99/junit-99.99.jar
-        |  Required by:
-        |      project :
-        |> Could not find junit:junit:99.99.
-        |  Searched in the following locations:
-        |    $repositoryPrefix $MAVEN_REPOSITORY/junit/junit/99.99/junit-99.99.pom
-        |    $repositoryPrefix $MAVEN_REPOSITORY/junit/junit/99.99/junit-99.99.jar
-        |  Required by:
-        |      project :
-        |
-      """.trimMargin(), it.consoleText)
-    }
-  }
-
-  @Test
-  @TargetVersions("5.0+")
   fun `test unresolved dependencies errors on Build`() {
     createProjectSources()
     importProject {
       withJavaPlugin()
       withRepository {
-        mavenRepository(MAVEN_REPOSITORY, isGradleAtLeast("6.0"))
+        mavenRepositoryWithArtifactMetadata(MAVEN_REPOSITORY)
       }
       addTestImplementationDependency("junit:junit:4.12")
       addTestImplementationDependency("junit:junit:99.99")

@@ -90,6 +90,11 @@ internal class MultiverseFileViewProviderCache(
     return reanimated.allProviders
   }
 
+  override fun getAllProvidersWithNoReanimation(vFile: VirtualFile): List<FileViewProvider> {
+    myTempProviderStorage.get(vFile)?.let { return listOf(it) }
+    return getAllProvidersRaw(vFile)
+  }
+
   override fun getRaw(file: VirtualFile, context: CodeInsightContext): FileViewProvider? =
     cache[file]?.get(context)
 
@@ -100,6 +105,10 @@ internal class MultiverseFileViewProviderCache(
     val fileMap = cache[vFile] ?: return null
     val reanimated = reanimateIfNecessary(vFile, fileMap, context) ?: return null
     return reanimated[context]
+  }
+
+  override fun getWithNoReanimation(vFile: VirtualFile, context: CodeInsightContext): FileViewProvider? {
+    return myTempProviderStorage.get(vFile) ?: getRaw(vFile, context)
   }
 
   @RequiresReadLock(generateAssertion = false /* IJPL-115548 */)
@@ -145,7 +154,7 @@ internal class MultiverseFileViewProviderCache(
     // hence, we defer reassignment until this view provider is accessed under read lock
     // for quick access inside psi versioning transaction, we allow ourselves to observe a not-yet-assigned context
     if (!InternalPsiVersioning.isInsideVersioningButNotLocks()) {
-      val contextMapping = reassignProvidersWithOutdatedContextToActualContexts(vFile, fileMap)
+      val contextMapping = reassignProvidersWithOutdatedContextToActualContexts(vFile, fileMap, excessProviders = null)
       if (contextMapping.isNotEmpty()) {
         SmartPointerManagerEx.getInstanceEx(project).getTracker(vFile)?.pushContextMapping(contextMapping)
       }
@@ -171,9 +180,15 @@ internal class MultiverseFileViewProviderCache(
     fileMap.isPossiblyInvalidated = false
   }
 
+  /**
+   * Moves the view providers of [fileMap] to the current contexts of [vFile] and removes each excess view provider.
+   * When [excessProviders] is `null`, an excess view provider loses its mark. Else it goes to [excessProviders], and the
+   * caller invalidates it.
+   */
   private fun reassignProvidersWithOutdatedContextToActualContexts(
     vFile: VirtualFile,
     fileMap: FileProviderMap,
+    excessProviders: MutableList<in FileViewProvider>?,
   ): Map<CodeInsightContext, CodeInsightContext?> {
     val contextManager = CodeInsightContextManagerImpl.getInstanceImpl(project)
     val actualContexts = contextManager.getCodeInsightContexts(vFile)
@@ -208,7 +223,12 @@ internal class MultiverseFileViewProviderCache(
       outdatedProviders.subList(actualUnusedContextSet.size, outdatedProviders.size).forEach { (outdatedProvider, context) ->
         contextMapping[context] = null
         fileMap.remove(context, outdatedProvider)
-        outdatedProvider.unmarkPossiblyInvalidated()
+        if (excessProviders == null) {
+          outdatedProvider.unmarkPossiblyInvalidated()
+        }
+        else {
+          excessProviders.add(outdatedProvider)
+        }
       }
     }
 
@@ -262,6 +282,7 @@ internal class MultiverseFileViewProviderCache(
 
   @RequiresWriteLock
   override fun markPossiblyInvalidated() {
+    EagerViewProviderRevalidation.assertDisabled()
     SmartPointerManagerEx.getInstanceEx(project).possiblyInvalidationModCounter.incModificationCount()
     doIfInitialized { map ->
       map.forEach { (_, map: FileProviderMap?) ->
@@ -273,6 +294,35 @@ internal class MultiverseFileViewProviderCache(
         }
       }
     }
+  }
+
+  /**
+   * The lookups do not reassign the contexts, so the marking write action does it.
+   * Else a lookup with a new context adds a second view provider, and the old PSI file loses its identity.
+   * The map gets no mark: the lookups do not read it.
+   */
+  @RequiresWriteLock
+  override fun getCandidatesForRevalidation(): FileViewProviderCache.ReanimationRequest {
+    EagerViewProviderRevalidation.assertEnabled()
+    SmartPointerManagerEx.getInstanceEx(project).possiblyInvalidationModCounter.incModificationCount()
+    val providersToRevalidate = mutableListOf<FileViewProvider>()
+    val excessProviders = mutableListOf<FileViewProvider>()
+    doIfInitialized { map ->
+      map.forEach { [vFile: VirtualFile, fileMap: FileProviderMap?] ->
+        if (fileMap == null) return@forEach
+        fileMap.forEach { _, provider ->
+          provider.dropCaches()
+        }
+        // the revalidation cannot recreate a view provider of an invalid file
+        if (!vFile.isValid) return@forEach
+        val contextMapping = reassignProvidersWithOutdatedContextToActualContexts(vFile, fileMap, excessProviders)
+        if (contextMapping.isNotEmpty()) {
+          SmartPointerManagerEx.getInstanceEx(project).getTracker(vFile)?.pushContextMapping(contextMapping)
+        }
+        providersToRevalidate.addAll(fileMap.allProviders)
+      }
+    }
+    return FileViewProviderCache.ReanimationRequest(providersToRevalidate, excessProviders)
   }
 
   override fun canViewProviderBeResurrected(viewProvider: AbstractFileViewProvider): Boolean {
@@ -290,9 +340,22 @@ internal class MultiverseFileViewProviderCache(
     return evaluator.getRecreationFailureReason(vFile, viewProvider, viewProvider.codeInsightContext)
   }
 
+  override fun getRecreationFailureReason(vFile: VirtualFile, providers: List<FileViewProvider>): String? {
+    val fileMap = cache[vFile] ?: return null
+    for ([context, provider] in fileMap.entries) {
+      if (provider !in providers) continue
+      if (!vFile.isValid) return "View provider resurrection failed: virtual file is invalid: $vFile"
+      evaluator.getRecreationFailureReason(vFile, provider as AbstractFileViewProvider, context)?.let { return it }
+    }
+    return null
+  }
+
   private fun canFileMapBeResurrected(vFile: VirtualFile, fileMap: FileProviderMap): Boolean {
     if (!vFile.isValid()) return false
 
+    // in contrast to `getRecreationFailureReason`, this method does not check all entries
+    // this is because this code pass is reachable only with lazy revalidation
+    EagerViewProviderRevalidation.assertDisabled()
     val firstEntry = fileMap.entries.firstOrNull()
     return firstEntry != null && evaluator.getRecreationFailureReason(vFile, firstEntry.value as AbstractFileViewProvider, firstEntry.key) == null
   }
@@ -310,7 +373,8 @@ internal class MultiverseFileViewProviderCache(
     vFile: VirtualFile,
     context: CodeInsightContext,
   ): FileViewProvider {
-    getAndReanimateIfNecessary(vFile, context)?.let {
+    val cached = if (EagerViewProviderRevalidation.isEnabled()) getWithNoReanimation(vFile, context) else getAndReanimateIfNecessary(vFile, context)
+    cached?.let {
       return it
     }
 

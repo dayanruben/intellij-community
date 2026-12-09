@@ -15,6 +15,7 @@ import java.util.concurrent.atomic.LongAdder
  * tags of a template, and the scans for the calls that get the value of an assignment. For the constraint solver of the
  * native type inference, it counts the constraint problems built and the inference variables added to them, which tell
  * a larger problem from a problem built more than once.
+ * For generic classes, it counts type parameter queries, evaluations, and cache bypasses.
  * For the pytest support, it counts the stub index scans for the fixture decorators.
  * [Counter] is a closed set, so the counters of a plugin that builds on the Python support are here too.
  *
@@ -44,6 +45,9 @@ object PyCodeInsightCounters {
     SCOPE_GLOBALS_VISITS("scope.globals.visits"),
     COMPLETION_LOOKUP_ITEMS("completion.lookupItems"),
     PATH_CACHE_CLEARS("resolve.pathCache.clears"),
+    TYPE_PARAMETER_QUERIES("typing.typeParameterQueries"),
+    TYPE_PARAMETER_EVALUATIONS("typing.typeParameterEvaluations"),
+    TYPE_PARAMETER_BYPASSES("typing.typeParameterBypasses"),
     DJANGO_TAG_LIBRARY_SCANS("django.tagLibrary.scans"),
     DJANGO_TEMPLATE_LOAD_SCANS("django.template.loadScans"),
     DJANGO_ASSIGNMENT_CALL_SCANS("django.assignment.callScans"),

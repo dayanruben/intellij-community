@@ -1,8 +1,8 @@
-// Copyright 2000-2021 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license that can be found in the LICENSE file.
+// Copyright 2000-2026 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license that can be found in the LICENSE file.
 package org.jetbrains.plugins.github.pullrequest.comment
 
 import com.intellij.collaboration.ui.codereview.comment.CodeReviewHtmlSanitizer
-import com.intellij.collaboration.ui.codereview.issues.processIssueIdsMarkdown
+import com.intellij.collaboration.ui.codereview.issues.processIssueIdsInHtmlText
 import com.intellij.markdown.utils.CodeFenceSyntaxHighlighterGeneratingProvider
 import com.intellij.markdown.utils.MarkdownToHtmlConverter
 import com.intellij.markdown.utils.lang.CodeBlockHtmlSyntaxHighlighter
@@ -41,12 +41,23 @@ class GHMarkdownToHtmlConverter(private val project: Project?) {
   /**
    * Marks links to other pull requests (recognized by a prefixed '#') as special links.
    */
-  fun convertMarkdown(markdownText: @NlsSafe String, server: GithubServerPath? = null): @NlsSafe String {
+  fun convertMarkdown(markdownText: @NlsSafe String, server: GithubServerPath? = null): @NlsSafe String =
+    convertMarkdown(markdownText, server, linkIssueIds = false)
+
+  /**
+   * Also links the issue IDs that the issue navigation settings of the project define.
+   */
+  @ApiStatus.Internal
+  fun convertMarkdownWithIssueLinks(markdownText: @NlsSafe String, server: GithubServerPath? = null): @NlsSafe String =
+    convertMarkdown(markdownText, server, linkIssueIds = true)
+
+  private fun convertMarkdown(markdownText: @NlsSafe String, server: GithubServerPath?, linkIssueIds: Boolean): @NlsSafe String {
     val text = markdownText.replace("\r", "")
     val flavourDescriptor = GithubFlavourDescriptor(CodeBlockHtmlSyntaxHighlighter(project))
 
     val html = MarkdownToHtmlConverter(flavourDescriptor).convertMarkdownToHtml(text, server?.toUrl())
-    return CodeReviewHtmlSanitizer.sanitize(html, CUSTOM_LINK_SCHEMES)
+    val htmlWithIssueLinks = if (linkIssueIds && project != null) processIssueIdsInHtmlText(project, html) else html
+    return CodeReviewHtmlSanitizer.sanitize(htmlWithIssueLinks, CUSTOM_LINK_SCHEMES)
   }
 
   fun convertMarkdownWithSuggestedChange(
@@ -73,8 +84,22 @@ class GHMarkdownToHtmlConverter(private val project: Project?) {
         GFMElementTypes.STRIKETHROUGH to SimpleInlineTagProvider("strike", 2, -2),
         MarkdownElementTypes.CODE_FENCE to CodeFenceSyntaxHighlighterGeneratingProvider(htmlSyntaxHighlighter),
         MarkdownElementTypes.INLINE_LINK to GHLinkGeneratingProvider(map[MarkdownElementTypes.INLINE_LINK]),
-        MarkdownTokenTypes.TEXT to GHTextGeneratingProvider(baseURI)
+        MarkdownTokenTypes.TEXT to GHTextGeneratingProvider(baseURI),
+        MarkdownTokenTypes.EOL to GHLineBreakGeneratingProvider,
       )
+    }
+  }
+
+  /**
+   * Renders a line break in the text of a paragraph or a heading as a hard line break, as GitHub does in comments.
+   * A line break between blocks or after a hard line break renders nothing.
+   */
+  private object GHLineBreakGeneratingProvider : GeneratingProvider {
+    override fun processNode(visitor: HtmlGenerator.HtmlGeneratingVisitor, text: String, node: ASTNode) {
+      if (node.getParentOfType(MarkdownElementTypes.PARAGRAPH, MarkdownTokenTypes.SETEXT_CONTENT) == null) return
+      val siblings = node.parent?.children.orEmpty()
+      if (siblings.getOrNull(siblings.indexOf(node) - 1)?.type == MarkdownTokenTypes.HARD_LINE_BREAK) return
+      visitor.consumeHtml("<br />")
     }
   }
 
@@ -140,7 +165,5 @@ class GHMarkdownToHtmlConverter(private val project: Project?) {
 }
 
 @ApiStatus.Internal
-fun String.convertToHtml(project: Project, server: GithubServerPath? = null): @NlsSafe String {
-  val processedText = processIssueIdsMarkdown(project, this)
-  return GHMarkdownToHtmlConverter(project).convertMarkdown(processedText, server)
-}
+fun String.convertToHtml(project: Project, server: GithubServerPath? = null): @NlsSafe String =
+  GHMarkdownToHtmlConverter(project).convertMarkdownWithIssueLinks(this, server)

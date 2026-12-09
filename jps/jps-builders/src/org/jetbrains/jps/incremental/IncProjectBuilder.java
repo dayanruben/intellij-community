@@ -1100,7 +1100,6 @@ public final class IncProjectBuilder {
   private static final class BuildChunkTask {
     private final BuildTargetChunk myChunk;
     private final AtomicInteger myNotBuildDependenciesCount = new AtomicInteger(0);
-    private final Set<BuildChunkTask> myNotBuiltDependencies = new HashSet<>();
     private final List<BuildChunkTask> myTasksDependsOnThis = new ArrayList<>();
     private int mySelfScore = 0;
     private int myDepsScore = 0;
@@ -1122,10 +1121,13 @@ public final class IncProjectBuilder {
       return myNotBuildDependenciesCount.get() == 0;
     }
 
-    public void addDependency(BuildChunkTask dependency) {
-      if (myNotBuiltDependencies.add(dependency)) {
-        myNotBuildDependenciesCount.incrementAndGet();
-        dependency.myTasksDependsOnThis.add(this);
+    private void addDependency(@Nullable BuildChunkTask dependency) {
+      if (dependency != null && dependency != this) {
+        List<BuildChunkTask> dependants = dependency.myTasksDependsOnThis;
+        if (dependants.isEmpty() || dependants.get(dependants.size() - 1) != this /* not added yet */) {
+          dependants.add(this);
+          myNotBuildDependenciesCount.incrementAndGet();
+        }
       }
     }
 
@@ -1179,10 +1181,7 @@ public final class IncProjectBuilder {
         taskCounter++;
         for (BuildTarget<?> target : task.getChunk().getTargets()) {
           for (BuildTarget<?> dependency : targetIndex.getDependencies(target, myContext)) {
-            BuildChunkTask depTask = targetToTask.get(dependency);
-            if (depTask != null && depTask != task) {
-              task.addDependency(depTask);
-            }
+            task.addDependency(targetToTask.get(dependency));
           }
         }
       }
@@ -1190,21 +1189,26 @@ public final class IncProjectBuilder {
 
       Tracer.Span prioritisationSpan = Tracer.start("IncProjectBuilder.prioritisation");
       // bitset stores indexes of transitively dependant tasks
-      HashMap<BuildChunkTask, BitSet> chunkToTransitive = new HashMap<>();
+      HashMap<BuildChunkTask, BitSet> chunkToTransitive = new HashMap<>(myTasks.size());
       for (int i = myTasks.size() - 1; i >= 0; i--) {
         BuildChunkTask task = myTasks.get(i);
         List<BuildChunkTask> dependantTasks = task.myTasksDependsOnThis;
-        Set<BuildChunkTask> directDependants = new HashSet<>(dependantTasks);
-        BitSet transitiveDependants = new BitSet();
-        for (BuildChunkTask directDependant : directDependants) {
-          BitSet dependantChunkTransitiveDependants = chunkToTransitive.get(directDependant);
-          if (dependantChunkTransitiveDependants != null) {
-            transitiveDependants.or(dependantChunkTransitiveDependants);
-            transitiveDependants.set(directDependant.myIndex);
+        if (!dependantTasks.isEmpty()) {
+          BitSet transitiveDependants = new BitSet(); // at most (taskCounter - i) elements due to what we store there, see below
+          for (BuildChunkTask directDependant : dependantTasks) {
+            BitSet dependantChunkTransitiveDependants = chunkToTransitive.get(directDependant);
+            // would be not-null since we iterate toposorted graph from the end unless directDependant has no dependants
+            if (dependantChunkTransitiveDependants != null) {
+              transitiveDependants.or(dependantChunkTransitiveDependants);
+            }
+            // Store inverted index, so BitSet for rightmost element of myTasks would not have zero-prefixed bit set
+            transitiveDependants.set(taskCounter - directDependant.myIndex);
           }
+          chunkToTransitive.put(task, transitiveDependants);
+          task.myDepsScore = transitiveDependants.cardinality();
+        } else {
+          task.myDepsScore = 0;
         }
-        chunkToTransitive.put(task, transitiveDependants);
-        task.myDepsScore = transitiveDependants.cardinality();
       }
       prioritisationSpan.complete();
 

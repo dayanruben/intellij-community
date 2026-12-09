@@ -255,7 +255,7 @@ private fun assembleWorkspace(): TWorkspace = workspace() {
     }
 
     testGroup("compiler-plugins/parcelize/tests/k2", testDataPath = "../testData", category = QUICKFIXES) {
-        testClass<AbstractParcelizeK2QuickFixTest> {
+        testClass<AbstractParcelizeK2QuickFixTest>(junit5 = Junit5Suite()) {
             model("quickfix", pattern = Patterns.forRegex("^([\\w\\-_]+)\\.kt$"))
         }
     }
@@ -328,15 +328,15 @@ private fun assembleWorkspace(): TWorkspace = workspace() {
             model("resolve/referenceInJava/binaryAndSource", pattern = JAVA)
         }
 
-        testClass<AbstractFirLiteralTextToKotlinCopyPasteTest> {
+        testClass<AbstractFirLiteralTextToKotlinCopyPasteTest>(junit5 = Junit5Suite()) {
             model("copyPaste/plainTextLiteral", pattern = Patterns.forRegex("""^([^.]+)\.txt$"""))
         }
 
-        testClass<AbstractFirLiteralKotlinToKotlinCopyPasteTest> {
+        testClass<AbstractFirLiteralKotlinToKotlinCopyPasteTest>(junit5 = Junit5Suite()) {
             model("copyPaste/literal", pattern = Patterns.forRegex("""^([^.]+)\.kt$"""))
         }
 
-        testClass<AbstractFirKotlinToKotlinMultiDollarStringsCopyPasteTest> {
+        testClass<AbstractFirKotlinToKotlinMultiDollarStringsCopyPasteTest>(junit5 = Junit5Suite()) {
             model("copyPaste/multiDollar", pattern = Patterns.forRegex("""^([^.]+)\.kt$"""))
         }
 
@@ -454,7 +454,7 @@ private fun assembleWorkspace(): TWorkspace = workspace() {
             model("navigation/gotoSymbol", testMethodName = "doSymbolTest")
         }
 
-        testClass<AbstractFirGotoRelatedSymbolMultiModuleTest> {
+        testClass<AbstractFirGotoRelatedSymbolMultiModuleTest>(junit5 = Junit5Suite()) {
             model("navigation/relatedSymbols/multiModule", isRecursive = false, pattern = DIRECTORY)
         }
 
@@ -634,31 +634,34 @@ private fun assembleWorkspace(): TWorkspace = workspace() {
     }
 
     testGroup("refactorings/rename.k2", category = RENAME_REFACTORING) {
-        testClass<AbstractFirRenameTest> {
+        testClass<AbstractFirRenameTest>(junit5 = Junit5Suite()) {
             model("rename", pattern = TEST, flatten = true)
         }
-        testClass<AbstractFirRenameOnModPlanTest> {
+        testClass<AbstractFirRenameOnModPlanTest>(junit5 = Junit5Suite()) {
             model("rename", pattern = TEST, flatten = true)
         }
-        testClass<AbstractInplaceRenameTest>(generatedClassName = "org.jetbrains.kotlin.idea.k2.refactoring.rename.K2InplaceRenameTestGenerated") {
+        testClass<AbstractInplaceRenameTest>(
+            generatedClassName = "org.jetbrains.kotlin.idea.k2.refactoring.rename.K2InplaceRenameTestGenerated",
+            junit5 = Junit5Suite(),
+        ) {
             model("rename/inplace", pattern = Patterns.KT_OR_JAVA, flatten = true)
         }
-        testClass<AbstractK2InplaceRenameOnModPlanTest> {
+        testClass<AbstractK2InplaceRenameOnModPlanTest>(junit5 = Junit5Suite()) {
             model("rename/inplace", pattern = Patterns.KT_OR_JAVA, flatten = true)
         }
-        testClass<AbstractK2InplaceRenameConflictTest> {
+        testClass<AbstractK2InplaceRenameConflictTest>(junit5 = Junit5Suite()) {
             model("rename/companionConflicts", pattern = Patterns.KT_OR_JAVA, flatten = true)
         }
-        testClass<AbstractK2InplaceRenameConflictOnModPlanTest> {
+        testClass<AbstractK2InplaceRenameConflictOnModPlanTest>(junit5 = Junit5Suite()) {
             model("rename/companionConflicts", pattern = Patterns.KT_OR_JAVA, flatten = true)
         }
-        testClass<AbstractFirMultiModuleRenameTest> {
+        testClass<AbstractFirMultiModuleRenameTest>(junit5 = Junit5Suite()) {
             model("renameMultiModule", pattern = TEST, flatten = true)
         }
-        testClass<AbstractFirMultiModuleRenameOnModPlanTest> {
+        testClass<AbstractFirMultiModuleRenameOnModPlanTest>(junit5 = Junit5Suite()) {
             model("renameMultiModule", pattern = TEST, flatten = true)
         }
-        testClass<AbstractK2ModPlanRenameTest> {
+        testClass<AbstractK2ModPlanRenameTest>(junit5 = Junit5Suite()) {
             model("headlessRename")
         }
     }
@@ -840,27 +843,27 @@ private fun assembleWorkspace(): TWorkspace = workspace() {
     }
 
     testGroup("j2k/k2/tests", testDataPath = "../../shared/tests/testData", category = J2K) {
-        testClass<AbstractK2JavaToKotlinConverterSingleFileTest> {
+        testClass<AbstractK2JavaToKotlinConverterSingleFileTest>(junit5 = Junit5Suite()) {
             model("newJ2k", pattern = Patterns.forRegex("""^([^.]+)\.java$"""))
         }
 
-        testClass<AbstractK2JavaToKotlinConverterSingleFileFullJDKTest> {
+        testClass<AbstractK2JavaToKotlinConverterSingleFileFullJDKTest>(junit5 = Junit5Suite()) {
             model("fullJDK", pattern = Patterns.forRegex("""^([^.]+)\.java$"""))
         }
 
-        testClass<AbstractK2JavaToKotlinConverterPartialTest> {
+        testClass<AbstractK2JavaToKotlinConverterPartialTest>(junit5 = Junit5Suite()) {
             model("partialConverter", pattern = Patterns.forRegex("""^([^.]+)\.java$"""))
         }
 
-        testClass<AbstractK2JavaToKotlinConverterMultiFileTest>(commonSuite = false) {
+        testClass<AbstractK2JavaToKotlinConverterMultiFileTest>(commonSuite = false, junit5 = Junit5Suite()) {
             model("multiFile", pattern = DIRECTORY, isRecursive = false)
         }
 
-        testClass<AbstractK2JavaToKotlinCopyPasteConversionTest>(commonSuite = false) {
+        testClass<AbstractK2JavaToKotlinCopyPasteConversionTest>(commonSuite = false, junit5 = Junit5Suite()) {
             model("copyPaste", pattern = Patterns.forRegex("""^([^.]+)\.java$"""))
         }
 
-        testClass<AbstractK2TextJavaToKotlinCopyPasteConversionTest>(commonSuite = false) {
+        testClass<AbstractK2TextJavaToKotlinCopyPasteConversionTest>(commonSuite = false, junit5 = Junit5Suite()) {
             model("copyPastePlainText", pattern = Patterns.forRegex("""^([^.]+)\.txt$"""))
         }
     }

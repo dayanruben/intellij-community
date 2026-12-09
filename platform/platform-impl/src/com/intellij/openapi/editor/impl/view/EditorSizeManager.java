@@ -56,6 +56,13 @@ final class EditorSizeManager implements PrioritizedDocumentListener, Disposable
 
   private static final int UNKNOWN_WIDTH = Integer.MAX_VALUE;
 
+  /**
+   * The maximum number of measurement passes in one size query, see {@link #getTextPreferredWidth()}.
+   * The last pass marks the width as valid also after a change of the lines. So each size query ends with a valid width.
+   * A line that changes during the last pass can then keep an unknown width.
+   */
+  private static final int MAX_WIDTH_PASSES = 3;
+
   private final EditorView myView;
   private final EditorImpl myEditor;
   private final DocumentEx myDocument;
@@ -74,6 +81,11 @@ final class EditorSizeManager implements PrioritizedDocumentListener, Disposable
    */
   private int myEstimatedWidthCount;
   private boolean myWidthIsValid = true;
+  /**
+   * The number of calls of {@link #invalidateWidth}. A measurement pass compares the number before and after the measurement.
+   * A difference shows that some lines changed during the measurement.
+   */
+  private int myWidthInvalidationCount;
   private int myWidthInPixels;
   private @Nullable Dimension myCachedSizeForInlayBatch;
   private int myWidthDefiningLineNumber;
@@ -415,10 +427,16 @@ final class EditorSizeManager implements PrioritizedDocumentListener, Disposable
            || widthWithoutCaret > myScrollingModel.getVisibleArea().getWidth();
   }
 
+  /**
+   * Measures the changed lines in passes until the stored maximum width is valid.
+   * A text layout or a soft wrap recalculation during a pass can change more lines.
+   * Then the pass keeps the width invalid, and the next pass measures the changed lines again.
+   */
   private int getTextPreferredWidth() {
-    if (!myWidthIsValid) {
+    for (int pass = 1; !myWidthIsValid && pass <= MAX_WIDTH_PASSES; pass++) {
       assert !myDocument.isInBulkUpdate();
       assert !myInlayModel.isInBatchMode();
+      int invalidationCount = myWidthInvalidationCount;
       var grid = myEditor.getCharacterGrid();
       var columns = grid == null ? 0 : grid.getColumns();
       if (columns > 0 && mySoftWrapModel.isSoftWrappingEnabled()) {
@@ -443,9 +461,11 @@ final class EditorSizeManager implements PrioritizedDocumentListener, Disposable
           myWidthDefiningLineNumber = pair.second;
         }
       }
-      myWidthIsValid = true;
-      myStartInvalidLine = Integer.MAX_VALUE;
-      myEndInvalidLine = 0;
+      if (myWidthInvalidationCount == invalidationCount || pass == MAX_WIDTH_PASSES) {
+        myWidthIsValid = true;
+        myStartInvalidLine = Integer.MAX_VALUE;
+        myEndInvalidLine = 0;
+      }
     }
     validateMaxLineWithExtension();
     return Math.max(myWidthInPixels, myMaxLineWithExtensionWidth);
@@ -793,6 +813,7 @@ final class EditorSizeManager implements PrioritizedDocumentListener, Disposable
    */
   private void invalidateWidth(int startVisualLine, int endVisualLine) {
     myWidthIsValid = false;
+    myWidthInvalidationCount++;
     myStartInvalidLine = Math.min(myStartInvalidLine, startVisualLine);
     myEndInvalidLine = Math.max(myEndInvalidLine, endVisualLine);
   }
@@ -907,11 +928,46 @@ final class EditorSizeManager implements PrioritizedDocumentListener, Disposable
     assert count == myEstimatedWidthCount : "Wrong count of estimated widths, kept: " + myEstimatedWidthCount + ", actual: " + count;
   }
 
+  /**
+   * Checks the stored maximum width while it is valid. Then no cached width is unknown,
+   * the stored maximum is the maximum of the cached widths, and the longest visual line has that width.
+   * <p>
+   * The check skips an editor with a character grid, because such an editor can take its width from the grid.
+   * The check expects that each size query used the line width cache. A query without the cache, for example with disabled folding
+   * and some fold regions, leaves unknown widths while the width is valid. The check then fails.
+   */
+  private void assertCorrectStoredMaximum() {
+    if (!myWidthIsValid ||
+        myDocument.isInBulkUpdate() ||
+        myInlayModel.isInBatchMode() ||
+        myDirty ||
+        mySoftWrapModel.isDirty() ||
+        myEditor.getCharacterGrid() != null ||
+        !shouldUseLineWidthCache()) {
+      return;
+    }
+    int maxWidth = 0;
+    for (int visualLine = 0; visualLine < myLineWidths.size(); visualLine++) {
+      int cachedWidth = myLineWidths.getInt(visualLine);
+      assert cachedWidth != UNKNOWN_WIDTH :
+        "Unknown width of visual line " + visualLine + " while the stored maximum width is valid, state: " + dumpState();
+      maxWidth = Math.max(maxWidth, Math.abs(cachedWidth));
+    }
+    assert maxWidth == myWidthInPixels :
+      "Wrong stored maximum width, stored: " + myWidthInPixels + ", maximum of the cached widths: " + maxWidth + ", state: " + dumpState();
+    assert 0 <= myWidthDefiningLineNumber &&
+           myWidthDefiningLineNumber < myLineWidths.size() &&
+           Math.abs(myLineWidths.getInt(myWidthDefiningLineNumber)) == myWidthInPixels :
+      "Wrong longest visual line " + myWidthDefiningLineNumber + " for the stored maximum width " + myWidthInPixels +
+      ", state: " + dumpState();
+  }
+
   @TestOnly
   void validateState() {
     assertValidState();
     assertCorrectCachedWidths();
     assertCorrectEstimatedWidthCount();
+    assertCorrectStoredMaximum();
   }
 
   /**

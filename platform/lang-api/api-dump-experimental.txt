@@ -22,6 +22,8 @@
 - getDefaultPosition():com.intellij.codeInsight.codeVision.CodeVisionAnchorKind
 *f:com.intellij.codeInsight.codeVision.settings.CodeVisionSettingsDefaults$Companion
 - f:getInstance():com.intellij.codeInsight.codeVision.settings.CodeVisionSettingsDefaults
+com.intellij.codeInsight.generation.actions.GenerateActionPopupTemplateInjector
+- *:getModCommandAction():com.intellij.modcommand.ModCommandAction
 *:com.intellij.codeInsight.hints.AbstractSettingsKey
 - a:getFullId(com.intellij.lang.Language):java.lang.String
 *f:com.intellij.codeInsight.hints.BlockConstrainedPresentation
@@ -183,6 +185,7 @@
 - getProvidersInfo():java.util.List
 - getProvidersInfo(com.intellij.openapi.project.Project):java.util.List
 - getProvidersInfoForLanguage(com.intellij.lang.Language):java.util.List
+- *:getProvidersInfoForLanguage(com.intellij.lang.Language,com.intellij.openapi.project.Project):java.util.List
 *f:com.intellij.codeInsight.hints.InlayHintsProviderFactory$Companion
 - f:getEP():com.intellij.openapi.extensions.ExtensionPointName
 *f:com.intellij.codeInsight.hints.InlayHintsSettings
@@ -265,6 +268,7 @@
 *f:com.intellij.codeInsight.hints.InlayParameterHintsExtension
 - com.intellij.lang.LanguageExtension
 - sf:INSTANCE:com.intellij.codeInsight.hints.InlayParameterHintsExtension
+- *f:forLanguage(com.intellij.lang.Language,com.intellij.openapi.project.Project):com.intellij.codeInsight.hints.InlayParameterHintsProvider
 *:com.intellij.codeInsight.hints.InlayParameterHintsProvider
 - canShowHintsWhenDisabled():Z
 - createTraversal(com.intellij.psi.PsiElement):com.intellij.psi.SyntaxTraverser
@@ -379,6 +383,15 @@
 - f:getOffset():I
 - f:getPriority():I
 - f:getVerticalPriority():I
+com.intellij.codeInsight.hints.declarative.InlayHintsProviderFactory
+- *:getProviderInfo(com.intellij.lang.Language,java.lang.String,com.intellij.openapi.project.Project):com.intellij.codeInsight.hints.declarative.InlayProviderInfo
+- *:getProvidersForLanguage(com.intellij.lang.Language,com.intellij.openapi.project.Project):java.util.List
+f:com.intellij.codeInsight.hints.declarative.InlayHintsProviderFactory$Companion
+- *f:getProviderInfo(com.intellij.lang.Language,java.lang.String,com.intellij.openapi.project.Project):com.intellij.codeInsight.hints.declarative.InlayProviderInfo
+- *f:getProvidersForLanguage(com.intellij.lang.Language,com.intellij.openapi.project.Project):java.util.List
+f:com.intellij.codeInsight.hints.declarative.InlayHintsProviderFactory$DefaultImpls
+- *s:getProviderInfo(com.intellij.codeInsight.hints.declarative.InlayHintsProviderFactory,com.intellij.lang.Language,java.lang.String,com.intellij.openapi.project.Project):com.intellij.codeInsight.hints.declarative.InlayProviderInfo
+- *s:getProvidersForLanguage(com.intellij.codeInsight.hints.declarative.InlayHintsProviderFactory,com.intellij.lang.Language,com.intellij.openapi.project.Project):java.util.List
 f:com.intellij.codeInsight.hints.declarative.InlayProviderOption
 - *f:getShowInTree():Z
 - *f:setShowInTree(Z):V

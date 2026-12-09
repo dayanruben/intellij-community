@@ -143,9 +143,6 @@ public class GradleDependenciesImportingTest extends GradleImportingTestCase {
     if (useCompileClasspathPackaging) {
       // use jars instead of class folders for everything on the compile classpath
       // https://docs.gradle.org/current/userguide/java_library_plugin.html#sec:java_library_classes_usage
-      if (isGradleOlderThan("5.6.1")) {
-        return;
-      }
       settings.setVmOptions("-Dorg.gradle.java.compile-classpath-packaging=true");
     }
     ExternalSystemProgressNotificationManager notificationManager =
@@ -910,18 +907,10 @@ public class GradleDependenciesImportingTest extends GradleImportingTestCase {
               if (isGradleAtLeast("8.2")) {
                 task.code("archiveBaseName = \"${project.base.archivesName}-tests\"");
               }
-              else if (isGradleAtLeast("7.0")) {
+              else {
                 task.code("archiveBaseName = \"${project.archivesBaseName}-tests\"");
               }
-              else {
-                task.code("baseName = \"${project.archivesBaseName}-tests\"");
-              }
-              if (isGradleOlderThan("8.0")) {
-                task.code("classifier 'test'");
-              }
-              else {
-                task.code("archiveClassifier = 'test'");
-              }
+              task.code("archiveClassifier = 'test'");
               task.code("from sourceSets.test.output");
               return null;
             })
@@ -958,7 +947,6 @@ public class GradleDependenciesImportingTest extends GradleImportingTestCase {
   }
 
   @Test
-  @TargetVersions("5.6+")
   public void testCustomSourceSetOnTestFixtureDependency() throws Exception {
     createSettingsFile(including("common", "consumer"));
     createProjectSubFile("common/build.gradle", createBuildScriptBuilder()
@@ -1107,7 +1095,6 @@ public class GradleDependenciesImportingTest extends GradleImportingTestCase {
 
 
   @Test
-  @TargetVersions("5.0+")
   public void testProjectDependencyOnShadowedArtifacts() throws Exception {
     String shadowVersion = isGradleAtLeast("8.0") ? "8.1.1" : "5.2.0";
     createSettingsFile(including("moduleA", "moduleB"));
@@ -2216,7 +2203,6 @@ public class GradleDependenciesImportingTest extends GradleImportingTestCase {
   }
 
   @Test
-  @TargetVersions("4.6+")
   public void testAnnotationProcessorDependencies() throws Exception {
     var lombok = "org.projectlombok:lombok:1.16.2";
     importProject(script(it -> {
@@ -2230,7 +2216,6 @@ public class GradleDependenciesImportingTest extends GradleImportingTestCase {
   }
 
   @Test // https://youtrack.jetbrains.com/issue/IDEA-223152
-  @TargetVersions("5.3+")
   public void testTransformedProjectDependency() throws Exception {
     createSettingsFile(including("lib-1", "lib-2"));
     createProjectSubDirs("lib-1", "lib-2");

@@ -67,19 +67,9 @@ public final class ShRunConfiguration extends LocatableConfigurationBase
 
   @Override
   public @NotNull SettingsEditor<? extends RunConfiguration> getConfigurationEditor() {
-    return ShLightRunConfigurationEditor.isEnabled()
-           ? new ShLightRunConfigurationEditor(getProject())
+    return ShRunConfigurationNewEditor.isEnabled()
+           ? new ShRunConfigurationNewEditor(getProject())
            : new ShRunConfigurationEditor(getProject());
-  }
-
-  /**
-   * Sets the Command source for a configuration that the user adds in the UI and edits in {@link ShLightRunConfigurationEditor}.
-   */
-  @Override
-  public void onNewConfigurationCreated() {
-    if (ShLightRunConfigurationEditor.isEnabled()) {
-      myExecuteScriptFile = false;
-    }
   }
 
   /**
@@ -99,7 +89,7 @@ public final class ShRunConfiguration extends LocatableConfigurationBase
       if (Boolean.FALSE.equals(script.getExists())) {
         throw new RuntimeConfigurationError(message("sh.run.script.not.found"));
       }
-      if (StringUtil.isNotEmpty(myInterpreterPath) || Boolean.FALSE.equals(script.getExecutable())) {
+      if (StringUtil.isNotEmpty(myInterpreterPath) || isInterpreterRequired()) {
         Path interpreterPath = toPathOrNull(myInterpreterPath);
         if (interpreterPath == null) {
           throw new RuntimeConfigurationError(message("sh.run.interpreter.not.found"));
@@ -117,6 +107,17 @@ public final class ShRunConfiguration extends LocatableConfigurationBase
     if (workingDirectory == null || Boolean.FALSE.equals(cache.getVerdict(workingDirectory).getExists())) {
       throw new RuntimeConfigurationError(message("sh.run.working.dir.not.found"));
     }
+  }
+
+  /**
+   * Returns {@code true} when the script file is not executable, so the configuration needs an interpreter path.
+   * It returns {@code false} for a script file that does not exist.
+   */
+  boolean isInterpreterRequired() {
+    Path scriptPath = myExecuteScriptFile ? toPathOrNull(myScriptPath) : null;
+    if (scriptPath == null) return false;
+    PathVerdict script = AsyncPathVerdictCache.getInstance().getVerdict(scriptPath);
+    return !Boolean.FALSE.equals(script.getExists()) && Boolean.FALSE.equals(script.getExecutable());
   }
 
   private static @Nullable Path toPathOrNull(@NotNull String path) {

@@ -2,7 +2,9 @@ package com.intellij.platform.lsp
 
 import com.intellij.codeHighlighting.TextEditorHighlightingPassRegistrar
 import com.intellij.codeInsight.daemon.impl.HighlightInfo
+import com.intellij.codeInsight.intention.CustomizableIntentionAction
 import com.intellij.codeInsight.intention.IntentionAction
+import com.intellij.codeInsight.intention.IntentionActionDelegate
 import com.intellij.lang.annotation.HighlightSeverity
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.readAction
@@ -12,6 +14,9 @@ import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VirtualFileManager
 import com.intellij.platform.lsp.api.LspBundle
+import com.intellij.platform.lsp.api.LspClient
+import com.intellij.platform.lsp.api.customization.LspCodeActionsSupport
+import com.intellij.platform.lsp.api.customization.LspCustomization
 import com.intellij.platform.lsp.common.fakeLspIntegrationFixture
 import com.intellij.platform.lsp.testFramework.awaitFileOpenedByLspServer
 import com.intellij.platform.testFramework.junit5.codeInsight.fixture.codeInsightFixture
@@ -42,6 +47,7 @@ import org.eclipse.lsp4j.TextEdit
 import org.eclipse.lsp4j.WorkspaceEdit
 import org.eclipse.lsp4j.jsonrpc.messages.Either
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
@@ -139,6 +145,28 @@ class LspCodeActionsTest {
     }
 
     @Test
+    fun `an intention has no submenu`() = timeoutRunBlocking {
+      val virtualFile = codeInsightFixture.configureByText("noSubmenu.txt", "hello world").virtualFile
+      awaitFileOpenedByLspServer(project, virtualFile)
+      val serverSession = fakeLspIntegration.serverSession(virtualFile)
+      val fileUri = serverSession.fileUri(virtualFile)
+
+      val codeActionRequest = serverSession.expectRequest(serverSession.CODE_ACTION, { it.textDocument.uri == fileUri }) {
+        listOf(Either.forRight(CodeAction().apply {
+          title = "Rewrite"
+          edit = WorkspaceEdit(mapOf(fileUri to listOf(TextEdit(Range(Position(0, 0), Position(0, 5)), "Rewrite"))))
+        }))
+      }
+
+      val intentions = withContext(Dispatchers.EDT) { codeInsightFixture.availableIntentions }
+      codeActionRequest.await()
+
+      val lspIntention = intentions.single { it.familyName == LspBundle.message("intention.family.name") }
+      val customizable = IntentionActionDelegate.unwrap(lspIntention) as CustomizableIntentionAction
+      assertFalse(customizable.isShowSubmenu)
+    }
+
+    @Test
     fun `a document load of another project file during the request keeps the quick fix of the server`() = timeoutRunBlocking {
       // No daemon runs in this test: instantiate the pass registrar, so it assigns LspHighlightingApplier.GROUP_ID.
       TextEditorHighlightingPassRegistrar.getInstance(project)
@@ -192,6 +220,47 @@ class LspCodeActionsTest {
 
       assertEquals("Fix the problem", text.await())
       serverSession.awaitExpected()
+    }
+  }
+
+  @Nested
+  inner class WithIntentionPopupFilter {
+    private val fakeLspIntegration by projectFixture.fakeLspIntegrationFixture(
+      lspCustomization = object : LspCustomization() {
+        override val codeActionsCustomizer = object : LspCodeActionsSupport() {
+          override fun showInIntentionPopup(lspClient: LspClient, codeAction: CodeAction): Boolean =
+            codeAction.kind?.startsWith(CodeActionKind.RefactorExtract) != true
+        }
+      },
+      configureServerCapabilities = {
+        codeActionProvider = Either.forRight(CodeActionOptions().apply {
+          codeActionKinds = listOf(CodeActionKind.Refactor, CodeActionKind.RefactorExtract)
+        })
+      },
+    )
+
+    @Test
+    fun `the intention popup skips the code actions that the customizer offers in another place`() = timeoutRunBlocking {
+      val virtualFile = codeInsightFixture.configureByText("intentionPopupFilter.txt", "hello world").virtualFile
+      awaitFileOpenedByLspServer(project, virtualFile)
+      val serverSession = fakeLspIntegration.serverSession(virtualFile)
+      val fileUri = serverSession.fileUri(virtualFile)
+
+      val codeActionRequest = serverSession.expectRequest(serverSession.CODE_ACTION, { it.textDocument.uri == fileUri }) {
+        listOf("Rewrite" to CodeActionKind.RefactorRewrite, "Extract method" to "${CodeActionKind.RefactorExtract}.function").map { (actionTitle, actionKind) ->
+          Either.forRight(CodeAction().apply {
+            title = actionTitle
+            kind = actionKind
+            edit = WorkspaceEdit(mapOf(fileUri to listOf(TextEdit(Range(Position(0, 0), Position(0, 5)), actionTitle))))
+          })
+        }
+      }
+
+      val intentions = withContext(Dispatchers.EDT) { codeInsightFixture.availableIntentions }
+      codeActionRequest.await()
+
+      val lspIntentionTexts = intentions.filter { it.familyName == LspBundle.message("intention.family.name") }.map { it.text }
+      assertEquals(listOf("Rewrite"), lspIntentionTexts)
     }
   }
 

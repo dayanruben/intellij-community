@@ -73,43 +73,43 @@ internal fun MutableTWorkspace.generateK2CodeInsightTests() {
     generateK2LineMarkerTests()
 
     testGroup("code-insight/kotlin.code-insight.k2", category = CODE_INSIGHT) {
-        testClass<AbstractKotlinGoToSuperDeclarationsHandlerTest> {
-            model("gotoSuperDeclarationsHandler", pattern = KT_WITHOUT_DOTS, passTestDataPath = false)
+        testClass<AbstractKotlinGoToSuperDeclarationsHandlerTest>(junit5 = Junit5Suite()) {
+            model("gotoSuperDeclarationsHandler", pattern = KT_WITHOUT_DOTS)
         }
 
-        testClass<AbstractK2ExpressionSelectionTest> {
-            model("../../../idea/tests/testData/expressionSelection", testMethodName = "doTestExpressionSelection", pattern = KT_OR_KTS)
+        testClass<AbstractK2ExpressionSelectionTest>(junit5 = Junit5Suite()) {
+            model("../../../idea/tests/testData/expressionSelection", pattern = KT_OR_KTS)
         }
 
-        testClass<AbstractK2SmartSelectionTest> {
-            model("../../../idea/tests/testData/smartSelection", testMethodName = "doTestSmartSelection", pattern = KT_WITHOUT_DOTS)
+        testClass<AbstractK2SmartSelectionTest>(junit5 = Junit5Suite()) {
+            model("../../../idea/tests/testData/smartSelection", pattern = KT_WITHOUT_DOTS)
         }
 
-        testClass<AbstractK2WordSelectionTest> {
+        testClass<AbstractK2WordSelectionTest>(junit5 = Junit5Suite()) {
             model("../../../idea/tests/testData/wordSelection", pattern = DIRECTORY)
         }
 
-        testClass<AbstractKotlinGotoSuperMultiModuleTest> {
+        testClass<AbstractKotlinGotoSuperMultiModuleTest>(junit5 = Junit5Suite()) {
             model("../../../idea/tests/testData/navigation/gotoSuper/multiModule", isRecursive = false, pattern = DIRECTORY)
         }
 
-        testClass<AbstractKotlinGotoImplementationTest>(generatedClassName = "org.jetbrains.kotlin.idea.k2.navigation.KotlinGotoImplementationTestGenerated") {
+        testClass<AbstractKotlinGotoImplementationTest>(generatedClassName = "org.jetbrains.kotlin.idea.k2.navigation.KotlinGotoImplementationTestGenerated", junit5 = Junit5Suite()) {
             model("../../../idea/tests/testData/navigation/implementations", isRecursive = false)
         }
-        testClass<AbstractKotlinGotoImplementationMultifileTest>(generatedClassName = "org.jetbrains.kotlin.idea.k2.navigation.KotlinGotoImplementationMultifileTestGenerated") {
+        testClass<AbstractKotlinGotoImplementationMultifileTest>(generatedClassName = "org.jetbrains.kotlin.idea.k2.navigation.KotlinGotoImplementationMultifileTestGenerated", junit5 = Junit5Suite()) {
             model("../../../idea/tests/testData/navigation/implementations/multifile/javaKotlin", testMethodName = "doJavaKotlinTest")
             model("../../../idea/tests/testData/navigation/implementations/multifile/kotlinJava", testMethodName = "doKotlinJavaTest")
         }
-        testClass<AbstractKotlinGotoImplementationMultiModuleTest>(generatedClassName = "org.jetbrains.kotlin.idea.k2.navigation.KotlinGotoImplementationMultiModuleTestGenerated") {
+        testClass<AbstractKotlinGotoImplementationMultiModuleTest>(generatedClassName = "org.jetbrains.kotlin.idea.k2.navigation.KotlinGotoImplementationMultiModuleTestGenerated", junit5 = Junit5Suite()) {
             model("../../../idea/tests/testData/navigation/implementations/multiModule", isRecursive = false, pattern = DIRECTORY)
         }
-        testClass<AbstractKotlinNavBarTest>(generatedClassName = "org.jetbrains.kotlin.idea.k2.navigationToolbar.KotlinNavBarTestGenerated") {
+        testClass<AbstractKotlinNavBarTest>(generatedClassName = "org.jetbrains.kotlin.idea.k2.navigationToolbar.KotlinNavBarTestGenerated", junit5 = Junit5Suite()) {
             model("../../../idea/tests/testData/navigationToolbar", isRecursive = false, pattern = KT_OR_KTS)
         }
-        testClass<AbstractNameSuggestionProviderTest>(generatedClassName = "org.jetbrains.kotlin.idea.k2.KotlinNameSuggestionProviderTestGenerated") {
+        testClass<AbstractNameSuggestionProviderTest>(generatedClassName = "org.jetbrains.kotlin.idea.k2.KotlinNameSuggestionProviderTestGenerated", junit5 = Junit5Suite()) {
             model("refactoring/nameSuggestionProvider")
         }
-        testClass<AbstractKotlinFirSurroundWithTest> {
+        testClass<AbstractKotlinFirSurroundWithTest>(junit5 = Junit5Suite()) {
             model("../../../idea/tests/testData/codeInsight/surroundWith/if", testMethodName = "doTestWithIfSurrounder")
             model("../../../idea/tests/testData/codeInsight/surroundWith/ifElse", testMethodName = "doTestWithIfElseSurrounder")
             model("../../../idea/tests/testData/codeInsight/surroundWith/ifElseExpression", testMethodName = "doTestWithIfElseExpressionSurrounder")
@@ -131,13 +131,13 @@ internal fun MutableTWorkspace.generateK2CodeInsightTests() {
             model("../../../idea/tests/testData/codeInsight/surroundWith/doWhile", testMethodName = "doTestWithDoWhileSurrounder")
             model("../../../idea/tests/testData/codeInsight/surroundWith/for", testMethodName = "doTestWithForSurrounder")
         }
-        testClass<AbstractKotlinFirBreadcrumbsTest> {
+        testClass<AbstractKotlinFirBreadcrumbsTest>(junit5 = Junit5Suite()) {
             model("../../../idea/tests/testData/codeInsight/breadcrumbs", pattern = KT_OR_KTS)
         }
-        testClass<AbstractKotlinFirPairMatcherTest> {
+        testClass<AbstractKotlinFirPairMatcherTest>(junit5 = Junit5Suite()) {
             model("../../../idea/tests/testData/codeInsight/pairMatcher")
         }
-        testClass<AbstractKotlinFirUnwrapRemoveTest> {
+        testClass<AbstractKotlinFirUnwrapRemoveTest>(junit5 = Junit5Suite()) {
             model("../../../idea/tests/testData/codeInsight/unwrapAndRemove/removeExpression", testMethodName = "doTestExpressionRemover")
             model("../../../idea/tests/testData/codeInsight/unwrapAndRemove/unwrapThen", testMethodName = "doTestThenUnwrapper")
             model("../../../idea/tests/testData/codeInsight/unwrapAndRemove/unwrapElse", testMethodName = "doTestElseUnwrapper")
@@ -152,27 +152,27 @@ internal fun MutableTWorkspace.generateK2CodeInsightTests() {
             model("../../../idea/tests/testData/codeInsight/unwrapAndRemove/unwrapFunctionParameter", testMethodName = "doTestFunctionParameterUnwrapper")
         }
 
-        testClass<AbstractFirSlicerTreeTest> {
+        testClass<AbstractFirSlicerTreeTest>(junit5 = Junit5Suite()) {
             model("../../../idea/tests/testData/slicer", excludedDirectories = listOf("mpp"))
         }
 
-        testClass<AbstractFirSlicerLeafGroupingTest> {
+        testClass<AbstractFirSlicerLeafGroupingTest>(junit5 = Junit5Suite()) {
             model("../../../idea/tests/testData/slicer/inflow", flatten = true)
         }
 
-        testClass<AbstractFirSlicerNullnessGroupingTest> {
+        testClass<AbstractFirSlicerNullnessGroupingTest>(junit5 = Junit5Suite()) {
             model("../../../idea/tests/testData/slicer/inflow", flatten = true)
         }
 
-        testClass<AbstractFirSlicerMultiplatformTest> {
+        testClass<AbstractFirSlicerMultiplatformTest>(junit5 = Junit5Suite()) {
             model("../../../idea/tests/testData/slicer/mpp", isRecursive = false, pattern = DIRECTORY)
         }
 
-        testClass<AbstractK2ExpressionTypeTest> {
+        testClass<AbstractK2ExpressionTypeTest>(junit5 = Junit5Suite()) {
             model("../../../idea/tests/testData/codeInsight/expressionType", pattern = KT or TEST)
         }
 
-        testClass<AbstractKotlinFirMoveStatementTest> {
+        testClass<AbstractKotlinFirMoveStatementTest>(junit5 = Junit5Suite()) {
             model("../../../idea/tests/testData/codeInsight/moveUpDown/classBodyDeclarations", pattern = KT_OR_KTS, testMethodName = "doTestClassBodyDeclaration")
             model("../../../idea/tests/testData/codeInsight/moveUpDown/closingBraces", testMethodName = "doTestExpression")
             model("../../../idea/tests/testData/codeInsight/moveUpDown/expressions", pattern = KT_OR_KTS, testMethodName = "doTestExpression")
@@ -181,7 +181,7 @@ internal fun MutableTWorkspace.generateK2CodeInsightTests() {
             model("../../../idea/tests/testData/codeInsight/moveUpDown/trailingComma", testMethodName = "doTestExpressionWithTrailingComma")
         }
 
-        testClass<AbstractFirMoveLeftRightTest> {
+        testClass<AbstractFirMoveLeftRightTest>(junit5 = Junit5Suite()) {
             model("../../../idea/tests/testData/codeInsight/moveLeftRight")
         }
 
@@ -221,7 +221,7 @@ internal fun MutableTWorkspace.generateK2CodeInsightTests() {
             model("hints/compilerPlugins/declarations/serialization", pattern = inlayHintsFileRegexp)
         }
 
-        testClass<AbstractCompilerPluginDeclarationHighlighterTest> {
+        testClass<AbstractCompilerPluginDeclarationHighlighterTest>(junit5 = Junit5Suite()) {
             model("hints/compilerPlugins/highlighger", pattern = inlayHintsFileRegexp)
         }
 
@@ -237,11 +237,11 @@ internal fun MutableTWorkspace.generateK2CodeInsightTests() {
             model("../../../idea/tests/testData/codeInsight/codeVision")
         }
 
-        testClass<AbstractFirRenderingKDocTest> {
+        testClass<AbstractFirRenderingKDocTest>(junit5 = Junit5Suite()) {
             model("../../../idea/tests/testData/codeInsight/renderingKDoc")
         }
 
-        testClass<AbstractFirHierarchyTest> {
+        testClass<AbstractFirHierarchyTest>(junit5 = Junit5Suite()) {
             model("../../../idea/tests/testData/hierarchy/calls/callers", pattern = DIRECTORY, isRecursive = false, testMethodName = "doCallerHierarchyTest")
             model("../../../idea/tests/testData/hierarchy/calls/callersJava", pattern = DIRECTORY, isRecursive = false, testMethodName = "doCallerJavaHierarchyTest")
             model("../../../idea/tests/testData/hierarchy/calls/calleesJava", pattern = DIRECTORY, isRecursive = false, testMethodName = "doCalleeJavaHierarchyTest")
@@ -253,36 +253,36 @@ internal fun MutableTWorkspace.generateK2CodeInsightTests() {
         }
 
 
-        testClass<AbstractFirHierarchyWithLibTest> {
+        testClass<AbstractFirHierarchyWithLibTest>(junit5 = Junit5Suite()) {
             model("../../../idea/tests/testData/hierarchy/withLib", pattern = DIRECTORY, isRecursive = false)
         }
 
-        testClass<AbstractHierarchyMultiplatformTest> {
+        testClass<AbstractHierarchyMultiplatformTest>(junit5 = Junit5Suite()) {
             model("../../../idea/tests/testData/hierarchy/kmp/type", testMethodName = "doSubClassHierarchyTest")
             model("../../../idea/tests/testData/hierarchy/kmp/superType", testMethodName = "doSuperClassHierarchyTest")
             model("../../../idea/tests/testData/hierarchy/kmp/method", testMethodName = "doMethodHierarchyTest")
         }
 
-        testClass<AbstractFirGenerateHashCodeAndEqualsActionTest> {
+        testClass<AbstractFirGenerateHashCodeAndEqualsActionTest>(junit5 = Junit5Suite()) {
             model("../../../idea/tests/testData/codeInsight/generate/equalsWithHashCode")
         }
 
-        testClass<AbstractFirGenerateToStringActionTest> {
+        testClass<AbstractFirGenerateToStringActionTest>(junit5 = Junit5Suite()) {
             model("../../../idea/tests/testData/codeInsight/generate/toString")
         }
 
-        testClass<AbstractFirGenerateSecondaryConstructorActionTest> {
+        testClass<AbstractFirGenerateSecondaryConstructorActionTest>(junit5 = Junit5Suite()) {
             model("../../../idea/tests/testData/codeInsight/generate/secondaryConstructors")
         }
 
-        testClass<AbstractFirGenerateTestSupportMethodActionTest> {
+        testClass<AbstractFirGenerateTestSupportMethodActionTest>(junit5 = Junit5Suite()) {
             model("../../../idea/tests/testData/codeInsight/generate/testFrameworkSupport")
         }
 
-        testClass<AbstractKotlinFirJoinLinesTest> {
+        testClass<AbstractKotlinFirJoinLinesTest>(junit5 = Junit5Suite()) {
             model("../../../idea/tests/testData/joinLines")
         }
-        testClass<AbstractK2InsertImportOnPasteTest> {
+        testClass<AbstractK2InsertImportOnPasteTest>(junit5 = Junit5Suite()) {
             model(
                 "../../../idea/tests/testData/copyPaste/imports",
                 pattern = KT_WITHOUT_DOTS,
@@ -298,16 +298,16 @@ internal fun MutableTWorkspace.generateK2CodeInsightTests() {
                 isRecursive = true,
             )
         }
-        testClass<AbstractK2PlainTextImportsCopyPastePostProcessorTest> {
+        testClass<AbstractK2PlainTextImportsCopyPastePostProcessorTest>(junit5 = Junit5Suite()) {
             model("copyPaste/plainTextImports", pattern = TEST)
         }
 
-        testClass<AbstractJavaAgainstKotlinSourceCheckerTest>(generatedClassName = "org.jetbrains.kotlin.idea.k2.K2JavaAgainstKotlinSourceCheckerTestGenerated") {
+        testClass<AbstractJavaAgainstKotlinSourceCheckerTest>(generatedClassName = "org.jetbrains.kotlin.idea.k2.K2JavaAgainstKotlinSourceCheckerTestGenerated", junit5 = Junit5Suite()) {
             model("../../../idea/tests/testData/kotlinAndJavaChecker/javaAgainstKotlin")
             model("../../../idea/tests/testData/kotlinAndJavaChecker/javaWithKotlin")
         }
 
-        testClass<AbstractScriptGotoDeclarationMultifileTest>(generatedClassName = "org.jetbrains.kotlin.idea.k2.navigation.K2MainKtsGotoDeclarationTestGenerated") {
+        testClass<AbstractScriptGotoDeclarationMultifileTest>(generatedClassName = "org.jetbrains.kotlin.idea.k2.navigation.K2MainKtsGotoDeclarationTestGenerated", junit5 = Junit5Suite()) {
             model("../../../idea/tests/testData/mainKts/navigation/gotoDeclaration", pattern = TEST)
         }
     }

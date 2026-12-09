@@ -9,6 +9,7 @@ import com.intellij.notification.NotificationAction
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.productMigration.MigrationImageData
+import com.intellij.openapi.application.productMigration.checkedMigrationBackground
 import com.intellij.openapi.application.productMigration.MigrationRedirectContent
 import com.intellij.openapi.application.productMigration.MigrationRedirectTexts
 import com.intellij.openapi.application.productMigration.MigrationState
@@ -101,6 +102,8 @@ internal class MigrationOfferContent(
   val sourceLogo: MigrationImageData,
   val targetLogo: MigrationImageData,
   val background: MigrationImageData?,
+  /** The icons of [MigrationOfferTexts.benefits], in the same order. An item is `null` when its benefit has no icon. */
+  val benefitIcons: List<MigrationImageData?> = emptyList(),
 )
 
 internal sealed interface MigrationOfferResult {
@@ -158,7 +161,8 @@ private fun doLoadMigrationOffer(update: PlatformUpdates.Loaded, indicator: Prog
       redirect = manifest.redirect,
       sourceLogo = loadImage(images.sourceLogo, indicator),
       targetLogo = loadImage(images.targetLogo, indicator),
-      background = images.background?.let { loadImage(it, indicator) },
+      background = images.background?.let { loadBackground(it, indicator) },
+      benefitIcons = manifest.offer.benefits.map { benefit -> benefit.icon?.let { loadImage(it, indicator) } },
     ))
   }
   catch (e: IOException) {
@@ -208,7 +212,7 @@ internal fun startMigrationUpdate(project: Project?, content: MigrationOfferCont
       catch (e: IOException) {
         LOG.warn("cannot write the migration state", e)
       }
-      writeRedirectContent(content.redirect?.let { MigrationRedirectContent(it, content.sourceLogo, content.targetLogo) })
+      writeRedirectContent(content.redirect?.let { MigrationRedirectContent(it, content.sourceLogo, content.targetLogo, content.background) })
     }
 
     override fun onSuccess() {
@@ -354,6 +358,21 @@ private fun loadSvg(url: String, indicator: ProgressIndicator?): ByteArray {
     throw InvalidContentException("${url} is not an SVG image: ${e.message}")
   }
   return data
+}
+
+/**
+ * The background picture may be an SVG or a PNG. A background that is too large or not valid gives `null`: the offer shows without it.
+ * A network failure still fails the offer, as for a logo.
+ */
+private fun loadBackground(image: MigrationImage, indicator: ProgressIndicator?): MigrationImageData? {
+  val data = try {
+    MigrationImageData(light = download(image.light, indicator), dark = download(image.dark, indicator))
+  }
+  catch (e: InvalidContentException) {
+    LOG.warn("the migration background ${image.light} is dropped: ${e.message}")
+    return null
+  }
+  return checkedMigrationBackground(data, image.light)
 }
 
 internal fun download(

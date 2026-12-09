@@ -28,13 +28,10 @@ import com.intellij.openapi.editor.ex.util.EditorUtil
 import com.intellij.openapi.externalSystem.service.project.ProjectDataManager
 import com.intellij.openapi.module.Module
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.projectRoots.Sdk
-import com.intellij.openapi.util.io.FileUtil
 import com.intellij.openapi.util.registry.Registry
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess
-import com.intellij.pom.java.LanguageLevel
 import com.intellij.psi.PsiClassOwner
 import com.intellij.psi.PsiDirectory
 import com.intellij.psi.PsiFile
@@ -43,7 +40,6 @@ import com.intellij.psi.PsiManager
 import com.intellij.psi.codeStyle.CodeStyleSettingsManager
 import com.intellij.psi.search.FileTypeIndex
 import com.intellij.psi.search.ProjectScope
-import com.intellij.testFramework.IdeaTestUtil
 import com.intellij.testFramework.LightProjectDescriptor
 import com.intellij.testFramework.LoggedErrorProcessor
 import com.intellij.testFramework.RunAll
@@ -60,7 +56,6 @@ import org.jetbrains.kotlin.config.IKotlinFacetSettings
 import org.jetbrains.kotlin.config.JvmTarget
 import org.jetbrains.kotlin.config.LanguageVersion
 import org.jetbrains.kotlin.idea.KotlinFileType
-import org.jetbrains.kotlin.idea.artifacts.TestKotlinArtifacts
 import org.jetbrains.kotlin.idea.base.facet.hasKotlinFacet
 import org.jetbrains.kotlin.idea.base.facet.platform.platform
 import org.jetbrains.kotlin.idea.base.test.InTextDirectivesUtils
@@ -89,7 +84,6 @@ import org.jetbrains.kotlin.idea.test.util.slashedPath
 import org.jetbrains.kotlin.name.FqName
 import org.jetbrains.kotlin.psi.KtFile
 import java.io.File
-import java.io.IOException
 import java.nio.file.Path
 import kotlin.test.assertEquals
 
@@ -126,44 +120,9 @@ abstract class KotlinLightCodeInsightFixtureTestCase : KotlinLightCodeInsightFix
         EditorTracker.getInstance(project)
 
         invalidateLibraryCache(project)
-        mockLibraryFacility = loadMockLibrary()?.also {
+        mockLibraryFacility = loadMockLibraryFacility(mainFile())?.also {
             it.setUp(module)
         }
-    }
-
-    private fun loadMockLibrary(): MockLibraryFacility? {
-        val file = mainFile()
-        if (!file.exists() || !file.isFile) {
-            return null
-        }
-        val fileText = FileUtil.loadFile(file, true)
-        val withLibraryDirective = InTextDirectivesUtils.findLinesWithPrefixesRemoved(fileText, "WITH_LIBRARY:")
-
-        when (withLibraryDirective.size) {
-            0 -> return null
-            1 -> {
-                val libraryDir = file.parentFile!!.resolve(withLibraryDirective.single())
-                return MockLibraryFacility(
-                    source = libraryDir,
-                    options = parseExtraLibraryCompileOptions(libraryDir),
-                )
-            }
-
-            else -> error("Only one library directive is allowed")
-        }
-    }
-
-    private fun parseExtraLibraryCompileOptions(libraryDir: File): List<String> {
-        val extraDirectivesFile = libraryDir.resolve("directives.test")
-        if (extraDirectivesFile.exists()) {
-            val extraDirectivesFileText = FileUtil.loadFile(extraDirectivesFile, true)
-            val extraCompilerArguments =
-                InTextDirectivesUtils.findStringWithPrefixes(extraDirectivesFileText, COMPILER_ARGUMENTS_DIRECTIVE)
-            if (extraCompilerArguments != null) {
-                return extraCompilerArguments.split(" ")
-            }
-        }
-        return emptyList()
     }
 
     override fun runBare(testRunnable: ThrowableRunnable<Throwable>) {
@@ -236,113 +195,10 @@ abstract class KotlinLightCodeInsightFixtureTestCase : KotlinLightCodeInsightFix
         }
     }
 
-    protected fun getProjectDescriptorFromFileDirective(): LightProjectDescriptor {
-        val file = mainFile()
-        if (!file.exists()) {
-            return getDefaultProjectDescriptor()
-        }
-
-        try {
-            val fileText = FileUtil.loadFile(file, true)
-
-            val minJavaVersion = InTextDirectivesUtils.findStringWithPrefixes(fileText, "MIN_JAVA_VERSION:")?.toInt()
-
-            if (minJavaVersion != null && !(InTextDirectivesUtils.isDirectiveDefined(fileText, "RUNTIME") ||
-                        InTextDirectivesUtils.isDirectiveDefined(fileText, "WITH_STDLIB"))
-            ) {
-                error("MIN_JAVA_VERSION so far is supported for RUNTIME/WITH_STDLIB only")
-            }
-            return when {
-                InTextDirectivesUtils.isDirectiveDefined(fileText, "NO_DIRECTORY_PACKAGES") ->
-                    KotlinWithoutDirectoryPackagesProjectDescriptor
-
-                InTextDirectivesUtils.isDirectiveDefined(fileText, "SINGLE_FILE_SOURCE_ROOT") ->
-                    KotlinSingleFileSourceRootProjectDescriptor
-
-                InTextDirectivesUtils.isDirectiveDefined(fileText, "RUNTIME_WITH_SOURCES") ->
-                    ProjectDescriptorWithStdlibSources.getInstanceWithStdlibSources()
-
-                InTextDirectivesUtils.isDirectiveDefined(fileText, "RUNTIME_WITHOUT_SOURCES") ->
-                    ProjectDescriptorWithStdlibSources.getInstanceNoSources()
-
-                InTextDirectivesUtils.isDirectiveDefined(fileText, "RUNTIME_WITH_KOTLIN_TEST") ->
-                    KotlinWithJdkAndRuntimeLightProjectDescriptor.getInstanceWithKotlinTest()
-
-                InTextDirectivesUtils.isDirectiveDefined(fileText, "RUNTIME_WITH_FULL_JDK") ->
-                    KotlinWithJdkAndRuntimeLightProjectDescriptor.getInstanceFullJdk()
-
-                InTextDirectivesUtils.isDirectiveDefined(fileText, "RUNTIME_WITH_JDK_10") ->
-                    KotlinWithJdkAndRuntimeLightProjectDescriptor.getInstanceWithStdlibJdk10()
-
-                InTextDirectivesUtils.isDirectiveDefined(fileText, "RUNTIME_WITH_REFLECT") ->
-                    KotlinWithJdkAndRuntimeLightProjectDescriptor.getInstanceWithReflect()
-
-                InTextDirectivesUtils.isDirectiveDefined(fileText, "RUNTIME_WITH_SCRIPT_RUNTIME") ->
-                    KotlinWithJdkAndRuntimeLightProjectDescriptor.getInstanceWithScriptRuntime()
-
-                InTextDirectivesUtils.isDirectiveDefined(fileText, "RUNTIME_WITH_STDLIB_JDK8") ->
-                    KotlinWithJdkAndRuntimeLightProjectDescriptor.getInstanceWithStdlibJdk8()
-
-                InTextDirectivesUtils.isDirectiveDefined(fileText, "RUNTIME") ||
-                        InTextDirectivesUtils.isDirectiveDefined(fileText, "WITH_STDLIB") -> {
-                    val instance = InTextDirectivesUtils.findStringWithPrefixes(fileText, "// WITH_STDLIB ")
-                        ?.let { version -> KotlinWithJdkAndRuntimeLightProjectDescriptor.getInstance(version) }
-                        ?: KotlinWithJdkAndRuntimeLightProjectDescriptor.getInstance()
-                    if (minJavaVersion != null) {
-                        object : KotlinWithJdkAndRuntimeLightProjectDescriptor(
-                            instance.libraryFiles,
-                            instance.librarySourceFiles,
-                            LanguageLevel.parse(minJavaVersion.toString())!!,
-                        ) {
-                            val sdkValue by lazy { sdk(minJavaVersion) }
-                            override fun getSdk(): Sdk = sdkValue
-                        }
-                    } else {
-                        instance
-                    }
-                }
-
-                InTextDirectivesUtils.isDirectiveDefined(fileText, "JS_WITH_STDLIB") ->
-                    KotlinStdJSWithStdLibProjectDescriptor
-
-                InTextDirectivesUtils.isDirectiveDefined(fileText, "JS_WITH_DOM_API_COMPAT") ->
-                    KotlinStdJSWithDomApiCompatProjectDescriptor
-
-                InTextDirectivesUtils.isDirectiveDefined(fileText, "JS") ->
-                    KotlinStdJSProjectDescriptor
-
-                InTextDirectivesUtils.isDirectiveDefined(fileText, "ENABLE_MULTIPLATFORM") ->
-                    KotlinProjectDescriptorWithFacet.KOTLIN_STABLE_WITH_MULTIPLATFORM
-
-                InTextDirectivesUtils.isDirectiveDefined(fileText, "WITH_COROUTINES") ->
-                    KotlinWithJdkAndRuntimeLightProjectDescriptor(
-                        KotlinWithJdkAndRuntimeLightProjectDescriptor.getInstance().libraryFiles +
-                                listOf(TestKotlinArtifacts.kotlinxCoroutines, TestKotlinArtifacts.coroutineContext), emptyList()
-                    )
-
-                else -> getDefaultProjectDescriptor()
-            }
-        } catch (e: IOException) {
-            throw e
-        }
-    }
+    protected fun getProjectDescriptorFromFileDirective(): LightProjectDescriptor =
+        kotlinProjectDescriptorFromFileDirective(mainFile(), getDefaultProjectDescriptor())
 
     protected open fun mainFile() = File(testDataDirectory, fileName())
-
-    private fun sdk(javaVersion: Int): Sdk = when (javaVersion) {
-        6 -> IdeaTestUtil.getMockJdk16()
-        8 -> IdeaTestUtil.getMockJdk18()
-        9 -> IdeaTestUtil.getMockJdk9()
-        11, 17 -> {
-            if (Runtime.version().feature() >= javaVersion) {
-                PluginTestCaseBase.fullJdk()
-            } else {
-                error("JAVA_HOME have to point at least to JDK 11")
-            }
-        }
-
-        else -> error("Unsupported JDK version $javaVersion")
-    }
 
     protected open fun getDefaultProjectDescriptor(): KotlinLightProjectDescriptor = KotlinLightProjectDescriptor.INSTANCE
 

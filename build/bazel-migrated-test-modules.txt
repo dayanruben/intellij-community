@@ -24,6 +24,7 @@ intellij.javaee.web.gradle.tests
 intellij.json.tests.js
 intellij.platform.images.build.tests.smoke
 intellij.platform.testFramework.tests.smoke
+intellij.platform.tests.lowLevelPerformance
 intellij.platform.tests.wslPyEnv
 intellij.platform.tests.editorStress
 intellij.platform.tests.wsl
@@ -398,6 +399,8 @@ intellij.sh.tests
 intellij.spring.boot.configYaml.tests.exploratory
 intellij.spring.boot.json.tests.exploratory
 intellij.spring.el.tests.exploratory
+intellij.statisticsIdeTests.aggregator
+intellij.statisticsIdeTests.schemeGenerationDevServer
 intellij.statsCollector.tests
 intellij.tasks.tests
 intellij.terminal.completion.tests

@@ -254,6 +254,7 @@ fleet/compiler-plugins/expects fleet.compiler.plugins.expects
 fleet/compiler-plugins/noria fleet.compiler.plugins.noria
 fleet/compiler-plugins/rpc fleet.compiler.plugins.rpc
 fleet/fastutil fleet.fastutil
+fleet/jmhunit fleet.jmhunit
 fleet/kernel fleet.kernel
 fleet/ktor/client/core fleet.ktor.client.core
 fleet/lsp.protocol fleet.lsp.protocol
@@ -359,6 +360,7 @@ java/java-impl/testFramework intellij.java.impl.testFramework
 java/java-indexing-api intellij.java.indexing
 java/java-indexing-impl intellij.java.indexing.impl
 java/java-indexing-serializers intellij.java.indexing.serializers
+java/java-jar-repository intellij.java.jarRepository
 java/java-promo intellij.java.promo
 java/java-property-tests intellij.java.propertyBased.tests
 java/java-psi-api intellij.java.psi
@@ -1262,6 +1264,7 @@ platform/vcs-log/impl/bookmarks intellij.platform.vcs.log.impl.bookmarks
 platform/vcs-log/impl/shared intellij.platform.vcs.log.impl.shared
 platform/vcs-log/impl/testFramework intellij.platform.vcs.log.impl.testFramework
 platform/vcs-tests intellij.platform.vcs.testFramework intellij.platform.vcs.tests intellij.platform.vcs.tests.main
+platform/vcs-tests/eel intellij.platform.vcs.testFramework.eel
 platform/vcs/plugin intellij.platform.vcs.plugin
 platform/versionDownloadManager intellij.platform.versionDownloadManager intellij.platform.versionDownloadManager.tests
 platform/vfs-impl intellij.platform.vfs.impl
@@ -1570,6 +1573,7 @@ plugins/jshell/protocol intellij.java.jshell.protocol intellij.java.jshell.proto
 plugins/jsonpath intellij.jsonpath intellij.jsonpath.tests
 plugins/jsonpath/scratch intellij.jsonpath.scratch
 plugins/junit intellij.junit
+plugins/junit/core intellij.junit.core
 plugins/junit/dashboard intellij.junit.dashboard
 plugins/junit/groovy-tests intellij.junit.groovy.tests
 plugins/junit/java-tests intellij.junit.java.tests
@@ -1803,6 +1807,7 @@ plugins/kotlin/refactorings/kotlin.refactorings.tests.k2 intellij.kotlin.refacto
 plugins/kotlin/refactorings/rename.k2 intellij.kotlin.refactorings.rename intellij.kotlin.refactorings.rename.tests
 plugins/kotlin/references intellij.kotlin.references
 plugins/kotlin/run-configurations/junit intellij.kotlin.runConfigurations.junit
+plugins/kotlin/run-configurations/junit/frameworks intellij.kotlin.runConfigurations.junit.frameworks
 plugins/kotlin/run-configurations/jvm intellij.kotlin.runConfigurations.jvm
 plugins/kotlin/run-configurations/testng intellij.kotlin.runConfigurations.testng
 plugins/kotlin/scripting kotlin.scripting
@@ -1930,6 +1935,7 @@ plugins/performanceTesting/frontend intellij.performanceTesting.frontend
 plugins/performanceTesting/frontend-baseline intellij.performanceTesting.frontend.baseline
 plugins/performanceTesting/lsp intellij.performanceTesting.lsp
 plugins/performanceTesting/problemsView intellij.performanceTesting.problemsView
+plugins/performanceTesting/projectView intellij.performanceTesting.projectView
 plugins/performanceTesting/rdct intellij.performanceTesting.rdct
 plugins/performanceTesting/remote-driver intellij.performanceTesting.remoteDriver
 plugins/performanceTesting/remote-driver.compose intellij.performanceTesting.remoteDriver.compose

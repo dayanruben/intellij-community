@@ -515,12 +515,17 @@ object KDocRenderer {
                 MarkdownTokenTypes.EXCLAMATION_MARK,
                 GFMTokenTypes.CHECK_BOX,
                 GFMTokenTypes.GFM_AUTOLINK,
-                GFMTokenTypes.DOLLAR -> {
+                GFMTokenTypes.DOLLAR,
+                GFMTokenTypes.EQUALS -> {
                     sb.append(nodeText)
                 }
 
                 MarkdownTokenTypes.EOL -> {
                     sb.append(" ")
+                }
+
+                MarkdownTokenTypes.HARD_LINE_BREAK -> {
+                    sb.append("<br>")
                 }
 
                 MarkdownTokenTypes.HTML_TAG,

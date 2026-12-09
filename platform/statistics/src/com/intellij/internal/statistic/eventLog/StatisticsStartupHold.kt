@@ -4,6 +4,7 @@ package com.intellij.internal.statistic.eventLog
 import com.intellij.ide.AppLifecycleListener
 import com.intellij.openapi.application.ApplicationManager
 import org.jetbrains.annotations.ApiStatus
+import org.jetbrains.annotations.VisibleForTesting
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -29,8 +30,15 @@ object StatisticsStartupHold {
     if (application == null || application.isUnitTestMode || application.isHeadlessEnvironment) {
       return
     }
+    awaitOrRelease(released, 20, TimeUnit.SECONDS)
+  }
+
+  @VisibleForTesting
+  internal fun awaitOrRelease(latch: CountDownLatch, timeout: Long, unit: TimeUnit) {
     try {
-      released.await(20, TimeUnit.SECONDS)
+      if (!latch.await(timeout, unit)) {
+        latch.countDown()
+      }
     }
     catch (_: InterruptedException) {
       Thread.currentThread().interrupt()

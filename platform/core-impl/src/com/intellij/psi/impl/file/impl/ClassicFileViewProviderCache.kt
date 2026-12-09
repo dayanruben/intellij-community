@@ -71,8 +71,18 @@ internal class ClassicFileViewProviderCache(
     return evaluator.reanimateProviderIfNecessary(vFile, provider)
   }
 
+  override fun getWithNoReanimation(vFile: VirtualFile, context: CodeInsightContext): FileViewProvider? {
+    EagerViewProviderRevalidation.assertEnabled()
+    return myTempProviderStorage.get(vFile) ?: getRaw(vFile, context)
+  }
+
   override fun getAllProvidersAndReanimateIfNecessary(vFile: VirtualFile): List<FileViewProvider> {
     return listOfNotNull(getAndReanimateIfNecessary(vFile, defaultContext()))
+  }
+
+  override fun getAllProvidersWithNoReanimation(vFile: VirtualFile): List<FileViewProvider> {
+    EagerViewProviderRevalidation.assertEnabled()
+    return listOfNotNull(getWithNoReanimation(vFile, defaultContext()))
   }
 
   override fun removeAllFileViewProvidersAndSet(vFile: VirtualFile, viewProvider: FileViewProvider) {
@@ -101,16 +111,35 @@ internal class ClassicFileViewProviderCache(
   }
 
   override fun markPossiblyInvalidated() {
+    EagerViewProviderRevalidation.assertDisabled()
     forEach { _, _, provider ->
       provider.markPossiblyInvalidated()
     }
+  }
+
+  override fun getCandidatesForRevalidation(): FileViewProviderCache.ReanimationRequest {
+    EagerViewProviderRevalidation.assertEnabled()
+    val providersToRevalidate = mutableListOf<FileViewProvider>()
+    forEach { file, _, provider ->
+      provider.dropCaches()
+      // the revalidation cannot recreate a view provider of an invalid file
+      if (file.isValid) {
+        providersToRevalidate.add(provider)
+      }
+    }
+    return FileViewProviderCache.ReanimationRequest(providersToRevalidate, excessProviders = emptyList())
   }
 
   override fun findViewProvider(
     vFile: VirtualFile,
     context: CodeInsightContext,
   ): FileViewProvider {
-    getAndReanimateIfNecessary(vFile, context)?.let {
+    val cached = if (EagerViewProviderRevalidation.isEnabled()) {
+      getWithNoReanimation(vFile, context)
+    } else {
+      getAndReanimateIfNecessary(vFile, context)
+    }
+    cached?.let {
       return it
     }
 
@@ -129,6 +158,12 @@ internal class ClassicFileViewProviderCache(
 
   override fun getRecreationFailureReason(viewProvider: AbstractFileViewProvider): String? {
     return evaluator.getRecreationFailureReason(viewProvider.virtualFile, viewProvider, viewProvider.codeInsightContext)
+  }
+
+  override fun getRecreationFailureReason(vFile: VirtualFile, providers: List<FileViewProvider>): String? {
+    val provider = getRaw(vFile, anyContext()) as? AbstractFileViewProvider ?: return null
+    if (provider !in providers) return null
+    return getRecreationFailureReason(provider)
   }
 
   override fun evaluateValidity(viewProvider: AbstractFileViewProvider): Boolean {

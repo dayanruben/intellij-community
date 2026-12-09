@@ -1,7 +1,9 @@
-// Copyright 2000-2023 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
+// Copyright 2000-2026 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package com.intellij.collaboration.ui.codereview.details
 
 import com.intellij.collaboration.messages.CollaborationToolsBundle
+import com.intellij.collaboration.ui.CollaborationToolsUIUtil
+import com.intellij.collaboration.ui.TransparentScrollPane
 import com.intellij.collaboration.ui.VerticalListPanel
 import com.intellij.collaboration.ui.layout.SizeRestrictedSingleComponentLayout
 import com.intellij.collaboration.ui.setHtmlBody
@@ -19,16 +21,24 @@ import java.awt.BorderLayout
 import javax.swing.JComponent
 import javax.swing.JEditorPane
 import javax.swing.JPanel
+import javax.swing.ScrollPaneConstants
 import javax.swing.SwingConstants
 
 object CodeReviewDetailsCommitInfoComponentFactory {
   private const val GAP = 8
+  private const val DESCRIPTION_MAX_LINES = 20
 
+  /**
+   * @param htmlPaneFactory creates the panes of the commit title and of the author line
+   * @param descriptionPaneFactory creates the pane of the commit description.
+   * A description can have several paragraphs.
+   */
   fun <T> create(
     scope: CoroutineScope,
     commit: Flow<T?>,
     commitPresentation: (T) -> CommitPresentation,
-    htmlPaneFactory: () -> JEditorPane
+    htmlPaneFactory: () -> JEditorPane,
+    descriptionPaneFactory: () -> JEditorPane = htmlPaneFactory,
   ): JComponent {
     val withDetailedInfo = MutableStateFlow(false)
     fun showHideDetailsAction() {
@@ -36,7 +46,12 @@ object CodeReviewDetailsCommitInfoComponentFactory {
     }
 
     val title = htmlPaneFactory()
-    val description = htmlPaneFactory()
+    val description = descriptionPaneFactory()
+    val descriptionPanel = TransparentScrollPane(description).apply {
+      horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER
+    }.let {
+      CollaborationToolsUIUtil.wrapWithLimitedSize(it, DimensionRestrictions.LinesHeight(description, DESCRIPTION_MAX_LINES))
+    }
     val info = htmlPaneFactory().apply {
       foreground = NamedColorUtil.getInactiveTextColor()
     }
@@ -51,12 +66,12 @@ object CodeReviewDetailsCommitInfoComponentFactory {
     return VerticalListPanel(GAP).apply {
       bindVisibilityIn(scope, commit.map { it != null })
       add(topPanel)
-      add(description)
+      add(descriptionPanel)
       add(info)
 
       scope.launch {
         withDetailedInfo.collect { isDetailed ->
-          description.isVisible = isDetailed
+          descriptionPanel.isVisible = isDetailed
           info.isVisible = isDetailed
           titleLayout.maxSize = if (isDetailed) DimensionRestrictions.None else singleTitleRestriction
           detailsAction.text = if (isDetailed)

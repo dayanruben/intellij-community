@@ -45,6 +45,12 @@ internal class LightFileViewProviderCache(
     return evaluator.reanimateProviderIfNecessary(vFile, provider)
   }
 
+  override fun getWithNoReanimation(
+    vFile: VirtualFile,
+    context: CodeInsightContext,
+  ): FileViewProvider? =
+    myTempProviderStorage.get(vFile) ?: getRaw(vFile, context)
+
   override fun cacheOrGet(
     file: VirtualFile,
     context: CodeInsightContext,
@@ -58,6 +64,9 @@ internal class LightFileViewProviderCache(
 
   override fun getAllProvidersAndReanimateIfNecessary(vFile: VirtualFile): List<FileViewProvider> =
     listOfNotNull(getAndReanimateIfNecessary(vFile, defaultContext()))
+
+  override fun getAllProvidersWithNoReanimation(vFile: VirtualFile): List<FileViewProvider> =
+    listOfNotNull(getWithNoReanimation(vFile, defaultContext()))
 
   override fun remove(file: VirtualFile): Iterable<FileViewProvider>? =
     file.removeUserData(myPsiHardRefKey)?.let { listOf(it) }
@@ -101,6 +110,9 @@ internal class LightFileViewProviderCache(
 
   override fun markPossiblyInvalidated() = throw UnsupportedOperationException()
 
+  override fun getCandidatesForRevalidation(): FileViewProviderCache.ReanimationRequest =
+    throw UnsupportedOperationException()
+
   override fun evaluateValidity(viewProvider: AbstractFileViewProvider): Boolean =
     evaluator.evaluateValidity(viewProvider)
 
@@ -110,7 +122,8 @@ internal class LightFileViewProviderCache(
   ): FileViewProvider {
     myLightVirtualFiles.add(vFile as LightVirtualFile)
 
-    getAndReanimateIfNecessary(vFile, context)?.let {
+    val cached = if (EagerViewProviderRevalidation.isEnabled()) getWithNoReanimation(vFile, context) else getAndReanimateIfNecessary(vFile, context)
+    cached?.let {
       return it
     }
 
@@ -130,6 +143,12 @@ internal class LightFileViewProviderCache(
 
   override fun getRecreationFailureReason(viewProvider: AbstractFileViewProvider): String? {
     return evaluator.getRecreationFailureReason(viewProvider.virtualFile, viewProvider, viewProvider.codeInsightContext)
+  }
+
+  override fun getRecreationFailureReason(vFile: VirtualFile, providers: List<FileViewProvider>): String? {
+    val provider = getRaw(vFile, defaultContext()) as? AbstractFileViewProvider ?: return null
+    if (provider !in providers) return null
+    return getRecreationFailureReason(provider)
   }
 
   private fun checkLightFileHasNoOtherPsi(vFile: VirtualFile) {

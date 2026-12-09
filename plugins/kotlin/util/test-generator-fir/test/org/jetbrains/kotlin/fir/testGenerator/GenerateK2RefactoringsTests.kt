@@ -42,6 +42,7 @@ import org.jetbrains.kotlin.testGenerator.model.GroupCategory.EXTRACT_REFACTORIN
 import org.jetbrains.kotlin.testGenerator.model.GroupCategory.INLINE_REFACTORING
 import org.jetbrains.kotlin.testGenerator.model.GroupCategory.MOVE_REFACTORING
 import org.jetbrains.kotlin.testGenerator.model.GroupCategory.REFACTORING
+import org.jetbrains.kotlin.testGenerator.model.Junit5Suite
 import org.jetbrains.kotlin.testGenerator.model.MutableTWorkspace
 import org.jetbrains.kotlin.testGenerator.model.Patterns
 import org.jetbrains.kotlin.testGenerator.model.Patterns.KT
@@ -54,11 +55,11 @@ import org.jetbrains.kotlin.testGenerator.model.testGroup
 
 internal fun MutableTWorkspace.generateK2RefactoringsTests() {
     testGroup("refactorings/kotlin.refactorings.tests.k2", category = REFACTORING) {
-        testClass<AbstractK2ChangeSignatureRenameTest> {
+        testClass<AbstractK2ChangeSignatureRenameTest>(junit5 = Junit5Suite()) {
             model("../../rename.k2/testData/rename/companionConflicts", pattern = Patterns.KT_OR_JAVA, flatten = true)
         }
 
-        testClass<AbstractK2SafeDeleteTest> {
+        testClass<AbstractK2SafeDeleteTest>(junit5 = Junit5Suite()) {
             model("safeDelete/deleteClass/kotlinClass", testMethodName = "doClassTest")
             model("safeDelete/deleteClass/kotlinClassWithJava", testMethodName = "doClassTestWithJava")
             model("safeDelete/deleteClass/javaClassWithKotlin", pattern = Patterns.JAVA, testMethodName = "doJavaClassTest")
@@ -85,7 +86,7 @@ internal fun MutableTWorkspace.generateK2RefactoringsTests() {
             )
         }
 
-        testClass<AbstractK2SafeDeleteOnModPlanTest> {
+        testClass<AbstractK2SafeDeleteOnModPlanTest>(junit5 = Junit5Suite()) {
             model("safeDelete/deleteClass/kotlinClass", testMethodName = "doClassTest")
             //todo secondary constructor
             model("safeDelete/deleteClass/kotlinClassWithJava", testMethodName = "doClassTestWithJava")
@@ -117,7 +118,7 @@ internal fun MutableTWorkspace.generateK2RefactoringsTests() {
             )
         }
 
-        testClass<AbstractK2HeadlessSafeDeleteTest> {
+        testClass<AbstractK2HeadlessSafeDeleteTest>(junit5 = Junit5Suite()) {
             model("safeDelete/deleteClass/kotlinClass", testMethodName = "doClassTest")
             //todo secondary constructor
             model("safeDelete/deleteClass/kotlinClassWithJava", testMethodName = "doClassTestWithJava")
@@ -149,32 +150,32 @@ internal fun MutableTWorkspace.generateK2RefactoringsTests() {
             )
         }
 
-        testClass<AbstractFirMultiModuleSafeDeleteTest> {
+        testClass<AbstractFirMultiModuleSafeDeleteTest>(junit5 = Junit5Suite()) {
             model("safeDeleteMultiModule", pattern = TEST, flatten = true)
         }
 
-        testClass<AbstractK2HeadlessMultiModuleSafeDeleteTest> {
+        testClass<AbstractK2HeadlessMultiModuleSafeDeleteTest>(junit5 = Junit5Suite()) {
             model("safeDeleteMultiModule", pattern = TEST, flatten = true)
         }
 
-        testClass<AbstractFirMultiModuleSafeDeleteOnModPlanTest> {
+        testClass<AbstractFirMultiModuleSafeDeleteOnModPlanTest>(junit5 = Junit5Suite()) {
             model("safeDeleteMultiModule", pattern = TEST, flatten = true)
         }
 
-        testClass<AbstractK2BindToElementTest> {
+        testClass<AbstractK2BindToElementTest>(junit5 = Junit5Suite()) {
             model("bindToFqn")
             model("bindToElement")
         }
-        testClass<AbstractK2BindToFqnTest> {
+        testClass<AbstractK2BindToFqnTest>(junit5 = Junit5Suite()) {
             model("bindToFqn")
         }
     }
     testGroup("refactorings/kotlin.refactorings.tests.k2", category = INLINE_REFACTORING) {
-        testClass<AbstractKotlinFirInlineTest> {
+        testClass<AbstractKotlinFirInlineTest>(junit5 = Junit5Suite()) {
             model("inline", pattern = Patterns.KT_WITHOUT_DOTS, excludedDirectories = listOf("withFullJdk"))
         }
 
-        testClass<AbstractInlineTestWithSomeDescriptors> {
+        testClass<AbstractInlineTestWithSomeDescriptors>(junit5 = Junit5Suite()) {
             model("inline/withFullJdk", pattern = KT_WITHOUT_DOTS)
         }
 
@@ -183,107 +184,108 @@ internal fun MutableTWorkspace.generateK2RefactoringsTests() {
         }
     }
     testGroup("refactorings/kotlin.refactorings.tests.k2", category = EXTRACT_REFACTORING) {
-        testClass<AbstractK2IntroduceFunctionTest> {
-            model("extractFunction", pattern = Patterns.KT_OR_KTS, testMethodName = "doExtractFunctionTest")
+        testClass<AbstractK2IntroduceFunctionTest>(junit5 = Junit5Suite()) {
+            model("extractFunction", pattern = Patterns.KT_OR_KTS)
         }
 
-        testClass<AbstractK2IntroduceTypeAliasTest> {
-            model("introduceTypeAlias", pattern = Patterns.KT_OR_KTS, testMethodName = "doIntroduceTypeAliasTest")
+        testClass<AbstractK2IntroduceTypeAliasTest>(junit5 = Junit5Suite()) {
+            model("introduceTypeAlias", pattern = Patterns.KT_OR_KTS)
         }
 
-        testClass<AbstractK2IntroduceFunctionWithExtractFunctionModifierTest> {
-            model("extractFunctionModifier", pattern = Patterns.KT_OR_KTS, testMethodName = "doExtractFunctionTest")
+        testClass<AbstractK2IntroduceFunctionWithExtractFunctionModifierTest>(junit5 = Junit5Suite()) {
+            model("extractFunctionModifier", pattern = Patterns.KT_OR_KTS)
         }
 
-        testClass<AbstractK2InplaceIntroduceFunctionTest> {
+        testClass<AbstractK2InplaceIntroduceFunctionTest>(junit5 = Junit5Suite()) {
             model("extractFunctionInplace")
         }
 
-        testClass<AbstractK2IntroduceParameterTest> {
+        testClass<AbstractK2IntroduceParameterTest>(junit5 = Junit5Suite()) {
             model("introduceParameter", pattern = Patterns.KT_OR_KTS_WITHOUT_DOTS, testMethodName = "doIntroduceParameterTest")
             model("introduceJavaParameter", pattern = Patterns.JAVA, testMethodName = "doIntroduceJavaParameterTest")
             model("introduceLambdaParameter", pattern = Patterns.KT_OR_KTS_WITHOUT_DOTS, testMethodName = "doIntroduceFunctionalParameterTest")
         }
 
-        testClass<AbstractK2IntroducePropertyTest> {
-            model("introduceProperty", pattern = Patterns.KT_OR_KTS, testMethodName = "doIntroducePropertyTest")
+        testClass<AbstractK2IntroducePropertyTest>(junit5 = Junit5Suite()) {
+            model("introduceProperty", pattern = Patterns.KT_OR_KTS)
         }
 
-        testClass<AbstractK2IntroduceConstantTest> {
-            model("introduceConstant", pattern = Patterns.KT_OR_KTS, testMethodName = "doIntroduceConstantTest")
+        testClass<AbstractK2IntroduceConstantTest>(junit5 = Junit5Suite()) {
+            model("introduceConstant", pattern = Patterns.KT_OR_KTS)
         }
     }
 
     testGroup("refactorings/kotlin.refactorings.tests.k2", category = REFACTORING) {
-        testClass< AbstractK2CopyTest> {
+        testClass<AbstractK2CopyTest>(junit5 = Junit5Suite()) {
             model("copy", pattern = TEST, flatten = true)
         }
 
-        testClass<AbstractK2MultiModuleCopyTest> {
+        testClass<AbstractK2MultiModuleCopyTest>(junit5 = Junit5Suite()) {
             model("copyMultiModule", pattern = TEST, flatten = true)
         }
 
-        testClass<AbstractK2CopyOnModPlanTest> {
+        testClass<AbstractK2CopyOnModPlanTest>(junit5 = Junit5Suite()) {
             model("copy", pattern = TEST, flatten = true)
         }
 
         testClass<AbstractK2CopyOnModPlanTest>(
             generatedClassName = "org.jetbrains.kotlin.idea.k2.refactoring.copy.K2CopyOnModPlanOnlyTestGenerated",
+            junit5 = Junit5Suite(),
         ) {
             model("copyOnModPlan", pattern = TEST, flatten = true)
         }
 
-        testClass<AbstractK2MultiModuleCopyOnModPlanTest> {
+        testClass<AbstractK2MultiModuleCopyOnModPlanTest>(junit5 = Junit5Suite()) {
             model("copyMultiModule", pattern = TEST, flatten = true)
         }
     }
 
     testGroup("refactorings/kotlin.refactorings.tests.k2", category = MOVE_REFACTORING) {
-        testClass<AbstractK2ChangePackageTest> {
+        testClass<AbstractK2ChangePackageTest>(junit5 = Junit5Suite()) {
             model("changePackage", pattern = TEST, flatten = true)
         }
-        testClass<AbstractK2MovePackageTest> {
+        testClass<AbstractK2MovePackageTest>(junit5 = Junit5Suite()) {
             model("movePackage", pattern = TEST, flatten = true)
         }
-        testClass<AbstractK2MoveDirectoryTest> {
+        testClass<AbstractK2MoveDirectoryTest>(junit5 = Junit5Suite()) {
             model("moveDirectory", pattern = TEST, flatten = true)
         }
-        testClass<AbstractK2MoveFileOrDirectoriesTest> {
+        testClass<AbstractK2MoveFileOrDirectoriesTest>(junit5 = Junit5Suite()) {
             model("moveFile", pattern = TEST, flatten = true)
         }
-        testClass<AbstractK2MoveTopLevelTest> {
+        testClass<AbstractK2MoveTopLevelTest>(junit5 = Junit5Suite()) {
             model("moveTopLevel", pattern = TEST, flatten = true)
         }
-        testClass<AbstractK2MoveTopLevelToInnerTest> {
+        testClass<AbstractK2MoveTopLevelToInnerTest>(junit5 = Junit5Suite()) {
             model("moveTopLevelToInner", pattern = TEST, flatten = true)
         }
-        testClass<AbstractK2MoveNestedTest> {
+        testClass<AbstractK2MoveNestedTest>(junit5 = Junit5Suite()) {
             model("moveNested", pattern = TEST, flatten = true)
         }
-        testClass<AbstractK2MultiModuleMoveTest> {
+        testClass<AbstractK2MultiModuleMoveTest>(junit5 = Junit5Suite()) {
             model("moveMultiModule", pattern = TEST, flatten = true)
         }
-        testClass<AbstractK2MoveToClassWithConversionTest> {
+        testClass<AbstractK2MoveToClassWithConversionTest>(junit5 = Junit5Suite()) {
             model("moveToClassWithConversion", pattern = TEST, flatten = true)
         }
     }
 
     testGroup("refactorings/kotlin.refactorings.tests.k2", category = EXTRACT_REFACTORING) {
-        testClass<AbstractK2IntroduceVariableTest> {
-            model("introduceVariable", pattern = Patterns.KT_OR_KTS_WITHOUT_DOTS, testMethodName = "doIntroduceVariableTest")
+        testClass<AbstractK2IntroduceVariableTest>(junit5 = Junit5Suite()) {
+            model("introduceVariable", pattern = Patterns.KT_OR_KTS_WITHOUT_DOTS)
         }
-        testClass<AbstractK2PsiUnifierTest> {
+        testClass<AbstractK2PsiUnifierTest>(junit5 = Junit5Suite()) {
             model("../../../idea/tests/testData/unifier")
         }
-        testClass<AbstractK2PullUpTest> {
-            model("pullUp/k2k", pattern = KT_WITHOUT_DOTS, flatten = true, testClassName = "K2K", testMethodName = "doKotlinTest")
-            model("pullUp/k2j", pattern = KT, flatten = true, testClassName = "K2J", testMethodName = "doKotlinTest")
+        testClass<AbstractK2PullUpTest>(junit5 = Junit5Suite()) {
+            model("pullUp/k2k", pattern = KT_WITHOUT_DOTS, flatten = true, testClassName = "K2K")
+            model("pullUp/k2j", pattern = KT, flatten = true, testClassName = "K2J")
         }
-        testClass<AbstractK2PushDownTest> {
-            model("pushDown/k2k", pattern = KT_WITHOUT_DOTS, flatten = true, testClassName = "K2K", testMethodName = "doKotlinTest")
-            model("pushDown/k2j", pattern = KT, flatten = true, testClassName = "K2J", testMethodName = "doKotlinTest")
+        testClass<AbstractK2PushDownTest>(junit5 = Junit5Suite()) {
+            model("pushDown/k2k", pattern = KT_WITHOUT_DOTS, flatten = true, testClassName = "K2K")
+            model("pushDown/k2j", pattern = KT, flatten = true, testClassName = "K2J")
         }
-        testClass<AbstractK2ExtractionTest> {
+        testClass<AbstractK2ExtractionTest>(junit5 = Junit5Suite()) {
             model("extractSuperclass", pattern = KT_OR_KTS_WITHOUT_DOTS, testMethodName = "doExtractSuperclassTest")
             model("extractInterface", pattern = KT_OR_KTS_WITHOUT_DOTS, testMethodName = "doExtractInterfaceTest")
         }

@@ -57,14 +57,6 @@ class GradleSyncOutputFailureTest(
     Registry.get("gradle.show.suppressed.failure.events")
       .setValue(showSuppressedFailures, disposable)
 
-    Assumptions.assumeFalse(
-      GradleVersionUtil.isGradleAtLeast(gradleVersion, "4.8") &&
-      GradleVersionUtil.isGradleOlderThan(gradleVersion, "5.1")
-    ) {
-      "The exact output is too unstable to assert reliably:" +
-      " Gradle 4.8–5.x introduced Task Configuration Avoidance and a series of error-message reforms in a short window."
-    }
-
     // IDEA-394652: the sync hangs on Gradle below 7.0 and times out the whole test configuration.
     Assumptions.assumeFalse(GradleVersionUtil.isGradleOlderThan(gradleVersion, "7.0")) {
       "Gradle below 7.0 sync hangs, see IDEA-394652."
@@ -110,10 +102,7 @@ class GradleSyncOutputFailureTest(
     assertBuildViewTree(syncView) {
       assertNode("failed") {
         assertNodeWithDeprecatedGradleWarning(gradleVersion)
-        val failureTitle = when {
-          !isTaskConfigurationAvoidanceSupported(gradleVersion) -> "Could not create task of type 'BrokenIdeaProjectTask'"
-          else -> "Could not create task ':brokenIdeaProjectTask'."
-        }
+        val failureTitle = "Could not create task ':brokenIdeaProjectTask'."
         if (GradleVersionUtil.isGradleAtLeast(gradleVersion, "9.7") && showSuppressedFailures) {
           assertNode("build.gradle.kts") {
             assertNode(failureTitle)

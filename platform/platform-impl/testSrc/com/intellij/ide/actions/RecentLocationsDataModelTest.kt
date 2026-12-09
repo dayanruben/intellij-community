@@ -5,8 +5,8 @@ import com.intellij.ide.ui.UISettings
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.editor.EditorFactory
 import com.intellij.openapi.fileEditor.FileEditorState
-import com.intellij.openapi.fileEditor.ex.IdeDocumentHistory
-import com.intellij.openapi.fileEditor.ex.PlaceInfo
+import com.intellij.openapi.fileEditor.history.IdeDocumentHistory
+import com.intellij.openapi.fileEditor.history.PlaceInfo
 import com.intellij.openapi.fileEditor.impl.EditorWindow
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
@@ -49,6 +49,26 @@ internal class RecentLocationsDataModelTest {
 
     assertThat(places.map { it.info }).containsExactly(placeOfProject2, placeOfProject1)
     assertThat(places.map { it.project }).containsExactly(project2, project1)
+  }
+
+  @Test
+  fun `each edited place in a shared history belongs to its project`() {
+    val file = LightVirtualFile("shared.txt")
+    val first = placeInfo(10, file, project1)
+    val second = placeInfo(20, file, project2)
+    val sharedPlaces = mutableListOf(first, second)
+    replaceHistory(project1, changePlaces = sharedPlaces)
+    replaceHistory(project2, changePlaces = sharedPlaces)
+
+    val model = RecentLocationsDataModel(listOf(project1, project2), null, null)
+    val items = model.getPlaces(true)
+    assertThat(items.map { it.info }).containsExactly(second, first)
+    assertThat(items.map { it.project }).containsExactly(project2, project1)
+
+    model.removeItems(true, listOf(items.first()))
+
+    assertThat(sharedPlaces).containsExactly(first)
+    assertThat(model.getPlaces(true).single().project).isSameAs(project1)
   }
 
   @Test
@@ -225,7 +245,11 @@ internal class RecentLocationsDataModelTest {
     Disposer.register(disposable) { uiSettings.recentLocationsLimit = oldLimit }
   }
 
-  private fun placeInfo(timeStamp: Long, file: VirtualFile = LightVirtualFile("recent-location-$timeStamp.txt")): PlaceInfo {
+  private fun placeInfo(
+    timeStamp: Long,
+    file: VirtualFile = LightVirtualFile("recent-location-$timeStamp.txt"),
+    project: Project? = null,
+  ): PlaceInfo {
     val document = EditorFactory.getInstance().createDocument("line1\nline2\nline3\n")
     val caretPosition = document.createRangeMarker(0, 0)
     return PlaceInfo(
@@ -236,6 +260,7 @@ internal class RecentLocationsDataModelTest {
       isPreviewTab = false,
       caretPosition = caretPosition,
       timeStamp = timeStamp,
+      project = project,
     )
   }
 

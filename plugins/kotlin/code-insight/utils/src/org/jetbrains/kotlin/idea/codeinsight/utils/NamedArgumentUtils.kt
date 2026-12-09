@@ -11,6 +11,7 @@ import org.jetbrains.kotlin.analysis.api.resolution.function
 import org.jetbrains.kotlin.analysis.api.resolution.single
 import org.jetbrains.kotlin.analysis.api.resolution.symbol
 import org.jetbrains.kotlin.analysis.api.resolution.tryResolveCall
+import org.jetbrains.kotlin.analysis.api.signatures.KaVariableSignature
 import org.jetbrains.kotlin.analysis.api.symbols.KaContextParameterSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaValueParameterSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.markers.KaNamedSymbol
@@ -102,7 +103,8 @@ object NamedArgumentUtils {
         val nameForValueParameter = getNameForValueParameter(argument, allArguments, resolvedCall, reservedNames)
         if (nameForValueParameter != null) return nameForValueParameter
 
-        val contextParameters = resolvedCall.symbol.contextParameters
+        if (!argument.languageVersionSettings.supportsFeature(LanguageFeature.ExplicitContextArguments)) return null
+        val contextParameters = resolvedCall.signature.contextParameters
         if (contextParameters.isNotEmpty()) {
             return getNameForContextParameter(argument, allArguments, resolvedCall, contextParameters, reservedNames)
         }
@@ -190,7 +192,7 @@ object NamedArgumentUtils {
         argument: KtValueArgument,
         allArguments: List<KtValueArgument>,
         resolvedCall: KaFunctionCall<*>,
-        contextParameters: List<KaContextParameterSymbol>,
+        contextParameters: List<KaVariableSignature<KaContextParameterSymbol>>,
         reservedNames: Set<Name>? = null
     ): Name? {
         val contextArgumentMapping = resolvedCall.contextArgumentMapping
@@ -209,11 +211,11 @@ object NamedArgumentUtils {
         val mappedContextSymbols = contextArgumentMapping.values.associateBy { it.symbol }
 
         return contextParameters.firstOrNull {
-            it !in mappedContextSymbols
-                    && isParamNameAvailable(argument, allArguments, it.name)
+            it.symbol !in mappedContextSymbols
+                    && isParamNameAvailable(argument, allArguments, it.symbol.name)
                     && argumentType.isSubtypeOf(it.returnType)
-                    && it.name !in reservedNames.orEmpty()
-        }?.nameIfNotSpecial
+                    && it.symbol.name !in reservedNames.orEmpty()
+        }?.symbol?.nameIfNotSpecial
     }
 }
 
