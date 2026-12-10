@@ -22,6 +22,7 @@
     <orderEntry type="sourceFolder" forTests="false" />
     <orderEntry type="module" module-name="intellij.platform.bootstrap" scope="RUNTIME" />
     <orderEntry type="module" module-name="intellij.kotlin.plugin" exported="" />
+    <orderEntry type="module" module-name="intellij.kotlin.basic.plugin" exported="" />
     <orderEntry type="module" module-name="intellij.kotlin.base.util" exported="" />
     <orderEntry type="module" module-name="intellij.kotlin.base.plugin" exported="" />
     <orderEntry type="module" module-name="intellij.kotlin.base.indices" exported="" />

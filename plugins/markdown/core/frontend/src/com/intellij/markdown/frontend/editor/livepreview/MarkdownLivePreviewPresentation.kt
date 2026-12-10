@@ -109,9 +109,11 @@ internal const val INLAY_BATCH_THRESHOLD: Int = 100
 /** Adapts backend elements to editor presentations and owns resources that survive source reveal. */
 internal class MarkdownLivePreviewPresentationFactory(project: Project, editor: EditorEx) : Disposable {
   private val elementRenderers: Map<Class<out MarkdownLivePreviewSpec>, MarkdownLivePreviewElementRenderer> = mapOf(
+    MarkdownLivePreviewSpec.Table::class.java to MarkdownLivePreviewTableRenderer(editor),
     MarkdownLivePreviewSpec.CodeFont::class.java to MarkdownLivePreviewCodeFontRenderer(editor),
     MarkdownLivePreviewSpec.Conceal::class.java to MarkdownLivePreviewConcealRenderer(editor),
     MarkdownLivePreviewSpec.Bullet::class.java to MarkdownLivePreviewBulletRenderer(),
+    MarkdownLivePreviewSpec.HtmlComment::class.java to MarkdownLivePreviewHtmlCommentRenderer(editor),
     MarkdownLivePreviewSpec.ListIndent::class.java to MarkdownLivePreviewListIndentRenderer(editor),
     MarkdownLivePreviewSpec.BlockQuote::class.java to MarkdownLivePreviewBlockQuoteRenderer(editor),
     MarkdownLivePreviewSpec.AlertTitle::class.java to MarkdownLivePreviewAlertTitleRenderer(editor),

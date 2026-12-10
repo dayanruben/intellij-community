@@ -3,6 +3,7 @@
   <component name="ProjectModuleManager">
     <modules>
       <module fileurl="file://$PROJECT_DIR$/fleet/andel/fleet.andel.iml" filepath="$PROJECT_DIR$/fleet/andel/fleet.andel.iml" />
+      <module fileurl="file://$PROJECT_DIR$/fleet/andel/test/fleet.andel.test.iml" filepath="$PROJECT_DIR$/fleet/andel/test/fleet.andel.test.iml" />
       <module fileurl="file://$PROJECT_DIR$/fleet/bifurcan/fleet.bifurcan.iml" filepath="$PROJECT_DIR$/fleet/bifurcan/fleet.bifurcan.iml" />
       <module fileurl="file://$PROJECT_DIR$/fleet/build/bundles/fleet.build.bundles.iml" filepath="$PROJECT_DIR$/fleet/build/bundles/fleet.build.bundles.iml" />
       <module fileurl="file://$PROJECT_DIR$/fleet/build/cli/fleet.build.cli.iml" filepath="$PROJECT_DIR$/fleet/build/cli/fleet.build.cli.iml" />
@@ -582,6 +583,7 @@
       <module fileurl="file://$PROJECT_DIR$/plugins/gradle/java/intellij.gradle.java.iml" filepath="$PROJECT_DIR$/plugins/gradle/java/intellij.gradle.java.iml" />
       <module fileurl="file://$PROJECT_DIR$/plugins/gradle/java/coverage/intellij.gradle.java.coverage.iml" filepath="$PROJECT_DIR$/plugins/gradle/java/coverage/intellij.gradle.java.coverage.iml" />
       <module fileurl="file://$PROJECT_DIR$/plugins/gradle/java/coverage/tests/intellij.gradle.java.coverage.tests.iml" filepath="$PROJECT_DIR$/plugins/gradle/java/coverage/tests/intellij.gradle.java.coverage.tests.iml" />
+      <module fileurl="file://$PROJECT_DIR$/plugins/gradle/java/execution/events/intellij.gradle.java.execution.events.iml" filepath="$PROJECT_DIR$/plugins/gradle/java/execution/events/intellij.gradle.java.execution.events.iml" />
       <module fileurl="file://$PROJECT_DIR$/plugins/gradle/java/groovy/intellij.gradle.java.groovy.iml" filepath="$PROJECT_DIR$/plugins/gradle/java/groovy/intellij.gradle.java.groovy.iml" />
       <module fileurl="file://$PROJECT_DIR$/plugins/gradle/java/groovy/ml/intellij.gradle.java.groovy.ml.iml" filepath="$PROJECT_DIR$/plugins/gradle/java/groovy/ml/intellij.gradle.java.groovy.ml.iml" />
       <module fileurl="file://$PROJECT_DIR$/plugins/gradle/java/groovy/toml/intellij.gradle.java.groovy.toml.iml" filepath="$PROJECT_DIR$/plugins/gradle/java/groovy/toml/intellij.gradle.java.groovy.toml.iml" />
@@ -964,6 +966,7 @@
       <module fileurl="file://$PROJECT_DIR$/plugins/kotlin/base/testFramework/intellij.kotlin.base.testFramework.iml" filepath="$PROJECT_DIR$/plugins/kotlin/base/testFramework/intellij.kotlin.base.testFramework.iml" />
       <module fileurl="file://$PROJECT_DIR$/plugins/kotlin/base/util/intellij.kotlin.base.util.iml" filepath="$PROJECT_DIR$/plugins/kotlin/base/util/intellij.kotlin.base.util.iml" />
       <module fileurl="file://$PROJECT_DIR$/plugins/kotlin/base/util/intellij.kotlin.base.util.tests.iml" filepath="$PROJECT_DIR$/plugins/kotlin/base/util/intellij.kotlin.base.util.tests.iml" />
+      <module fileurl="file://$PROJECT_DIR$/plugins/kotlin/basic-plugin/intellij.kotlin.basic.plugin.iml" filepath="$PROJECT_DIR$/plugins/kotlin/basic-plugin/intellij.kotlin.basic.plugin.iml" />
       <module fileurl="file://$PROJECT_DIR$/plugins/kotlin/build-tools-runtime/intellij.kotlin.buildToolsRuntime.iml" filepath="$PROJECT_DIR$/plugins/kotlin/build-tools-runtime/intellij.kotlin.buildToolsRuntime.iml" />
       <module fileurl="file://$PROJECT_DIR$/plugins/kotlin/jps/builder/intellij.kotlin.builder.jps.iml" filepath="$PROJECT_DIR$/plugins/kotlin/jps/builder/intellij.kotlin.builder.jps.iml" />
       <module fileurl="file://$PROJECT_DIR$/plugins/kotlin/jps/builder/tests/testFramework/intellij.kotlin.builder.jps.testFramework.iml" filepath="$PROJECT_DIR$/plugins/kotlin/jps/builder/tests/testFramework/intellij.kotlin.builder.jps.testFramework.iml" />
@@ -1546,6 +1549,7 @@
       <module fileurl="file://$PROJECT_DIR$/plugins/mcp-server/mcpserver.terminal/intellij.mcpserver.terminal.iml" filepath="$PROJECT_DIR$/plugins/mcp-server/mcpserver.terminal/intellij.mcpserver.terminal.iml" />
       <module fileurl="file://$PROJECT_DIR$/plugins/mcp-server/mcpserver.terminal.frontend/intellij.mcpserver.terminal.frontend.iml" filepath="$PROJECT_DIR$/plugins/mcp-server/mcpserver.terminal.frontend/intellij.mcpserver.terminal.frontend.iml" />
       <module fileurl="file://$PROJECT_DIR$/plugins/mcp-server/mcpserver.terminal.frontend/tests/intellij.mcpserver.terminal.frontend.tests.iml" filepath="$PROJECT_DIR$/plugins/mcp-server/mcpserver.terminal.frontend/tests/intellij.mcpserver.terminal.frontend.tests.iml" />
+      <module fileurl="file://$PROJECT_DIR$/plugins/mcp-server/mcpserver.terminal.launchOrigin/intellij.mcpserver.terminal.launchOrigin.iml" filepath="$PROJECT_DIR$/plugins/mcp-server/mcpserver.terminal.launchOrigin/intellij.mcpserver.terminal.launchOrigin.iml" />
       <module fileurl="file://$PROJECT_DIR$/plugins/mcp-server/mcpserver.terminal/tests/intellij.mcpserver.terminal.tests.iml" filepath="$PROJECT_DIR$/plugins/mcp-server/mcpserver.terminal/tests/intellij.mcpserver.terminal.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/plugins/mcp-server/mcpserver.testFramework/intellij.mcpserver.testFramework.iml" filepath="$PROJECT_DIR$/plugins/mcp-server/mcpserver.testFramework/intellij.mcpserver.testFramework.iml" />
       <module fileurl="file://$PROJECT_DIR$/plugins/mcp-server/tests/intellij.mcpserver.tests.iml" filepath="$PROJECT_DIR$/plugins/mcp-server/tests/intellij.mcpserver.tests.iml" />
@@ -1588,6 +1592,7 @@
       <module fileurl="file://$PROJECT_DIR$/plugins/performanceTesting/remote-driver/intellij.performanceTesting.remoteDriver.iml" filepath="$PROJECT_DIR$/plugins/performanceTesting/remote-driver/intellij.performanceTesting.remoteDriver.iml" />
       <module fileurl="file://$PROJECT_DIR$/plugins/performanceTesting/remote-driver.compose/intellij.performanceTesting.remoteDriver.compose.iml" filepath="$PROJECT_DIR$/plugins/performanceTesting/remote-driver.compose/intellij.performanceTesting.remoteDriver.compose.iml" />
       <module fileurl="file://$PROJECT_DIR$/plugins/performanceTesting/remote-driver.jcef/intellij.performanceTesting.remoteDriver.jcef.iml" filepath="$PROJECT_DIR$/plugins/performanceTesting/remote-driver.jcef/intellij.performanceTesting.remoteDriver.jcef.iml" />
+      <module fileurl="file://$PROJECT_DIR$/plugins/performanceTesting/remote-driver/intellij.performanceTesting.remoteDriver.tests.iml" filepath="$PROJECT_DIR$/plugins/performanceTesting/remote-driver/intellij.performanceTesting.remoteDriver.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/plugins/performanceTesting/structureView/intellij.performanceTesting.structureView.iml" filepath="$PROJECT_DIR$/plugins/performanceTesting/structureView/intellij.performanceTesting.structureView.iml" />
       <module fileurl="file://$PROJECT_DIR$/plugins/performanceTesting/core/testFramework/intellij.performanceTesting.testFramework.iml" filepath="$PROJECT_DIR$/plugins/performanceTesting/core/testFramework/intellij.performanceTesting.testFramework.iml" />
       <module fileurl="file://$PROJECT_DIR$/plugins/performanceTesting/core/intellij.performanceTesting.tests.iml" filepath="$PROJECT_DIR$/plugins/performanceTesting/core/intellij.performanceTesting.tests.iml" />

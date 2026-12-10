@@ -6,10 +6,17 @@ import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.extensions.ExtensionPoint
 import com.intellij.openapi.extensions.impl.ExtensionsAreaImpl
 import com.intellij.testFramework.ExtensionTestUtil
-import com.intellij.testFramework.LightPlatform4TestCase
-import org.junit.Test
+import com.intellij.testFramework.junit5.TestApplication
+import com.intellij.testFramework.junit5.fixture.disposableFixture
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
 
-internal class CodeFenceLanguageGuesserTest : LightPlatform4TestCase() {
+@TestApplication
+internal class CodeFenceLanguageGuesserTest {
+    private val disposable by disposableFixture()
+
     private val html: Language
         get() = checkNotNull(Language.findLanguageByID("HTML"))
 
@@ -19,9 +26,8 @@ internal class CodeFenceLanguageGuesserTest : LightPlatform4TestCase() {
     private val regExp: Language
         get() = checkNotNull(Language.findLanguageByID("RegExp"))
 
-    override fun setUp() {
-        super.setUp()
-
+    @BeforeEach
+    fun setUp() {
         // The test application does not load the bridge module descriptor, which declares the extension point.
         val area = ApplicationManager.getApplication().extensionArea as ExtensionsAreaImpl
         if (!area.hasExtensionPoint(CodeFenceLanguageResolver.EP_NAME)) {
@@ -29,7 +35,7 @@ internal class CodeFenceLanguageGuesserTest : LightPlatform4TestCase() {
                 CodeFenceLanguageResolver.EP_NAME,
                 CodeFenceLanguageResolver::class.java.name,
                 ExtensionPoint.Kind.INTERFACE,
-                testRootDisposable,
+                disposable,
             )
         }
     }
@@ -91,7 +97,7 @@ internal class CodeFenceLanguageGuesserTest : LightPlatform4TestCase() {
         val guessed = CodeFenceLanguageGuesser.guessLanguageForInjection("html")
 
         assertEquals(html, guessed?.language)
-        assertNull("The alias table must give no extension for the info string 'html'", guessed?.extension)
+        assertNull(guessed?.extension, "The alias table must give no extension for the info string 'html'")
     }
 
     @Test
@@ -101,7 +107,7 @@ internal class CodeFenceLanguageGuesserTest : LightPlatform4TestCase() {
         val guessed = CodeFenceLanguageGuesser.guessLanguageForInjection("HTML")
 
         assertEquals(html, guessed?.language)
-        assertNull("The alias table must give no extension for the info string 'HTML'", guessed?.extension)
+        assertNull(guessed?.extension, "The alias table must give no extension for the info string 'HTML'")
     }
 
     @Test
@@ -109,8 +115,8 @@ internal class CodeFenceLanguageGuesserTest : LightPlatform4TestCase() {
         maskResolvers()
 
         assertNull(
-            "The guesser must return null when no resolver and no alias knows the info string 'not-a-real-language'",
             CodeFenceLanguageGuesser.guessLanguageForInjection("not-a-real-language"),
+            "The guesser must return null when no resolver and no alias knows the info string 'not-a-real-language'",
         )
     }
 
@@ -119,8 +125,8 @@ internal class CodeFenceLanguageGuesserTest : LightPlatform4TestCase() {
         maskResolvers()
 
         assertNull(
-            "The guesser must return null for the info string ' not-a-real-language'",
             CodeFenceLanguageGuesser.guessLanguageForInjection(" not-a-real-language"),
+            "The guesser must return null for the info string ' not-a-real-language'",
         )
     }
 
@@ -144,8 +150,8 @@ internal class CodeFenceLanguageGuesserTest : LightPlatform4TestCase() {
 
         for (infoString in listOf("", " ", "   ", "\t", " \t ")) {
             assertNull(
-                "The guesser must return null for the info string '$infoString'",
                 CodeFenceLanguageGuesser.guessLanguageForInjection(infoString),
+                "The guesser must return null for the info string '$infoString'",
             )
         }
     }
@@ -179,7 +185,7 @@ internal class CodeFenceLanguageGuesserTest : LightPlatform4TestCase() {
     }
 
     private fun maskResolvers(vararg resolvers: CodeFenceLanguageResolver) {
-        ExtensionTestUtil.maskExtensions(CodeFenceLanguageResolver.EP_NAME, resolvers.toList(), testRootDisposable)
+        ExtensionTestUtil.maskExtensions(CodeFenceLanguageResolver.EP_NAME, resolvers.toList(), disposable)
     }
 
     private fun resolverFor(knownInfoString: String, result: CodeFenceLanguage) =

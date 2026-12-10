@@ -248,6 +248,16 @@ class MarkdownLivePreviewSpecTest {
   }
 
   @Test
+  fun testHtmlCommentsAreConcealed() {
+    val content = "Text <!-- inline --> text\n\n<!--\nblock\n-->\n\n<div>\n<!-- nested -->\n</div>\n\n" +
+                  "<div title=\"HTML comments start with <!--\">\nVisible text <!-- todo -->\n</div>\n\n<!-- open"
+    val comments = listOf("<!-- inline -->", "<!--\nblock\n-->")
+    assertEquals(comments, concealed(content))
+    assertEquals(comments, revealRanges(content))
+    assertThat(elements(content)).allMatch { it is MarkdownLivePreviewSpec.HtmlComment }
+  }
+
+  @Test
   fun testHtmlWithoutImageHasNoImageSpecs() {
     assertThat(images("<image src=\"a.png\">")).isEmpty()
     assertThat(images("<img alt=\"x\">")).isEmpty()
@@ -974,6 +984,49 @@ class MarkdownLivePreviewSpecTest {
     assertEquals(listOf("*", "*", "# top"), concealed(content, noBlockQuotes))
   }
 
+  @Test
+  fun testProhibitedTablesHaveNoTableSpecs() {
+    val content = "| a | b |\n|---|---|\n| c | d |\n"
+    val noTables = MarkdownLivePreviewConfiguration.DEFAULT_LIVE_PREVIEW_CONFIGURATION.copy(
+      prohibited = setOf(MarkdownLivePreviewConfiguration.TABLES)
+    )
+
+    assertEquals(emptyList<MarkdownLivePreviewSpec.Table>(), elements(content, noTables).filterIsInstance<MarkdownLivePreviewSpec.Table>())
+  }
+
+  @Test
+  fun testTableFoldsTheSeparatorRowIntoTheHeaderLine() {
+    val content = "text\n\n| a | b |\n|---|:-:|\n| c | d |\n"
+    val table = elements(content).filterIsInstance<MarkdownLivePreviewSpec.Table>().single()
+
+    assertEquals(table.separatorFold, table.range)
+    assertEquals("\n|---|:-:|", content.substring(table.separatorFold.startOffset, table.separatorFold.endOffset))
+    assertEquals(
+      listOf(
+        MarkdownLivePreviewSpec.TableRowKind.HEADER to "| a | b |",
+        MarkdownLivePreviewSpec.TableRowKind.SEPARATOR to "|---|:-:|",
+        MarkdownLivePreviewSpec.TableRowKind.BODY to "| c | d |",
+      ),
+      table.rows.map { it.kind to content.substring(it.range.startOffset, it.range.endOffset) },
+    )
+    assertTrue(table.rows.all { row -> row.borders.size == 3 && row.borders.all { content[it] == '|' } })
+  }
+
+  @Test
+  fun testEscapedPipeIsNoTableBorder() {
+    val content = "| a\\|b | c |\n|---|---|\n| d | e |"
+    val header = elements(content).filterIsInstance<MarkdownLivePreviewSpec.Table>().single().rows.first()
+
+    assertEquals(listOf(0, 7, 11), header.borders)
+  }
+
+  @Test
+  fun testTableWithoutOuterBordersHasNoGrid() {
+    val content = "a | b\n--|--\nc | d"
+
+    assertTrue(elements(content).none { it is MarkdownLivePreviewSpec.Table })
+  }
+
   private fun MarkdownLivePreviewSpec.concealedRanges(): List<MarkdownLivePreviewRange> = when (this) {
     is MarkdownLivePreviewSpec.Conceal -> conceals
     is MarkdownLivePreviewSpec.BlockQuote -> listOf(markerRange)
@@ -986,8 +1039,10 @@ class MarkdownLivePreviewSpecTest {
     is MarkdownLivePreviewSpec.CodeFenceLayout -> listOf(openingMarker)
     is MarkdownLivePreviewSpec.CodeFont -> emptyList()
     is MarkdownLivePreviewSpec.Bullet -> listOf(range)
+    is MarkdownLivePreviewSpec.HtmlComment -> listOf(range)
     is MarkdownLivePreviewSpec.TaskCheckbox -> listOf(range)
     is MarkdownLivePreviewSpec.ListIndent -> emptyList()
+    is MarkdownLivePreviewSpec.Table -> listOf(separatorFold)
   }
 
   private fun elements(

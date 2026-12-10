@@ -11,8 +11,12 @@ import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.platform.lsp.api.customization.LspCustomization
 import com.intellij.platform.lsp.api.customization.LspDocumentSymbolCustomizer
 import com.intellij.platform.lsp.api.customization.LspDocumentSymbolDisabled
+import com.intellij.platform.lsp.api.customization.LspGoToImplementationCustomizer
+import com.intellij.platform.lsp.api.customization.LspGoToImplementationSupport
 import com.intellij.platform.lsp.api.customization.LspInheritanceMarkersCustomizer
 import com.intellij.platform.lsp.api.customization.LspInheritanceMarkersSupport
+import com.intellij.platform.lsp.api.customization.LspTypeHierarchyCustomizer
+import com.intellij.platform.lsp.api.customization.LspTypeHierarchySupport
 import com.intellij.platform.lsp.common.FakeLspServerSession
 import com.intellij.platform.lsp.common.UnansweredRequest
 import com.intellij.platform.lsp.common.fakeLspIntegrationFixture
@@ -288,6 +292,65 @@ internal class LspInheritanceMarkersTest {
     }
 
     @Test
+    fun `no implementation requests in a file that the go to implementation customizer declines`() = timeoutRunBlocking {
+      val serverSession = fakeLspIntegration.unstartedServerSession()
+      val virtualFile = codeInsightFixture.addFileToProject("noImplementations1.txt", "interface I { fun m() }").virtualFile
+      val fileUri by lazy { serverSession.fileUri(virtualFile) }
+
+      serverSession.expectRequest(serverSession.DOCUMENT_SYMBOL, { it.textDocument.uri == fileUri }) {
+        val member = methodSymbol("m", selectionRange = range(0, 18, 0, 19))
+        listOf(Either.forRight(classSymbol("I", SymbolKind.Interface, range(0, 10, 0, 11), member)))
+      }
+      serverSession.expectRequest(serverSession.PREPARE_TYPE_HIERARCHY, { it.position == Position(0, 10) }) {
+        listOf(typeHierarchyItem("I", fileUri, range(0, 10, 0, 11)))
+      }
+      serverSession.expectRequest(serverSession.TYPE_HIERARCHY_SUBTYPES) {
+        listOf(typeHierarchyItem("Impl", fileUri, range(0, 14, 0, 15)))
+      }
+      val implementationRequested = serverSession.expectRequest(serverSession.IMPLEMENTATION) {
+        Either.forLeft(listOf(Location(fileUri, range(0, 0, 0, 1))))
+      }
+
+      openFile(serverSession, virtualFile)
+      waitUntilAssertSucceeds(message = "The marker of the interface is not shown") {
+        codeInsightFixture.doHighlighting()
+        assertEquals(listOf("Has implementations"), gutterTooltips())
+      }
+
+      assertFalse(implementationRequested.isCompleted, "The member must not be queried in a declined file")
+      // Releases the never-matched expectation, so the test scope can finish.
+      implementationRequested.cancel()
+    }
+
+    @Test
+    fun `no type hierarchy requests in a file that the type hierarchy customizer declines`() = timeoutRunBlocking {
+      val serverSession = fakeLspIntegration.unstartedServerSession()
+      val virtualFile = codeInsightFixture.addFileToProject("noTypeHierarchy1.txt", "interface I { fun m() }").virtualFile
+      val fileUri by lazy { serverSession.fileUri(virtualFile) }
+
+      serverSession.expectRequest(serverSession.DOCUMENT_SYMBOL, { it.textDocument.uri == fileUri }) {
+        val member = methodSymbol("m", selectionRange = range(0, 18, 0, 19))
+        listOf(Either.forRight(classSymbol("I", SymbolKind.Interface, range(0, 10, 0, 11), member)))
+      }
+      serverSession.expectRequest(serverSession.IMPLEMENTATION, { it.position == Position(0, 18) }) {
+        Either.forLeft(listOf(Location(fileUri, range(0, 0, 0, 1))))
+      }
+      val prepareRequested = serverSession.expectRequest(serverSession.PREPARE_TYPE_HIERARCHY) {
+        listOf(typeHierarchyItem("I", fileUri, range(0, 10, 0, 11)))
+      }
+
+      openFile(serverSession, virtualFile)
+      waitUntilAssertSucceeds(message = "The marker of the member is not shown") {
+        codeInsightFixture.doHighlighting()
+        assertEquals(listOf("Has implementations"), gutterTooltips())
+      }
+
+      assertFalse(prepareRequested.isCompleted, "The interface must not be queried in a declined file")
+      // Releases the never-matched expectation, so the test scope can finish.
+      prepareRequested.cancel()
+    }
+
+    @Test
     fun `symbol count over the cap suppresses per-symbol requests`() = timeoutRunBlocking {
       val serverSession = fakeLspIntegration.unstartedServerSession()
       val virtualFile = codeInsightFixture.addFileToProject("markers4.txt", "x".repeat(250)).virtualFile
@@ -556,5 +619,13 @@ private class InheritanceMarkersTestCustomization : LspCustomization() {
 
   override val inheritanceMarkersCustomizer: LspInheritanceMarkersCustomizer = object : LspInheritanceMarkersSupport() {
     override fun shouldAskServerForMarkers(file: VirtualFile): Boolean = !file.name.startsWith("disabled")
+  }
+
+  override val goToImplementationCustomizer: LspGoToImplementationCustomizer = object : LspGoToImplementationSupport() {
+    override fun shouldAskServerForImplementations(file: VirtualFile): Boolean = !file.name.startsWith("noImplementations")
+  }
+
+  override val typeHierarchyCustomizer: LspTypeHierarchyCustomizer = object : LspTypeHierarchySupport() {
+    override fun shouldAskServerForTypeHierarchy(file: VirtualFile): Boolean = !file.name.startsWith("noTypeHierarchy")
   }
 }

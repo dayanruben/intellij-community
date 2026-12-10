@@ -33,7 +33,9 @@ import org.jetbrains.intellij.build.io.copyDir
 import org.jetbrains.intellij.build.io.copyFile
 import org.jetbrains.intellij.build.io.copyFileToDir
 import org.jetbrains.intellij.build.kotlin.CommunityKotlinPluginBuilder
+import org.jetbrains.intellij.build.productLayout.COMPOSE_PLUGIN_MODULE
 import org.jetbrains.intellij.build.productLayout.JNA_PLUGIN_MODULE
+import org.jetbrains.intellij.build.productLayout.PTY4J_PLUGIN_MODULE
 import org.jetbrains.intellij.build.python.PythonCommunityPluginModules
 import org.jetbrains.intellij.build.python.withBundledPydevdNativeDeps
 import org.jetbrains.intellij.build.python.withBundledPyrefly
@@ -58,27 +60,13 @@ fun getCommunityRepositoryPlugins(): PersistentList<PluginLayout> {
     plugin("intellij.laf.macos") { spec ->
       spec.bundlingRestrictions.supportedOs = persistentListOf(OsFamily.MACOS)
     },
-    plugin("intellij.webp") { spec ->
-      for (platform in SUPPORTED_DISTRIBUTIONS) {
-        val (os, arch) = platform
-        spec.withGeneratedPlatformResources(platform, webpLayoutAssetSpec(os, arch)) { targetDir, context ->
-          copyFileToDir(NativeBinaryDownloader.getLibWebp(context, os, arch), targetDir.resolve("lib/libwebp/${os.dirName}/${arch.dirName}"))
-        }
-      }
-    },
-    plugin("intellij.webp") { spec ->
-      spec.bundlingRestrictions.marketplace = true
-      spec.withGeneratedResources(allWebpLayoutAssetSpec()) { targetDir, context ->
-        for ((os, arch, _) in SUPPORTED_DISTRIBUTIONS) {
-          copyFileToDir(NativeBinaryDownloader.getLibWebp(context, os, arch), targetDir.resolve("lib/libwebp/${os.dirName}/${arch.dirName}"))
-        }
-      }
-    },
+    *allWebpPlugins().toList().toTypedArray(),
     plugin("intellij.laf.win10") { spec ->
       spec.bundlingRestrictions.supportedOs = persistentListOf(OsFamily.WINDOWS)
     },
     CommunityKotlinPluginBuilder.kotlinPlugin(),
     CommunityKotlinPluginBuilder.kotlinScriptingPlugin(),
+    CommunityKotlinPluginBuilder.kotlinBasicPlugin(),
     // The relative paths below (`lib/maven3`, `lib/intellij.maven.server3`, ...) are a runtime contract, not an
     // internal packaging detail: the Maven plugin reads them back at runtime through
     // `MavenClasspathBuilder.addMavenServerLibraries` and `MavenDistributionsCache.resolveEmbeddedMavenHome`.
@@ -210,6 +198,9 @@ fun getCommunityRepositoryPlugins(): PersistentList<PluginLayout> {
     },
   )
     .addingAll(createJnaPluginLayouts())
+    .addingAll(createPty4jPluginLayouts())
+    .addingAll(createVcsPluginLayouts())
+    .addingAll(createComposePluginLayouts())
     .addingAll(allJcefPlugins().toList())
 }
 
@@ -275,12 +266,69 @@ private fun jcefCrossPlatformEmpty(): PluginLayout {
   }
 }
 
+private fun allWebpPlugins(): Sequence<PluginLayout> {
+  fun copyWebpNativeParts(context: BuildContext, os: OsFamily, arch: JvmArchitecture, targetDir: Path) {
+    copyFileToDir(NativeBinaryDownloader.getLibWebp(context, os, arch), targetDir.resolve("lib/libwebp/${os.dirName}/${arch.dirName}"))
+  }
+
+  return SUPPORTED_DISTRIBUTIONS.asSequence().map { platform ->
+    plugin("intellij.webp") { spec ->
+      val (os, arch) = platform
+      spec.withGeneratedPlatformResources(platform, webpLayoutAssetSpec(os, arch)) { targetDir, context ->
+        copyWebpNativeParts(context, os, arch, targetDir)
+      }
+      spec.bundlingRestrictions.supportedOs = persistentListOf(os)
+      spec.bundlingRestrictions.supportedArch = persistentListOf(arch)
+      patchOsSpecificPluginXml(spec, os, arch)
+      spec.withCustomVersion(osArchPluginVersion(os = os, arch = arch))
+    }
+  } + plugin("intellij.webp") { spec ->
+    spec.bundlingRestrictions.includeInDistribution = PluginDistribution.CROSS_PLATFORM_DIST_ONLY
+    spec.withGeneratedResources(allWebpLayoutAssetSpec()) { targetDir, context ->
+      for ((os, arch, _) in SUPPORTED_DISTRIBUTIONS) {
+        copyWebpNativeParts(context, os, arch, targetDir)
+      }
+    }
+  } + plugin("intellij.webp") { spec ->
+      spec.bundlingRestrictions.marketplace = true
+      spec.withGeneratedResources(allWebpLayoutAssetSpec()) { targetDir, context ->
+        for ((os, arch, _) in SUPPORTED_DISTRIBUTIONS) {
+          copyWebpNativeParts(context, os, arch, targetDir)
+        }
+      }
+    }
+}
+
 /**
  * Returns layouts of the JNA plugin for different operating systems and architectures.
  * JNA plugin has different distributions because it unpacks platform-dependent libraries from JNA library.
  */
 fun createJnaPluginLayouts(): PersistentList<PluginLayout> {
   return createPlatformSpecificLayouts(JNA_PLUGIN_MODULE)
+}
+
+/**
+ * Returns layouts of the PTY4J plugin for different operating systems and architectures.
+ * PTY4J plugin has different distributions because it unpacks platform-dependent libraries from pty4j library.
+ */
+fun createPty4jPluginLayouts(): PersistentList<PluginLayout> {
+  return createPlatformSpecificLayouts(PTY4J_PLUGIN_MODULE)
+}
+
+/**
+ * Returns layouts of the VCS plugin for different operating systems and architectures.
+ * VCS plugin has different distributions because it unpacks platform-dependent libraries from `intellij.libraries.sqlite.native` library.
+ */
+private fun createVcsPluginLayouts(): PersistentList<PluginLayout> {
+  return createPlatformSpecificLayouts("intellij.platform.vcs.plugin")
+}
+
+/**
+ * Returns layouts of the Compose plugin for different operating systems and architectures.
+ * Compose plugin has different distributions because it unpacks platform-dependent libraries from `intellij.libraries.skiko` library.
+ */
+private fun createComposePluginLayouts(): PersistentList<PluginLayout> {
+  return createPlatformSpecificLayouts(COMPOSE_PLUGIN_MODULE)
 }
 
 /**

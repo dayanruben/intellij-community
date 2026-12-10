@@ -1958,6 +1958,59 @@ abstract class HighLevelQuickFixTestGenerated {
 
     @TestApplication
     @TestDataPath("\$PROJECT_ROOT/community/plugins/kotlin/code-insight/fixes-k2/tests")
+    @TestMetadata("../../../idea/tests/testData/quickfix/addInlineToValueClass")
+    class AddInlineToValueClass : AbstractHighLevelQuickFixTest() {
+        @Test
+        @TestMetadata("backticks.kt")
+        fun testBackticks() {
+            runTest("../../../idea/tests/testData/quickfix/addInlineToValueClass/backticks.kt")
+        }
+
+        @Test
+        @TestMetadata("explicitInline.kt")
+        fun testExplicitInline() {
+            runTest("../../../idea/tests/testData/quickfix/addInlineToValueClass/explicitInline.kt")
+        }
+
+        @Test
+        @TestMetadata("fixAll.kt")
+        fun testFixAll() {
+            runTest("../../../idea/tests/testData/quickfix/addInlineToValueClass/fixAll.kt")
+        }
+
+        @Test
+        @TestMetadata("fullValueClasses.kt")
+        fun testFullValueClasses() {
+            runTest("../../../idea/tests/testData/quickfix/addInlineToValueClass/fullValueClasses.kt")
+        }
+
+        @Test
+        @TestMetadata("jvmInline.kt")
+        fun testJvmInline() {
+            runTest("../../../idea/tests/testData/quickfix/addInlineToValueClass/jvmInline.kt")
+        }
+
+        @Test
+        @TestMetadata("keptModifiersAndAnnotations.kt")
+        fun testKeptModifiersAndAnnotations() {
+            runTest("../../../idea/tests/testData/quickfix/addInlineToValueClass/keptModifiersAndAnnotations.kt")
+        }
+
+        @Test
+        @TestMetadata("multiField.kt")
+        fun testMultiField() {
+            runTest("../../../idea/tests/testData/quickfix/addInlineToValueClass/multiField.kt")
+        }
+
+        @Test
+        @TestMetadata("simple.kt")
+        fun testSimple() {
+            runTest("../../../idea/tests/testData/quickfix/addInlineToValueClass/simple.kt")
+        }
+    }
+
+    @TestApplication
+    @TestDataPath("\$PROJECT_ROOT/community/plugins/kotlin/code-insight/fixes-k2/tests")
     @TestMetadata("../../../idea/tests/testData/quickfix/addIsToWhenCondition")
     class AddIsToWhenCondition : AbstractHighLevelQuickFixTest() {
         @Test
@@ -12039,6 +12092,42 @@ abstract class HighLevelQuickFixTestGenerated {
             @TestMetadata("inlineClassWithGeneric.kt")
             fun testInlineClassWithGeneric() {
                 runTest("../../../idea/tests/testData/quickfix/inlineClass/inlineClassWithGeneric.kt")
+            }
+
+            @Test
+            @TestMetadata("inlineValue.kt")
+            fun testInlineValue() {
+                runTest("../../../idea/tests/testData/quickfix/inlineClass/inlineValue.kt")
+            }
+
+            @Test
+            @TestMetadata("inlineValueError.kt")
+            fun testInlineValueError() {
+                runTest("../../../idea/tests/testData/quickfix/inlineClass/inlineValueError.kt")
+            }
+
+            @Test
+            @TestMetadata("inlineValueFixAll.kt")
+            fun testInlineValueFixAll() {
+                runTest("../../../idea/tests/testData/quickfix/inlineClass/inlineValueFixAll.kt")
+            }
+
+            @Test
+            @TestMetadata("inlineValueKeptModifiers.kt")
+            fun testInlineValueKeptModifiers() {
+                runTest("../../../idea/tests/testData/quickfix/inlineClass/inlineValueKeptModifiers.kt")
+            }
+
+            @Test
+            @TestMetadata("inlineValueNotAvailableBefore25.kt")
+            fun testInlineValueNotAvailableBefore25() {
+                runTest("../../../idea/tests/testData/quickfix/inlineClass/inlineValueNotAvailableBefore25.kt")
+            }
+
+            @Test
+            @TestMetadata("inlineValueRemovesJvmInline.kt")
+            fun testInlineValueRemovesJvmInline() {
+                runTest("../../../idea/tests/testData/quickfix/inlineClass/inlineValueRemovesJvmInline.kt")
             }
 
             @Test
@@ -22757,6 +22846,206 @@ abstract class HighLevelQuickFixTestGenerated {
             @TestMetadata("twoElseBranchesInWhen.kt")
             fun testTwoElseBranchesInWhen() {
                 runTest("../../../idea/tests/testData/quickfix/when/twoElseBranchesInWhen.kt")
+            }
+        }
+    }
+
+    @TestDataPath("\$PROJECT_ROOT/community/plugins/kotlin/code-insight/fixes-k2/tests")
+    @TestMetadata("../../../idea/tests/testData/quickfix/willBecomeValue")
+    abstract class WillBecomeValue {
+        @TestApplication
+        @TestDataPath("\$PROJECT_ROOT/community/plugins/kotlin/code-insight/fixes-k2/tests")
+        @TestMetadata("../../../idea/tests/testData/quickfix/willBecomeValue/cannotExtendIdentityClasses")
+        class CannotExtendIdentityClasses : AbstractHighLevelQuickFixTest() {
+            @Test
+            @TestMetadata("abstractSuperclass.kt")
+            fun testAbstractSuperclass() {
+                runTest("../../../idea/tests/testData/quickfix/willBecomeValue/cannotExtendIdentityClasses/abstractSuperclass.kt")
+            }
+
+            @Test
+            @TestMetadata("addOptIn.kt")
+            fun testAddOptIn() {
+                runTest("../../../idea/tests/testData/quickfix/willBecomeValue/cannotExtendIdentityClasses/addOptIn.kt")
+            }
+
+            @Test
+            @TestMetadata("backticks.kt")
+            fun testBackticks() {
+                runTest("../../../idea/tests/testData/quickfix/willBecomeValue/cannotExtendIdentityClasses/backticks.kt")
+            }
+
+            @Test
+            @TestMetadata("convertFeatureOff.kt")
+            fun testConvertFeatureOff() {
+                runTest("../../../idea/tests/testData/quickfix/willBecomeValue/cannotExtendIdentityClasses/convertFeatureOff.kt")
+            }
+
+            @Test
+            @TestMetadata("convertGenerateMembers.kt")
+            fun testConvertGenerateMembers() {
+                runTest("../../../idea/tests/testData/quickfix/willBecomeValue/cannotExtendIdentityClasses/convertGenerateMembers.kt")
+            }
+
+            @Test
+            @TestMetadata("convertHierarchy.kt")
+            fun testConvertHierarchy() {
+                runTest("../../../idea/tests/testData/quickfix/willBecomeValue/cannotExtendIdentityClasses/convertHierarchy.kt")
+            }
+
+            @Test
+            @TestMetadata("convertIdentitySibling.kt")
+            fun testConvertIdentitySibling() {
+                runTest("../../../idea/tests/testData/quickfix/willBecomeValue/cannotExtendIdentityClasses/convertIdentitySibling.kt")
+            }
+
+            @Test
+            @TestMetadata("convertOpenSuperclass.kt")
+            fun testConvertOpenSuperclass() {
+                runTest("../../../idea/tests/testData/quickfix/willBecomeValue/cannotExtendIdentityClasses/convertOpenSuperclass.kt")
+            }
+
+            @Test
+            @TestMetadata("fixAll.kt")
+            fun testFixAll() {
+                runTest("../../../idea/tests/testData/quickfix/willBecomeValue/cannotExtendIdentityClasses/fixAll.kt")
+            }
+
+            @Test
+            @TestMetadata("hierarchy.kt")
+            fun testHierarchy() {
+                runTest("../../../idea/tests/testData/quickfix/willBecomeValue/cannotExtendIdentityClasses/hierarchy.kt")
+            }
+
+            @Test
+            @TestMetadata("hierarchyStopsAtWillBecomeValue.kt")
+            fun testHierarchyStopsAtWillBecomeValue() {
+                runTest("../../../idea/tests/testData/quickfix/willBecomeValue/cannotExtendIdentityClasses/hierarchyStopsAtWillBecomeValue.kt")
+            }
+
+            @Test
+            @TestMetadata("librarySuperclass.kt")
+            fun testLibrarySuperclass() {
+                runTest("../../../idea/tests/testData/quickfix/willBecomeValue/cannotExtendIdentityClasses/librarySuperclass.kt")
+            }
+
+            @Test
+            @TestMetadata("openClassInHierarchy.kt")
+            fun testOpenClassInHierarchy() {
+                runTest("../../../idea/tests/testData/quickfix/willBecomeValue/cannotExtendIdentityClasses/openClassInHierarchy.kt")
+            }
+
+            @Test
+            @TestMetadata("openSuperclass.kt")
+            fun testOpenSuperclass() {
+                runTest("../../../idea/tests/testData/quickfix/willBecomeValue/cannotExtendIdentityClasses/openSuperclass.kt")
+            }
+
+            @Test
+            @TestMetadata("sealedSuperclass.kt")
+            fun testSealedSuperclass() {
+                runTest("../../../idea/tests/testData/quickfix/willBecomeValue/cannotExtendIdentityClasses/sealedSuperclass.kt")
+            }
+        }
+
+        @TestApplication
+        @TestDataPath("\$PROJECT_ROOT/community/plugins/kotlin/code-insight/fixes-k2/tests")
+        @TestMetadata("../../../idea/tests/testData/quickfix/willBecomeValue/identityBasedMember")
+        class IdentityBasedMember : AbstractHighLevelQuickFixTest() {
+            @Test
+            @TestMetadata("addDataModifier.kt")
+            fun testAddDataModifier() {
+                runTest("../../../idea/tests/testData/quickfix/willBecomeValue/identityBasedMember/addDataModifier.kt")
+            }
+
+            @Test
+            @TestMetadata("backticks.kt")
+            fun testBackticks() {
+                runTest("../../../idea/tests/testData/quickfix/willBecomeValue/identityBasedMember/backticks.kt")
+            }
+
+            @Test
+            @TestMetadata("fixAll.kt")
+            fun testFixAll() {
+                runTest("../../../idea/tests/testData/quickfix/willBecomeValue/identityBasedMember/fixAll.kt")
+            }
+
+            @Test
+            @TestMetadata("generateAll.kt")
+            fun testGenerateAll() {
+                runTest("../../../idea/tests/testData/quickfix/willBecomeValue/identityBasedMember/generateAll.kt")
+            }
+
+            @Test
+            @TestMetadata("generateAllToStringDeclared.kt")
+            fun testGenerateAllToStringDeclared() {
+                runTest("../../../idea/tests/testData/quickfix/willBecomeValue/identityBasedMember/generateAllToStringDeclared.kt")
+            }
+
+            @Test
+            @TestMetadata("generateEquals.kt")
+            fun testGenerateEquals() {
+                runTest("../../../idea/tests/testData/quickfix/willBecomeValue/identityBasedMember/generateEquals.kt")
+            }
+
+            @Test
+            @TestMetadata("generateEqualsAndHashCode.kt")
+            fun testGenerateEqualsAndHashCode() {
+                runTest("../../../idea/tests/testData/quickfix/willBecomeValue/identityBasedMember/generateEqualsAndHashCode.kt")
+            }
+
+            @Test
+            @TestMetadata("generateHashCode.kt")
+            fun testGenerateHashCode() {
+                runTest("../../../idea/tests/testData/quickfix/willBecomeValue/identityBasedMember/generateHashCode.kt")
+            }
+
+            @Test
+            @TestMetadata("generateToString.kt")
+            fun testGenerateToString() {
+                runTest("../../../idea/tests/testData/quickfix/willBecomeValue/identityBasedMember/generateToString.kt")
+            }
+
+            @Test
+            @TestMetadata("notPropertyParameter.kt")
+            fun testNotPropertyParameter() {
+                runTest("../../../idea/tests/testData/quickfix/willBecomeValue/identityBasedMember/notPropertyParameter.kt")
+            }
+
+            @Test
+            @TestMetadata("objectAddDataModifier.kt")
+            fun testObjectAddDataModifier() {
+                runTest("../../../idea/tests/testData/quickfix/willBecomeValue/identityBasedMember/objectAddDataModifier.kt")
+            }
+
+            @Test
+            @TestMetadata("objectGenerateToString.kt")
+            fun testObjectGenerateToString() {
+                runTest("../../../idea/tests/testData/quickfix/willBecomeValue/identityBasedMember/objectGenerateToString.kt")
+            }
+
+            @Test
+            @TestMetadata("objectNoEqualsFix.kt")
+            fun testObjectNoEqualsFix() {
+                runTest("../../../idea/tests/testData/quickfix/willBecomeValue/identityBasedMember/objectNoEqualsFix.kt")
+            }
+
+            @Test
+            @TestMetadata("objectNoGenerateAll.kt")
+            fun testObjectNoGenerateAll() {
+                runTest("../../../idea/tests/testData/quickfix/willBecomeValue/identityBasedMember/objectNoGenerateAll.kt")
+            }
+
+            @Test
+            @TestMetadata("objectWithEquals.kt")
+            fun testObjectWithEquals() {
+                runTest("../../../idea/tests/testData/quickfix/willBecomeValue/identityBasedMember/objectWithEquals.kt")
+            }
+
+            @Test
+            @TestMetadata("toStringWithEqualsMissing.kt")
+            fun testToStringWithEqualsMissing() {
+                runTest("../../../idea/tests/testData/quickfix/willBecomeValue/identityBasedMember/toStringWithEqualsMissing.kt")
             }
         }
     }

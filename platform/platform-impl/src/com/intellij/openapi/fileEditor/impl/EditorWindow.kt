@@ -93,13 +93,7 @@ class EditorWindow internal constructor(
     @JvmField
     val DATA_KEY: DataKey<EditorWindow> = DataKey.create("editorWindow")
 
-    // Metadata to support editor tab drag&drop process: initial index
-    internal val DRAG_START_INDEX_KEY: Key<Int> = KeyWithDefaultValue.create("drag start editor index", -1)
-
-    // Metadata to support an editor tab drag&drop process: hash of source container
-    internal val DRAG_START_LOCATION_HASH_KEY: Key<Int> = KeyWithDefaultValue.create("drag start editor location hash", 0)
-
-    // Metadata to support editor tab drag&drop process: initial 'pinned' state
+    /** Set only by `SplitAction` and by the split drop of a tab, for the split of a pinned tab. */
     @JvmField
     internal val DRAG_START_PINNED_KEY: Key<Boolean> = Key.create("drag start editor pinned state")
 
@@ -218,7 +212,7 @@ class EditorWindow internal constructor(
     tabbedPane.tabs.addListener(object : TabsListener {
       override fun selectionChanged(oldSelection: TabInfo?, newSelection: TabInfo?) {
         if (newSelection != null) {
-          val newFile = newSelection.`object` as VirtualFile
+          val newFile = newSelection.composite.file
           if (GeneralSettings.getInstance().isSyncOnFrameActivation) {
             VfsUtil.markDirtyAndRefresh(true, false, false, newFile)
           }
@@ -362,9 +356,8 @@ class EditorWindow internal constructor(
 
       val template = AllIcons.FileTypes.Text
       val tab = tabbedPane.insertTab(
-        file = file,
+        composite = composite,
         icon = EmptyIcon.create(template.iconWidth, template.iconHeight),
-        component = composite.component,
         tooltip = null,
         indexToInsert = indexToInsert,
         selectedEditor = composite.selectedEditor,
@@ -373,22 +366,10 @@ class EditorWindow internal constructor(
 
       watchForTabActions(composite = composite, tab = tab)
 
-      var dragStartIndex: Int? = null
-      val hash = file.getUserData(DRAG_START_LOCATION_HASH_KEY)
-      if (hash != null && System.identityHashCode(tabbedPane.tabs) == hash) {
-        dragStartIndex = file.getUserData(DRAG_START_INDEX_KEY)
+      val initialPinned = file.getUserData(DRAG_START_PINNED_KEY)
+      if (initialPinned != null) {
+        composite.isPinned = initialPinned
       }
-      if (dragStartIndex == null || dragStartIndex != -1) {
-        val initialPinned = file.getUserData(DRAG_START_PINNED_KEY)
-        if (initialPinned != null) {
-          composite.isPinned = initialPinned
-        }
-        else if (composite.isPinned) {
-          composite.isPinned = true
-        }
-      }
-      file.putUserData(DRAG_START_LOCATION_HASH_KEY, null)
-      file.putUserData(DRAG_START_INDEX_KEY, null)
       file.putUserData(DRAG_START_PINNED_KEY, null)
 
       trimToSize(fileToIgnore = file, transferFocus = false)
@@ -707,6 +688,7 @@ class EditorWindow internal constructor(
    *
    * No file-closed event is sent, and the tab is not recorded for "Reopen Closed Tab".
    * The caller must add the composite to a window again, or dispose it.
+   * The tab gets a new key when it enters a window by `setTabs`.
    * Returns the removed tab, or `null` when the composite is not in this window.
    */
   @RequiresEdt
@@ -1201,6 +1183,10 @@ private fun swapComponents(parent: JPanel, toAdd: JComponent, toRemove: JCompone
 
 internal val TabInfo.composite: EditorComposite
   get() = (component as EditorCompositePanel).composite
+
+/** The key of an editor tab. `null` for a tab that is not an editor tab. */
+internal val TabInfo.editorTabKeyImpl: EditorTabKeyImpl?
+  get() = `object` as? EditorTabKeyImpl
 
 /**
  * Removes the closed tabs of the [classLoaders] from the closed-tab history of each editor window of the [project].

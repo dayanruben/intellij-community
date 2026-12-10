@@ -242,8 +242,8 @@ internal fun KtExpression.evaluateRuntimeKaType(): KaType? {
 
 /**
  * Returns [this] type adapted for casting in a code fragment.
- * Type arguments that cannot be used in code fragment casts (see [canBeNamedInCodeFragmentCast]) are replaced
- * with star projections.
+ * Each type argument is adapted with [toNameableCodeFragmentCastType].
+ * Type arguments that cannot be used in code fragment casts are replaced with star projections.
  * The function keeps all other type arguments.
  */
 context(_: KaSession)
@@ -254,10 +254,43 @@ internal fun KaType.toCodeFragmentCastType(): KaType? {
     if (typeArguments.size != symbol.typeParameters.size) return buildClassTypeWithStarProjections(symbol)
     return typeCreator.classType(symbol) {
         for (typeArgument in typeArguments) {
-            if (typeArgument is KaTypeArgumentWithVariance && typeArgument.type.canBeNamedInCodeFragmentCast()) {
-                typeArgument(typeArgument.variance, typeArgument.type)
+            val argumentType = (typeArgument as? KaTypeArgumentWithVariance)?.type?.toNameableCodeFragmentCastType()
+            if (typeArgument is KaTypeArgumentWithVariance && argumentType != null) {
+                typeArgument(typeArgument.variance, argumentType)
             } else {
                 typeArgument(starTypeProjection())
+            }
+        }
+    }
+}
+
+/**
+ * Returns [this] type if it can be used in a cast in a code fragment (see [canBeNamedInCodeFragmentCast]).
+ * Otherwise, returns [this] type without flexible types (see [withoutFlexibleTypes]) if that type can be used.
+ * Returns `null` otherwise.
+ */
+context(_: KaSession)
+private fun KaType.toNameableCodeFragmentCastType(): KaType? {
+    if (canBeNamedInCodeFragmentCast()) return this
+    return withoutFlexibleTypes().takeIf {
+        it.canBeNamedInCodeFragmentCast()
+    }
+}
+
+/**
+ * Returns [this] type with each flexible type replaced by its lower bound, also in the nested type arguments.
+ * For example, the platform type `(Mutable)List<String!>!` becomes `MutableList<String>`.
+ */
+context(_: KaSession)
+private fun KaType.withoutFlexibleTypes(): KaType {
+    val type = lowerBoundIfFlexible()
+    if (type !is KaClassType || type.typeArguments.isEmpty()) return type
+    return typeCreator.classType(type.symbol) {
+        isMarkedNullable = type.isMarkedNullable
+        for (typeArgument in type.typeArguments) {
+            when (typeArgument) {
+                is KaStarTypeProjection -> typeArgument(typeArgument)
+                is KaTypeArgumentWithVariance -> typeArgument(typeArgument.variance, typeArgument.type.withoutFlexibleTypes())
             }
         }
     }
@@ -286,22 +319,26 @@ private fun KaType.canBeNamedInCodeFragmentCast(): Boolean =
 context(_: KaSession)
 internal fun inferRuntimeTypeArguments(runtimeType: KaType, declaredType: KaType): KaType {
     val runtimeClass = (runtimeType as? KaClassType)?.symbol as? KaClassSymbol ?: return runtimeType
-    val declaredClassType = declaredType.lowerBoundIfFlexible() as? KaClassType ?: return runtimeType
-    val declaredClass = declaredClassType.expandedSymbol ?: return runtimeType
-    val superType = (sequenceOf(runtimeClass.defaultType) + runtimeClass.defaultType.allSupertypes)
-        .map { it.lowerBoundIfFlexible() }
-        .firstOrNull { it.expandedSymbol == declaredClass } as? KaClassType ?: return runtimeType
+    val runtimeSupertypes = (sequenceOf(runtimeClass.defaultType) + runtimeClass.defaultType.allSupertypes)
+        .mapNotNull { it.lowerBoundIfFlexible() as? KaClassType }
+        .toList()
+    val declaredClassTypes = (sequenceOf(declaredType) + declaredType.allSupertypes)
+        .mapNotNull { it.lowerBoundIfFlexible() as? KaClassType }
 
-    val inferredTypes = superType.typeArguments.zip(declaredClassType.typeArguments)
-        .mapIndexedNotNull { index, (superTypeArgument, declaredTypeArgument) ->
-            if (declaredClass.typeParameters.getOrNull(index)?.variance != Variance.INVARIANT) return@mapIndexedNotNull null
+    val inferredTypes = mutableMapOf<Name, KaType>()
+    for (declaredClassType in declaredClassTypes) {
+        val declaredClass = declaredClassType.expandedSymbol ?: continue
+        val superType = runtimeSupertypes.firstOrNull { it.expandedSymbol == declaredClass } ?: continue
+        superType.typeArguments.zip(declaredClassType.typeArguments).forEachIndexed { index, (superTypeArgument, declaredTypeArgument) ->
+            if (declaredClass.typeParameters.getOrNull(index)?.variance != Variance.INVARIANT) return@forEachIndexed
             val parameterType = superTypeArgument.type?.lowerBoundIfFlexible() as? KaTypeParameterType
-            if (parameterType == null || parameterType.isMarkedNullable) return@mapIndexedNotNull null
+            if (parameterType == null || parameterType.isMarkedNullable) return@forEachIndexed
             val declaredArgumentType = (declaredTypeArgument as? KaTypeArgumentWithVariance)
                 ?.takeIf { it.variance == Variance.INVARIANT }
-                ?.type ?: return@mapIndexedNotNull null
-            parameterType.name to declaredArgumentType
-        }.toMap()
+                ?.type ?: return@forEachIndexed
+            inferredTypes.putIfAbsent(parameterType.name, declaredArgumentType)
+        }
+    }
     if (inferredTypes.isEmpty()) return runtimeType
 
     return typeCreator.classType(runtimeClass) {

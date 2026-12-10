@@ -27,6 +27,7 @@ intellij.platform.testFramework.tests.smoke
 intellij.platform.tests.lowLevelPerformance
 intellij.platform.tests.wslPyEnv
 intellij.platform.tests.editorStress
+intellij.platform.tests.eelLocalApi
 intellij.platform.tests.wsl
 intellij.platform.vcs.impl.shared.tests
 intellij.platform.vcs.impl.tests
@@ -219,6 +220,7 @@ intellij.mcpserver.tests
 intellij.mcpserver.toolsets.skills.tests
 intellij.mermaid.tests
 intellij.notebooks.visualization.tests
+intellij.performanceTesting.remoteDriver.tests
 intellij.performanceTesting.tests
 intellij.performanceTesting.ui.tests
 intellij.platform.analysis.impl.tests
@@ -478,7 +480,9 @@ intellij.kotlin.base.scripting.main.kts.tests
 intellij.kotlin.codeInsight.structuralSearch.tests
 intellij.kotlin.gradle.codeInsight.groovy.tests
 intellij.tasks.tests.integration
+intellij.junit.rt.tests
 intellij.junit.rt.tests.integration
+intellij.testng.rt.tests.ideaTestFrameworks
 intellij.javaee.appServers.tomcat.tests
 intellij.kotlin.compilerReferenceIndex.tests.gradle
 intellij.kotlin.gradle.java.tests

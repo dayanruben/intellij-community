@@ -11,7 +11,10 @@ import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.CustomShortcutSet
 import com.intellij.openapi.actionSystem.IdeActions
+import com.intellij.openapi.fileEditor.impl.EditorTabKeyImpl
 import com.intellij.openapi.fileEditor.impl.EditorWindow
+import com.intellij.openapi.fileEditor.impl.composite
+import com.intellij.openapi.fileEditor.impl.editorTabKeyImpl
 import com.intellij.openapi.keymap.KeymapUtil
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.ui.ShadowAction
@@ -28,6 +31,7 @@ import com.intellij.ui.ComponentUtil
 import com.intellij.ui.ExperimentalUI
 import com.intellij.ui.paint.useCopy
 import com.intellij.ui.scale.JBUIScale
+import com.intellij.ui.tabs.TabInfo
 import com.intellij.ui.tabs.impl.JBEditorTabs
 import com.intellij.ui.tabs.impl.MorePopupAware
 import com.intellij.ui.tabs.impl.TabLabel
@@ -54,10 +58,16 @@ val ALWAYS_SHOW_MODIFIED_MARKER: Key<Boolean> = Key.create("editor.tab.always.sh
 @ApiStatus.Internal
 class CloseTab(
   component: JComponent,
-  private val file: VirtualFile,
-  private val editorWindow: EditorWindow,
+  private val tab: TabInfo,
   parentDisposable: Disposable,
 ) : AnAction(), DumbAware {
+  /** The key of [tab] now. A tab that enters another window gets a new key, so each use reads the key again. */
+  private val key: EditorTabKeyImpl
+    get() = checkNotNull(tab.editorTabKeyImpl) { "The tab is no editor tab: $tab" }
+
+  /** The window that shows [tab] now. */
+  private val editorWindow: EditorWindow
+    get() = key.window
 
   init {
     ShadowAction(this, IdeActions.ACTION_CLOSE, component, parentDisposable)
@@ -90,11 +100,11 @@ class CloseTab(
     }
   }
 
-  private fun isPinned() = editorWindow.isFilePinned(file)
+  private fun isPinned() = tab.composite.isPinned
 
-  private fun isAlwaysModified() = file.getUserData(ALWAYS_SHOW_MODIFIED_MARKER) == true
+  private fun isAlwaysModified() = tab.composite.file.getUserData(ALWAYS_SHOW_MODIFIED_MARKER) == true
 
-  private fun isModified() = isAlwaysModified() || UISettings.getInstance().markModifiedTabsWithAsterisk && editorWindow.getComposite(file)?.isModified == true
+  private fun isModified() = isAlwaysModified() || UISettings.getInstance().markModifiedTabsWithAsterisk && tab.composite.isModified
 
   /**
    * Whether to restrict the user to close the tab or not.
@@ -110,16 +120,23 @@ class CloseTab(
 
     if (isPinned() && e.place == ActionPlaces.EDITOR_TAB) {
       if (Registry.`is`("ide.editor.tabs.interactive.pin.button")) {
-        editorWindow.setFilePinned(file = file, pinned = false)
+        key.setPinned(false)
         ComponentUtil.getParentOfType(TabLabel::class.java, e.inputEvent?.component)?.updateTabActions()
       }
       return
     }
 
+    if (ActionPlaces.EDITOR_TAB == e.place && !isAltClick(e)) {
+      key.close()
+      closeMorePopup(e)
+      return
+    }
+
+    val file = tab.composite.file
     val fileEditorManager = editorWindow.manager
     val window = if (ActionPlaces.EDITOR_TAB == e.place) editorWindow else fileEditorManager.currentWindow
     if (window != null) {
-      if (e.inputEvent is MouseEvent && BitUtil.isSet(e.inputEvent!!.modifiersEx, InputEvent.ALT_DOWN_MASK)) {
+      if (isAltClick(e)) {
         val filesToClose = window.fileList.mapNotNull { candidateFile ->
           if (candidateFile != file && !window.isFilePinned(candidateFile)) {
             window.getComposite(candidateFile)?.let { Pair.create(it, window) }
@@ -135,6 +152,15 @@ class CloseTab(
       }
     }
 
+    closeMorePopup(e)
+  }
+
+  private fun isAltClick(e: AnActionEvent): Boolean {
+    val inputEvent = e.inputEvent
+    return inputEvent is MouseEvent && BitUtil.isSet(inputEvent.modifiersEx, InputEvent.ALT_DOWN_MASK)
+  }
+
+  private fun closeMorePopup(e: AnActionEvent) {
     (editorWindow.tabbedPane.tabs as MorePopupAware).let {
       val popup = PopupUtil.getPopupContainerFor(e.inputEvent?.component)
       if (popup != null) {

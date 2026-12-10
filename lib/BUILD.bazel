@@ -577,107 +577,107 @@ jvm_import(
 )
 
 copy_file(
-    name = "org.apache.lucene/lucene-codecs-10.5.0.jar_copy",
-    src = "@org_apache_lucene-lucene-codecs-10_5_0_http//file",
-    out = "org.apache.lucene/lucene-codecs-10.5.0.jar",
+    name = "org.apache.lucene/lucene-codecs-10.6.1.jar_copy",
+    src = "@org_apache_lucene-lucene-codecs-10_6_1_http//file",
+    out = "org.apache.lucene/lucene-codecs-10.6.1.jar",
     allow_symlink = True,
     visibility = ["//visibility:public"],
 )
 
 jvm_import(
     name = "built_in_help-lucene-codecs",
-    jar = "@org_apache_lucene-lucene-codecs-10_5_0_http//file",
-    source_jar = "@org_apache_lucene-lucene-codecs-10_5_0-sources_http//file",
+    jar = "@org_apache_lucene-lucene-codecs-10_6_1_http//file",
+    source_jar = "@org_apache_lucene-lucene-codecs-10_6_1-sources_http//file",
     visibility = ["//visibility:public"],
 )
 
 copy_file(
-    name = "org.apache.lucene/lucene-highlighter-10.5.0.jar_copy",
-    src = "@org_apache_lucene-lucene-highlighter-10_5_0_http//file",
-    out = "org.apache.lucene/lucene-highlighter-10.5.0.jar",
+    name = "org.apache.lucene/lucene-highlighter-10.6.1.jar_copy",
+    src = "@org_apache_lucene-lucene-highlighter-10_6_1_http//file",
+    out = "org.apache.lucene/lucene-highlighter-10.6.1.jar",
     allow_symlink = True,
     visibility = ["//visibility:public"],
 )
 
 jvm_import(
     name = "built_in_help-lucene-highlighter",
-    jar = "@org_apache_lucene-lucene-highlighter-10_5_0_http//file",
-    source_jar = "@org_apache_lucene-lucene-highlighter-10_5_0-sources_http//file",
+    jar = "@org_apache_lucene-lucene-highlighter-10_6_1_http//file",
+    source_jar = "@org_apache_lucene-lucene-highlighter-10_6_1-sources_http//file",
     visibility = ["//visibility:public"],
 )
 
 copy_file(
-    name = "org.apache.lucene/lucene-memory-10.5.0.jar_copy",
-    src = "@org_apache_lucene-lucene-memory-10_5_0_http//file",
-    out = "org.apache.lucene/lucene-memory-10.5.0.jar",
+    name = "org.apache.lucene/lucene-memory-10.6.1.jar_copy",
+    src = "@org_apache_lucene-lucene-memory-10_6_1_http//file",
+    out = "org.apache.lucene/lucene-memory-10.6.1.jar",
     allow_symlink = True,
     visibility = ["//visibility:public"],
 )
 
 jvm_import(
     name = "built_in_help-lucene-memory",
-    jar = "@org_apache_lucene-lucene-memory-10_5_0_http//file",
-    source_jar = "@org_apache_lucene-lucene-memory-10_5_0-sources_http//file",
+    jar = "@org_apache_lucene-lucene-memory-10_6_1_http//file",
+    source_jar = "@org_apache_lucene-lucene-memory-10_6_1-sources_http//file",
     visibility = ["//visibility:public"],
 )
 
 copy_file(
-    name = "org.apache.lucene/lucene-queries-10.5.0.jar_copy",
-    src = "@org_apache_lucene-lucene-queries-10_5_0_http//file",
-    out = "org.apache.lucene/lucene-queries-10.5.0.jar",
+    name = "org.apache.lucene/lucene-queries-10.6.1.jar_copy",
+    src = "@org_apache_lucene-lucene-queries-10_6_1_http//file",
+    out = "org.apache.lucene/lucene-queries-10.6.1.jar",
     allow_symlink = True,
     visibility = ["//visibility:public"],
 )
 
 jvm_import(
     name = "built_in_help-lucene-queries",
-    jar = "@org_apache_lucene-lucene-queries-10_5_0_http//file",
-    source_jar = "@org_apache_lucene-lucene-queries-10_5_0-sources_http//file",
+    jar = "@org_apache_lucene-lucene-queries-10_6_1_http//file",
+    source_jar = "@org_apache_lucene-lucene-queries-10_6_1-sources_http//file",
     visibility = ["//visibility:public"],
 )
 
 copy_file(
-    name = "org.apache.lucene/lucene-queryparser-10.5.0.jar_copy",
-    src = "@org_apache_lucene-lucene-queryparser-10_5_0_http//file",
-    out = "org.apache.lucene/lucene-queryparser-10.5.0.jar",
+    name = "org.apache.lucene/lucene-queryparser-10.6.1.jar_copy",
+    src = "@org_apache_lucene-lucene-queryparser-10_6_1_http//file",
+    out = "org.apache.lucene/lucene-queryparser-10.6.1.jar",
     allow_symlink = True,
     visibility = ["//visibility:public"],
 )
 
 jvm_import(
     name = "built_in_help-lucene-queryparser",
-    jar = "@org_apache_lucene-lucene-queryparser-10_5_0_http//file",
-    source_jar = "@org_apache_lucene-lucene-queryparser-10_5_0-sources_http//file",
+    jar = "@org_apache_lucene-lucene-queryparser-10_6_1_http//file",
+    source_jar = "@org_apache_lucene-lucene-queryparser-10_6_1-sources_http//file",
     visibility = ["//visibility:public"],
 )
 
 copy_file(
-    name = "org.apache.lucene/lucene-sandbox-10.5.0.jar_copy",
-    src = "@org_apache_lucene-lucene-sandbox-10_5_0_http//file",
-    out = "org.apache.lucene/lucene-sandbox-10.5.0.jar",
+    name = "org.apache.lucene/lucene-sandbox-10.6.1.jar_copy",
+    src = "@org_apache_lucene-lucene-sandbox-10_6_1_http//file",
+    out = "org.apache.lucene/lucene-sandbox-10.6.1.jar",
     allow_symlink = True,
     visibility = ["//visibility:public"],
 )
 
 jvm_import(
     name = "built_in_help-lucene-sandbox",
-    jar = "@org_apache_lucene-lucene-sandbox-10_5_0_http//file",
-    source_jar = "@org_apache_lucene-lucene-sandbox-10_5_0-sources_http//file",
+    jar = "@org_apache_lucene-lucene-sandbox-10_6_1_http//file",
+    source_jar = "@org_apache_lucene-lucene-sandbox-10_6_1-sources_http//file",
     visibility = ["//visibility:public"],
 )
 
 copy_file(
-    name = "org.apache.lucene/lucene-suggest-10.5.0.jar_copy",
-    src = "@org_apache_lucene-lucene-suggest-10_5_0_http//file",
-    out = "org.apache.lucene/lucene-suggest-10.5.0.jar",
+    name = "org.apache.lucene/lucene-suggest-10.6.1.jar_copy",
+    src = "@org_apache_lucene-lucene-suggest-10_6_1_http//file",
+    out = "org.apache.lucene/lucene-suggest-10.6.1.jar",
     allow_symlink = True,
     visibility = ["//visibility:public"],
 )
 
 jvm_import(
     name = "built_in_help-lucene-suggest",
-    jar = "@org_apache_lucene-lucene-suggest-10_5_0_http//file",
-    source_jar = "@org_apache_lucene-lucene-suggest-10_5_0-sources_http//file",
+    jar = "@org_apache_lucene-lucene-suggest-10_6_1_http//file",
+    source_jar = "@org_apache_lucene-lucene-suggest-10_6_1-sources_http//file",
     visibility = ["//visibility:public"],
 )
 
@@ -1570,6 +1570,74 @@ jvm_import(
     name = "org_opentest4j-opentest4j-1_2_0_http_import",
     jar = "@org_opentest4j-opentest4j-1_2_0_http//file",
     source_jar = "@org_opentest4j-opentest4j-1_2_0-sources_http//file",
+)
+
+copy_file(
+    name = "org.clojure/clojure-1.10.1.jar_copy",
+    src = "@org_clojure-clojure-1_10_1_http//file",
+    out = "org.clojure/clojure-1.10.1.jar",
+    allow_symlink = True,
+    visibility = ["//visibility:public"],
+)
+
+copy_file(
+    name = "org.clojure/spec.alpha-0.2.176.jar_copy",
+    src = "@org_clojure-spec_alpha-0_2_176_http//file",
+    out = "org.clojure/spec.alpha-0.2.176.jar",
+    allow_symlink = True,
+    visibility = ["//visibility:public"],
+)
+
+copy_file(
+    name = "org.clojure/core.specs.alpha-0.2.44.jar_copy",
+    src = "@org_clojure-core_specs_alpha-0_2_44_http//file",
+    out = "org.clojure/core.specs.alpha-0.2.44.jar",
+    allow_symlink = True,
+    visibility = ["//visibility:public"],
+)
+
+java_library(
+    name = "fleet-andel-test-org-clojure-clojure-1-10-1",
+    visibility = ["//visibility:public"],
+    exports = [
+        # do not sort,
+        ":org_clojure-clojure-1_10_1_http_import",
+        ":org_clojure-spec_alpha-0_2_176_http_import",
+        ":org_clojure-core_specs_alpha-0_2_44_http_import",
+    ],
+)
+
+jvm_import(
+    name = "org_clojure-clojure-1_10_1_http_import",
+    jar = "@org_clojure-clojure-1_10_1_http//file",
+    source_jar = "@org_clojure-clojure-1_10_1-sources_http//file",
+)
+
+jvm_import(
+    name = "org_clojure-spec_alpha-0_2_176_http_import",
+    jar = "@org_clojure-spec_alpha-0_2_176_http//file",
+    source_jar = "@org_clojure-spec_alpha-0_2_176-sources_http//file",
+)
+
+jvm_import(
+    name = "org_clojure-core_specs_alpha-0_2_44_http_import",
+    jar = "@org_clojure-core_specs_alpha-0_2_44_http//file",
+    source_jar = "@org_clojure-core_specs_alpha-0_2_44-sources_http//file",
+)
+
+copy_file(
+    name = "org.clojure/test.check-0.9.0.jar_copy",
+    src = "@org_clojure-test_check-0_9_0_http//file",
+    out = "org.clojure/test.check-0.9.0.jar",
+    allow_symlink = True,
+    visibility = ["//visibility:public"],
+)
+
+jvm_import(
+    name = "fleet-andel-test-org-clojure-test-check-0-9-0",
+    jar = "@org_clojure-test_check-0_9_0_http//file",
+    source_jar = "@org_clojure-test_check-0_9_0-sources_http//file",
+    visibility = ["//visibility:public"],
 )
 
 copy_file(
@@ -2524,6 +2592,21 @@ jvm_import(
     name = "ch_qos_logback-logback-core-1_3_14_http_import",
     jar = "@ch_qos_logback-logback-core-1_3_14_http//file",
     source_jar = "@ch_qos_logback-logback-core-1_3_14-sources_http//file",
+)
+
+copy_file(
+    name = "org.quicktheories/quicktheories-0.26.jar_copy",
+    src = "@org_quicktheories-quicktheories-0_26_http//file",
+    out = "org.quicktheories/quicktheories-0.26.jar",
+    allow_symlink = True,
+    visibility = ["//visibility:public"],
+)
+
+jvm_import(
+    name = "fleet-org-quicktheories-quicktheories",
+    jar = "@org_quicktheories-quicktheories-0_26_http//file",
+    source_jar = "@org_quicktheories-quicktheories-0_26-sources_http//file",
+    visibility = ["//visibility:public"],
 )
 
 copy_file(
@@ -4360,17 +4443,17 @@ jvm_import(
 )
 
 copy_file(
-    name = "org.jetbrains.intellij.deps/jb-jdi-2.50.jar_copy",
-    src = "@org_jetbrains_intellij_deps-jb-jdi-2_50_http//file",
-    out = "org.jetbrains.intellij.deps/jb-jdi-2.50.jar",
+    name = "org.jetbrains.intellij.deps/jb-jdi-3.1.jar_copy",
+    src = "@org_jetbrains_intellij_deps-jb-jdi-3_1_http//file",
+    out = "org.jetbrains.intellij.deps/jb-jdi-3.1.jar",
     allow_symlink = True,
     visibility = ["//visibility:public"],
 )
 
 jvm_import(
     name = "java-debugger-libraries-jb-jdi-jb-jdi",
-    jar = "@org_jetbrains_intellij_deps-jb-jdi-2_50_http//file",
-    source_jar = "@org_jetbrains_intellij_deps-jb-jdi-2_50-sources_http//file",
+    jar = "@org_jetbrains_intellij_deps-jb-jdi-3_1_http//file",
+    source_jar = "@org_jetbrains_intellij_deps-jb-jdi-3_1-sources_http//file",
     visibility = ["//visibility:public"],
 )
 
@@ -12419,32 +12502,32 @@ jvm_import(
 )
 
 copy_file(
-    name = "org.apache.lucene/lucene-analysis-common-10.5.1.jar_copy",
-    src = "@org_apache_lucene-lucene-analysis-common-10_5_1_http//file",
-    out = "org.apache.lucene/lucene-analysis-common-10.5.1.jar",
+    name = "org.apache.lucene/lucene-analysis-common-10.6.1.jar_copy",
+    src = "@org_apache_lucene-lucene-analysis-common-10_6_1_http//file",
+    out = "org.apache.lucene/lucene-analysis-common-10.6.1.jar",
     allow_symlink = True,
     visibility = ["//visibility:public"],
 )
 
 jvm_import(
     name = "libraries-lucene-common-lucene-analysis-common",
-    jar = "@org_apache_lucene-lucene-analysis-common-10_5_1_http//file",
-    source_jar = "@org_apache_lucene-lucene-analysis-common-10_5_1-sources_http//file",
+    jar = "@org_apache_lucene-lucene-analysis-common-10_6_1_http//file",
+    source_jar = "@org_apache_lucene-lucene-analysis-common-10_6_1-sources_http//file",
     visibility = ["//visibility:public"],
 )
 
 copy_file(
-    name = "org.apache.lucene/lucene-core-10.5.1.jar_copy",
-    src = "@org_apache_lucene-lucene-core-10_5_1_http//file",
-    out = "org.apache.lucene/lucene-core-10.5.1.jar",
+    name = "org.apache.lucene/lucene-core-10.6.1.jar_copy",
+    src = "@org_apache_lucene-lucene-core-10_6_1_http//file",
+    out = "org.apache.lucene/lucene-core-10.6.1.jar",
     allow_symlink = True,
     visibility = ["//visibility:public"],
 )
 
 jvm_import(
     name = "libraries-lucene-common-lucene-core",
-    jar = "@org_apache_lucene-lucene-core-10_5_1_http//file",
-    source_jar = "@org_apache_lucene-lucene-core-10_5_1-sources_http//file",
+    jar = "@org_apache_lucene-lucene-core-10_6_1_http//file",
+    source_jar = "@org_apache_lucene-lucene-core-10_6_1-sources_http//file",
     visibility = ["//visibility:public"],
 )
 

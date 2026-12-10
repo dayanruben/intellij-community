@@ -1,7 +1,22 @@
 // Copyright 2000-2026 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 
-use super::{Case, junit_report, root_of, xml_text};
+use super::{Case, clone_message, junit_report, root_of, xml_text};
+use crate::change::Change;
+use crate::clones::{Clone, Place};
 use std::path::{Path, PathBuf};
+
+/// The cases as (name, failure) pairs, which a test of a check compares whole.
+pub(crate) fn pairs(cases: Vec<Case>) -> Vec<(String, Option<String>)> {
+    cases.into_iter().map(|case| (case.name, case.failure)).collect()
+}
+
+pub(crate) fn passed(name: &str) -> (String, Option<String>) {
+    (name.to_owned(), None)
+}
+
+pub(crate) fn failed(name: &str, failure: &str) -> (String, Option<String>) {
+    (name.to_owned(), Some(failure.to_owned()))
+}
 
 #[test]
 fn the_root_is_the_resolved_path_without_the_repository_path() {
@@ -37,10 +52,67 @@ a.rs:1-5 ~ b.rs:2-6</failure>
   </testsuite>
 </testsuites>
 "#;
-    assert_eq!(junit_report("a.B", &cases), expected);
+    assert_eq!(junit_report("a.B", "a.B", &cases), expected);
+}
+
+#[test]
+fn the_report_can_name_the_suite_apart_from_the_class() {
+    let cases = [Case {
+        name: "answer_is_complete".to_owned(),
+        failure: None,
+    }];
+    let report = junit_report("//plugins/air:air-code-rules_test", "code_rules", &cases);
+    assert!(
+        report.contains(
+            "  <testsuite name=\"//plugins/air:air-code-rules_test\" tests=\"1\" failures=\"0\">\n    \
+             <testcase classname=\"code_rules\" name=\"answer_is_complete\"/>\n"
+        ),
+        "{report}"
+    );
 }
 
 #[test]
 fn xml_text_escapes_markup_and_drops_control_characters() {
     assert_eq!(xml_text("a<b>&\"c'\u{1b}[0m\td"), "a&lt;b&gt;&amp;&quot;c&apos;[0m\td");
+}
+
+fn clone(first: (&str, u32, u32), second: (&str, u32, u32)) -> Clone {
+    let place = |(path, start, end): (&str, u32, u32)| Place {
+        path: path.to_owned(),
+        start,
+        end,
+    };
+    Clone {
+        first: place(first),
+        second: place(second),
+    }
+}
+
+fn clones() -> Vec<Clone> {
+    vec![clone(("a.kt", 1, 9), ("b.kt", 20, 28)), clone(("c.kt", 1, 9), ("a.kt", 40, 48))]
+}
+
+#[test]
+fn without_a_change_each_clone_fails_the_check() {
+    assert_eq!(
+        clone_message(clones(), None, "See the guide.").as_deref(),
+        Some(
+            "jscpd found 2 copy-paste clones. Remove each one by an extraction. See the guide.\na.kt:1-9 ~ b.kt:20-28\nc.kt:1-9 ~ a.kt:40-48"
+        )
+    );
+}
+
+#[test]
+fn with_a_change_only_a_clone_with_a_changed_line_fails_the_check() {
+    let diff = "+++ a.kt\n@@ -44 +44 @@\n+x\n";
+    let change = Change::read("abc".to_owned(), diff, "");
+    assert_eq!(
+        clone_message(clones(), Some(&change), "").as_deref(),
+        Some(
+            "jscpd found 1 copy-paste clones with a line of the change since abc. Remove each one by an extraction.\n\
+             c.kt:1-9 ~ a.kt:40-48\n1 more clones have no line of the change. The check without --changed lists them."
+        )
+    );
+    let elsewhere = Change::read("abc".to_owned(), "+++ d.kt\n@@ -1 +1 @@\n+x\n", "");
+    assert_eq!(clone_message(clones(), Some(&elsewhere), ""), None);
 }

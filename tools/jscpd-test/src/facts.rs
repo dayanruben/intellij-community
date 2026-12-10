@@ -5,7 +5,8 @@
 //! of the system. A system without the file gets the defaults.
 //!
 //! ```json
-//! {"guide": "See …", "unusedGuide": "See …", "unusedScopes": [".", "!**/generated/**"]}
+//! {"guide": "See …", "unusedGuide": "See …", "unusedScopes": [".", "!**/generated/**"], "unusedLanguages": ["kotlin"],
+//!  "checkGuide": "See …", "checkLanguages": ["rust"], "index": {"closure": "plugins/air/"}}
 //! ```
 
 use serde::Deserialize;
@@ -27,6 +28,28 @@ pub(crate) struct Facts {
     pub(crate) unused_guide: String,
     /// The scope entries of the unused check, relative to the directory of the system, or patterns of accio.
     pub(crate) unused_scopes: Vec<String>,
+    /// The languages whose declarations the unused check reads, as `accio unused --lang` names them. Empty: every
+    /// language. The check reads the `.properties` keys and the image variants under any list.
+    pub(crate) unused_languages: Vec<String>,
+    /// One sentence that a failure of the accio check prints, such as the guide to the rules of `.accio/rules.toml`.
+    pub(crate) check_guide: String,
+    /// The languages of the files that the rules of the accio check read under the system, as `accio unused --lang`
+    /// names them. Empty: every language. Only the gate of the prebuilt index reads the list, see [`Self::index_gate`].
+    pub(crate) check_languages: Vec<String>,
+    /// The accio index that CI builds for the system, see the `index` module.
+    pub(crate) index: IndexFacts,
+}
+
+/// The accio index of a system on CI: `code-gates.cmd <system> --index` builds it, and a test with
+/// `ACCIO_GATE_INDEX=prebuilt` reads it.
+#[derive(Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct IndexFacts {
+    /// The value of `ACCIO_CLOSURE`: the directories of the index, relative to the checkout root and separated by a
+    /// comma, such as `plugins/air/`. accio then indexes those directories, the modules that they compile against and
+    /// the modules that use them. Empty: the index of the whole checkout. A closure also gets the gate of
+    /// [`Facts::index_gate`].
+    pub(crate) closure: String,
 }
 
 impl Default for Facts {
@@ -35,6 +58,10 @@ impl Default for Facts {
             guide: String::new(),
             unused_guide: String::new(),
             unused_scopes: vec![".".to_owned()],
+            unused_languages: Vec::new(),
+            check_guide: String::new(),
+            check_languages: Vec::new(),
+            index: IndexFacts::default(),
         }
     }
 }
@@ -54,6 +81,29 @@ impl Facts {
 
     pub(crate) fn parse(text: &str) -> serde_json::Result<Self> {
         serde_json::from_str(text)
+    }
+
+    /// The value of `ACCIO_GATE` of the prebuilt index: the queries that the accio checks of the runner ask, `check` of
+    /// [`Self::check_languages`] and `unused` of [`Self::unused_languages`], such as
+    /// `check:java,rust unused:kotlin,java,rust`. A query without a language reads every language. accio then indexes
+    /// only the files that those queries read, and it refuses every other query of the index. Empty without a closure,
+    /// because a gate shapes only a closure index.
+    pub(crate) fn index_gate(&self) -> String {
+        if self.index.closure.is_empty() {
+            return String::new();
+        }
+        let query = |name: &str, languages: &[String]| {
+            if languages.is_empty() {
+                name.to_owned()
+            } else {
+                format!("{name}:{}", languages.join(","))
+            }
+        };
+        format!(
+            "{} {}",
+            query("check", &self.check_languages),
+            query("unused", &self.unused_languages)
+        )
     }
 }
 

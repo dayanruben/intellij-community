@@ -1,0 +1,273 @@
+---
+name: Plugin Bundles
+description: Behavior of plugin bundles in the Plugin Manager.
+targets:
+  - ../../src/com/intellij/ide/plugins/PluginBundleDescriptor.kt
+  - ../../src/com/intellij/ide/plugins/PluginBundleDescriptorFile.kt
+  - ../../src/com/intellij/ide/plugins/PluginBundleDescriptorReader.kt
+  - ../../src/com/intellij/ide/plugins/PluginBundleInstallPlanner.kt
+  - ../../src/com/intellij/ide/plugins/PluginBundleInstallSources.kt
+  - ../../src/com/intellij/ide/plugins/PluginBundleRegistry.kt
+  - ../../src/com/intellij/ide/plugins/PluginBundleRepository.kt
+  - ../../src/com/intellij/ide/plugins/PluginBundleUpdateSources.kt
+  - ../../src/com/intellij/ide/plugins/UnifiedPluginBundleSource.kt
+  - ../../src/com/intellij/ide/plugins/UnifiedPluginsPageFeature.kt
+  - ../../src/com/intellij/ide/plugins/UnifiedPluginsPageSession.kt
+  - ../../src/com/intellij/ide/plugins/RepositoryHelper.java
+  - ../../src/com/intellij/ide/plugins/marketplace/MarketplaceRequests.kt
+  - ../../src/com/intellij/ide/plugins/marketplace/RepositoryContentHandler.java
+  - ../../src/com/intellij/ide/plugins/unified/PluginBundleInstallDialog.kt
+  - ../../src/com/intellij/ide/plugins/unified/PluginBundleReviewUi.kt
+  - ../../src/com/intellij/ide/plugins/unified/PluginBundleUninstallDialog.kt
+  - ../../src/com/intellij/ide/plugins/unified/UnifiedPluginBundleActions.kt
+  - ../../src/com/intellij/ide/plugins/unified/UnifiedPluginBundleView.kt
+  - ../../src/com/intellij/ide/plugins/unified/UnifiedPluginsPageView.kt
+  - ../../testSrc/com/intellij/ide/plugins/PluginBundleDescriptorReaderTest.kt
+  - ../../testSrc/com/intellij/ide/plugins/PluginBundleInstallPlannerTest.kt
+  - ../../testSrc/com/intellij/ide/plugins/PluginBundleRegistryTest.kt
+  - ../../testSrc/com/intellij/ide/plugins/PluginBundleRepositoryTest.kt
+  - ../../testSrc/com/intellij/ide/plugins/PluginBundleUpdateSourcesTest.kt
+  - ../../testSrc/com/intellij/ide/plugins/UnifiedPluginsPageFeatureTest.kt
+  - ../../testSrc/com/intellij/ide/plugins/UnifiedPluginsPageSessionTest.kt
+  - ../../testSrc/com/intellij/ide/plugins/unified/UnifiedPluginsPageRealRowsTest.kt
+---
+
+# Plugin Bundles
+
+Status: Active
+
+## Purpose
+
+Plugin bundles describe named sets of plugins for the Plugin Manager.
+
+## Scope
+
+This specification covers bundle descriptors, repository discovery, browsing, installation, and uninstallation.
+
+## Descriptor
+
+A JSON descriptor carries the identity, presentation, and plugin entries of one bundle.
+
+### Fields
+
+- The descriptor requires nonblank `id`, `name`, `vendor`, and `version` strings. It requires a `description` string.
+- The `id` must match `[A-Za-z0-9_.-]+`. The ID identifies the bundle across sources.
+- The `included` and `recommended` fields each contain a list of plugin ID strings. The reader treats an omitted list as empty.
+- The `icon`, `productCode`, and `replaces` fields can be omitted. If present, the icon contains nonempty image data in a data URL.
+  [@test] ../../testSrc/com/intellij/ide/plugins/PluginBundleDescriptorReaderTest.kt (
+    `reads the Go bundle descriptor`;
+    `validates the bundle ID pattern`;
+    `defaults omitted optional fields`;
+    `accepts explicit empty plugin lists`
+  )
+
+### Build Compatibility
+
+- The `since` and `until` strings define inclusive bounds using plugin build numbers. Each omitted bound leaves that end open.
+- An upper bound such as `271.*` includes snapshot builds of that baseline. The reader normalizes legacy upper bounds such as `271.9999` as the plugin repository reader does.
+  [@test] ../../testSrc/com/intellij/ide/plugins/PluginBundleDescriptorReaderTest.kt (
+    `defaults omitted optional fields`;
+    `checks inclusive plugin build bounds`;
+    `normalizes legacy repository upper bounds`
+  )
+
+### Validation
+
+- The reader rejects malformed JSON, missing required fields, incorrect field types, and malformed or reversed build ranges.
+- Each plugin ID must contain text. Each ID can appear once across the two entry lists.
+- The reader rejects an invalid icon data URL.
+- Validation errors for fields include the field name. Errors for list entries include the entry index.
+  [@test] ../../testSrc/com/intellij/ide/plugins/PluginBundleDescriptorReaderTest.kt (
+    `rejects malformed JSON and invalid descriptor fields`;
+    `rejects duplicate plugin entries`;
+    `rejects invalid embedded icons`
+  )
+
+## Custom Repositories
+
+### Repository Index
+
+- List each `<bundle>` as a direct child of `<plugin-repository>`. Require nonblank `id`, `name`, `vendor`, `version`, and `download-url` attributes.
+- Apply the same ID pattern as in the JSON descriptor.
+- The `since-build`, `until-build`, and `replaces` attributes are optional. The build bounds follow the descriptor rules.
+- List plugin IDs in direct `<included-plugin id="…"/>` and `<recommended-plugin id="…"/>` children. The reader preserves their order and treats an omitted list as empty.
+- Load the plugin list and bundle records from one XML response in one pass. The caller selects the part it needs.
+- The plugin-only API returns plugin entries from mixed XML and an empty list from a repository with only bundle entries.
+  [@test] ../../testSrc/com/intellij/ide/plugins/PluginBundleRepositoryTest.kt (
+    `returns plugins and bundles from a mixed repository`;
+    `selects the latest compatible version for each bundle ID`;
+    `reports invalid bundle records and continues reading`;
+    `resolves descriptor links from the configured repository URL`
+  )
+
+### Discovery
+
+- Select the latest compatible version of each bundle ID in one repository. Compare versions as the plugin reader does.
+- Report invalid bundle records with their record number. Continue reading the other records. Each plugin ID can appear once across the two entry lists.
+  [@test] ../../testSrc/com/intellij/ide/plugins/PluginBundleRepositoryTest.kt (
+    `selects the latest compatible version for each bundle ID`;
+    `reports invalid bundle records and continues reading`
+  )
+
+- Resolve relative `download-url` links against the configured XML URL, including when the XML request redirects.
+- Accept absolute links and local `file:` repositories.
+- Keep the configured XML URL as the bundle source.
+  [@test] ../../testSrc/com/intellij/ide/plugins/PluginBundleRepositoryTest.kt (
+    `selects the latest compatible version for each bundle ID`;
+    `loads a descriptor on demand from a local repository`;
+    `resolves descriptor links from the configured repository URL`
+  )
+
+### Descriptor Retrieval
+
+- Fetch the linked JSON when a caller requests the descriptor. Read the description, icon, and product code from the JSON.
+- Reject invalid JSON and descriptors that fail validation. Require matching IDs, versions, normalized build bounds, and ordered plugin lists.
+  [@test] ../../testSrc/com/intellij/ide/plugins/PluginBundleRepositoryTest.kt (
+    `loads a descriptor on demand from a local repository`;
+    `rejects invalid descriptors and mismatches with repository records`
+  )
+
+## Installed Bundles
+
+- Store the downloaded descriptor as `{config}/plugin-bundles/<bundle-id>.json`. Preserve the original bytes.
+- Look up installed records by ID. Keep records across restarts and outside their build range.
+  [@test] ../../testSrc/com/intellij/ide/plugins/PluginBundleRegistryTest.kt (
+    `restores the downloaded descriptor file byte for byte across restarts`
+  )
+
+- Register a bundle only when its ID has no installed record.
+- Replace or remove a record only when its ID matches the request.
+- Publish each record atomically. Keep the previously published record if a replacement fails.
+- List an empty registry before its first registration. Ignore unfinished writes and skip invalid records when listing. Report an error on direct lookup of an invalid record.
+  [@test] ../../testSrc/com/intellij/ide/plugins/PluginBundleRegistryTest.kt (
+    `returns an empty registry before first registration`;
+    `requires explicit replacement for an installed bundle`;
+    `concurrent registrations publish one record`;
+    `lists valid records when a write is interrupted or a record is damaged`
+  )
+
+- Store the configured repository URL, including its query, in local IDE settings by bundle ID.
+  [@test] ../../testSrc/com/intellij/ide/plugins/PluginBundleUpdateSourcesTest.kt (`restores update sources by bundle ID`)
+
+## Browse Bundles
+
+- Show bundle rows when the product loads the standalone unified IDE alias. In split mode, hide the section until both sides support bundles.
+  [@test] ../../testSrc/com/intellij/ide/plugins/UnifiedPluginsPageFeatureTest.kt (`bundles require the standalone unified product`)
+
+- Show installed bundles and compatible custom repository bundles in the Bundles section. Sort the section after Bundled and before Suggested or Marketplace.
+- Use the plugin list's section header, count, expansion controls, and row spacing for Bundles.
+- Use the plugin list's row height, text spacing, and icon size for the current density.
+- Use the bundle ID for selection. Selecting a bundle opens its details and clears the plugin selection.
+- Show one bundle per ID. The installed bundle takes precedence over repository entries with the same ID.
+- Share the custom repository response with the plugin list. Fetch linked bundle descriptors in the background and update bundle rows when the data arrives.
+- Show up to three included plugin icons in descriptor order. Request Marketplace icons by ID for entries without a local plugin descriptor.
+- Show the plugin names in a tooltip only when the pointer is over one of those icons.
+  [@test] ../../testSrc/com/intellij/ide/plugins/unified/UnifiedPluginsPageRealRowsTest.kt (`bundle plugin tooltip appears only over the thumbnails`)
+
+- Reuse the cached plugin icon when a thumbnail and its detail row use the same source.
+
+Untested: Reuse of a downloaded plugin icon when the user opens bundle details.
+
+- Show the remaining count. Use a default icon if there is no icon.
+- Fill the row's hover area with a faint gradient that blends colors from four regions of the bundle icon.
+  Use standard colors for hover and selection.
+- Show a focus outline only on an unselected bundle row with keyboard focus.
+- Use the standard font and top divider in the details pane.
+- Keep bundle actions in the keyboard focus order. Keep focus on the current control when the user presses a bundle action with the mouse.
+- Show Included and Recommended entries with the standard plugin rows and actions when the plugin model is available.
+- Lay out Included and Recommended entries in grids. Keep descriptor order from one row to the next.
+- Limit each plugin row to 360 pixels at the default UI scale. Fit more columns as the pane widens.
+  [@test] ../../testSrc/com/intellij/ide/plugins/unified/UnifiedPluginsPageRealRowsTest.kt (`bundle member grids wrap on resize and cap row widths`)
+- Load missing plugin models for the selected bundle from Marketplace. Keep catalog rows available as the request runs.
+  [@test] ../../testSrc/com/intellij/ide/plugins/UnifiedPluginsPageSessionTest.kt (`custom bundle descriptors load before selection and keep plugin rows available`)
+
+- Click an included or recommended plugin row, or press Enter on it, to show standard plugin details in the same pane.
+- Keep the bundle selected in the list. Use the selected member's plugin model and source for the plugin details and actions.
+- Show a Back link with the bundle name. Back restores the member list, its scroll position, and focus on the selected member.
+- Keep row controls available for direct actions. Entries without a plugin model show their ID and status.
+  [@test] ../../testSrc/com/intellij/ide/plugins/UnifiedPluginsPageSessionTest.kt (`bundle members open plugin details in the same pane and return to the list`)
+
+## First Install Preview
+
+- Check the installed record before querying repositories. Report the bundle as already installed when its ID exists.
+- Reject a descriptor that is incompatible with the target build.
+  [@test] ../../testSrc/com/intellij/ide/plugins/PluginBundleInstallPlannerTest.kt (
+    `reports installed bundles before reading repositories`
+  )
+
+- Report installed, disabled, available, or unavailable for each entry. Preserve descriptor order.
+- Select available included entries by default.
+- Use the bundle repository when it offers an eligible version. Otherwise, offer compatible candidates from the other configured sources.
+  [@test] ../../testSrc/com/intellij/ide/plugins/PluginBundleInstallPlannerTest.kt (
+    `shows inventory and selects missing included plugins from eligible sources`;
+    `loads candidates and dependencies from a configured custom repository`
+  )
+
+- Resolve the published required dependencies for the selected entries. Include dependencies of required content modules.
+- Treat `<depends>` entries as plugin ID references. Resolve installed providers by plugin ID or alias.
+- Use the selected plugin version's published modules to check a module requirement.
+- List each additional install once and identify a plugin that requires it. Report disabled or unavailable dependencies.
+- Accept only selections that match an available entry and repository in the preview.
+  [@test] ../../testSrc/com/intellij/ide/plugins/PluginBundleInstallPlannerTest.kt (
+    `resolves selected dependencies and lists additional installs once`;
+    `reports unavailable and disabled dependencies and rejects invalid selections`;
+    `resolves depends entries through installed plugin aliases`;
+    `requires a plugin ID for a depends entry that matches a content module name`;
+    `uses the module published by the planned plugin version`;
+    `recognizes a module provided by a later dependency`;
+    `loads candidates and dependencies from a configured custom repository`
+  )
+
+## Install and Uninstall
+
+- Show Install Bundle for a catalog bundle and Uninstall Bundle for an installed bundle.
+- For Install Bundle, prepare the included plugins and their required dependencies. Offer recommended plugins through their individual rows.
+- Start the install directly if the bundle has included plugins and each is enabled or available from the bundle source. All required dependencies must be satisfied or available from that source.
+- Show the review dialog if a source must change or an included plugin or required dependency is disabled or unavailable. Also show the review dialog for an empty included list.
+  [@test] ../../testSrc/com/intellij/ide/plugins/PluginBundleInstallPlannerTest.kt (
+    `allows direct install when the bundle source can supply the plan`;
+    `requires review when the bundle source cannot supply the plan`
+  )
+
+- Show compact rows with plugin icons, names, and available details. Place the status or proposed source on the right.
+- Align checkboxes in one column to the left of the plugin icons. Let users click a plugin name to toggle its checkbox.
+- Explain above the rows what needs review. Label plugins and required plugins that use an alternative source.
+- Identify disabled or unavailable requirements and tell the user when the installation will skip included plugins.
+- Select available included plugins by default. Offer a source picker when multiple sources can supply a plugin.
+- Show repository hosts when they identify the sources. Shorten long URLs where needed and show the full URL in the tooltip.
+- Update the explanation, required plugins, and unresolved requirements when the user changes the selection or a source. Confirm the plan in the same dialog.
+  [@test] ../../testSrc/com/intellij/ide/plugins/PluginBundleInstallPlannerTest.kt (`shows plugin rows and switches fallback sources by full URL`)
+
+- Start the ordinary plugin installation operations from Install Bundle or after confirmation in the review dialog.
+- Prepare selected dependencies before their dependent plugins. Preserve each selected source.
+- Use the same download, Apply, and restart behavior as individual plugin installs. Show when the bundle still needs Apply.
+- Reject operations when bundles are unavailable. Warn the user when the entry point can show a message.
+- Send the selected plugins and their confirmed dependencies through the Plugin Manager installer.
+- Register the bundle when an enabled included plugin is already installed, or when a selected plugin installs or is staged for restart.
+- Report selected plugins that fail to install. Keep the bundle when another plugin qualifies it for registration.
+
+- Use the same compact rows and checkbox placement for installed members in the uninstall dialog. Hide groups with no installed members.
+- Select removable included plugins by default. Leave recommended plugins clear by default.
+- Show the status of members that the user cannot select. Allow an empty selection to uninstall only the bundle.
+- Warn about installed plugins that depend on the selection. Update the warning when the selection changes.
+  [@test] ../../testSrc/com/intellij/ide/plugins/PluginBundleInstallPlannerTest.kt (`uninstall defaults to removable included plugins and warns about dependents`)
+
+- Start the ordinary plugin uninstall operation for each selected plugin after confirmation. Show its uninstall state in the plugin row before Apply.
+- Keep the bundle registered until Apply or OK removes its descriptor and update source. Reset and Cancel discard the pending bundle removal.
+  [@test] ../../testSrc/com/intellij/ide/plugins/UnifiedPluginsPageSessionTest.kt (`bundle starts plugin install and uninstall before Apply`)
+
+## Verification
+
+```shell
+./community/tools/bt.cmd --module intellij.platform.ide.impl.tests --filter com.intellij.ide.plugins.PluginBundleDescriptorReaderTest
+./community/tools/bt.cmd --module intellij.platform.ide.impl.tests --filter com.intellij.ide.plugins.PluginBundleInstallPlannerTest
+./community/tools/bt.cmd --module intellij.platform.ide.impl.tests --filter com.intellij.ide.plugins.PluginBundleRepositoryTest
+./community/tools/bt.cmd --module intellij.platform.ide.impl.tests --filter com.intellij.ide.plugins.PluginBundleRegistryTest
+./community/tools/bt.cmd --module intellij.platform.ide.impl.tests --filter com.intellij.ide.plugins.PluginBundleUpdateSourcesTest
+./community/tools/bt.cmd --module intellij.platform.ide.impl.tests --filter com.intellij.ide.plugins.UnifiedPluginsPageFeatureTest
+./community/tools/bt.cmd --module intellij.platform.ide.impl.tests --filter com.intellij.ide.plugins.UnifiedPluginsPageSessionTest
+```
+
+## Open Questions
+
+None.

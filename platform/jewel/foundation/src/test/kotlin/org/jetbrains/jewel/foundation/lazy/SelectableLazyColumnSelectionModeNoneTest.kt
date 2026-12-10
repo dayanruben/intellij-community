@@ -7,26 +7,24 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsNotSelected
-import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.rightClick
+import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.test.runTest
-import org.junit.Assert.assertEquals
-import org.junit.Rule
-import org.junit.Test
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Test
 
 /**
  * Verifies that [SelectionMode.None] prevents any selection from happening, both on pointer click and on initial focus.
  */
 @Suppress("ImplicitUnitReturnType")
+@OptIn(ExperimentalTestApi::class)
 internal class SelectableLazyColumnSelectionModeNoneTest {
-    @get:Rule val composeRule = createComposeRule()
-
     private val items = (0..10).toList()
 
     @Composable
@@ -48,73 +46,81 @@ internal class SelectableLazyColumnSelectionModeNoneTest {
     }
 
     @Test
-    fun `clicking an item in SelectionMode None mode does not produce any selection`() = runTest {
-        lateinit var state: SelectableLazyListState
-        composeRule.setContent {
-            state = rememberSelectableLazyListState()
-            NoSelectionSelectableLazyColumn(state) {
-                items(items.size, key = { items[it] }) { index ->
-                    val tag = "Item ${items[index]}"
-                    BasicText(tag, modifier = Modifier.testTag(tag))
+    fun `clicking an item in SelectionMode None mode does not produce any selection`() {
+        runComposeUiTest {
+            lateinit var state: SelectableLazyListState
+            setContent {
+                state = rememberSelectableLazyListState()
+                NoSelectionSelectableLazyColumn(state) {
+                    items(items.size, key = { items[it] }) { index ->
+                        val tag = "Item ${items[index]}"
+                        BasicText(tag, modifier = Modifier.testTag(tag))
+                    }
                 }
             }
+            awaitIdle()
+
+            onNodeWithTag("Item 3", useUnmergedTree = true).performClick()
+            awaitIdle()
+
+            assertEquals(emptySet<Any>(), state.selectedKeys)
         }
-        composeRule.awaitIdle()
-
-        composeRule.onNodeWithTag("Item 3", useUnmergedTree = true).performClick()
-        composeRule.awaitIdle()
-
-        assertEquals(emptySet<Any>(), state.selectedKeys)
     }
 
     @Test
-    fun `clicking an item in SelectionMode None mode does not trigger onSelectedIndexesChange`() = runTest {
-        val callbackInvocations = mutableListOf<List<Int>>()
-        composeRule.setContent {
-            val state = rememberSelectableLazyListState()
-            NoSelectionSelectableLazyColumn(state, onSelectedIndexesChange = { callbackInvocations += it }) {
-                items(items.size, key = { items[it] }) { index ->
-                    val tag = "Item ${items[index]}"
-                    BasicText(tag, modifier = Modifier.testTag(tag))
+    fun `clicking an item in SelectionMode None mode does not trigger onSelectedIndexesChange`() {
+        runComposeUiTest {
+            val callbackInvocations = mutableListOf<List<Int>>()
+            setContent {
+                val state = rememberSelectableLazyListState()
+                NoSelectionSelectableLazyColumn(state, onSelectedIndexesChange = { callbackInvocations += it }) {
+                    items(items.size, key = { items[it] }) { index ->
+                        val tag = "Item ${items[index]}"
+                        BasicText(tag, modifier = Modifier.testTag(tag))
+                    }
                 }
             }
+            awaitIdle()
+
+            onNodeWithTag("Item 5", useUnmergedTree = true).performClick()
+            awaitIdle()
+
+            assertEquals(emptyList<List<Int>>(), callbackInvocations)
         }
-        composeRule.awaitIdle()
-
-        composeRule.onNodeWithTag("Item 5", useUnmergedTree = true).performClick()
-        composeRule.awaitIdle()
-
-        assertEquals(emptyList<List<Int>>(), callbackInvocations)
     }
 
     @Test
-    fun `focusing the list in SelectionMode None mode does not auto-select the first item`() = runTest {
-        lateinit var state: SelectableLazyListState
-        composeRule.setContent {
-            state = rememberSelectableLazyListState()
-            NoSelectionSelectableLazyColumn(state) {
-                items(items.size, key = { items[it] }) { index ->
-                    val tag = "Item ${items[index]}"
-                    BasicText(tag, modifier = Modifier.testTag(tag))
+    fun `focusing the list in SelectionMode None mode does not auto-select the first item`() {
+        runComposeUiTest {
+            lateinit var state: SelectableLazyListState
+            setContent {
+                state = rememberSelectableLazyListState()
+                NoSelectionSelectableLazyColumn(state) {
+                    items(items.size, key = { items[it] }) { index ->
+                        val tag = "Item ${items[index]}"
+                        BasicText(tag, modifier = Modifier.testTag(tag))
+                    }
                 }
             }
-        }
-        composeRule.awaitIdle()
+            awaitIdle()
 
-        assertEquals(emptySet<Any>(), state.selectedKeys)
+            assertEquals(emptySet<Any>(), state.selectedKeys)
+        }
     }
 
     @Test
-    fun `right-click doesn't select in None mode`() = runTest {
-        composeRule.setContent {
-            NoSelectionSelectableLazyColumn(rememberSelectableLazyListState()) {
-                items(items.size, key = { items[it] }) { index ->
-                    val tag = "Item ${items[index]}"
-                    BasicText(tag, modifier = Modifier.testTag(tag))
+    fun `right-click doesn't select in None mode`() {
+        runComposeUiTest {
+            setContent {
+                NoSelectionSelectableLazyColumn(rememberSelectableLazyListState()) {
+                    items(items.size, key = { items[it] }) { index ->
+                        val tag = "Item ${items[index]}"
+                        BasicText(tag, modifier = Modifier.testTag(tag))
+                    }
                 }
             }
-        }
 
-        composeRule.onNodeWithText("Item 0").performMouseInput { rightClick() }.assertIsNotSelected()
+            onNodeWithText("Item 0").performMouseInput { rightClick() }.assertIsNotSelected()
+        }
     }
 }

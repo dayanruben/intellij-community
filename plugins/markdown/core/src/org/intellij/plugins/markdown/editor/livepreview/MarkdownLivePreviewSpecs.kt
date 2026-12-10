@@ -16,6 +16,9 @@ import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.psi.util.PsiUtilCore
 import com.intellij.util.text.CharArrayUtil
 import org.intellij.plugins.markdown.MarkdownBundle
+import org.intellij.plugins.markdown.editor.tables.TableUtils.hasGrid
+import org.intellij.plugins.markdown.editor.tables.TableUtils
+import org.intellij.plugins.markdown.editor.tables.TableUtils.separatorRow
 import org.intellij.plugins.markdown.editor.fence.collectCodeSpanBackground
 import org.intellij.plugins.markdown.injection.MarkdownCodeFenceUtils
 import org.intellij.plugins.markdown.lang.MarkdownElementTypes
@@ -29,6 +32,7 @@ import org.intellij.plugins.markdown.lang.psi.impl.MarkdownHeader
 import org.intellij.plugins.markdown.lang.psi.impl.MarkdownImage
 import org.intellij.plugins.markdown.lang.psi.impl.MarkdownListItem
 import org.intellij.plugins.markdown.lang.psi.impl.MarkdownTable
+import org.intellij.plugins.markdown.lang.psi.impl.MarkdownTableSeparatorRow
 import org.intellij.plugins.markdown.lang.psi.util.LinkDefinitions
 import org.intellij.plugins.markdown.ui.preview.MarkdownPreviewPathResolver
 import org.intellij.plugins.markdown.util.isFootnoteContinuationBlock
@@ -91,11 +95,15 @@ fun computeLivePreviewSpecs(file: PsiFile, editor: Editor, configuration: Markdo
           if (configuration.isProhibited(MarkdownLivePreviewConfiguration.BLOCK_QUOTES)) emptyList()
           else lines.blockQuoteSpecs(it.textRange, it.alertType())
         MarkdownElementTypes.LIST_ITEM -> lines.listIndentSpecs(it)
+        MarkdownElementTypes.TABLE ->
+          if (configuration.isProhibited(MarkdownLivePreviewConfiguration.TABLES)) emptyList()
+          else listOfNotNull((it as? MarkdownTable)?.toTableSpec(editor))
         MarkdownElementTypes.CODE_SPAN, MarkdownElementTypes.CODE_BLOCK ->
           listOfNotNull(it.toDecorationSpecs(editor, configuration), it.toCodeFontSpec())
         MarkdownElementTypes.CODE_FENCE ->
           listOfNotNull(it.toDecorationSpecs(editor, configuration), it.toCodeFontSpec()) + it.toFenceSpecs()
         MarkdownElementTypes.HTML_BLOCK, MarkdownTokenTypes.HTML_TAG ->
+          listOfNotNull(it.toHtmlCommentSpec()) +
           if (configuration.isProhibited(MarkdownLivePreviewConfiguration.IMAGES) || it.isInsideTable() || it.isInsideHeader()) emptyList()
           else MarkdownLivePreviewImageSpecProvider.EP_NAME.extensionList.flatMap { provider -> provider.getImageSpecs(it, editor) }
         else -> listOfNotNull(it.toDecorationSpecs(editor, configuration))
@@ -289,6 +297,34 @@ private fun MarkdownAlertTitle.AlertType.toSpecType(): MarkdownLivePreviewSpec.A
 private fun PsiElement.toAlertTitleSpec(): MarkdownLivePreviewSpec.AlertTitle? {
   val type = (this as? MarkdownAlertTitle)?.getType() ?: return null
   return MarkdownLivePreviewSpec.AlertTitle(textRange.toMarkdownLivePreviewRange(), type.toSpecType())
+}
+
+/**
+ * The grid of a table that [hasGrid], or null when live preview paints no grid for this table.
+ * The separator row must follow the header row at once, so that its fold joins the two lines.
+ */
+internal fun MarkdownTable.toTableSpec(editor: Editor): MarkdownLivePreviewSpec.Table? {
+  if (!hasGrid(editor)) return null
+  val document = editor.document
+  val separator = separatorRow ?: return null
+  val text = document.immutableCharSequence
+  val rowElements = (getRows(true) + separator).sortedBy { it.textRange.startOffset }
+  val rows = rowElements.map { row ->
+    val borders = TableUtils.findBorderOffsets(row, text) ?: return null
+    val kind = when {
+      row is MarkdownTableSeparatorRow -> MarkdownLivePreviewSpec.TableRowKind.SEPARATOR
+      PsiUtilCore.getElementType(row) == MarkdownElementTypes.TABLE_HEADER -> MarkdownLivePreviewSpec.TableRowKind.HEADER
+      else -> MarkdownLivePreviewSpec.TableRowKind.BODY
+    }
+    MarkdownLivePreviewSpec.TableRow(MarkdownLivePreviewRange(borders.first(), borders.last() + 1), borders.toList(), kind)
+  }
+  val header = rows.getOrNull(0)?.takeIf { it.kind == MarkdownLivePreviewSpec.TableRowKind.HEADER } ?: return null
+  val separatorRow = rows.getOrNull(1)?.takeIf { it.kind == MarkdownLivePreviewSpec.TableRowKind.SEPARATOR } ?: return null
+  val headerLine = document.getLineNumber(header.range.startOffset)
+  val separatorLine = document.getLineNumber(separatorRow.range.startOffset)
+  if (separatorLine != headerLine + 1) return null
+  val separatorFold = MarkdownLivePreviewRange(document.getLineEndOffset(headerLine), document.getLineEndOffset(separatorLine))
+  return MarkdownLivePreviewSpec.Table(range = separatorFold, separatorFold = separatorFold, rows = rows)
 }
 
 private fun PsiElement.isInsideTable(): Boolean = PsiTreeUtil.getParentOfType(this, MarkdownTable::class.java) != null
@@ -563,6 +599,13 @@ private fun PsiElement.inlineConceal(vararg conceals: TextRange): MarkdownLivePr
     textRange.toMarkdownLivePreviewRange(),
     ranges.map { it.toMarkdownLivePreviewRange() },
   )
+}
+
+/** The comment spec of an HTML block or an inline HTML tag that is one closed HTML comment. */
+private fun PsiElement.toHtmlCommentSpec(): MarkdownLivePreviewSpec.HtmlComment? {
+  val text = node.chars.trimEnd()
+  if (!text.startsWith("<!--") || !text.endsWith("-->") || text.indexOf("-->", 4) != text.length - 3) return null
+  return MarkdownLivePreviewSpec.HtmlComment(TextRange.from(textRange.startOffset, text.length).toMarkdownLivePreviewRange())
 }
 
 private fun PsiElement.childList(): List<PsiElement> = node.getChildren(null).map { it.psi }

@@ -379,12 +379,39 @@ internal class LspDocumentSymbolTest {
     }
 
     @Test
-    @Disabled("StickyLineInfo throws IllegalArgumentException when the name starts at or after the symbol range end, e.g. an empty range")
     fun `a symbol with an empty range gives no sticky line and no exception`() = timeoutRunBlocking {
       val file = configure("sticky2.txt")
       val empty = DocumentSymbol("empty", SymbolKind.Variable, range(1, 14, 1, 14), range(1, 14, 1, 14))
       val clazz = DocumentSymbol("C", SymbolKind.Class, range(0, 0, 3, 1), range(0, 6, 0, 7)).apply {
         children = mutableListOf(empty)
+      }
+      fakeLspIntegration.expectDocumentSymbols(file, listOf(Either.forRight(clazz)))
+
+      val stickyLines = stickyLines(file)
+
+      assertEquals(listOf(6 to 41), stickyLines)
+    }
+
+    @Test
+    fun `a symbol whose name starts at its range end gives no sticky line and no exception`() = timeoutRunBlocking {
+      val file = configure("sticky3.txt")
+      val incomplete = DocumentSymbol("foo", SymbolKind.Method, range(1, 2, 1, 14), range(1, 14, 1, 14))
+      val clazz = DocumentSymbol("C", SymbolKind.Class, range(0, 0, 3, 1), range(0, 6, 0, 7)).apply {
+        children = mutableListOf(incomplete)
+      }
+      fakeLspIntegration.expectDocumentSymbols(file, listOf(Either.forRight(clazz)))
+
+      val stickyLines = stickyLines(file)
+
+      assertEquals(listOf(6 to 41), stickyLines)
+    }
+
+    @Test
+    fun `a symbol whose name starts after its range end gives no sticky line and no exception`() = timeoutRunBlocking {
+      val file = configure("sticky4.txt")
+      val misplaced = DocumentSymbol("foo", SymbolKind.Method, range(1, 2, 1, 14), range(2, 6, 2, 9))
+      val clazz = DocumentSymbol("C", SymbolKind.Class, range(0, 0, 3, 1), range(0, 6, 0, 7)).apply {
+        children = mutableListOf(misplaced)
       }
       fakeLspIntegration.expectDocumentSymbols(file, listOf(Either.forRight(clazz)))
 
@@ -563,6 +590,7 @@ internal class LspDocumentSymbolTest {
     private val fakeLspIntegration by projectFixture.fakeLspIntegrationFixture(
       lspCustomization = object : LspCustomization() {
         override val documentSymbolCustomizer: LspDocumentSymbolCustomizer = object : LspDocumentSymbolSupport() {
+          @Suppress("OVERRIDE_DEPRECATION")
           override val structureViewSupport: Boolean = false
         }
       },
@@ -587,6 +615,7 @@ internal class LspDocumentSymbolTest {
     private val fakeLspIntegration by projectFixture.fakeLspIntegrationFixture(
       lspCustomization = object : LspCustomization() {
         override val documentSymbolCustomizer: LspDocumentSymbolCustomizer = object : LspDocumentSymbolSupport() {
+          @Suppress("OVERRIDE_DEPRECATION")
           override val breadcrumbsSupport: Boolean = false
         }
       },
@@ -596,6 +625,61 @@ internal class LspDocumentSymbolTest {
     @Test
     fun `no crumbs, sticky lines or navigation bar members, but the structure view works`() = timeoutRunBlocking {
       val file = configure("noCrumbs1.txt")
+      val serverSession = fakeLspIntegration.expectDocumentSymbols(file)
+
+      val handled = handledByLspBreadcrumbs(file)
+      val crumbs = codeInsightFixture.crumbsAtCaret()
+      val stickyLines = stickyLines(file)
+      val navBar = navBarNames(codeInsightFixture.file)
+      val structureView = withStructureView { it.topLevelNames() }
+
+      assertFalse(handled, "The platform should not pick the LSP breadcrumbs collector")
+      assertEquals(emptyList<Crumb>(), crumbs)
+      assertEquals(emptyList<Pair<Int, Int>>(), stickyLines)
+      assertEquals(emptyList<String?>(), navBar)
+      assertEquals(listOf("C"), structureView)
+      serverSession.awaitExpected()
+    }
+  }
+
+  @Nested
+  inner class ShouldAskServerForStructureViewFalse {
+    private val fakeLspIntegration by projectFixture.fakeLspIntegrationFixture(
+      lspCustomization = object : LspCustomization() {
+        override val documentSymbolCustomizer: LspDocumentSymbolCustomizer = object : LspDocumentSymbolSupport() {
+          override fun shouldAskServerForStructureView(file: VirtualFile): Boolean = false
+        }
+      },
+      configureServerCapabilities = documentSymbolServer,
+    )
+
+    @Test
+    fun `no LSP structure view when the customizer declines the file, but breadcrumbs work`() = timeoutRunBlocking {
+      val file = configure("declinedStructure1.txt")
+      fakeLspIntegration.expectDocumentSymbols(file)
+
+      val builder = structureViewBuilder()
+      val crumbs = codeInsightFixture.crumbsAtCaret()
+
+      assertNull(builder, "The structure view should not use LSP")
+      assertEquals(listOf("C", "foo"), crumbs.map { it.text })
+    }
+  }
+
+  @Nested
+  inner class ShouldAskServerForBreadcrumbsFalse {
+    private val fakeLspIntegration by projectFixture.fakeLspIntegrationFixture(
+      lspCustomization = object : LspCustomization() {
+        override val documentSymbolCustomizer: LspDocumentSymbolCustomizer = object : LspDocumentSymbolSupport() {
+          override fun shouldAskServerForBreadcrumbs(file: VirtualFile): Boolean = false
+        }
+      },
+      configureServerCapabilities = documentSymbolServer,
+    )
+
+    @Test
+    fun `no crumbs, sticky lines or navigation bar members when the customizer declines the file, but the structure view works`() = timeoutRunBlocking {
+      val file = configure("declinedCrumbs1.txt")
       val serverSession = fakeLspIntegration.expectDocumentSymbols(file)
 
       val handled = handledByLspBreadcrumbs(file)

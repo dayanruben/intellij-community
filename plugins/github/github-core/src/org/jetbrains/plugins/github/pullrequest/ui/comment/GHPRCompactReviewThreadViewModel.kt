@@ -23,10 +23,10 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import org.jetbrains.plugins.github.api.data.GHActor
-import org.jetbrains.plugins.github.api.data.pullrequest.GHPullRequestReviewComment
-import org.jetbrains.plugins.github.api.data.pullrequest.GHPullRequestReviewThread
 import org.jetbrains.plugins.github.pullrequest.comment.ui.GHPRNewThreadCommentViewModel
 import org.jetbrains.plugins.github.pullrequest.data.GHPRDataContext
+import org.jetbrains.plugins.github.pullrequest.data.GHPRReviewComment
+import org.jetbrains.plugins.github.pullrequest.data.GHPRReviewThread
 import org.jetbrains.plugins.github.pullrequest.data.provider.GHPRDataProvider
 import org.jetbrains.plugins.github.pullrequest.data.provider.GHPRReviewDataProvider
 import org.jetbrains.plugins.github.ui.icons.GHAvatarIconsProvider
@@ -68,8 +68,8 @@ internal class UpdateableGHPRCompactReviewThreadViewModel(
   parentCs: CoroutineScope,
   private val dataContext: GHPRDataContext,
   private val dataProvider: GHPRDataProvider,
-  initialData: GHPullRequestReviewThread,
-  private val viewModelWithTextCompletion: GHViewModelWithTextCompletion
+  initialData: GHPRReviewThread,
+  private val viewModelWithTextCompletion: GHViewModelWithTextCompletion,
 ) : GHPRCompactReviewThreadViewModel {
   private val cs = parentCs.childScope(javaClass.name)
   private val reviewData: GHPRReviewDataProvider = dataProvider.reviewData
@@ -149,11 +149,11 @@ internal class UpdateableGHPRCompactReviewThreadViewModel(
     }
   }
 
-  fun update(data: GHPullRequestReviewThread) {
+  fun update(data: GHPRReviewThread) {
     dataState.value = data
   }
 
-  private fun CoroutineScope.createComment(comment: IndexedValue<GHPullRequestReviewComment>): UpdateableGHPRReviewThreadCommentViewModel =
+  private fun CoroutineScope.createComment(comment: IndexedValue<GHPRReviewComment>): UpdateableGHPRReviewThreadCommentViewModel =
     UpdateableGHPRReviewThreadCommentViewModel(project, this, dataContext, dataProvider,
                                                viewModelWithTextCompletion, comment,
                                                id, isResolved)

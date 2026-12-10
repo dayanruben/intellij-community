@@ -25,6 +25,18 @@ class PluginManagerSpecReferencesTest {
         platformImpl.resolve("testSrc/com/intellij/ide/plugins"),
       ),
       sectionRequirements = mapOf(
+        "plugin-bundles.spec.md" to setOf(
+          "Purpose",
+          "Scope",
+          "Descriptor",
+          "Custom Repositories",
+          "Installed Bundles",
+          "Browse Bundles",
+          "First Install Preview",
+          "Install and Uninstall",
+          "Verification",
+          "Open Questions",
+        ),
         "unified-plugin-manager-ui.spec.md" to setOf(
           "Purpose",
           "Scope",

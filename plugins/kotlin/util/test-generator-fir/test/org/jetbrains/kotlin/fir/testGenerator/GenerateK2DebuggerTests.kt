@@ -34,6 +34,7 @@ import org.jetbrains.kotlin.test.TargetBackend
 import org.jetbrains.kotlin.testGenerator.model.GroupCategory.CODE_INSIGHT
 import org.jetbrains.kotlin.testGenerator.model.GroupCategory.COMPLETION
 import org.jetbrains.kotlin.testGenerator.model.GroupCategory.DEBUGGER
+import org.jetbrains.kotlin.testGenerator.model.Junit5Suite
 import org.jetbrains.kotlin.testGenerator.model.MutableTWorkspace
 import org.jetbrains.kotlin.testGenerator.model.Patterns
 import org.jetbrains.kotlin.testGenerator.model.Patterns.KT
@@ -74,12 +75,12 @@ internal fun MutableTWorkspace.generateK2DebuggerTests() {
             model("evaluation/multipleBreakpoints", testMethodName = "doMultipleBreakpointsTest", targetBackend = TargetBackend.JVM)
         }
 
-        testClass<AbstractK2SelectExpressionForDebuggerTest> {
+        testClass<AbstractK2SelectExpressionForDebuggerTest>(junit5 = Junit5Suite()) {
             model("selectExpression")
         }
 
 
-        testClass<AbstractK2PositionManagerTest> {
+        testClass<AbstractK2PositionManagerTest>(junit5 = Junit5Suite()) {
             model("positionManager", isRecursive = false, pattern = Patterns.KT, testClassName = "SingleFile")
             model("positionManager", isRecursive = false, pattern = Patterns.DIRECTORY, testClassName = "MultiFile")
         }
@@ -90,11 +91,11 @@ internal fun MutableTWorkspace.generateK2DebuggerTests() {
             }
         }
 
-        testClass<AbstractK2SmartStepIntoTest> {
+        testClass<AbstractK2SmartStepIntoTest>(junit5 = Junit5Suite()) {
             model("smartStepInto")
         }
 
-        testClass<AbstractK2BreakpointApplicabilityTest> {
+        testClass<AbstractK2BreakpointApplicabilityTest>(junit5 = Junit5Suite()) {
             model("breakpointApplicability")
         }
 
@@ -168,37 +169,37 @@ internal fun MutableTWorkspace.generateK2DebuggerTests() {
             }
         }
 
-        testClass<AbstractK2ClassNameCalculatorTest> {
+        testClass<AbstractK2ClassNameCalculatorTest>(junit5 = Junit5Suite()) {
             model("classNameCalculator")
         }
 
-        testClass<AbstractK2KotlinExceptionFilterTest> {
+        testClass<AbstractK2KotlinExceptionFilterTest>(junit5 = Junit5Suite()) {
             model("exceptionFilter", pattern = Patterns.forRegex("""^([^.]+)$"""), isRecursive = false)
         }
 
     }
 
     testGroup("fir/tests", testDataPath = "../../completion/testData", category = COMPLETION) {
-        testClass<AbstractK2CodeFragmentCompletionHandlerTest> {
+        testClass<AbstractK2CodeFragmentCompletionHandlerTest>(junit5 = Junit5Suite()) {
             model("handlers/runtimeCast")
         }
 
-        testClass<AbstractK2CodeFragmentCompletionTest> {
+        testClass<AbstractK2CodeFragmentCompletionTest>(junit5 = Junit5Suite()) {
             model("basic/codeFragments", pattern = KT)
         }
 
-        testClass<AbstractK2MultiplatformCodeFragmentCompletionTest> {
+        testClass<AbstractK2MultiplatformCodeFragmentCompletionTest>(junit5 = Junit5Suite()) {
             model("basic/codeFragmentsMultiplatform", pattern = KT)
         }
     }
 
     testGroup("fir/tests", testDataPath = "../../idea/tests/testData", category = CODE_INSIGHT) {
-        testClass<AbstractK2CodeFragmentHighlightingTest> {
+        testClass<AbstractK2CodeFragmentHighlightingTest>(junit5 = Junit5Suite()) {
             model("checker/codeFragments", pattern = KT, isRecursive = false)
-            model("checker/codeFragments/imports", testMethodName = "doTestWithImport", pattern = KT)
+            model("checker/codeFragments/imports", pattern = KT)
         }
 
-        testClass<AbstractK2CodeFragmentAutoImportTest> {
+        testClass<AbstractK2CodeFragmentAutoImportTest>(junit5 = Junit5Suite()) {
             model("quickfix.special/codeFragmentAutoImport", pattern = KT, isRecursive = false)
         }
     }

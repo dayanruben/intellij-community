@@ -1,6 +1,7 @@
 // Copyright 2000-2026 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 
-use super::{cases_of, scope_args};
+use super::{cases_of, language_args, scope_args};
+use crate::tests::{failed, pairs, passed};
 use std::path::Path;
 
 #[test]
@@ -21,20 +22,15 @@ fn a_path_entry_is_absolute_under_the_anchor_and_a_pattern_stays() {
     );
 }
 
-/// The cases as (name, failure) pairs.
+#[test]
+fn each_language_is_one_lang_argument() {
+    let languages = ["kotlin", "java", "rust"].map(str::to_owned);
+    assert_eq!(language_args(&languages), ["--lang", "kotlin", "--lang", "java", "--lang", "rust"]);
+    assert!(language_args(&[]).is_empty(), "no language: no argument, every language");
+}
+
 fn cases(json: &str, guide: &str) -> Vec<(String, Option<String>)> {
-    cases_of(json, "noUnusedDeclaration", guide)
-        .into_iter()
-        .map(|case| (case.name, case.failure))
-        .collect()
-}
-
-fn passed(name: &str) -> (String, Option<String>) {
-    (name.to_owned(), None)
-}
-
-fn failed(name: &str, failure: &str) -> (String, Option<String>) {
-    (name.to_owned(), Some(failure.to_owned()))
+    pairs(cases_of(json, "noUnusedDeclaration", guide))
 }
 
 #[test]

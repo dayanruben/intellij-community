@@ -1468,6 +1468,107 @@ abstract class SharedK2IntentionTestGenerated {
         }
     }
 
+    @TestApplication
+    @TestDataPath("\$PROJECT_ROOT/community/plugins/kotlin/code-insight/intentions-k2/tests")
+    @TestMetadata("testData/intentions/convertWillBecomeValueToValueClass")
+    class ConvertWillBecomeValueToValueClass : AbstractSharedK2IntentionTest() {
+        @Test
+        @TestMetadata("backticks.kt")
+        fun testBackticks() {
+            runTest("testData/intentions/convertWillBecomeValueToValueClass/backticks.kt")
+        }
+
+        @Test
+        @TestMetadata("caretOnAnnotation.kt")
+        fun testCaretOnAnnotation() {
+            runTest("testData/intentions/convertWillBecomeValueToValueClass/caretOnAnnotation.kt")
+        }
+
+        @Test
+        @TestMetadata("caretOnModifier.kt")
+        fun testCaretOnModifier() {
+            runTest("testData/intentions/convertWillBecomeValueToValueClass/caretOnModifier.kt")
+        }
+
+        @Test
+        @TestMetadata("hierarchyFromSubclass.kt")
+        fun testHierarchyFromSubclass() {
+            runTest("testData/intentions/convertWillBecomeValueToValueClass/hierarchyFromSubclass.kt")
+        }
+
+        @Test
+        @TestMetadata("hierarchyFromSuperclass.kt")
+        fun testHierarchyFromSuperclass() {
+            runTest("testData/intentions/convertWillBecomeValueToValueClass/hierarchyFromSuperclass.kt")
+        }
+
+        @Test
+        @TestMetadata("keptModifiersAndComments.kt")
+        fun testKeptModifiersAndComments() {
+            runTest("testData/intentions/convertWillBecomeValueToValueClass/keptModifiersAndComments.kt")
+        }
+
+        @Test
+        @TestMetadata("notApplicable_featureOff.kt")
+        fun testNotApplicable_featureOff() {
+            runTest("testData/intentions/convertWillBecomeValueToValueClass/notApplicable_featureOff.kt")
+        }
+
+        @Test
+        @TestMetadata("notApplicable_identitySuperclass.kt")
+        fun testNotApplicable_identitySuperclass() {
+            runTest("testData/intentions/convertWillBecomeValueToValueClass/notApplicable_identitySuperclass.kt")
+        }
+
+        @Test
+        @TestMetadata("notApplicable_notAnnotated.kt")
+        fun testNotApplicable_notAnnotated() {
+            runTest("testData/intentions/convertWillBecomeValueToValueClass/notApplicable_notAnnotated.kt")
+        }
+
+        @Test
+        @TestMetadata("notApplicable_object.kt")
+        fun testNotApplicable_object() {
+            runTest("testData/intentions/convertWillBecomeValueToValueClass/notApplicable_object.kt")
+        }
+
+        @Test
+        @TestMetadata("notApplicable_subclassNotAnnotated.kt")
+        fun testNotApplicable_subclassNotAnnotated() {
+            runTest("testData/intentions/convertWillBecomeValueToValueClass/notApplicable_subclassNotAnnotated.kt")
+        }
+
+        @Test
+        @TestMetadata("optInStillUsed.kt")
+        fun testOptInStillUsed() {
+            runTest("testData/intentions/convertWillBecomeValueToValueClass/optInStillUsed.kt")
+        }
+
+        @Test
+        @TestMetadata("redundantOptIn.kt")
+        fun testRedundantOptIn() {
+            runTest("testData/intentions/convertWillBecomeValueToValueClass/redundantOptIn.kt")
+        }
+
+        @Test
+        @TestMetadata("redundantOptInHierarchy.kt")
+        fun testRedundantOptInHierarchy() {
+            runTest("testData/intentions/convertWillBecomeValueToValueClass/redundantOptInHierarchy.kt")
+        }
+
+        @Test
+        @TestMetadata("redundantOptInWithOtherMarker.kt")
+        fun testRedundantOptInWithOtherMarker() {
+            runTest("testData/intentions/convertWillBecomeValueToValueClass/redundantOptInWithOtherMarker.kt")
+        }
+
+        @Test
+        @TestMetadata("simple.kt")
+        fun testSimple() {
+            runTest("testData/intentions/convertWillBecomeValueToValueClass/simple.kt")
+        }
+    }
+
     @TestDataPath("\$PROJECT_ROOT/community/plugins/kotlin/code-insight/intentions-k2/tests")
     @TestMetadata("testData/intentions/folding")
     abstract class Folding {

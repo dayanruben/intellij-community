@@ -17,6 +17,7 @@ import com.intellij.psi.registerUastReferenceProvider
 import com.intellij.psi.uastInjectionHostReferenceProvider
 import com.intellij.psi.util.PropertyUtil
 import com.intellij.testFramework.fixtures.JavaCodeInsightTestFixture
+import com.intellij.testFramework.runInEdtAndWait
 import junit.framework.TestCase
 import org.jetbrains.kotlin.psi.KtStringTemplateExpression
 import org.jetbrains.uast.UCallExpression
@@ -76,7 +77,9 @@ interface UastReferenceTestBase {
                 """.trimIndent()
             )
 
-            myFixture.renameElementAtCaret("myRenamedField")
+            runInEdtAndWait {
+                rename(myFixture, "myRenamedField")
+            }
 
             myFixture.checkResult(
                 """
@@ -141,7 +144,9 @@ interface UastReferenceTestBase {
                 """.trimIndent()
             )
 
-            myFixture.renameElementAtCaret("Greeting")
+            runInEdtAndWait {
+                rename(myFixture, "Greeting")
+            }
 
             myFixture.checkResult(
                 """
@@ -153,6 +158,11 @@ interface UastReferenceTestBase {
         } finally {
             Disposer.dispose(myDisposable)
         }
+    }
+
+    /** Renames the element at the caret to [newName]; a subclass renames with another engine. */
+    fun rename(myFixture: JavaCodeInsightTestFixture, newName: String) {
+        myFixture.renameElementAtCaret(newName)
     }
 
     private fun registerReferenceContributor(disposable: Disposable, clazz: Class<out PsiReferenceContributor>) {

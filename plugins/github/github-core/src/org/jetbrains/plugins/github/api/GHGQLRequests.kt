@@ -13,6 +13,7 @@ import org.jetbrains.plugins.github.api.data.GHBranchProtectionRule
 import org.jetbrains.plugins.github.api.data.GHComment
 import org.jetbrains.plugins.github.api.data.GHPullRequestMetrics
 import org.jetbrains.plugins.github.api.data.GHPullRequestReviewEvent
+import org.jetbrains.plugins.github.api.data.GHReactableNode
 import org.jetbrains.plugins.github.api.data.GHReaction
 import org.jetbrains.plugins.github.api.data.GHReactionContent
 import org.jetbrains.plugins.github.api.data.GHRepository
@@ -29,8 +30,8 @@ import org.jetbrains.plugins.github.api.data.pullrequest.GHPullRequestCommit
 import org.jetbrains.plugins.github.api.data.pullrequest.GHPullRequestMergeabilityData
 import org.jetbrains.plugins.github.api.data.pullrequest.GHPullRequestPendingReviewDTO
 import org.jetbrains.plugins.github.api.data.pullrequest.GHPullRequestReview
-import org.jetbrains.plugins.github.api.data.pullrequest.GHPullRequestReviewComment
-import org.jetbrains.plugins.github.api.data.pullrequest.GHPullRequestReviewThread
+import org.jetbrains.plugins.github.api.data.pullrequest.GHPullRequestReviewCommentDTO
+import org.jetbrains.plugins.github.api.data.pullrequest.GHPullRequestReviewThreadDTO
 import org.jetbrains.plugins.github.api.data.pullrequest.GHPullRequestShort
 import org.jetbrains.plugins.github.api.data.pullrequest.GHTeam
 import org.jetbrains.plugins.github.api.data.pullrequest.timeline.GHPRTimelineItem
@@ -231,6 +232,19 @@ object GHGQLRequests {
         withOperation(GithubApiRequestOperation.GraphQLRemoveReactionFromComment)
         withOperationName("remove reaction")
       }
+
+
+    fun findReactions(server: GithubServerPath, subjectIds: List<String>): GQLQuery<GraphQLNodesDTO<GHReactableNode>> =
+      GQLQuery.TraversedParsed(
+        server.toGraphQLUrl(), GHGQLQueries.findReactions,
+        mapOf("ids" to subjectIds),
+        ReactableNodes::class.java
+      ).apply {
+        withOperation(GithubApiRequestOperation.GraphQLGetReactions)
+        withOperationName("get reactions")
+      }
+
+    private class ReactableNodes(nodes: List<GHReactableNode?> = listOf()) : GraphQLNodesDTO<GHReactableNode>(nodes.filterNotNull())
   }
 
   object Ref {
@@ -454,7 +468,7 @@ object GHGQLRequests {
       repository: GHRepositoryCoordinates,
       number: Long,
       pagination: GraphQLRequestPagination? = null,
-    ): GQLQuery<GraphQLPagedResponseDataDTO<GHPullRequestReviewThread>> =
+    ): GQLQuery<GraphQLPagedResponseDataDTO<GHPullRequestReviewThreadDTO>> =
       GQLQuery.TraversedParsed(
         repository.serverPath.toGraphQLUrl(), GHGQLQueries.pullRequestReviewThreads,
         parameters(repository, number, pagination),
@@ -464,8 +478,8 @@ object GHGQLRequests {
         withOperationName("get review threads")
       }
 
-    private class ThreadsConnection(pageInfo: GraphQLCursorPageInfoDTO, nodes: List<GHPullRequestReviewThread?> = listOf())
-      : GraphQLConnectionDTO<GHPullRequestReviewThread>(pageInfo, nodes.filterNotNull())
+    private class ThreadsConnection(pageInfo: GraphQLCursorPageInfoDTO, nodes: List<GHPullRequestReviewThreadDTO?> = listOf()) :
+      GraphQLConnectionDTO<GHPullRequestReviewThreadDTO>(pageInfo, nodes.filterNotNull())
 
     fun commits(
       repository: GHRepositoryCoordinates,
@@ -620,7 +634,7 @@ object GHGQLRequests {
         server: GithubServerPath,
         reviewId: String,
         body: String, commitSha: String, fileName: String, diffLine: Int,
-      ): GQLQuery<GHPullRequestReviewComment> =
+      ): GQLQuery<GHPullRequestReviewCommentDTO> =
         GQLQuery.TraversedParsed(
           server.toGraphQLUrl(), GHGQLQueries.addReviewComment,
           mapOf("reviewId" to reviewId,
@@ -628,7 +642,7 @@ object GHGQLRequests {
                 "commit" to commitSha,
                 "file" to fileName,
                 "position" to diffLine),
-          GHPullRequestReviewComment::class.java,
+          GHPullRequestReviewCommentDTO::class.java,
           "addPullRequestReviewComment", "comment"
         ).apply {
           withOperation(GithubApiRequestOperation.GraphQLCreateReviewCommentOnLine)
@@ -640,13 +654,13 @@ object GHGQLRequests {
         reviewId: String,
         inReplyTo: String,
         body: String,
-      ): GQLQuery<GHPullRequestReviewComment> =
+      ): GQLQuery<GHPullRequestReviewCommentDTO> =
         GQLQuery.TraversedParsed(
           server.toGraphQLUrl(), GHGQLQueries.addReviewComment,
           mapOf("reviewId" to reviewId,
                 "inReplyTo" to inReplyTo,
                 "body" to body),
-          GHPullRequestReviewComment::class.java,
+          GHPullRequestReviewCommentDTO::class.java,
           "addPullRequestReviewComment", "comment"
         ).apply {
           withOperation(GithubApiRequestOperation.GraphQLCreateReviewComment)
@@ -664,12 +678,12 @@ object GHGQLRequests {
           withOperationName("delete review comment")
         }
 
-      fun updateComment(server: GithubServerPath, commentId: String, newText: String): GQLQuery<GHPullRequestReviewComment> =
+      fun updateComment(server: GithubServerPath, commentId: String, newText: String): GQLQuery<GHPullRequestReviewCommentDTO> =
         GQLQuery.TraversedParsed(
           server.toGraphQLUrl(), GHGQLQueries.updateReviewComment,
           mapOf("id" to commentId,
                 "body" to newText),
-          GHPullRequestReviewComment::class.java,
+          GHPullRequestReviewCommentDTO::class.java,
           "updatePullRequestReviewComment", "pullRequestReviewComment"
         ).apply {
           withOperation(GithubApiRequestOperation.GraphQLUpdateReviewComment)
@@ -679,7 +693,7 @@ object GHGQLRequests {
       fun addThread(
         server: GithubServerPath, reviewId: String,
         body: String, line: Int, side: Side, startLine: Int, startSide: Side, fileName: String,
-      ): GQLQuery<GHPullRequestReviewThread> {
+      ): GQLQuery<GHPullRequestReviewThreadDTO> {
         val params = mutableMapOf("pullRequestReviewId" to reviewId,
                                   "path" to fileName,
                                   "side" to side.name,
@@ -693,7 +707,7 @@ object GHGQLRequests {
         return GQLQuery.TraversedParsed(
           server.toGraphQLUrl(), GHGQLQueries.addPullRequestReviewThread,
           params,
-          GHPullRequestReviewThread::class.java,
+          GHPullRequestReviewThreadDTO::class.java,
           "addPullRequestReviewThread", "thread"
         ).apply {
           withOperation(GithubApiRequestOperation.GraphQLCreateReviewThread)
@@ -701,22 +715,22 @@ object GHGQLRequests {
         }
       }
 
-      fun resolveThread(server: GithubServerPath, threadId: String): GQLQuery<GHPullRequestReviewThread> =
+      fun resolveThread(server: GithubServerPath, threadId: String): GQLQuery<GHPullRequestReviewThreadDTO> =
         GQLQuery.TraversedParsed(
           server.toGraphQLUrl(), GHGQLQueries.resolveReviewThread,
           mapOf("threadId" to threadId),
-          GHPullRequestReviewThread::class.java,
+          GHPullRequestReviewThreadDTO::class.java,
           "resolveReviewThread", "thread"
         ).apply {
           withOperation(GithubApiRequestOperation.GraphQLResolveReviewThread)
           withOperationName("resolve review thread")
         }
 
-      fun unresolveThread(server: GithubServerPath, threadId: String): GQLQuery<GHPullRequestReviewThread> =
+      fun unresolveThread(server: GithubServerPath, threadId: String): GQLQuery<GHPullRequestReviewThreadDTO> =
         GQLQuery.TraversedParsed(
           server.toGraphQLUrl(), GHGQLQueries.unresolveReviewThread,
           mapOf("threadId" to threadId),
-          GHPullRequestReviewThread::class.java,
+          GHPullRequestReviewThreadDTO::class.java,
           "unresolveReviewThread", "thread"
         ).apply {
           withOperation(GithubApiRequestOperation.GraphQLUnresolveReviewThread)

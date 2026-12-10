@@ -12,32 +12,25 @@
 //! resolves the link of the anchor in the runfiles to the checkout. It runs the `community/tools/accio.cmd` of that
 //! checkout, which runs the pinned accio or a newer one on the PATH. The test inherits the index home of the user, so a
 //! checkout with a ready index answers in seconds. A checkout without an index fails the first query, and the runner
-//! then builds the index and asks again.
+//! then builds the index and asks again. With `ACCIO_GATE_INDEX=prebuilt`, the test reads a prebuilt index instead, as
+//! the accio check does, see the `accio` module.
 
-use crate::{Case, env_var, finish, resolve, root_of, rule_facts, wrapper_command};
-use runfiles::Runfiles;
+use crate::accio::{Accio, RuleInput};
+use crate::facts::Facts;
+use crate::{Case, env_var, finish};
 use serde::Deserialize;
 use std::collections::HashSet;
 use std::error::Error;
 use std::fmt::Write as _;
-use std::io;
 use std::path::Path;
-use std::process::Output;
 
 /// The runfiles path of `community/tools/accio.cmd`. The rule sets it only for an `accio_unused_test`, so it also
 /// picks the runner of the test.
 pub(crate) const ACCIO_ENV_VAR: &str = "ACCIO_UNUSED_TEST_ACCIO";
 
-/// The runfiles path of the anchor file, and its path inside its repository.
-const ANCHOR_ENV_VAR: &str = "ACCIO_UNUSED_TEST_ANCHOR";
-const ANCHOR_PATH_ENV_VAR: &str = "ACCIO_UNUSED_TEST_ANCHOR_PATH";
-
-/// The runfiles path of the facts file of the system, see the `facts` module: its guide and its scope entries.
-const FACTS_ENV_VAR: &str = "ACCIO_UNUSED_TEST_FACTS";
-
-/// The class name and the case name of the report.
-const CLASS_ENV_VAR: &str = "ACCIO_UNUSED_TEST_CLASS";
-const CASE_ENV_VAR: &str = "ACCIO_UNUSED_TEST_CASE";
+/// The prefix of the variables of the rule, see [`RuleInput`]. The facts file gives the guide and the scope entries. The
+/// rule also gives `CLASS` and `CASE`, the class of the cases and the name of the case of the answer.
+const PREFIX: &str = "ACCIO_UNUSED_TEST_";
 
 /// A limit above any scope of the repository, so the answer is complete.
 const LIMIT: &str = "100000";
@@ -63,30 +56,29 @@ struct Hit {
 
 /// Runs the case, prints its failure, writes the report, and answers whether it passed.
 pub(crate) fn run() -> Result<bool, Box<dyn Error>> {
-    let runfiles = Runfiles::create()?;
-    let accio = fscopy::resolve_links(&resolve(&runfiles, &env_var(ACCIO_ENV_VAR)?)?)?;
-    let anchor = fscopy::resolve_links(&resolve(&runfiles, &env_var(ANCHOR_ENV_VAR)?)?)?;
-    let root = root_of(&anchor, &env_var(ANCHOR_PATH_ENV_VAR)?)?;
-    let base = anchor.parent().unwrap_or(&root);
-    let facts = rule_facts(&runfiles, FACTS_ENV_VAR)?;
-    let cases = unused_cases(
-        &accio,
-        &root,
-        base,
-        &facts.unused_scopes,
-        &env_var(CASE_ENV_VAR)?,
-        &facts.unused_guide,
-    );
-    Ok(finish(&env_var(CLASS_ENV_VAR)?, &cases)?)
+    let input = RuleInput::read(PREFIX)?;
+    let class = env_var(&format!("{PREFIX}CLASS"))?;
+    let case = env_var(&format!("{PREFIX}CASE"))?;
+    let cases = unused_cases(&input.accio()?, &input.system, &input.facts, &case);
+    Ok(finish(&class, &class, &cases)?)
 }
 
-/// The cases of the unused check: `accio` is the wrapper `accio.cmd`, `root` the checkout, and `entries` the scope
-/// entries relative to `base`.
-pub(crate) fn unused_cases(accio: &Path, root: &Path, base: &Path, entries: &[String], case: &str, guide: &str) -> Vec<Case> {
-    match ask(accio, root, &scope_args(base, entries)) {
-        Ok(json) => cases_of(&json, case, guide),
+/// The cases of the unused check: `base` is the directory that the scope entries of `facts` are relative to.
+pub(crate) fn unused_cases(accio: &Accio, base: &Path, facts: &Facts, case: &str) -> Vec<Case> {
+    let mut args = scope_args(base, &facts.unused_scopes);
+    args.extend(language_args(&facts.unused_languages));
+    match ask(accio, &args) {
+        Ok(json) => cases_of(&json, case, &facts.unused_guide),
         Err(error) => vec![failed_case(case, error.to_string())],
     }
+}
+
+/// The `--lang` arguments of the languages of the check.
+pub(crate) fn language_args(languages: &[String]) -> Vec<String> {
+    languages
+        .iter()
+        .flat_map(|language| ["--lang".to_owned(), language.to_owned()])
+        .collect()
 }
 
 /// The `--scope` arguments of the scope entries. A path entry is absolute under `base`; an entry that starts with `!`
@@ -105,33 +97,12 @@ pub(crate) fn scope_args(base: &Path, entries: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// Runs `accio unused` in `root`. A failed first run, such as one without an index, builds the index and runs again.
-fn ask(accio: &Path, root: &Path, scopes: &[String]) -> Result<String, Box<dyn Error>> {
+/// Runs `accio unused` with `args`.
+fn ask(accio: &Accio, args: &[String]) -> Result<String, Box<dyn Error>> {
     let mut unused = vec!["unused".to_owned()];
-    unused.extend_from_slice(scopes);
+    unused.extend_from_slice(args);
     unused.extend(["--limit", LIMIT, "--format", "json"].map(str::to_owned));
-    let first = wrapper_command(accio, root).args(&unused).output()?;
-    if first.status.success() {
-        return Ok(String::from_utf8(first.stdout)?);
-    }
-    let index = wrapper_command(accio, root).arg("index").output()?;
-    if !index.status.success() {
-        return Err(failed("accio index", &index).into());
-    }
-    let second = wrapper_command(accio, root).args(&unused).output()?;
-    if !second.status.success() {
-        return Err(failed("accio unused", &second).into());
-    }
-    Ok(String::from_utf8(second.stdout)?)
-}
-
-fn failed(what: &str, output: &Output) -> io::Error {
-    io::Error::other(format!(
-        "{what} failed with {}:\n{}{}",
-        output.status,
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    ))
+    accio.ask(&unused, &[])
 }
 
 /// The cases of an answer of `accio unused --format json`. The case `case` fails on an answer that is not available
@@ -175,7 +146,7 @@ pub(crate) fn cases_of(json: &str, case: &str, guide: &str) -> Vec<Case> {
     cases
 }
 
-fn failed_case(name: &str, failure: String) -> Case {
+pub(crate) fn failed_case(name: &str, failure: String) -> Case {
     Case {
         name: name.to_owned(),
         failure: Some(failure),

@@ -5,6 +5,7 @@ import com.intellij.ide.setToolTipText
 import com.intellij.ide.ui.UISettings
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.ActionGroup
+import com.intellij.openapi.fileEditor.EditorTabKey
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.FileEditorManagerListener
 import com.intellij.openapi.fileEditor.impl.EditorTabs
@@ -79,7 +80,7 @@ internal open class GroupingJBEditorTabs(
     val connection = project.messageBus.connect(parentDisposable)
     connection.subscribe(FileEditorManagerListener.Before.FILE_EDITOR_MANAGER, object : FileEditorManagerListener.Before {
       override fun beforeFileClosed(source: FileEditorManager, file: VirtualFile) {
-        if (tabs.any { it.`object` == file }) collapser.fileCloseStarted()
+        if (tabs.any { tabFile(it) == file }) collapser.fileCloseStarted()
       }
     })
     connection.subscribe(FileEditorManagerListener.FILE_EDITOR_MANAGER, object : FileEditorManagerListener {
@@ -114,7 +115,7 @@ internal open class GroupingJBEditorTabs(
   internal val dropRangeBuildCount: Int get() = snapshot.dropRangeBuildCount
 
   private fun invalidateGroupCache() {
-    val files = tabs.asSequence().filter { it !== dropInfo }.mapNotNull { it.`object` as? VirtualFile }.toMutableSet()
+    val files = tabs.asSequence().filter { it !== dropInfo }.mapNotNull { tabFile(it) }.toMutableSet()
     dragCandidate?.let(files::add)
     controller.refresh(files, settings.groupByDirectory)
     rebuildSnapshot()
@@ -228,8 +229,8 @@ internal open class GroupingJBEditorTabs(
     collapser.update()
   }
 
-  override fun prepareDropPreview(dropInfo: TabInfo, file: VirtualFile, isPinned: Boolean) {
-    dropInfo.setObject(file)
+  override fun prepareDropPreview(dropInfo: TabInfo, file: VirtualFile, isPinned: Boolean, tabKey: EditorTabKey?) {
+    dropInfo.setObject(tabKey ?: file)
     ClientProperty.put(dropInfo.component, PINNED, if (isPinned) true else null)
   }
 
@@ -239,7 +240,7 @@ internal open class GroupingJBEditorTabs(
 
   private fun moveToGroupEnd(info: TabInfo) {
     if (!isGroupingActive() || controller.isDragging) return
-    val file = info.`object` as? VirtualFile
+    val file = tabFile(info)
     if (file != null && !controller.isResolved(file)) return
     if (collapser.hasCollapsedGroups) {
       // The index math below uses the index of all tabs, and a move needs the index of the visible tabs.
@@ -471,7 +472,7 @@ internal open class GroupingJBEditorTabs(
 
   override fun startDropOver(tabInfo: TabInfo, point: com.intellij.ui.awt.RelativePoint): java.awt.Image {
     controller.previewStateChanged(true)
-    dragCandidate = tabInfo.`object` as? VirtualFile
+    dragCandidate = tabFile(tabInfo)
     invalidateGroupCache()
     return super.startDropOver(tabInfo, point)
   }
@@ -493,7 +494,7 @@ internal open class GroupingJBEditorTabs(
   // Resolves the group of a tab that the group cache does not hold, such as a drag source from
   // another window. The memo keeps a ReadAction off every mouse-move event during DnD.
   private fun groupForDirectly(info: TabInfo): TabGroup? =
-    (info.`object` as? VirtualFile)?.let { memoizedGroup(it) }
+    tabFile(info)?.let { memoizedGroup(it) }
 
   private fun groupIndexRange(isPinned: Boolean, groupKey: String, excluding: TabInfo? = null): IntRange {
     val tabs = currentTabGroups()
@@ -564,7 +565,7 @@ internal open class GroupingJBEditorTabs(
     override val hasWindowSelection: Boolean get() = hasWindowSelection()
     override val visibleTabs: List<TabInfo> get() = getVisibleInfos()
 
-    override fun isGroupResolved(info: TabInfo): Boolean = (info.`object` as? VirtualFile)?.let(controller::isResolved) ?: true
+    override fun isGroupResolved(info: TabInfo): Boolean = tabFile(info)?.let(controller::isResolved) ?: true
 
     override fun applyOrder(order: List<TabInfo>) = sortTabsTo(order)
 

@@ -9,18 +9,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.MouseInjectionScope
-import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import org.jetbrains.jewel.foundation.ExperimentalJewelApi
 import org.jetbrains.jewel.foundation.JewelFlags
 import org.jetbrains.jewel.intui.standalone.theme.IntUiTheme
-import org.junit.Rule
-import org.junit.Test
+import org.junit.jupiter.api.Test
 
 /**
  * Both combo boxes suppress the *pointer* dismissal path while the pointer is over them, so that clicking the chevron
@@ -31,60 +32,69 @@ import org.junit.Test
  * path, and it must leave Escape alone. Expressing it by withholding `onDismissRequest` instead would suppress every
  * dismissal path at once, so Escape would be swallowed with nothing closing.
  */
-@OptIn(ExperimentalJewelApi::class)
+@OptIn(ExperimentalJewelApi::class, ExperimentalTestApi::class)
 class ComboBoxDismissRequestTest {
-    @get:Rule val composeRule = createComposeRule()
-
     @Test
     fun `combo box allows pointer dismissal when the pointer is elsewhere`() {
-        val renderer = recordPopup(hoverAt = null) { popupManager -> ComboBox(popupManager) }
+        runComposeUiTest {
+            val renderer = recordPopup(hoverAt = null) { popupManager -> ComboBox(popupManager) }
 
-        assertTrue(renderer.properties.isNotEmpty(), "The popup was never rendered")
-        assertTrue(renderer.properties.last().dismissOnClickOutside, "An unhovered combo box must be dismissable")
-        assertTrue(renderer.dismissRequests.last() != null, "A combo box must always be able to dismiss")
+            assertTrue(renderer.properties.isNotEmpty(), "The popup was never rendered")
+            assertTrue(renderer.properties.last().dismissOnClickOutside, "An unhovered combo box must be dismissable")
+            assertTrue(renderer.dismissRequests.last() != null, "A combo box must always be able to dismiss")
+        }
     }
 
     @Test
     fun `combo box suppresses only pointer dismissal while it is hovered`() {
-        // The whole ComboBox drives the hover flag, so its centre is as good a hover target as the chevron.
-        val renderer = recordPopup(hoverAt = { center }) { popupManager -> ComboBox(popupManager) }
+        runComposeUiTest {
+            // The whole ComboBox drives the hover flag, so its centre is as good a hover target as the chevron.
+            val renderer = recordPopup(hoverAt = { center }) { popupManager -> ComboBox(popupManager) }
 
-        assertFalse(
-            renderer.properties.last().dismissOnClickOutside,
-            "A hovered combo box must opt out of the pointer dismissal path",
-        )
-        assertTrue(
-            renderer.properties.last().dismissOnBackPress,
-            "Hovering must not disable Escape: it is a separate dismissal path",
-        )
-        assertTrue(renderer.dismissRequests.last() != null, "A combo box must always be able to dismiss")
+            assertFalse(
+                renderer.properties.last().dismissOnClickOutside,
+                "A hovered combo box must opt out of the pointer dismissal path",
+            )
+            assertTrue(
+                renderer.properties.last().dismissOnBackPress,
+                "Hovering must not disable Escape: it is a separate dismissal path",
+            )
+            assertTrue(renderer.dismissRequests.last() != null, "A combo box must always be able to dismiss")
+        }
     }
 
     @Test
     fun `editable combo box allows pointer dismissal when the pointer is elsewhere`() {
-        val renderer = recordPopup(hoverAt = null) { popupManager -> EditableComboBox(popupManager) }
+        runComposeUiTest {
+            val renderer = recordPopup(hoverAt = null) { popupManager -> EditableComboBox(popupManager) }
 
-        assertTrue(renderer.properties.isNotEmpty(), "The popup was never rendered")
-        assertTrue(renderer.properties.last().dismissOnClickOutside, "An unhovered editable combo box is dismissable")
+            assertTrue(renderer.properties.isNotEmpty(), "The popup was never rendered")
+            assertTrue(
+                renderer.properties.last().dismissOnClickOutside,
+                "An unhovered editable combo box is dismissable",
+            )
+        }
     }
 
     @Test
     fun `editable combo box suppresses only pointer dismissal while its chevron is hovered`() {
-        // Unlike ComboBox, only the text field and the chevron drive the hover flags here, and the tagged node also
-        // spans the popup, so aim at the chevron: the right-hand end of the first row.
-        val renderer =
-            recordPopup(hoverAt = { Offset(width - CHEVRON_INSET, CHEVRON_INSET) }) { popupManager ->
-                EditableComboBox(popupManager)
-            }
+        runComposeUiTest {
+            // Unlike ComboBox, only the text field and the chevron drive the hover flags here, and the tagged node also
+            // spans the popup, so aim at the chevron: the right-hand end of the first row.
+            val renderer =
+                recordPopup(hoverAt = { Offset(width - CHEVRON_INSET, CHEVRON_INSET) }) { popupManager ->
+                    EditableComboBox(popupManager)
+                }
 
-        assertFalse(
-            renderer.properties.last().dismissOnClickOutside,
-            "An editable combo box with a hovered chevron must opt out of the pointer dismissal path",
-        )
-        assertTrue(
-            renderer.properties.last().dismissOnBackPress,
-            "Hovering must not disable Escape: it is a separate dismissal path",
-        )
+            assertFalse(
+                renderer.properties.last().dismissOnClickOutside,
+                "An editable combo box with a hovered chevron must opt out of the pointer dismissal path",
+            )
+            assertTrue(
+                renderer.properties.last().dismissOnBackPress,
+                "Hovering must not disable Escape: it is a separate dismissal path",
+            )
+        }
     }
 
     @Composable
@@ -105,7 +115,7 @@ class ComboBoxDismissRequestTest {
         }
     }
 
-    private fun recordPopup(
+    private fun ComposeUiTest.recordPopup(
         hoverAt: (MouseInjectionScope.() -> Offset)?,
         content: @Composable (PopupManager) -> Unit,
     ): RecordingPopupRenderer {
@@ -114,7 +124,7 @@ class ComboBoxDismissRequestTest {
         val oldUseCustomPopupRenderer = JewelFlags.useCustomPopupRenderer
         JewelFlags.useCustomPopupRenderer = true
         try {
-            composeRule.setContent {
+            setContent {
                 IntUiTheme {
                     CompositionLocalProvider(LocalPopupRenderer provides renderer) {
                         popupManager = remember { PopupManager() }
@@ -122,16 +132,16 @@ class ComboBoxDismissRequestTest {
                     }
                 }
             }
-            composeRule.runOnIdle { popupManager.setPopupVisible(true) }
-            composeRule.waitForIdle()
+            runOnIdle { popupManager.setPopupVisible(true) }
+            waitForIdle()
 
             if (hoverAt != null) {
-                composeRule.onNodeWithTag(COMBO_BOX_TAG).performMouseInput {
+                onNodeWithTag(COMBO_BOX_TAG).performMouseInput {
                     // moveTo, not updatePointerTo: onHover keys off Enter, which only a dispatched move produces.
                     moveTo(hoverAt())
                     advanceEventTime()
                 }
-                composeRule.waitForIdle()
+                waitForIdle()
             }
         } finally {
             JewelFlags.useCustomPopupRenderer = oldUseCustomPopupRenderer

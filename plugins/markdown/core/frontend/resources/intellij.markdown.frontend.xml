@@ -40,7 +40,17 @@
     <editorFactoryListener implementation="com.intellij.markdown.frontend.editor.tables.ui.alignment.MarkdownTableAlignmentController$Listener"/>
     <editorFactoryListener implementation="com.intellij.markdown.frontend.editor.livepreview.MarkdownLivePreviewEditorListener"/>
     <editorActionHandler action="EditorBackSpace"
-                         implementationClass="com.intellij.markdown.frontend.editor.livepreview.MarkdownLivePreviewHeadingBackspaceHandler"/>
+                         implementationClass="com.intellij.markdown.frontend.editor.livepreview.MarkdownLivePreviewBackspaceHandler"
+                         order="first"/>
+    <editorActionHandler action="EditorDelete"
+                         implementationClass="com.intellij.markdown.frontend.editor.livepreview.MarkdownLivePreviewDeleteHandler"
+                         order="first"/>
+    <editorActionHandler action="EditorLineEnd"
+                         implementationClass="com.intellij.markdown.frontend.editor.livepreview.MarkdownLivePreviewTableLineEndHandler"
+                         order="first"/>
+    <editorActionHandler action="EditorLineEndWithSelection"
+                         implementationClass="com.intellij.markdown.frontend.editor.livepreview.MarkdownLivePreviewTableLineEndWithSelectionHandler"
+                         order="first"/>
     <annotator language="Markdown" implementationClass="com.intellij.markdown.frontend.highlighting.MarkdownHighlightingAnnotator"/>
     <fileEditorProvider id="split-provider[text-editor;markdown-preview-editor]" implementation="com.intellij.markdown.frontend.preview.MarkdownSplitEditorProvider"/>
     <diff.frontendDiffExtension implementation="com.intellij.markdown.frontend.diff.MarkdownDiffLivePreviewExtension"/>

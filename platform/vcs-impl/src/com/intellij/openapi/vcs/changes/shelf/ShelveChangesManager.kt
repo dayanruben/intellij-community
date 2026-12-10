@@ -3,7 +3,11 @@ package com.intellij.openapi.vcs.changes.shelf
 
 import com.google.common.collect.Lists
 import com.intellij.configurationStore.serialize
+import com.intellij.diagnostic.rethrowControlFlowException
 import com.intellij.history.ActivityId
+import com.intellij.ide.trustedProjects.TrustedProjects
+import com.intellij.ide.trustedProjects.TrustedProjectsLocator.LocatedProject
+import com.intellij.ide.trustedProjects.TrustedProjectsListener
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.application.impl.LaterInvocator
@@ -88,8 +92,8 @@ import com.intellij.util.containers.ContainerUtil
 import com.intellij.util.containers.MultiMap
 import com.intellij.util.messages.Topic
 import com.intellij.util.text.CharArrayCharSequence
-import com.intellij.util.xmlb.XmlSerializer
 import com.intellij.util.ui.UIUtil
+import com.intellij.util.xmlb.XmlSerializer
 import com.intellij.util.xmlb.annotations.Attribute
 import com.intellij.util.xmlb.annotations.OptionTag
 import com.intellij.util.xmlb.annotations.XCollection
@@ -98,14 +102,15 @@ import com.intellij.vcsUtil.FilesProgress
 import com.intellij.vcsUtil.VcsImplUtil
 import io.opentelemetry.api.trace.Tracer
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.async
 import org.jdom.Element
 import org.jdom.Parent
 import org.jetbrains.annotations.ApiStatus.Internal
@@ -117,12 +122,14 @@ import java.io.IOException
 import java.io.InputStreamReader
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
+import java.nio.file.InvalidPathException
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.Paths
 import java.util.Calendar
+import java.util.Collections
 import java.util.Date
 import java.util.LinkedList
-import java.util.Collections
 import java.util.TreeSet
 import java.util.concurrent.locks.ReadWriteLock
 import java.util.concurrent.locks.ReentrantReadWriteLock
@@ -146,6 +153,9 @@ class ShelveChangesManager @Internal constructor(
   private var schemeManager: SchemeManager<ShelvedChangeList>
   private var shelvingFilesCache: MutableSet<VirtualFile>? = null
   private val deferredInit: Deferred<Unit>
+  @get:Internal
+  val isShelfLoaded: Boolean
+    get() = deferredInit.isCompleted
 
   init {
     val vcsConfiguration: VcsConfiguration = VcsConfiguration.getInstance(project)
@@ -155,6 +165,24 @@ class ShelveChangesManager @Internal constructor(
         if (vcsConfiguration.USE_CUSTOM_SHELF_PATH) vcsConfiguration.CUSTOM_SHELF_PATH else null
       )
 
+    deferredInit = coroutineScope.async(start = CoroutineStart.LAZY) {
+      try {
+        schemeManager.loadSchemes()
+        //workaround for ignoring not valid patches, because readScheme doesn't support nullable value as it should be
+        filterNonValidShelvedChangeLists()
+        markDeletedSystemUnshelved()
+        cleanDeletedOlderOneWeek()
+        launchPeriodicCleanup()
+        notifyStateChanged()
+      }
+      catch (e: Exception) {
+        rethrowControlFlowException(e)
+        LOG.error("Couldn't read shelf information", e)
+      }
+    }
+  }
+
+  private fun launchPeriodicCleanup() {
     coroutineScope.launch(CoroutineName("ShelveChangesManager cleanup")) {
       delay(1.days)
       while (isActive) {
@@ -170,19 +198,6 @@ class ShelveChangesManager @Internal constructor(
         delay(1.days)
       }
     }
-    deferredInit = coroutineScope.async(start = CoroutineStart.DEFAULT) {
-      try {
-        schemeManager.loadSchemes()
-        //workaround for ignoring not valid patches, because readScheme doesn't support nullable value as it should be
-        filterNonValidShelvedChangeLists()
-        markDeletedSystemUnshelved()
-        cleanDeletedOlderOneWeek()
-        notifyStateChanged()
-      }
-      catch (e: Exception) {
-        LOG.error("Couldn't read shelf information", e)
-      }
-    }
   }
 
   override fun getState(): Element {
@@ -192,13 +207,6 @@ class ShelveChangesManager @Internal constructor(
 
   override fun loadState(state: Element) {
     shelfState = XmlSerializer.deserialize(state, State::class.java)
-    try {
-      migrateOldShelfInfo(state, false)
-      migrateOldShelfInfo(state, true)
-    }
-    catch (e: IOException) {
-      LOG.error(e)
-    }
   }
 
   private fun createShelveSchemeManager(
@@ -231,11 +239,46 @@ class ShelveChangesManager @Internal constructor(
       )
   }
 
-  @Internal
+  /**
+   * Starts [init] in the scope of the service and does not wait for it.
+   * In an untrusted project, the wait for the trust can last until the project closes.
+   */
+  internal fun scheduleInit() {
+    coroutineScope.launch(CoroutineName("ShelveChangesManager init")) {
+      init()
+    }
+  }
+
+  /**
+   * Waits until the project is trusted, then loads the shelf once and waits for the load.
+   */
   @VisibleForTesting
-  fun scheduleShelvesLoading(): Deferred<Unit?> {
-    deferredInit.start()
-    return deferredInit
+  @Internal
+  suspend fun init() {
+    if (!TrustedProjects.isProjectTrusted(project)) {
+      awaitProjectTrusted()
+    }
+    deferredInit.await()
+  }
+
+  private suspend fun awaitProjectTrusted() {
+    val trusted = CompletableDeferred<Unit>()
+    val connection = ApplicationManager.getApplication().messageBus.connect()
+    try {
+      connection.subscribe(TrustedProjectsListener.TOPIC, object : TrustedProjectsListener {
+        override fun onProjectTrusted(locatedProject: LocatedProject) {
+          if (TrustedProjects.isProjectTrusted(project)) {
+            trusted.complete(Unit)
+          }
+        }
+      })
+      if (!TrustedProjects.isProjectTrusted(project)) {
+        trusted.await()
+      }
+    }
+    finally {
+      connection.disconnect()
+    }
   }
 
   private fun filterNonValidShelvedChangeLists() {
@@ -352,21 +395,6 @@ class ShelveChangesManager @Internal constructor(
     return ShelvedChangeList.readExternal(element, pathMacroSubstitutor)
   }
 
-  //load old shelf information from workspace.xml without moving .patch and binary files into new directory
-  @Throws(InvalidDataException::class, IOException::class)
-  private fun migrateOldShelfInfo(element: Element, recycled: Boolean) {
-    for (changeSetElement in element.getChildren(if (recycled) ELEMENT_RECYCLED_CHANGELIST else ELEMENT_CHANGELIST)) {
-      val list: ShelvedChangeList = readOneShelvedChangeList(changeSetElement)
-      if (!list.isValid) {
-        break
-      }
-      val uniqueDir: Path = generateUniqueSchemePatchDir(list.description, false)
-      list.name = uniqueDir.fileName.toString()
-      list.isRecycled = recycled
-      schemeManager.addScheme(list, false)
-    }
-  }
-
   val shelvedChangeLists: List<ShelvedChangeList>
     get() = getRecycled(false)
 
@@ -388,6 +416,9 @@ class ShelveChangesManager @Internal constructor(
   val allLists: List<ShelvedChangeList>
     get() = schemeManager.allSchemes.toList()
 
+  /**
+   * @throws IllegalStateException if the shelf is not loaded, for example in an untrusted project
+   */
   @Throws(IOException::class, VcsException::class)
   fun shelveChanges(
     changes: Collection<Change>,
@@ -397,6 +428,9 @@ class ShelveChangesManager @Internal constructor(
     return shelveChanges(changes, commitMessage, rollback, false)
   }
 
+  /**
+   * @throws IllegalStateException if the shelf is not loaded, for example in an untrusted project
+   */
   @Throws(IOException::class, VcsException::class)
   fun shelveChanges(
     changes: Collection<Change>,
@@ -407,6 +441,11 @@ class ShelveChangesManager @Internal constructor(
     return shelveChanges(changes, commitMessage, rollback, markToBeDeleted, false)
   }
 
+  /**
+   * Shelves [changes] to a new shelved changelist.
+   *
+   * @throws IllegalStateException if the shelf is not loaded, for example in an untrusted project
+   */
   @Throws(IOException::class, VcsException::class)
   fun shelveChanges(
     changes: Collection<Change>,
@@ -448,7 +487,7 @@ class ShelveChangesManager @Internal constructor(
 
     try {
       return tracer.spanBuilder(Shelve.TotalShelving.getName()).setAttribute("changesSize", changes.size.toLong()).use {
-        val schemePatchDir: Path = generateUniqueSchemePatchDir(commitMessage, true)
+        val schemePatchDir: Path = generateUniqueSchemePatchDir(commitMessage)
         val textChanges: MutableList<Change> = ArrayList()
         val binaryFiles: MutableList<ShelvedBinaryFile> = ArrayList()
         for (change in changes) {
@@ -642,6 +681,9 @@ class ShelveChangesManager @Internal constructor(
     return ProjectLevelVcsManager.getInstance(project).getAllActiveVcss().any { vcs -> VcsType.distributed == vcs.type }
   }
 
+  /**
+   * @throws IllegalStateException if the shelf is not loaded, for example in an untrusted project
+   */
   @Throws(IOException::class)
   fun importFilePatches(
     fileName: String,
@@ -649,7 +691,7 @@ class ShelveChangesManager @Internal constructor(
     patchTransitExtensions: MutableList<out PatchEP>?,
   ): ShelvedChangeList {
     try {
-      val schemePatchDir = generateUniqueSchemePatchDir(fileName, true)
+      val schemePatchDir = generateUniqueSchemePatchDir(fileName)
       val patchFile = getPatchFileInConfigDir(schemePatchDir)
       savePatchFile(project, patchFile, patches, patchTransitExtensions, CommitContext())
       val changeList = ShelvedChangeList(
@@ -696,7 +738,7 @@ class ShelveChangesManager @Internal constructor(
         filesProgress.updateIndicator(file)
         val description = file.nameWithoutExtension.replace('_', ' ')
         try {
-          val schemeNameDir = generateUniqueSchemePatchDir(description, true)
+          val schemeNameDir = generateUniqueSchemePatchDir(description)
           val patchFile = getPatchFileInConfigDir(schemeNameDir)
           val filePatches =
             loadPatchesWithoutContent(project, file.toNioPath(), CommitContext())
@@ -755,12 +797,16 @@ class ShelveChangesManager @Internal constructor(
     }
   }
 
+  /**
+   * Creates the directory of a new shelved changelist.
+   *
+   * @throws IllegalStateException if the shelf is not loaded, for example in an untrusted project
+   */
   @Throws(IOException::class)
-  private fun generateUniqueSchemePatchDir(defaultName: String?, createResourceDirectory: Boolean): Path {
+  private fun generateUniqueSchemePatchDir(defaultName: String?): Path {
+    check(isShelfLoaded) { "Cannot add a list to the shelf before the shelf is loaded" }
     val dir = suggestPatchNamePath(project, defaultName, shelfResourcesPath, "")
-    if (createResourceDirectory) {
-      Files.createDirectories(dir)
-    }
+    Files.createDirectories(dir)
     return dir
   }
 
@@ -1233,7 +1279,7 @@ class ShelveChangesManager @Internal constructor(
     try {
       val listCopy = createChangelistCopyWithChanges(
         changeList,
-        generateUniqueSchemePatchDir(changeList.description, true)
+        generateUniqueSchemePatchDir(changeList.description)
       )
       listCopy.updateDate()
       //changes should be loaded
@@ -1387,22 +1433,87 @@ class ShelveChangesManager @Internal constructor(
   }
 
   private fun deleteResources(changeList: ShelvedChangeList) {
-    try {
-      Files.deleteIfExists(changeList.path!!)
+    deleteChangeList(changeList)
+    deleteBinaries(changeList)
+    deleteSchema(changeList)
+  }
+
+  private fun deleteChangeList(changeList: ShelvedChangeList) {
+    changeList.path?.let {
+      deleteShelfFile(it)
     }
-    catch (_: IOException) {
-    }
+  }
+
+  private fun deleteBinaries(changeList: ShelvedChangeList) {
     for (binaryFile in changeList.binaryFiles) {
       val path: String? = binaryFile.SHELVED_PATH
       if (path != null) {
-        Files.deleteIfExists(Paths.get(path))
+        val shelvedFile = try {
+          Paths.get(path)
+        }
+        catch (_: InvalidPathException) {
+          continue
+        }
+        deleteShelfFile(shelvedFile)
       }
     }
-    //schema dir may be related to another list, so check that it's empty first
-    val schemaDir = shelfResourcesPath.resolve(changeList.name)
-    if (Files.isDirectory(schemaDir) && Files.list(schemaDir).use { it.findAny().isEmpty }) {
-      Files.deleteIfExists(schemaDir)
+  }
+
+  private fun deleteSchema(changeList: ShelvedChangeList) {
+    val schemaDir = try {
+      shelfResourcesPath.resolve(changeList.name)
     }
+    catch (_: InvalidPathException) {
+      return
+    }
+    try {
+      //schema dir may be related to another list, so check that it's empty first
+      if (!Files.isDirectory(schemaDir, LinkOption.NOFOLLOW_LINKS) || !Files.list(schemaDir).use { it.findAny().isEmpty }) {
+        return
+      }
+    }
+    catch (e: IOException) {
+      LOG.info("Couldn't verify the shelf directory $schemaDir", e)
+      return
+    }
+    deleteShelfFile(schemaDir)
+  }
+
+  /**
+   * Deletes [path] only when it is inside the shelf directory.
+   */
+  private fun deleteShelfFile(path: Path) {
+    val target = resolveInShelfDirectory(path) ?: return
+    try {
+      Files.deleteIfExists(target)
+    }
+    catch (e: IOException) {
+      LOG.info("Couldn't delete the shelf file $path", e)
+    }
+  }
+
+  /**
+   * Returns the real parent of [path] joined with the file name of [path].
+   * Returns null when the parent does not exist or is not inside the shelf directory.
+   */
+  private fun resolveInShelfDirectory(path: Path): Path? {
+    val normalized = path.toAbsolutePath().normalize()
+    val fileName = normalized.fileName ?: return null
+    val parent = normalized.parent ?: return null
+    val realParent: Path
+    val realRoot: Path
+    try {
+      realParent = parent.toRealPath()
+      realRoot = shelfResourcesPath.toRealPath()
+    }
+    catch (_: IOException) {
+      return null
+    }
+    if (!realParent.startsWith(realRoot)) {
+      LOG.warn("Skipped deletion of a shelf file outside the shelf: $path")
+      return null
+    }
+    return realParent.resolve(fileName)
   }
 
   fun renameChangeList(changeList: ShelvedChangeList, newName: String?) {
@@ -1446,9 +1557,6 @@ class ShelveChangesManager @Internal constructor(
 
     @NonNls
     private const val ELEMENT_CHANGELIST: @NonNls String = "changelist"
-
-    @NonNls
-    private const val ELEMENT_RECYCLED_CHANGELIST: @NonNls String = "recycled_changelist"
 
     private const val SHELVE_MANAGER_DIR_PATH = "shelf" //NON-NLS
     private val EMPTY_ELEMENT: Element = Element("state")

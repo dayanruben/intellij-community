@@ -97,8 +97,7 @@ public abstract class AbstractProjectViewPaneWithAsyncSupport extends AbstractPr
       });
     }
     myTreeStructure = createStructure();
-    myAsyncSupport = myProject.getService(ProjectViewPaneSupportService.class)
-      .createProjectViewPaneSupport(this, myTreeStructure, createComparator());
+    myAsyncSupport = new AsyncProjectViewSupport(this, myProject, myTreeStructure, createComparator());
     configureAsyncSupport(myAsyncSupport);
     myAsyncSupport.setModelTo(myTree);
 
@@ -128,6 +127,15 @@ public abstract class AbstractProjectViewPaneWithAsyncSupport extends AbstractPr
 
   @ApiStatus.Internal
   protected void configureAsyncSupport(@NotNull ProjectViewPaneSupport support) {
+  }
+
+  /**
+   * Updates the presentation of each node from the root to the node of {@code file}. A pane that shows the files of
+   * another project calls it on a change that the listeners of its own project do not hear.
+   */
+  @ApiStatus.Internal
+  protected void updatePresentationsFromRootTo(@NotNull VirtualFile file) {
+    if (myAsyncSupport != null) myAsyncSupport.updatePresentationsFromRootTo(file);
   }
 
   @Override

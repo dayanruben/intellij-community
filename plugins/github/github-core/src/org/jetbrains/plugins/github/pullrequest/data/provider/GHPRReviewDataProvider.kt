@@ -11,9 +11,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.jetbrains.plugins.github.api.data.GHPullRequestReviewEvent
 import org.jetbrains.plugins.github.api.data.GHUser
-import org.jetbrains.plugins.github.api.data.pullrequest.GHPullRequestReviewComment
-import org.jetbrains.plugins.github.api.data.pullrequest.GHPullRequestReviewThread
 import org.jetbrains.plugins.github.api.data.request.GHPullRequestDraftReviewThread
+import org.jetbrains.plugins.github.pullrequest.data.GHPRReviewComment
+import org.jetbrains.plugins.github.pullrequest.data.GHPRReviewThread
 import org.jetbrains.plugins.github.pullrequest.data.GHPullRequestPendingReview
 import org.jetbrains.plugins.github.pullrequest.ui.comment.GHPRReviewCommentLocation
 
@@ -28,7 +28,7 @@ interface GHPRReviewDataProvider {
   val participantsNeedReloadSignal: Flow<Unit>
 
   suspend fun loadPendingReview(): GHPullRequestPendingReview?
-  suspend fun loadThreads(): List<GHPullRequestReviewThread>
+  suspend fun loadThreads(): List<GHPRReviewThread>
 
   suspend fun signalPendingReviewNeedsReload()
   suspend fun signalThreadsNeedReload()
@@ -56,13 +56,13 @@ interface GHPRReviewDataProvider {
     commitSha: String,
     fileName: String,
     location: GHPRReviewCommentLocation,
-  ): GHPullRequestReviewComment
+  ): GHPRReviewComment
 
-  suspend fun addComment(replyToCommentId: String, body: String): GHPullRequestReviewComment
+  suspend fun addComment(replyToCommentId: String, body: String): GHPRReviewComment
 
   suspend fun deleteComment(commentId: String)
 
-  suspend fun updateComment(commentId: String, newText: String): GHPullRequestReviewComment
+  suspend fun updateComment(commentId: String, newText: String): GHPRReviewComment
 
   suspend fun createThread(
     reviewId: String,
@@ -72,11 +72,11 @@ interface GHPRReviewDataProvider {
     startLine: Int,
     startSide: Side,
     fileName: String,
-  ): GHPullRequestReviewThread
+  ): GHPRReviewThread
 
-  suspend fun resolveThread(id: String): GHPullRequestReviewThread
+  suspend fun resolveThread(id: String): GHPRReviewThread
 
-  suspend fun unresolveThread(id: String): GHPullRequestReviewThread
+  suspend fun unresolveThread(id: String): GHPRReviewThread
 
   fun participantsBatches(): Flow<List<GHUser>>
 }
@@ -84,5 +84,5 @@ interface GHPRReviewDataProvider {
 val GHPRReviewDataProvider.pendingReviewComputationFlow: Flow<ComputedResult<GHPullRequestPendingReview?>>
   get() = computationStateFlow(pendingReviewNeedsReloadSignal.withInitial(Unit)) { loadPendingReview() }
 
-val GHPRReviewDataProvider.threadsComputationFlow: Flow<ComputedResult<List<GHPullRequestReviewThread>>>
+val GHPRReviewDataProvider.threadsComputationFlow: Flow<ComputedResult<List<GHPRReviewThread>>>
   get() = computationStateFlow(threadsNeedReloadSignal.withInitial(Unit)) { loadThreads() }

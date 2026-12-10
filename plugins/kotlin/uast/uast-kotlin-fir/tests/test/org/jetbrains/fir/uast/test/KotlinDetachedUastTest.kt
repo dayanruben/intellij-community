@@ -2,20 +2,24 @@
 
 package org.jetbrains.fir.uast.test
 
-import com.intellij.openapi.application.runWriteAction
+import com.intellij.openapi.application.runReadAction
+import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.platform.uast.testFramework.env.findUElementByTextFromPsi
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiLanguageInjectionHost
 import com.intellij.psi.impl.JavaPsiFacadeEx
+import com.intellij.refactoring.modplan.ModPlanOptionValues
 import com.intellij.refactoring.rename.RenameProcessor
 import com.intellij.refactoring.rename.RenamePsiElementProcessor
-import com.intellij.testFramework.LightProjectDescriptor
-import junit.framework.TestCase
+import com.intellij.testFramework.ModPlanRenameTestSupport
+import com.intellij.testFramework.junit5.TestApplication
+import com.intellij.testFramework.runInEdtAndWait
 import org.jetbrains.kotlin.analysis.decompiled.light.classes.KtLightClassForDecompiledDeclaration
 import org.jetbrains.kotlin.asJava.elements.KtLightElement
-import org.jetbrains.kotlin.idea.test.KotlinLightCodeInsightFixtureTestCase
 import org.jetbrains.kotlin.idea.test.KotlinWithJdkAndRuntimeLightProjectDescriptor
+import org.jetbrains.kotlin.idea.test.kotlinLightCodeInsightFixture
+import org.jetbrains.kotlin.idea.test.kotlinProjectFixture
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtFile
@@ -36,15 +40,26 @@ import org.jetbrains.uast.test.env.kotlin.assertEqualsToFile
 import org.jetbrains.uast.test.kotlin.TEST_KOTLIN_MODEL_DIR
 import org.jetbrains.uast.toUElement
 import org.jetbrains.uast.toUElementOfType
-import org.junit.internal.runners.JUnit38ClassRunner
-import org.junit.runner.RunWith
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
 import java.io.File
 
-@RunWith(JUnit38ClassRunner::class)
-class KotlinDetachedUastTest : KotlinLightCodeInsightFixtureTestCase() {
+@TestApplication
+class KotlinDetachedUastTest {
+    companion object {
+        private val descriptor = KotlinWithJdkAndRuntimeLightProjectDescriptor.getInstance()
+        private val projectFixture = kotlinProjectFixture(descriptor)
+    }
 
-    override fun getProjectDescriptor(): LightProjectDescriptor = KotlinWithJdkAndRuntimeLightProjectDescriptor.getInstance()
+    private val myFixture by kotlinLightCodeInsightFixture(projectFixture, descriptor = descriptor)
 
+
+    @Test
     fun testLiteralInAnnotation() {
 
         val psiFile = myFixture.configureByText("AnnotatedClass.kt", """
@@ -59,17 +74,19 @@ class KotlinDetachedUastTest : KotlinLightCodeInsightFixtureTestCase() {
                 .toUElement().orFail("uElement").getParentOfType<UClass>(false)
                 .orFail("UClass").javaPsi.orFail("psi")
 
-        psiElement(psiFile).let {
-            // Otherwise following asserts have no sense
-            assertTrue("psi element should be light ", it is KtLightElement<*, *>)
+        runReadAction {
+            psiElement(psiFile).let {
+                // Otherwise following asserts have no sense
+                assertTrue(it is KtLightElement<*, *>, "psi element should be light ")
+            }
+            val copied = psiFile.copied()
+            assertNull(copied.virtualFile, "virtual file for copy should be null")
+            assertNotNull(psiElement(copied), "psi element in copy")
+            assertSame(copied.originalFile, psiFile, "copy.originalFile should be psiFile")
+            assertSame(psiElement(copied).containingFile.originalFile.virtualFile,
+                       copied.originalFile.virtualFile,
+                       "virtualFiles of element and file itself should be the same")
         }
-        val copied = psiFile.copied()
-        assertNull("virtual file for copy should be null", copied.virtualFile)
-        assertNotNull("psi element in copy", psiElement(copied))
-        assertSame("copy.originalFile should be psiFile", copied.originalFile, psiFile)
-        assertSame("virtualFiles of element and file itself should be the same",
-                            psiElement(copied).containingFile.originalFile.virtualFile,
-                            copied.originalFile.virtualFile)
     }
 
     // KTIJ-38517
@@ -83,12 +100,15 @@ class KotlinDetachedUastTest : KotlinLightCodeInsightFixtureTestCase() {
         """.trimIndent()
         ) as KtFile
 
-        val detachedCall = psiFile.findDescendantOfType<KtCallExpression>()!!.copied()
-        val uCallExpression = detachedCall.toUElementOfType<UCallExpression>()!!
-        // at least it should not throw exceptions
-        assertNull(uCallExpression.methodName)
+        runReadAction {
+            val detachedCall = psiFile.findDescendantOfType<KtCallExpression>()!!.copied()
+            val uCallExpression = detachedCall.toUElementOfType<UCallExpression>()!!
+            // at least it should not throw exceptions
+            assertNull(uCallExpression.methodName)
+        }
     }
 
+    @Test
     fun testCapturedTypeInExtensionReceiverOfCall() {
         val psiFile = myFixture.configureByText(
             "foo.kt", """
@@ -102,29 +122,34 @@ class KotlinDetachedUastTest : KotlinLightCodeInsightFixtureTestCase() {
         """.trimIndent()
         ) as KtFile
 
-        val extensionFunctionCall = psiFile.findDescendantOfType<KtCallExpression>()!!
-        val uCallExpression = extensionFunctionCall.toUElementOfType<UCallExpression>()!!
+        runReadAction {
+            val extensionFunctionCall = psiFile.findDescendantOfType<KtCallExpression>()!!
+            val uCallExpression = extensionFunctionCall.toUElementOfType<UCallExpression>()!!
 
-        assertNotNull(uCallExpression.receiverType)
-        assertNotNull(uCallExpression.methodName)
+            assertNotNull(uCallExpression.receiverType)
+            assertNotNull(uCallExpression.methodName)
+        }
     }
 
+    @Test
     fun testParameterInAnnotationClassFromFactory() {
-
-        val detachedClass = KtPsiFactory(project).createClass("""
+        runReadAction {
+            val detachedClass = KtPsiFactory(myFixture.project).createClass("""
         annotation class MyAnnotation(val myParam: String = "default")
         """)
 
-        detachedClass.findUElementByTextFromPsi<UElement>("default")
-                .getParentOfType<UExpression>().let {
-            assertNotNull("it should return something at least", it)
+            detachedClass.findUElementByTextFromPsi<UElement>("default")
+                    .getParentOfType<UExpression>().let {
+                assertNotNull(it, "it should return something at least")
+            }
         }
 
     }
 
+    @Test
     fun testLiteralInClassInitializerFromFactory() {
-
-        val detachedClass = KtPsiFactory(project).createClass("""
+        runReadAction {
+            val detachedClass = KtPsiFactory(myFixture.project).createClass("""
         class MyAnnotation(){
             init {
                 "default"
@@ -132,13 +157,15 @@ class KotlinDetachedUastTest : KotlinLightCodeInsightFixtureTestCase() {
         }
         """)
 
-        val literalInside = detachedClass.findUElementByTextFromPsi<UElement>("default")
-        generateSequence(literalInside) { it.uastParent }.count().let {
-            assertTrue("it should have some parents $it actually", it > 1)
+            val literalInside = detachedClass.findUElementByTextFromPsi<UElement>("default")
+            generateSequence(literalInside) { it.uastParent }.count().let {
+                assertTrue(it > 1, "it should have some parents $it actually")
+            }
         }
 
     }
 
+    @Test
     fun testAnonymousInnerClassWithIDELightClasses() {
 
         val detachedClass = myFixture.configureByText(
@@ -149,14 +176,16 @@ class KotlinDetachedUastTest : KotlinLightCodeInsightFixtureTestCase() {
         """
         )
 
-        val anonymousClass = detachedClass.findUElementByTextFromPsi<UObjectLiteralExpression>("object : MyClass() {}").declaration
-        TestCase.assertEquals(
-            "UClass (name = null), UObjectLiteralExpression, UField (name = obj), UClass (name = MyClass), UFile (package = )",
-            generateSequence<UElement>(anonymousClass) { it.uastParent }.joinToString { it.asLogString() })
+        runReadAction {
+            val anonymousClass = detachedClass.findUElementByTextFromPsi<UObjectLiteralExpression>("object : MyClass() {}").declaration
+            assertEquals(
+                "UClass (name = null), UObjectLiteralExpression, UField (name = obj), UClass (name = MyClass), UFile (package = )",
+                generateSequence<UElement>(anonymousClass) { it.uastParent }.joinToString { it.asLogString() })
+        }
 
     }
 
-
+    @Test
     fun testDontConvertDetachedFunctions() {
         val ktFile = myFixture.configureByText(
             "MyClass.kt", """
@@ -165,12 +194,17 @@ class KotlinDetachedUastTest : KotlinLightCodeInsightFixtureTestCase() {
             }
         """
         ) as KtFile
-        val ktClass = ktFile.declarations.filterIsInstance<KtClass>().single()//.copied()
-        val ktFunctionDetached = ktClass.findFunctionByName("foo1")!!
-        runWriteAction { ktClass.delete() }
-        assertNull(ktFunctionDetached.toUElementOfType<UMethod>())
+        val (ktClass, ktFunctionDetached) = runReadAction {
+            val ktClass = ktFile.declarations.filterIsInstance<KtClass>().single()//.copied()
+            ktClass to ktClass.findFunctionByName("foo1")!!
+        }
+        WriteCommandAction.runWriteCommandAction(myFixture.project) { ktClass.delete() }
+        runReadAction {
+            assertNull(ktFunctionDetached.toUElementOfType<UMethod>())
+        }
     }
 
+    @Test
     fun testRenameHandlers() {
         myFixture.configureByText(
             "JavaClass.java", """
@@ -190,26 +224,59 @@ class KotlinDetachedUastTest : KotlinLightCodeInsightFixtureTestCase() {
         """
         )
 
-        val element = myFixture.elementAtCaret
-
-        val substitution =
-            RenamePsiElementProcessor.forElement(element).substituteElementToRename(element, editor).orFail("no element")
         val linkedMapOf = linkedMapOf<PsiElement, String>()
-        RenameProcessor(project, substitution, "newName", false, false)
-            .prepareRenaming(element, "newName", linkedMapOf)
+        runReadAction {
+            val element = myFixture.elementAtCaret
+
+            val substitution =
+                RenamePsiElementProcessor.forElement(element).substituteElementToRename(element, myFixture.editor).orFail("no element")
+            RenameProcessor(myFixture.project, substitution, "newName", false, false)
+                .prepareRenaming(element, "newName", linkedMapOf)
+        }
 
         assertTrue(linkedMapOf.any())
     }
 
-    fun testConvertCompiledClass() {
-        val rClass = JavaPsiFacadeEx.getInstanceEx(project).findClass("kotlin.text.Regex")
-        assertInstanceOf(rClass, KtLightClassForDecompiledDeclaration::class.java)
-        val uClass = rClass.toUElementOfType<UClass>()!!
-        assertEqualsToFile(
-            "compiled \"kotlin.text.Regex\" rendered",
-            File(TEST_KOTLIN_MODEL_DIR, "Regex.compiled.log"),
-            uClass.asRecursiveLogString()
+    /** The test of [testRenameHandlers] on the ModPlan engine: the rename of the property also renames the call of its getter in Java. */
+    @Test
+    fun testRenameHandlersOnModPlan() {
+        val javaFile = myFixture.configureByText(
+            "JavaClass.java", """
+            class JavaClass {
+              void foo(){
+                 new MyClass().getBar();
+              }
+            }
+        """
         )
+
+        myFixture.configureByText(
+            "MyClass.kt", """
+            class MyClass() {
+              val b<caret>ar = 42
+            }
+        """
+        )
+
+        runInEdtAndWait {
+            ModPlanRenameTestSupport.renameOnModPlan(myFixture.project, myFixture.elementAtCaret, "newName", ModPlanOptionValues.EMPTY)
+        }
+
+        assertTrue(javaFile.text.contains("new MyClass().getNewName();"))
+    }
+
+    @Test
+    fun testConvertCompiledClass() {
+        runReadAction {
+            val rClass = JavaPsiFacadeEx.getInstanceEx(myFixture.project).findClass("kotlin.text.Regex")
+            assertInstanceOf(KtLightClassForDecompiledDeclaration::class.java, rClass)
+            val uClass = rClass.toUElementOfType<UClass>()!!
+            assertEqualsToFile(
+                "compiled \"kotlin.text.Regex\" rendered",
+                File(TEST_KOTLIN_MODEL_DIR, "Regex.compiled.log"),
+                uClass.asRecursiveLogString()
+            )
+        }
     }
 
     private inline fun <reified T : PsiElement> T.copied(): T = copy() as T

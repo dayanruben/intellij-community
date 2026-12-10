@@ -364,6 +364,8 @@ jvm_library(
         "//platform/icons-impl/intellij",
         "//libraries/kotlin/test:libraries-kotlinTest",
         "//platform/platform-tests/testFramework",
+        "//libraries/junit6-params",
+        "//platform/lang-impl",
     ],
 )
 ### auto-generated section `build intellij.platform.ide.impl.tests` end

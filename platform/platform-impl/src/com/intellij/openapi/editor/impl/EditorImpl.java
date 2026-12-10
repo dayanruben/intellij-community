@@ -4089,9 +4089,24 @@ public final class EditorImpl extends UserDataHolderBase implements EditorEx, Hi
     return myVerticalScrollBar;
   }
 
+  /**
+   * Returns the width of the sticky lines panel in pixels.
+   * The panel covers the gutter, the viewport, and the blank area of {@link JBScrollPane#setExtraViewportRightInset}.
+   * It ends at the left edge of a component between the viewport and the vertical scroll bar, such as the minimap.
+   */
   @ApiStatus.Internal
   public int getStickyLinesPanelWidth() {
-    return myPanel.getWidth(); //- myVerticalScrollBar.getWidth();
+    return getViewportAreaRight();
+  }
+
+  /**
+   * Returns the right edge of the viewport and of the blank area of {@link JBScrollPane#setExtraViewportRightInset}.
+   * The value is in the coordinates of the layered pane.
+   */
+  private int getViewportAreaRight() {
+    var viewport = myScrollPane.getViewport();
+    var viewportRight = myScrollPane.getX() + viewport.getX() + viewport.getWidth();
+    return viewportRight + myScrollPane.getExtraViewportRightInset();
   }
 
   @MouseSelectionState
@@ -5699,6 +5714,9 @@ public final class EditorImpl extends UserDataHolderBase implements EditorEx, Hi
       }
       super.layout();
       updateContentInsets();
+      if (myLayeredPane != null) {
+        myLayeredPane.layoutFloatingToolbars();
+      }
     }
 
     @Override
@@ -5838,9 +5856,7 @@ public final class EditorImpl extends UserDataHolderBase implements EditorEx, Hi
         }
         else if (c instanceof EditorFloatingToolbar){
           // Floating toolbar: EditorFloatingToolbar
-          Dimension d = c.getPreferredSize();
-          int rightInsets = getVerticalScrollBar().getWidth() + (isMirrored() ? myGutterComponent.getWidth() : 0);
-          c.setBounds(r.width - d.width - rightInsets - 20, 20, d.width, d.height);
+          layoutFloatingToolbar(c);
         }
         else if (c instanceof JScrollBar) {
           // Vertical scroll bar: JScrollBar
@@ -5849,6 +5865,9 @@ public final class EditorImpl extends UserDataHolderBase implements EditorEx, Hi
         else if (!(c instanceof StickyLinesPanel)) {
           // Status component: NonOpaquePanel
           Dimension d = c.getPreferredSize();
+          if (c.getWidth() != d.width || c.getHeight() != d.height) {
+            myScrollPane.invalidate();
+          }
           c.setBounds(r.width - d.width, 0, d.width, d.height);
           MyScrollBar vsb = myVerticalScrollBar;
           if (vsb.getY() != d.height) {
@@ -5861,6 +5880,25 @@ public final class EditorImpl extends UserDataHolderBase implements EditorEx, Hi
     @Override
     public Dimension getPreferredSize() {
       return myScrollPane.getPreferredSize();
+    }
+
+    /**
+     * Places each floating toolbar left of the vertical scroll bar.
+     * A toolbar also stays left of a component between the viewport and the vertical scroll bar, such as the minimap.
+     */
+    void layoutFloatingToolbars() {
+      for (Component c : getComponents()) {
+        if (c instanceof EditorFloatingToolbar) {
+          layoutFloatingToolbar(c);
+        }
+      }
+    }
+
+    private void layoutFloatingToolbar(Component toolbar) {
+      Dimension d = toolbar.getPreferredSize();
+      int rightInsets = getVerticalScrollBar().getWidth() + (isMirrored() ? myGutterComponent.getWidth() : 0);
+      int right = Math.min(getWidth() - rightInsets, getViewportAreaRight());
+      toolbar.setBounds(right - d.width - 20, 20, d.width, d.height);
     }
 
     private static boolean isCustomLayer(Component c) {
