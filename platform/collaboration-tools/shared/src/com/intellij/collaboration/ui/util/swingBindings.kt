@@ -4,54 +4,37 @@ package com.intellij.collaboration.ui.util
 import com.intellij.collaboration.async.ComputedListChange
 import com.intellij.collaboration.async.changesFlow
 import com.intellij.collaboration.async.collectScoped
-import com.intellij.collaboration.async.launchNow
 import com.intellij.collaboration.ui.ComboBoxWithActionsModel
 import com.intellij.collaboration.ui.setContentPreservingFocus
 import com.intellij.collaboration.ui.setHtmlBody
-import com.intellij.collaboration.ui.setItems
-import com.intellij.openapi.application.EDT
-import com.intellij.openapi.application.EdtImmediate
 import com.intellij.openapi.application.WriteAction
 import com.intellij.openapi.application.WriteIntentReadAction
 import com.intellij.openapi.editor.Document
 import com.intellij.openapi.editor.event.DocumentEvent
 import com.intellij.openapi.editor.event.DocumentListener
-import com.intellij.openapi.observable.util.addDocumentListener
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.ui.DialogPanel
 import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.util.Key
 import com.intellij.openapi.util.NlsContexts
-import com.intellij.platform.util.coroutines.childScope
 import com.intellij.ui.CollectionListModel
-import com.intellij.ui.DocumentAdapter
 import com.intellij.ui.MutableCollectionComboBoxModel
 import com.intellij.ui.components.JBList
-import com.intellij.ui.components.JBTextField
 import com.intellij.ui.components.panels.Wrapper
 import com.intellij.ui.dsl.builder.Cell
-import com.intellij.util.asDisposable
 import com.intellij.util.concurrency.annotations.RequiresEdt
 import com.intellij.util.ui.launchOnShow
-import com.intellij.util.ui.showingScope
-import com.intellij.util.ui.update.Activatable
-import com.intellij.util.ui.update.UiNotifyConnector
 import com.intellij.vcs.ui.ProgressStripe
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.DelicateCoroutinesApi
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.GlobalScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jetbrains.annotations.ApiStatus
 import org.jetbrains.annotations.Nls
@@ -61,12 +44,10 @@ import javax.swing.Action
 import javax.swing.ComboBoxModel
 import javax.swing.Icon
 import javax.swing.JButton
-import javax.swing.JCheckBox
 import javax.swing.JComponent
 import javax.swing.JEditorPane
 import javax.swing.JLabel
 import javax.swing.JPanel
-import javax.swing.JTextField
 import javax.swing.JToggleButton
 import javax.swing.ListModel
 import javax.swing.border.Border
@@ -75,83 +56,103 @@ import javax.swing.event.ChangeListener
 import javax.swing.event.ListDataEvent
 import javax.swing.event.ListDataListener
 import javax.swing.text.JTextComponent
-import kotlin.coroutines.CoroutineContext
+
+private val VISIBLE_BINDING: Key<Job> = Key.create("Collaboration.Binding.Visible")
+private val ENABLED_BINDING: Key<Job> = Key.create("Collaboration.Binding.Enabled")
+private val BORDER_BINDING: Key<Job> = Key.create("Collaboration.Binding.Border")
+private val BACKGROUND_BINDING: Key<Job> = Key.create("Collaboration.Binding.Background")
+private val TOOLTIP_TEXT_BINDING: Key<Job> = Key.create("Collaboration.Binding.TooltipText")
+private val TEXT_BINDING: Key<Job> = Key.create("Collaboration.Binding.Text")
+private val ICON_BINDING: Key<Job> = Key.create("Collaboration.Binding.Icon")
+private val CONTENT_BINDING: Key<Job> = Key.create("Collaboration.Binding.Content")
+private val PROGRESS_BINDING: Key<Job> = Key.create("Collaboration.Binding.Progress")
+private val BUSY_BINDING: Key<Job> = Key.create("Collaboration.Binding.Busy")
+private val SELECTED_BINDING: Key<Job> = Key.create("Collaboration.Binding.Selected")
 
 /**
- * Binds the state of the combo box model with the given items state and selection flows.
+ * Binds the items and the selected item of the combo box model to [selection],
+ * and gives each item that the user selects to [onSelected].
+ * The model shows the items in the order of the items of [selection].
+ * A change that the binding applies does not go to [onSelected].
  */
+@RequiresEdt
 fun <T : Any> MutableCollectionComboBoxModel<T>.bindIn(
   scope: CoroutineScope,
-  items: Flow<Collection<T>>,
-  selectionState: MutableStateFlow<T?>,
-  sortComparator: Comparator<T>,
+  selection: StateFlow<ListWithSelection<T>>,
+  onSelected: (T) -> Unit,
 ) {
-  scope.launchNow {
-    items.collect {
-      setItems(it.sortedWith(sortComparator))
-    }
-  }
-  addSelectionChangeListenerIn(scope) {
-    @Suppress("UNCHECKED_CAST")
-    selectionState.value = selectedItem as? T
-  }
-  scope.launchNow {
-    selectionState.collect { item ->
-      if (selectedItem != item) {
-        selectedItem = item
-      }
-    }
-  }
+  bindListSelectionIn(scope, selection, { if (items != it) replaceAll(it) }, onSelected)
 }
 
-internal fun <T> ComboBoxWithActionsModel<T>.bindIn(
+/**
+ * Binds the items and the selected item of the combo box model to [selection].
+ * [setItems] puts the items into the model at the same indices,
+ * so the binding finds the selected item of the model by its index in the applied items.
+ * Each item that the user selects goes to [onSelected]. A change that the binding applies does not go to [onSelected].
+ */
+private fun <T> ComboBoxModel<*>.bindListSelectionIn(
   scope: CoroutineScope,
-  items: Flow<Collection<T>>,
-  selectionState: MutableStateFlow<T?>,
-  sortComparator: Comparator<T>,
+  selection: StateFlow<ListWithSelection<T>>,
+  setItems: (List<T>) -> Unit,
+  onSelected: (T) -> Unit,
 ) {
-  scope.launchNow {
-    items.collect {
-      this@bindIn.items = it.sortedWith(sortComparator)
-      if (!it.contains(selectedItem?.wrappee)) {
-        selectedItem = it.firstOrNull()?.let { ComboBoxWithActionsModel.Item.Wrapper(it) }
+  val model = this
+  scope.launchUiBindingCoroutine {
+    var applied = ListWithSelection.simple(emptyList<T>(), null)
+    val listener = object : ListDataListener {
+      var isActive = true
+
+      override fun contentsChanged(e: ListDataEvent) {
+        if (!isActive || e.index0 != -1 || e.index1 != -1) return
+        val selected = model.selectedItem ?: return
+        val index = (0 until model.size).firstOrNull { model.getElementAt(it) == selected } ?: return
+        applied.items.getOrNull(index)?.let(onSelected)
+      }
+
+      override fun intervalAdded(e: ListDataEvent) {}
+      override fun intervalRemoved(e: ListDataEvent) {}
+    }
+    addListDataListener(listener)
+    try {
+      selection.collect {
+        listener.isActive = false
+        try {
+          setItems(it.items)
+          selectedItem = if (it.selectedIndex in it.items.indices) getElementAt(it.selectedIndex) else null
+          applied = it
+        }
+        finally {
+          listener.isActive = true
+        }
       }
     }
-  }
-  addSelectionChangeListenerIn(scope) {
-    selectionState.value = selectedItem?.wrappee
-  }
-  scope.launchNow {
-    selectionState.collect { item ->
-      if (selectedItem?.wrappee != item) {
-        selectedItem = item?.let { ComboBoxWithActionsModel.Item.Wrapper(it) }
-      }
+    finally {
+      removeListDataListener(listener)
     }
-  }
-  if (selectedItem == null) {
-    selectedItem = selectionState.value?.let { ComboBoxWithActionsModel.Item.Wrapper(it) }
   }
 }
 
+/**
+ * Binds the items and the selected item of the combo box model to [selection], and its actions to [actions].
+ * Each item that the user selects goes to [onSelected]. A change that the binding applies does not go to [onSelected].
+ */
 @ApiStatus.Internal
-fun <T> ComboBoxWithActionsModel<T>.bindIn(
+@RequiresEdt
+fun <T : Any> ComboBoxWithActionsModel<T>.bindIn(
   scope: CoroutineScope,
-  items: Flow<Collection<T>>,
-  selectionState: MutableStateFlow<T?>,
-  actions: Flow<List<Action>>,
-  sortComparator: Comparator<T>,
+  selection: StateFlow<ListWithSelection<T>>,
+  actions: StateFlow<List<Action>>,
+  onSelected: (T) -> Unit,
 ) {
-  bindIn(scope, items, selectionState, sortComparator)
+  bindListSelectionIn(scope, selection, { items = it }, onSelected)
 
-  scope.launchNow {
-    actions.collect {
-      this@bindIn.actions = it
-    }
+  scope.launchUiBinding(actions) {
+    this@bindIn.actions = it
   }
 }
 
 private fun <T> ComboBoxModel<T>.addSelectionChangeListenerIn(scope: CoroutineScope, listener: () -> Unit) {
-  scope.launch(start = CoroutineStart.UNDISPATCHED) {
+  scope.launchUiBindingCoroutine {
     val dataListener = object : ListDataListener {
       override fun contentsChanged(e: ListDataEvent) {
         if (e.index0 == -1 && e.index1 == -1) listener()
@@ -170,172 +171,128 @@ private fun <T> ComboBoxModel<T>.addSelectionChangeListenerIn(scope: CoroutineSc
   }
 }
 
-fun JComponent.bindVisibilityIn(scope: CoroutineScope, visibilityFlow: Flow<Boolean>) {
-  scope.launch(start = CoroutineStart.UNDISPATCHED) {
-    visibilityFlow.collect {
-      isVisible = it
+@RequiresEdt
+fun JComponent.bindVisibilityIn(scope: CoroutineScope, visibilityFlow: StateFlow<Boolean>) {
+  scope.launchPropertyBinding(this, VISIBLE_BINDING, visibilityFlow) {
+    isVisible = it
+  }
+}
+
+@RequiresEdt
+fun JComponent.bindEnabledIn(scope: CoroutineScope, enabledFlow: StateFlow<Boolean>) {
+  scope.launchPropertyBinding(this, ENABLED_BINDING, enabledFlow) {
+    isEnabled = it
+  }
+}
+
+@RequiresEdt
+fun JComponent.bindDisabledIn(scope: CoroutineScope, disabledFlow: StateFlow<Boolean>) {
+  scope.launchPropertyBinding(this, ENABLED_BINDING, disabledFlow) {
+    isEnabled = !it
+  }
+}
+
+@RequiresEdt
+fun JComponent.bindBorderIn(scope: CoroutineScope, borderFlow: StateFlow<Border>) {
+  scope.launchPropertyBinding(this, BORDER_BINDING, borderFlow) {
+    border = it
+  }
+}
+
+@RequiresEdt
+fun JComponent.bindBackgroundIn(scope: CoroutineScope, backgroundFlow: StateFlow<Color>) {
+  scope.launchPropertyBinding(this, BACKGROUND_BINDING, backgroundFlow) {
+    background = it
+  }
+}
+
+@RequiresEdt
+fun JComponent.bindTooltipTextIn(scope: CoroutineScope, tooltipTextFlow: StateFlow<@Nls String>) {
+  scope.launchPropertyBinding(this, TOOLTIP_TEXT_BINDING, tooltipTextFlow) {
+    toolTipText = it
+  }
+}
+
+@RequiresEdt
+fun JTextComponent.bindTextIn(scope: CoroutineScope, textFlow: StateFlow<@Nls String>) {
+  scope.launchPropertyBinding(this, TEXT_BINDING, textFlow) {
+    if (text != it) {
+      text = it
     }
   }
 }
 
-fun JComponent.bindEnabledIn(scope: CoroutineScope, enabledFlow: Flow<Boolean>) {
-  scope.launch(start = CoroutineStart.UNDISPATCHED) {
-    enabledFlow.collect {
-      isEnabled = it
-    }
-  }
-}
-
-@ApiStatus.Internal
-fun JComponent.bindDisabled(debugName: String, disabledFlow: Flow<Boolean>) {
-  showingScope(debugName) {
-    disabledFlow.collect {
-      isEnabled = !it
-    }
-  }
-}
-
-fun JComponent.bindDisabledIn(scope: CoroutineScope, disabledFlow: Flow<Boolean>) {
-  scope.launch(start = CoroutineStart.UNDISPATCHED) {
-    disabledFlow.collect {
-      isEnabled = !it
-    }
-  }
-}
-
-fun JComponent.bindBorderIn(scope: CoroutineScope, borderFlow: Flow<Border>) {
-  scope.launch(start = CoroutineStart.UNDISPATCHED) {
-    borderFlow.collect {
-      border = it
-    }
-  }
-}
-
-fun JComponent.bindBackgroundIn(scope: CoroutineScope, backgroundFlow: Flow<Color>) {
-  scope.launch(start = CoroutineStart.UNDISPATCHED) {
-    backgroundFlow.collect {
-      background = it
-    }
-  }
-}
-
-fun JComponent.bindTooltipTextIn(scope: CoroutineScope, tooltipTextFlow: Flow<@Nls String>) {
-  scope.launch(start = CoroutineStart.UNDISPATCHED) {
-    tooltipTextFlow.collect {
-      toolTipText = it
-    }
-  }
-}
-
-fun JTextComponent.bindTextIn(scope: CoroutineScope, textFlow: Flow<@Nls String>) {
-  scope.launch(start = CoroutineStart.UNDISPATCHED) {
-    textFlow.collect {
-      if (text != it) {
-        text = it
-      }
-    }
-  }
-}
-
-fun JTextComponent.bindTextIn(scope: CoroutineScope, textFlow: Flow<@Nls String>, onTextChange: (String) -> Unit) {
-  scope.launch(start = CoroutineStart.UNDISPATCHED) {
-    this@bindTextIn.document.addDocumentListener(object : javax.swing.event.DocumentListener {
+@RequiresEdt
+fun JTextComponent.bindTextIn(scope: CoroutineScope, textFlow: StateFlow<@Nls String>, onTextChange: (String) -> Unit) {
+  scope.launchPropertyBindingCoroutine(this, TEXT_BINDING) {
+    val document = this@bindTextIn.document
+    val listener = object : javax.swing.event.DocumentListener {
       override fun insertUpdate(e: javax.swing.event.DocumentEvent?) = onUpdate()
       override fun removeUpdate(e: javax.swing.event.DocumentEvent?) = onUpdate()
       override fun changedUpdate(e: javax.swing.event.DocumentEvent?) = onUpdate()
       private fun onUpdate() {
         onTextChange(this@bindTextIn.text ?: "")
       }
-    })
-
-    textFlow.collect {
-      if (text != it) {
-        text = it
+    }
+    document.addDocumentListener(listener)
+    try {
+      textFlow.collect {
+        if (text != it) {
+          text = it
+        }
       }
     }
-  }
-}
-
-fun JEditorPane.bindTextIn(scope: CoroutineScope, textFlow: Flow<@Nls String>) {
-  scope.launch(start = CoroutineStart.UNDISPATCHED) {
-    textFlow.collect {
-      text = it
-      // JDK bug JBR-2256 - need to force height recalculation
-      setSize(Int.MAX_VALUE / 2, Int.MAX_VALUE / 2)
+    finally {
+      document.removeDocumentListener(listener)
     }
   }
 }
 
-@ApiStatus.Internal
-fun JEditorPane.bindTextHtml(debugName: String, textFlow: Flow<@Nls String>) {
-  showingScope(debugName) {
-    textFlow.collect {
-      setHtmlBody(it)
-    }
+@RequiresEdt
+fun JEditorPane.bindTextIn(scope: CoroutineScope, textFlow: StateFlow<@Nls String>) {
+  scope.launchPropertyBinding(this, TEXT_BINDING, textFlow) {
+    text = it
+    // JDK bug JBR-2256 - need to force height recalculation
+    setSize(Int.MAX_VALUE / 2, Int.MAX_VALUE / 2)
   }
 }
 
-fun JEditorPane.bindTextHtmlIn(scope: CoroutineScope, textFlow: Flow<@Nls String>) {
-  scope.launch(start = CoroutineStart.UNDISPATCHED) {
-    textFlow.collect {
-      setHtmlBody(it)
-    }
+@RequiresEdt
+fun JEditorPane.bindTextHtmlIn(scope: CoroutineScope, textFlow: StateFlow<@Nls String>) {
+  scope.launchPropertyBinding(this, TEXT_BINDING, textFlow) {
+    setHtmlBody(it)
   }
 }
 
-fun JLabel.bindText(debugName: String, textFlow: Flow<@Nls String>) {
-  launchOnShow(debugName) {
-    bindTextIn(this, textFlow)
+@RequiresEdt
+fun JLabel.bindTextIn(scope: CoroutineScope, textFlow: StateFlow<@Nls String>) {
+  scope.launchPropertyBinding(this, TEXT_BINDING, textFlow) {
+    text = it
   }
 }
 
-fun JLabel.bindTextIn(scope: CoroutineScope, textFlow: Flow<@Nls String>) {
-  scope.launch(start = CoroutineStart.UNDISPATCHED) {
-    textFlow.collect {
-      text = it
-    }
+@RequiresEdt
+fun JLabel.bindIconIn(scope: CoroutineScope, iconFlow: StateFlow<Icon?>) {
+  scope.launchPropertyBinding(this, ICON_BINDING, iconFlow) {
+    icon = it
   }
 }
 
-@ApiStatus.Internal
-fun JLabel.bindIcon(debugName: String, iconFlow: Flow<Icon?>) {
-  showingScope(debugName) {
-    iconFlow.collect {
-      icon = it
-    }
+@RequiresEdt
+fun JButton.bindTextIn(scope: CoroutineScope, textFlow: StateFlow<@Nls String>) {
+  scope.launchPropertyBinding(this, TEXT_BINDING, textFlow) {
+    text = it
   }
 }
 
-fun JLabel.bindIconIn(scope: CoroutineScope, iconFlow: Flow<Icon?>) {
-  scope.launch(start = CoroutineStart.UNDISPATCHED) {
-    iconFlow.collect {
-      icon = it
-    }
+@RequiresEdt
+fun Action.bindTextIn(scope: CoroutineScope, textFlow: StateFlow<@Nls String>) {
+  scope.launchUiBinding(textFlow) {
+    putValue(Action.NAME, it)
   }
 }
 
-fun JButton.bindTextIn(scope: CoroutineScope, textFlow: Flow<@Nls String>) {
-  scope.launch(start = CoroutineStart.UNDISPATCHED) {
-    textFlow.collect {
-      text = it
-    }
-  }
-}
-
-fun Action.bindTextIn(scope: CoroutineScope, textFlow: Flow<@Nls String>) {
-  scope.launch(start = CoroutineStart.UNDISPATCHED) {
-    textFlow.collect {
-      putValue(Action.NAME, it)
-    }
-  }
-}
-
-fun Document.bindTextIn(cs: CoroutineScope, textFlow: MutableStateFlow<String>) {
-  bindTextIn(cs, textFlow) {
-    textFlow.value = it
-  }
-}
-
+@RequiresEdt
 fun Document.bindTextIn(cs: CoroutineScope, textFlow: StateFlow<String>, setter: (String) -> Unit) {
   val backSyncListener = object : DocumentListener {
     var isActive = true
@@ -364,7 +321,7 @@ fun Document.bindTextIn(cs: CoroutineScope, textFlow: StateFlow<String>, setter:
       backSyncListener.isActive = true
     }
   }
-  cs.launch(Dispatchers.EdtImmediate + CoroutineName("Text binding for $this")) {
+  cs.launchUiBindingCoroutine(BindingAccess.MODEL, CoroutineName("Text binding for $this")) {
     val listenerDisposable = Disposer.newDisposable()
     addDocumentListener(backSyncListener, listenerDisposable)
     try {
@@ -378,76 +335,41 @@ fun Document.bindTextIn(cs: CoroutineScope, textFlow: StateFlow<String>, setter:
   }
 }
 
-fun Action.bindEnabledIn(scope: CoroutineScope, enabledFlow: Flow<Boolean>) {
-  scope.launch(start = CoroutineStart.UNDISPATCHED) {
-    enabledFlow.collect {
-      isEnabled = it
-    }
+@RequiresEdt
+fun Action.bindEnabledIn(scope: CoroutineScope, enabledFlow: StateFlow<Boolean>) {
+  scope.launchUiBinding(enabledFlow) {
+    isEnabled = it
   }
 }
 
-fun Wrapper.bindContentIn(scope: CoroutineScope, contentFlow: Flow<JComponent?>) {
-  scope.launch(start = CoroutineStart.UNDISPATCHED) {
-    contentFlow.collect {
-      setContent(it)
-      repaint()
-    }
-  }
-}
-
-@ApiStatus.Internal
-fun <D> Wrapper.bindContent(
-  debugName: String,
-  dataFlow: Flow<D>,
-  componentFactory: CoroutineScope.(D) -> JComponent?,
-) {
-  launchOnShow(debugName) {
-    bindContentImpl(dataFlow, null, componentFactory)
+@RequiresEdt
+fun Wrapper.bindContentIn(scope: CoroutineScope, contentFlow: StateFlow<JComponent?>) {
+  scope.launchPropertyBinding(this, CONTENT_BINDING, contentFlow) {
+    setContent(it)
+    repaint()
   }
 }
 
 @ApiStatus.Internal
-fun <D> Wrapper.bindContent(
-  debugName: String,
-  dataFlow: Flow<D>,
-  defaultComponent: JComponent,
-  componentFactory: CoroutineScope.(D) -> JComponent?,
-) {
-  launchOnShow(debugName) {
-    bindContentImpl(dataFlow, defaultComponent, componentFactory)
-  }
-}
-
-@ApiStatus.Internal
+@RequiresEdt
 fun <D> Wrapper.bindContentIn(
   scope: CoroutineScope,
-  dataFlow: Flow<D>,
+  dataFlow: StateFlow<D>,
   defaultComponent: JComponent,
   componentFactory: CoroutineScope.(D) -> JComponent?,
 ) {
-  scope.launch(start = CoroutineStart.UNDISPATCHED) {
+  scope.launchPropertyBindingCoroutine(this, CONTENT_BINDING, BindingAccess.MODEL) {
     bindContentImpl(dataFlow, defaultComponent, componentFactory)
   }
 }
 
+@RequiresEdt
 fun <D> Wrapper.bindContentIn(
-  scope: CoroutineScope, dataFlow: Flow<D>,
+  scope: CoroutineScope, dataFlow: StateFlow<D>,
   componentFactory: CoroutineScope.(D) -> JComponent?,
 ) {
-  scope.launch(start = CoroutineStart.UNDISPATCHED) {
+  scope.launchPropertyBindingCoroutine(this, CONTENT_BINDING, BindingAccess.MODEL) {
     bindContentImpl(dataFlow, null, componentFactory)
-  }
-}
-
-@ApiStatus.Internal
-fun Wrapper.bindContent(
-  debugName: String, contentFlow: Flow<JComponent?>,
-) {
-  launchOnShow(debugName) {
-    contentFlow.collect {
-      setContent(it)
-      repaint()
-    }
   }
 }
 
@@ -469,28 +391,27 @@ private suspend fun <D> Wrapper.bindContentImpl(
   }
 }
 
-fun ProgressStripe.bindProgressIn(scope: CoroutineScope, loadingFlow: Flow<Boolean>) {
-  scope.launch(start = CoroutineStart.UNDISPATCHED) {
-    loadingFlow.collect {
-      if (it) startLoadingImmediately() else stopLoading()
-    }
+@RequiresEdt
+fun ProgressStripe.bindProgressIn(scope: CoroutineScope, loadingFlow: StateFlow<Boolean>) {
+  scope.launchPropertyBinding(this, PROGRESS_BINDING, loadingFlow) {
+    if (it) startLoadingImmediately() else stopLoading()
   }
 }
 
-fun <T> JBList<T>.bindBusyIn(scope: CoroutineScope, busyFlow: Flow<Boolean>) {
-  scope.launch(start = CoroutineStart.UNDISPATCHED) {
-    busyFlow.collect { isBusy ->
-      setPaintBusy(isBusy)
-    }
+@RequiresEdt
+fun <T> JBList<T>.bindBusyIn(scope: CoroutineScope, busyFlow: StateFlow<Boolean>) {
+  scope.launchPropertyBinding(this, BUSY_BINDING, busyFlow) { isBusy ->
+    setPaintBusy(isBusy)
   }
 }
 
+@RequiresEdt
 fun <D> JPanel.bindChildIn(
-  scope: CoroutineScope, dataFlow: Flow<D>,
+  scope: CoroutineScope, dataFlow: StateFlow<D>,
   constraints: Any? = null, index: Int? = null,
   componentFactory: CoroutineScope.(D) -> JComponent?,
 ) {
-  scope.launch(start = CoroutineStart.UNDISPATCHED) {
+  scope.launchUiBindingCoroutine(BindingAccess.MODEL) {
     dataFlow.collectScoped {
       val component = componentFactory(it) ?: return@collectScoped
       if (index != null) {
@@ -514,29 +435,48 @@ fun <D> JPanel.bindChildIn(
   }
 }
 
-fun JToggleButton.bindSelectedIn(scope: CoroutineScope, flow: MutableStateFlow<Boolean>) {
-  scope.launchNow {
-    val listener = { _: Any? -> flow.value = model.isSelected }
-    model.addChangeListener(listener)
-    listener(null)
-    try {
-      flow.collect {
-        model.isSelected = it
+/**
+ * Binds a group of child components of the panel to [dataFlow].
+ * For each value, the components of the previous value are removed,
+ * and the components that [componentsFactory] creates are added at the end of the panel.
+ * The scope of [componentsFactory] is cancelled when its components are removed.
+ */
+@ApiStatus.Internal
+@RequiresEdt
+fun <D> JPanel.bindChildrenIn(
+  scope: CoroutineScope, dataFlow: StateFlow<D>,
+  componentsFactory: CoroutineScope.(D) -> List<JComponent>,
+) {
+  scope.launchUiBindingCoroutine(BindingAccess.MODEL) {
+    dataFlow.collectScoped {
+      val components = componentsFactory(it)
+      for (component in components) {
+        add(component)
       }
-    }
-    finally {
-      model.removeChangeListener(listener)
+      validate()
+      repaint()
+
+      try {
+        awaitCancellation()
+      }
+      finally {
+        for (component in components) {
+          remove(component)
+        }
+        revalidate()
+        repaint()
+      }
     }
   }
 }
 
-// binary-compatible bridge for external plugins compiled against the old JCheckBox overload
-@Deprecated("Use JToggleButton.bindSelectedIn instead", ReplaceWith("JToggleButton.bindSelectedIn"), level = DeprecationLevel.HIDDEN)
-fun JCheckBox.bindSelectedIn(scope: CoroutineScope, flow: MutableStateFlow<Boolean>): Unit =
-  (this as JToggleButton).bindSelectedIn(scope, flow)
-
-fun JToggleButton.bindSelected(isSelected: Flow<Boolean>, onSelected: (selected: Boolean) -> Unit) {
-  launchOnShow("Checkbox state binding") {
+/**
+ * Binds the selection of the button to [isSelected] and gives each other change of the selection to [onSelected].
+ * A change that the binding applies does not go to [onSelected].
+ */
+@RequiresEdt
+fun JToggleButton.bindSelectedIn(scope: CoroutineScope, isSelected: StateFlow<Boolean>, onSelected: (selected: Boolean) -> Unit) {
+  scope.launchPropertyBindingCoroutine(this, SELECTED_BINDING) {
     val listener = object : ChangeListener {
       var isActive = true
 
@@ -565,107 +505,18 @@ fun JToggleButton.bindSelected(isSelected: Flow<Boolean>, onSelected: (selected:
   }
 }
 
-fun Cell<JToggleButton>.bindSelected(isSelected: Flow<Boolean>, onSelected: (selected: Boolean) -> Unit): Cell<JToggleButton> =
-  applyToComponent {
-    bindSelected(isSelected, onSelected)
-  }
-
-fun Cell<JToggleButton>.bindSelectedIn(scope: CoroutineScope, flow: MutableStateFlow<Boolean>): Cell<JToggleButton> =
-  applyToComponent {
-    bindSelectedIn(scope, flow)
-  }
-
-fun <T> ComboBoxModel<T>.bindSelectedItemIn(scope: CoroutineScope, flow: MutableStateFlow<T?>) {
+@RequiresEdt
+fun <T> ComboBoxModel<T>.bindSelectedItemIn(scope: CoroutineScope, flow: StateFlow<T?>, onSelected: (T?) -> Unit) {
   @Suppress("UNCHECKED_CAST")
-  addSelectionChangeListenerIn(scope) { flow.value = (selectedItem as T?) }
+  addSelectionChangeListenerIn(scope) { onSelected(selectedItem as T?) }
 
-  scope.launchNow {
-    flow.collect {
-      selectedItem = it
-    }
-  }
-}
-
-fun Cell<JBTextField>.bindTextIn(cs: CoroutineScope, flow: MutableStateFlow<String>): Cell<JBTextField> = applyToComponent {
-  // flow -> component
-  this@applyToComponent.bindTextIn(cs, flow)
-
-  // component -> flow
-  this@applyToComponent.document.addDocumentListener(cs.asDisposable(), object : DocumentAdapter() {
-    override fun textChanged(e: javax.swing.event.DocumentEvent) {
-      flow.value = text
-    }
-  })
-}
-
-fun Cell<ComboBox<String>>.bindComboBoxTextIn(cs: CoroutineScope, flow: MutableStateFlow<String>): Cell<ComboBox<String>> =
-  applyToComponent {
-    val editorField = editor.editorComponent as? JTextField ?: return@applyToComponent
-    editorField.bindTextIn(cs, flow)
-
-    editorField.document?.addDocumentListener(cs.asDisposable(), object : DocumentAdapter() {
-      override fun textChanged(e: javax.swing.event.DocumentEvent) {
-        flow.value = editorField.text.orEmpty()
-      }
-    })
-  }
-
-fun <T> Cell<ComboBox<T>>.bindSelectedItemIn(scope: CoroutineScope, flow: MutableStateFlow<T?>): Cell<ComboBox<T>> = applyToComponent {
-  model.bindSelectedItemIn(scope, flow)
-}
-
-private typealias Block = CoroutineScope.() -> Unit
-
-@ApiStatus.Internal
-@Deprecated("It is much better to pass a proper scope where needed")
-class ActivatableCoroutineScopeProvider(private val context: () -> CoroutineContext = { Dispatchers.EDT })
-  : Activatable {
-
-  private var scope: CoroutineScope? = null
-  private var blocks = mutableListOf<Block>()
-
-  private var currentConnection: UiNotifyConnector? = null
-
-  fun launchInScope(block: suspend CoroutineScope.() -> Unit) = doInScope {
-    launch { block() }
-  }
-
-  fun doInScope(block: Block) {
-    blocks.add(block)
-    scope?.run {
-      block()
-    }
-  }
-
-  @OptIn(DelicateCoroutinesApi::class)
-  override fun showNotify() {
-    scope = GlobalScope.childScope("ActivatableCoroutineScopeProvider", context(), true).apply {
-      for (block in blocks) {
-        launch { block() }
-      }
-    }
-  }
-
-  override fun hideNotify() {
-    scope?.cancel()
-    scope = null
-  }
-
-  fun activateWith(component: JComponent) {
-    currentConnection?.let {
-      Disposer.dispose(it)
-    }
-    currentConnection = UiNotifyConnector.installOn(component, this, false)
+  scope.launchUiBinding(flow) {
+    selectedItem = it
   }
 }
 
 @ApiStatus.Internal
-fun <T> StateFlow<Iterable<T>>.toComboBoxModelIn(cs: CoroutineScope): ComboBoxModel<T> =
-  MutableCollectionComboBoxModel(mutableListOf<T>()).also { model ->
-    model.bindChangesIn(cs, this.changesFlow())
-  }
-
-@ApiStatus.Internal
+@RequiresEdt
 fun <T> StateFlow<Iterable<T>>.toListModelIn(cs: CoroutineScope): ListModel<T> =
   CollectionListModel(mutableListOf<T>()).also { model ->
     model.bindChangesIn(cs, this.changesFlow())
@@ -673,7 +524,7 @@ fun <T> StateFlow<Iterable<T>>.toListModelIn(cs: CoroutineScope): ListModel<T> =
 
 private fun <T> CollectionListModel<T>.bindChangesIn(cs: CoroutineScope, changes: Flow<List<ComputedListChange<T>>>) {
   val model = this
-  cs.launchNow {
+  cs.launchUiBindingCoroutine {
     model.removeAll()
     changes.collect { changes ->
       changes.forEach { change ->
@@ -718,11 +569,12 @@ fun <T> MutableStateFlow<T>.validationBinding(
 }
 
 @ApiStatus.Internal
+@RequiresEdt
 fun <JC : JComponent> Cell<JC>.bindValidationOnApplyIn(cs: CoroutineScope, binding: ValidationBinding<*>): Cell<JC> {
   validationOnApply { binding.validationError?.let(::error) }
 
   if (binding.validationRequests != null)
-    validationRequestor { callback -> cs.launchNow { binding.validationRequests?.collect { callback() } } }
+    validationRequestor { callback -> cs.launchUiBindingCoroutine { binding.validationRequests?.collect { callback() } } }
 
   return this
 }

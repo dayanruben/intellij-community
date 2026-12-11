@@ -37,8 +37,10 @@ import com.intellij.psi.PsiJavaFile;
 import com.intellij.psi.PsiMethod;
 import com.intellij.psi.PsiModifier;
 import com.intellij.psi.PsiPrimitiveType;
+import com.intellij.psi.PsiRecordComponent;
 import com.intellij.psi.SyntheticElement;
 import com.intellij.psi.search.GlobalSearchScope;
+import com.intellij.psi.util.JavaPsiRecordUtil;
 import com.intellij.util.containers.ContainerUtil;
 import com.intellij.util.indexing.DumbModeAccessType;
 import org.jetbrains.annotations.NotNull;
@@ -74,7 +76,6 @@ import java.util.regex.Pattern;
  * As the wizard, the action makes the selected template the default one, and stores the type comparison and the checkbox.
  */
 public final class GenerateEqualsHashCodeModCommandAction implements ModCommandAction {
-  private static final String SETTINGS_PROVIDER_NAME = "CodeInsightSettings";
   private static final String HELP_ID = "editing.altInsert.equals";
   private static final Pattern NOT_NULL_CHECK = Pattern.compile("\\.notNull\\W");
 
@@ -218,11 +219,11 @@ public final class GenerateEqualsHashCodeModCommandAction implements ModCommandA
     ModCommand command = EqualsHashCodeTemplatesManager.getInstance().updateDefaultTemplate(
       aClass, EqualsHashCodeTemplatesManagerBase.toEqualsName(wizard.template()));
     if (wizard.needEquals() && wizard.useInstanceof() != settings.USE_INSTANCEOF_ON_EQUALS_PARAMETER) {
-      command = command.andThen(ModCommand.updateOption(aClass, SETTINGS_PROVIDER_NAME + ".USE_INSTANCEOF_ON_EQUALS_PARAMETER",
+      command = command.andThen(ModCommand.updateOption(aClass, CodeInsightSettings.Provider.CODE_INSIGHT_SETTINGS + ".USE_INSTANCEOF_ON_EQUALS_PARAMETER",
                                                         wizard.useInstanceof()));
     }
     if (wizard.useGetters() != settings.USE_ACCESSORS_IN_EQUALS_HASHCODE) {
-      command = command.andThen(ModCommand.updateOption(aClass, SETTINGS_PROVIDER_NAME + ".USE_ACCESSORS_IN_EQUALS_HASHCODE",
+      command = command.andThen(ModCommand.updateOption(aClass, CodeInsightSettings.Provider.CODE_INSIGHT_SETTINGS + ".USE_ACCESSORS_IN_EQUALS_HASHCODE",
                                                         wizard.useGetters()));
     }
     return command;
@@ -262,10 +263,16 @@ public final class GenerateEqualsHashCodeModCommandAction implements ModCommandA
   }
 
   /**
-   * @return the fields of the copy of the class that the updater edits
+   * @return the fields of the copy of the class that the updater edits;
+   * the copy of a record field, a light element, is found by its record component
    */
   private static PsiField @NotNull [] toFields(@NotNull List<PsiFieldMember> members, @NotNull ModPsiUpdater updater) {
-    return ContainerUtil.map2Array(members, PsiField.class, member -> updater.getWritable(member.getElement()));
+    return ContainerUtil.map2Array(members, PsiField.class, member -> {
+      PsiField field = member.getElement();
+      PsiRecordComponent component = JavaPsiRecordUtil.getComponentForField(field);
+      if (component == null) return updater.getWritable(field);
+      return Objects.requireNonNull(JavaPsiRecordUtil.getFieldForComponent(updater.getWritable(component)));
+    });
   }
 
   /**

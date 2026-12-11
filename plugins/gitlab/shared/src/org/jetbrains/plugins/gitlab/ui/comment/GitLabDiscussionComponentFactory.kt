@@ -1,10 +1,8 @@
 // Copyright 2000-2023 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package org.jetbrains.plugins.gitlab.ui.comment
 
-import com.intellij.collaboration.async.collectScoped
-import com.intellij.collaboration.async.inverted
-import com.intellij.collaboration.async.launchNow
 import com.intellij.collaboration.async.mapScoped
+import com.intellij.collaboration.async.mapState
 import com.intellij.collaboration.messages.CollaborationToolsBundle
 import com.intellij.collaboration.ui.CollaborationToolsUIUtil
 import com.intellij.collaboration.ui.ComponentListPanelFactory
@@ -26,11 +24,11 @@ import com.intellij.collaboration.ui.util.bindVisibilityIn
 import com.intellij.collaboration.ui.util.swingAction
 import com.intellij.openapi.project.Project
 import com.intellij.ui.components.ActionLink
+import com.intellij.ui.components.panels.NonOpaquePanel
 import com.intellij.util.ui.JBUI
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import org.jetbrains.plugins.gitlab.api.dto.GitLabUserDTO
 import org.jetbrains.plugins.gitlab.data.GitLabImageLoader
@@ -70,11 +68,12 @@ internal object GitLabDiscussionComponentFactory {
       name = "GitLab Discussion Panel ${vm.id}"
       add(notesPanel)
 
-      cs.launchNow {
-        vm.replyVm.collectScoped { replyVm ->
-          if (replyVm == null) return@collectScoped
+      bindChildIn(cs, vm.replyVm) { replyVm ->
+        val replyPanelCs = this
+        if (replyVm == null) return@bindChildIn null
 
-          bindChildIn(this, replyVm.newNoteVm) { newNoteVm ->
+        NonOpaquePanel().apply {
+          bindChildIn(replyPanelCs, replyVm.newNoteVm) { newNoteVm ->
             newNoteVm?.let {
               createReplyField(ComponentType.COMPACT, project, this, vm, newNoteVm, avatarIconsProvider, place,
                                swingAction("") { replyVm.stopWriting() })
@@ -162,6 +161,6 @@ private fun CoroutineScope.createResolveAction(
     GitLabStatistics.logMrActionExecuted(project, GitLabStatistics.MergeRequestAction.CHANGE_DISCUSSION_RESOLVE, place)
     resolveVm.changeResolvedState()
   }.apply {
-    bindEnabledIn(this@createResolveAction, resolveVm.isBusy.inverted())
-    bindTextIn(this@createResolveAction, resolveVm.isResolved.map(CodeReviewCommentUIUtil::getResolveToggleActionText))
+    bindEnabledIn(this@createResolveAction, resolveVm.isBusy.mapState { !it })
+    bindTextIn(this@createResolveAction, resolveVm.isResolved.mapState(CodeReviewCommentUIUtil::getResolveToggleActionText))
   }

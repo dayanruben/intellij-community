@@ -10,13 +10,16 @@ import com.intellij.testFramework.common.timeoutRunBlocking
 import com.intellij.testFramework.junit5.TestApplication
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.jetbrains.kotlin.config.LanguageVersion
 import org.jetbrains.kotlin.idea.base.test.TestRoot
+import org.jetbrains.kotlin.idea.codeInsight.inspections.ImplicitInlineValueClassMigrationInspection
 import org.jetbrains.kotlin.idea.codeInsight.inspections.KotlinCleanupInspection
 import org.jetbrains.kotlin.idea.codeInsight.inspections.SortModifiersInspection
 import org.jetbrains.kotlin.idea.codeInsight.inspections.diagnosticBased.RedundantModalityModifierInspection
 import org.jetbrains.kotlin.idea.test.KotlinWithJdkAndRuntimeLightProjectDescriptor
 import org.jetbrains.kotlin.idea.test.kotlinLightCodeInsightFixture
 import org.jetbrains.kotlin.idea.test.kotlinProjectFixture
+import org.jetbrains.kotlin.idea.test.withCustomLanguageAndApiVersion
 import org.jetbrains.kotlin.test.TestMetadata
 import org.junit.jupiter.api.Test
 import kotlin.time.Duration.Companion.minutes
@@ -68,6 +71,31 @@ class KotlinCleanupInspectionTest {
             "deprecatedSymbols.kt"
         )
     }
+
+    @Test
+    fun testRedundantJvmInline(): Unit =
+        withCustomLanguageAndApiVersion(myFixture.project, myFixture.module, LanguageVersion.KOTLIN_2_5, apiVersion = null) {
+            timeoutRunBlocking(timeout = 1.minutes) {
+                doTest("redundantJvmInline", "redundantJvmInline.kt.after", "redundantJvmInline.kt")
+            }
+        }
+
+    @Test
+    fun testValueClassWithoutJvmInline(): Unit =
+        withCustomLanguageAndApiVersion(myFixture.project, myFixture.module, LanguageVersion.KOTLIN_2_4, apiVersion = null) {
+            timeoutRunBlocking(timeout = 1.minutes) {
+                doTest("valueClassWithoutJvmInline", "valueClassWithoutJvmInline.kt.after", "valueClassWithoutJvmInline.kt")
+            }
+        }
+
+    @Test
+    fun testImplicitInlineValueClass(): Unit =
+        withCustomLanguageAndApiVersion(myFixture.project, myFixture.module, LanguageVersion.KOTLIN_2_5, apiVersion = null) {
+            myFixture.enableInspections(ImplicitInlineValueClassMigrationInspection::class.java)
+            timeoutRunBlocking(timeout = 1.minutes) {
+                doTest("implicitInlineValueClass", "implicitInlineValueClass.kt.after", "implicitInlineValueClass.kt")
+            }
+        }
 
     companion object {
         private val descriptor = KotlinWithJdkAndRuntimeLightProjectDescriptor.getInstance()

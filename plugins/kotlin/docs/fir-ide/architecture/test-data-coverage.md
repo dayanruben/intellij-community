@@ -166,6 +166,7 @@ fun useAnon() = "abc".anon()
 ```
 
 More issues: KTIJ-40484, KTIJ-41382, KTIJ-41406, KTIJ-41488, KTIJ-41111.
+KTIJ-41510: "Convert to 'value class'" adds `value` to a data class, and the two modifiers are incompatible.
 
 ### Types
 
@@ -189,6 +190,37 @@ val a: UInt = 2u + 2u
 ```
 
 More issues: KTIJ-40479, KTIJ-39738, KTIJ-41461, KTIJ-41090, KTIJ-41194, KTIJ-41141.
+
+### Compiler rules that the action repeats
+
+An action can decide its availability with a copy of a compiler rule, for example the rule for `==` on two types.
+A partial copy of the rule makes the action available for red code, or hides it for green code.
+Read the rule in the compiler, and port all of its parts.
+Then use the same operand pairs as the compiler test data of that rule. Vary these:
+- a type parameter with no bound, with one bound, and with two bounds;
+- the same generic class with other type arguments;
+- two unrelated final classes, and a final class with an interface;
+- a nullable operand.
+
+Each case needs a test in both directions: the action is available, and the action is not available.
+A fix of one case does not prove the other cases.
+KTIJ-41471 added the check for two unrelated value classes, but no case with a type parameter or type arguments.
+
+KTIJ-41532 and KTIJ-41533, quick fix "Replace '===' with '=='".
+The fix compared the types with their type arguments, and it accepted each type that is not a class.
+The compiler (RULES1 in `FirEqualityCompatibilityChecker`) uses the upper bounds and replaces the type arguments with `*`.
+
+```kotlin
+@JvmInline value class Box<T>(val t: T)
+fun b1(a: Box<Int>, b: Box<String>) = a === b
+// Expected: "Replace '===' with '=='"
+// Actual:   the fix is not available
+
+@JvmInline value class Holder(val value: String)
+fun <T : CharSequence> b2(t: T, h: Holder) = t === h
+// Expected: the fix is not available
+// Actual:   t == h   // EQUALITY_NOT_APPLICABLE
+```
 
 ### Java
 
@@ -298,6 +330,39 @@ open class B1 { open fun <caret>hook() = 1 }
 
 More issues: KTIJ-40822, KTIJ-40485, KTIJ-41488, KTIJ-41072.
 
+### Annotations that the target already has
+
+An action that adds an annotation must check the annotations of the target first.
+Most annotations are not repeatable, for example `@OptIn`, `@Throws`, `@Suppress`, `@Target` and `@SubclassOptInRequired`.
+A second entry makes the code red. The correct result adds the new argument to the entry that is already there.
+
+Vary these:
+- the same annotation with other arguments, for example `@OptIn(A::class)` when the action adds `B::class`;
+- the same annotation that already has the new argument;
+- the annotation with a qualified name, for example `@kotlin.OptIn(A::class)`;
+- each target of the action, for example each class of a hierarchy or each `expect` and `actual` declaration;
+- the annotation on the primary constructor, with and without the `constructor` keyword;
+- the file annotation, for example `@file:OptIn(A::class)`.
+
+Check that the result keeps the other arguments, the qualified name, and the order of the entries.
+
+KTIJ-41511, quick fix "Add '@WillBecomeValue' annotation". The fix adds `@OptIn` with `searchForExistingEntry = false`, so the superclass gets a second `@OptIn`.
+
+```kotlin
+@OptIn(ExperimentalStdlibApi::class)
+abstract class Base
+
+@OptIn(ExperimentalValueClassesApi::class)
+@WillBecomeValue
+class Child(val amount: Long) : <caret>Base()
+// Expected: @WillBecomeValue @OptIn(ExperimentalStdlibApi::class, ExperimentalValueClassesApi::class) abstract class Base
+// Actual:   @OptIn(ExperimentalValueClassesApi::class) @WillBecomeValue @OptIn(ExperimentalStdlibApi::class) abstract class Base
+//           This annotation is not repeatable
+```
+
+In the code of the action, look for `addAnnotation(..., searchForExistingEntry = false)` and for the text `"@OptIn("`.
+Each one needs a case with the annotation already on the target.
+
 ### Imports and typing
 
 Vary these:
@@ -340,6 +405,45 @@ class Square(val side: Int) : Shape {
 ```
 
 More issues: KTIJ-41490, KTIJ-41491, KTIJ-41492, KTIJ-41110.
+
+### Expect and actual declarations
+
+An action that changes an `expect` declaration must also change each `actual` declaration, because each platform compilation checks it.
+Vary the form of the `actual` declaration:
+- an `actual` class;
+- an `actual typealias` to a class in the project sources, and the superclasses of that class;
+- an `actual typealias` to a class that the action cannot change, for example a library class or an `open` class;
+- an `actual typealias` to a class that already has the change.
+
+Check each platform file in the result, not only the common file.
+
+KTIJ-41509, quick fix "Add '@WillBecomeValue' annotation". The fix marks the `expect` class, but not the class behind the `actual typealias`.
+
+```kotlin
+// common
+expect abstract class Base()
+@OptIn(ExperimentalValueClassesApi::class) @WillBecomeValue
+class Child(val v: Int) : <caret>Base()
+// jvm
+abstract class JvmBase
+actual typealias Base = JvmBase
+// Expected: JvmBase gets @WillBecomeValue and @OptIn, or the fix is not available
+// Actual:   only the expect class changes, and the JVM compilation still fails
+```
+
+Write the case as a multi-module test in `multiModuleQuickFix`, with a directory for each module.
+The `COMPILER_ARGUMENTS` directive of the file with `<caret>` applies to one module only.
+When each module needs a compiler argument, for example `-XXLanguage:+FullValueClasses`, describe the modules in `dependencies.txt`:
+
+```text
+MODULE common { platform=[JVM, JS, Native]; root=common; additionalCompilerArgs=-Xexpect-actual-classes -XXLanguage:+FullValueClasses }
+MODULE jvm { platform=[JVM]; root=jvm; additionalCompilerArgs=-Xexpect-actual-classes -XXLanguage:+FullValueClasses }
+
+jvm -> common { kind=DEPENDS_ON }
+
+common -> STDLIB_COMMON, KOTLIN_SDK { kind=DEPENDENCY }
+jvm -> STDLIB_JVM, MOCK_JDK { kind=DEPENDENCY }
+```
 
 ### Indirect usages
 
@@ -566,6 +670,8 @@ Then make it a negative case, or leave it out and give the reason in the report 
 The test accepts the current behavior, also a wrong one.
 Read each `.after` file as a reviewer.
 - The result compiles, or the `K2_AFTER_ERROR` lines name each error.
+  Do not use `// DISABLE_K2_ERRORS` in a new case. The directive hides the errors that the action adds, for example a second `@OptIn`.
+  Write the `K2_ERROR` and `K2_AFTER_ERROR` lines that the test reports.
 - The result keeps all the comments and the formatting outside the changed range.
 - The result has the same behavior as the original code.
 - No negative case passes for a reason other than the reason in its name.

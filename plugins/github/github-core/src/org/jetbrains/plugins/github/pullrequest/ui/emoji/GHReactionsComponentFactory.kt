@@ -8,9 +8,7 @@ import com.intellij.collaboration.ui.codereview.reactions.CodeReviewReactionPill
 import com.intellij.collaboration.ui.codereview.reactions.CodeReviewReactionsUIUtil
 import com.intellij.collaboration.ui.util.bindVisibilityIn
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.StateFlow
 import org.jetbrains.plugins.github.api.data.GHReactionContent
 import org.jetbrains.plugins.github.api.data.GHUser
 import org.jetbrains.plugins.github.api.data.presentableName
@@ -26,15 +24,16 @@ internal object GHReactionsComponentFactory {
       componentFactory = { reaction -> createReactionLabel(this, reactionsVm, reaction) }
     ).apply {
       val reactionPicker = createReactionPickerButton(reactionsVm).apply {
-        bindVisibilityIn(cs, reactionsVm.reactionsWithInfo.map { it.isNotEmpty() })
+        bindVisibilityIn(cs, reactionsVm.reactionsWithInfo.mapState { it.isNotEmpty() })
       }
       add(reactionPicker, -1)
     }
   }
 
   private fun createReactionLabel(cs: CoroutineScope, reactionsVm: GHReactionsViewModel, reaction: GHReactionContent): JComponent {
-    val state: Flow<CodeReviewReactionPillPresentation> = reactionsVm.reactionsWithInfo.mapNotNull { reactionsWithInfo ->
-      reactionsWithInfo[reaction]?.let { Presentation(reactionsVm, reaction, it) }
+    val state: StateFlow<CodeReviewReactionPillPresentation> = reactionsVm.reactionsWithInfo.mapState { reactionsWithInfo ->
+      val reactionInfo = reactionsWithInfo[reaction] ?: ReactionInfo(users = emptyList(), isReactedByCurrentUser = false)
+      Presentation(reactionsVm, reaction, reactionInfo)
     }
     return CodeReviewReactionComponent.createReactionButtonIn(cs, state) {
       reactionsVm.toggle(reaction)

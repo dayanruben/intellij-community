@@ -595,6 +595,7 @@ com.intellij.openapi.editor.impl.view.MultiChunkLayout
 com.intellij.openapi.editor.impl.view.EditorViewSnapshot
 com.intellij.openapi.editor.impl.view.EditorPainter
 com.intellij.openapi.editor.impl.view.EditorCoordinateMapper
+com.intellij.openapi.editor.impl.view.EditorCoordinateMapper$VisualColumnSearch
 com.intellij.openapi.editor.impl.view.EditorSizeManager
 com.intellij.openapi.editor.impl.view.TextLayoutCache
 com.intellij.openapi.editor.impl.view.DocumentLineState
@@ -3409,7 +3410,6 @@ com.intellij.util.io.keyStorage.AppendableStorageBackedByResizableMappedFile$3
 com.intellij.internal.statistic.updater.StatisticsJobsScheduler$execute$1
 com.intellij.util.io.keyStorage.AppendableStorageBackedByResizableMappedFile$1
 com.intellij.platform.ijent.community.impl.IjentMessageBusAdapter$execute$2
-com.intellij.openapi.editor.impl.softwrap.SoftWrapSignFontPreloader
 com.intellij.ide.ui.UIThemeBeanKt
 com.intellij.util.io.LimitedInputStream
 com.intellij.openapi.vfs.newvfs.persistent.PersistentFSRecordsStorageFactory$OverMMappedFile
@@ -3426,7 +3426,6 @@ sun.security.ssl.SSLCipher$T11BlockReadCipherGenerator
 sun.security.ssl.SSLCipher$T11BlockWriteCipherGenerator
 com.intellij.openapi.vfs.newvfs.persistent.PersistentFSRecordsOverMMappedFile
 javax.crypto.JceSecurityManager
-com.intellij.openapi.editor.impl.softwrap.SoftWrapSignFontPreloader$execute$1
 com.intellij.internal.statistic.service.fus.collectors.FUStateUsagesLogger$Companion
 java.lang.ExceptionInInitializerError
 com.intellij.openapi.editor.ex.EditorSettingsExternalizable
@@ -7116,6 +7115,7 @@ com.intellij.codeInspection.ex.InspectionProfileImpl
 com.intellij.openapi.progress.EmptyProgressIndicatorBase
 com.intellij.openapi.project.ModuleListener
 com.intellij.codeInsight.daemon.impl.indentGuide.IndentGuidePass
+com.intellij.openapi.editor.impl.view.IndentGuideHighlighterRenderer
 java.io.ObjectInputStream$BlockDataInputStream
 com.intellij.openapi.module.impl.ModulePointerManagerImpl$1
 com.intellij.codeInsight.daemon.impl.PassExecutorService
@@ -8116,6 +8116,12 @@ com.intellij.openapi.editor.impl.caret.motion.Velocity$Companion
 com.intellij.openapi.editor.impl.view.animation.EditorPixelGrid
 com.intellij.openapi.editor.impl.view.animation.EditorPixelGrid$Companion
 com.intellij.openapi.editor.impl.view.EditorPainter$Session
+com.intellij.openapi.editor.impl.view.IndentGuidePainter
+com.intellij.openapi.editor.impl.view.IndentGuidePainter$CaretGuide
+com.intellij.openapi.editor.impl.view.IndentGuidePainter$ClipLineMarkers
+com.intellij.openapi.editor.impl.view.IndentGuidePainter$LineMarkerFinder
+com.intellij.openapi.editor.impl.view.VisualLineRows
+com.intellij.openapi.editor.impl.view.VisualPoint
 com.intellij.openapi.editor.impl.view.VisualLineFragmentPainter
 com.intellij.openapi.editor.impl.view.XCorrector
 com.intellij.openapi.editor.impl.view.XCorrector$LeftAligned
@@ -9949,6 +9955,15 @@ com.intellij.openapi.fileEditor.impl.skeleton.rendering.EditorSkeletonDirectRend
 com.intellij.openapi.fileEditor.impl.skeleton.rendering.EditorSkeletonWindowTarget
 com.intellij.openapi.fileEditor.impl.skeleton.rendering.EditorSkeletonRenderThread
 com.intellij.openapi.fileEditor.impl.skeleton.rendering.EditorSkeletonRenderThread$renderLoop$1
+com.intellij.openapi.fileEditor.impl.skeleton.rendering.EditorSkeletonFadeIn
+com.intellij.openapi.fileEditor.impl.skeleton.rendering.EditorSkeletonColorManager$Origin
+com.intellij.openapi.fileEditor.impl.EditorsSplittersStartupSkeleton
+com.intellij.openapi.fileEditor.impl.EditorsSplittersStartupSkeleton$Companion
+com.intellij.openapi.fileEditor.impl.EditorsSplittersStartupSkeleton$Node
+com.intellij.openapi.fileEditor.impl.EditorsSplittersStartupSkeleton$Split
+com.intellij.openapi.fileEditor.impl.EditorsSplittersStartupSkeleton$Leaf
+com.intellij.openapi.fileEditor.impl.EditorsSplittersStartupSkeletonKt
+com.intellij.openapi.fileEditor.impl.StartupSkeletonLeafPanel
 com.intellij.platform.diagnostic.telemetry.exporters.Span
 com.intellij.platform.diagnostic.telemetry.exporters.Span$Companion
 com.intellij.psi.LanguageSubstitutors
@@ -9991,6 +10006,9 @@ com.intellij.openapi.fileEditor.impl.skeleton.layout.components.EditorSkeletonBl
 com.intellij.openapi.fileEditor.impl.skeleton.layout.components.EditorSkeletonBlock$Width
 com.intellij.openapi.fileEditor.impl.skeleton.layout.components.EditorSkeletonPanel$WhenMappings
 com.intellij.openapi.fileEditor.impl.skeleton.layout.components.EditorSkeletonSpace
+com.intellij.openapi.fileEditor.impl.skeleton.layout.components.EditorSkeletonShapes
+com.intellij.openapi.fileEditor.impl.skeleton.layout.components.EditorSkeletonShapes$Builder
+com.intellij.openapi.fileEditor.impl.skeleton.layout.components.EditorSkeletonShapes$ClippedShape
 com.intellij.openapi.vfs.encoding.EncodingProjectManagerImpl$2
 com.intellij.platform.diagnostic.telemetry.exporters.InstrumentationScope$Companion
 kotlinx.coroutines.flow.FlowKt__LimitKt$drop$$inlined$unsafeFlow$1

@@ -63,16 +63,9 @@ java_plugin(
 
 ### auto-generated section `local-libs` start
 java_import(
-    name = "eclipse",
+    name = "java-libraries-eclipse-ecj",
     jars = ["ecj-4.25.jar"],
     visibility = ["//visibility:public"],
-)
-
-java_library(
-    name = "eclipse-provided",
-    neverlink = True,
-    visibility = ["//visibility:public"],
-    exports = [":eclipse"],
 )
 
 java_import(
@@ -11127,6 +11120,21 @@ jvm_import(
     name = "libraries-kotlin-gradle-plugin-idea-proto-kotlin-gradle-plugin-idea-proto",
     jar = "@org_jetbrains_kotlin-kotlin-gradle-plugin-idea-proto-2_5_20-dev-2623_http//file",
     source_jar = "@org_jetbrains_kotlin-kotlin-gradle-plugin-idea-proto-2_5_20-dev-2623-sources_http//file",
+    visibility = ["//visibility:public"],
+)
+
+copy_file(
+    name = "org.jetbrains.kotlin/kotlin-import-models-2.5.20-dev-7072.jar_copy",
+    src = "@org_jetbrains_kotlin-kotlin-import-models-2_5_20-dev-7072_http//file",
+    out = "org.jetbrains.kotlin/kotlin-import-models-2.5.20-dev-7072.jar",
+    allow_symlink = True,
+    visibility = ["//visibility:public"],
+)
+
+jvm_import(
+    name = "libraries-kotlin-import-models-kotlin-import-models",
+    jar = "@org_jetbrains_kotlin-kotlin-import-models-2_5_20-dev-7072_http//file",
+    source_jar = "@org_jetbrains_kotlin-kotlin-import-models-2_5_20-dev-7072-sources_http//file",
     visibility = ["//visibility:public"],
 )
 

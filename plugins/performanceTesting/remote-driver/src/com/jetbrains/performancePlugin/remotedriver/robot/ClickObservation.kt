@@ -1,6 +1,7 @@
 // Copyright 2000-2026 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package com.jetbrains.performancePlugin.remotedriver.robot
 
+import com.intellij.openapi.application.ModalityStateListener
 import java.awt.AWTEvent
 import java.awt.Component
 import java.awt.Dialog
@@ -32,6 +33,14 @@ private const val POINT_TOLERANCE = 2
  *
  * If a popup trigger opens a menu on press, the release can complete the click in that menu or its window.
  *
+ * An AWT listener before this one can run a nested event loop for the press, for example to fill a component popup menu.
+ * The loop delivers the release and the clicked event before the press reaches the component.
+ * The press then confirms the click if it reaches the recipient of these events before its queue dispatch ends.
+ *
+ * A modal context that opens after the press owns the release, and a modal progress pump consumes it before the dispatch.
+ * Such a modal entry confirms a click that is not strict when the press reached the target and no release reached the IDE.
+ * [modalConfirmation] names that modal entry.
+ *
  * @param deepestComponentAt finds the deepest component under the point of a queue event.
  * @param isOverDnDSelection tells if the point of a queue event is over the selection of a `DnDAware` component.
  */
@@ -44,7 +53,7 @@ internal class ClickObservation(
   private val deepestComponentAt: (MouseEvent) -> Component?,
   private val isOverDnDSelection: (MouseEvent) -> Boolean,
   private val isTargetShowing: () -> Boolean = target::isShowing,
-) : AWTEventListener {
+) : AWTEventListener, ModalityStateListener {
   private val targetName = describe(target)
   private val context = with(KeyboardFocusManager.getCurrentKeyboardFocusManager()) {
     val window = target as? Window ?: SwingUtilities.getWindowAncestor(target)
@@ -62,11 +71,22 @@ internal class ClickObservation(
   private var dndPress: MouseEvent? = null
   /** The AWT listeners received [dndPress] itself, so `IdeGlassPaneImpl` handled the press and the release. */
   private var glassPanePressed = false
+  /** The counted press while the IDE event queue dispatches it. */
+  private var pressInDispatch: MouseEvent? = null
+  /** The recipient of the counted release that a nested event loop delivered before [pressInDispatch] reached a component. */
+  private var nestedRelease: Component? = null
+  /** A nested event loop delivered the counted clicked event to the target before [pressInDispatch] reached a component. */
+  private var nestedClickOnTarget = false
   private var pressed: Component? = null
   private var menuPathBeforePress: Array<MenuElement>? = null
   private var pressedOnTarget = false
   private var sawTargetEvent = false
   private var otherRecipient: String? = null
+
+  /** The reason of a click that a modal entry confirmed. It is `null` when the mouse events confirmed the click. */
+  var modalConfirmation: String? = null
+    @Synchronized get
+    private set
 
   val delivered: Boolean get() = completed.count == 0L
 
@@ -79,13 +99,17 @@ internal class ClickObservation(
     val source = event.component ?: return
     lastEvents[event.id] = record(event)
     if (!isCounted(event)) {
-      if (event.id == MouseEvent.MOUSE_RELEASED) pressed = null
+      if (event.id == MouseEvent.MOUSE_RELEASED && source === pressed) pressed = null
       return
     }
 
     received.add(event.id)
     val onTarget = isRecipient(source)
     if (onTarget) sawTargetEvent = true
+    if (event.id != MouseEvent.MOUSE_PRESSED && pressInDispatch != null && MouseEvent.MOUSE_PRESSED !in received) {
+      if (event.id == MouseEvent.MOUSE_RELEASED) nestedRelease = source else nestedClickOnTarget = onTarget
+      return
+    }
     when (event.id) {
       MouseEvent.MOUSE_PRESSED -> {
         pressed = source
@@ -95,6 +119,8 @@ internal class ClickObservation(
           MenuSelectionManager.defaultManager().selectedPath
         }
         else null
+        val nestedClick = if (strict) nestedClickOnTarget && !isConsumed(MouseEvent.MOUSE_RELEASED) else nestedRelease === source
+        if (onTarget && nestedClick) completed.countDown()
       }
       MouseEvent.MOUSE_RELEASED -> {
         if (source === pressed) {
@@ -126,6 +152,18 @@ internal class ClickObservation(
     }
   }
 
+  @Synchronized
+  override fun beforeModalityStateChanged(entering: Boolean, modalEntity: Any) {
+    if (entering && !strict && pressedOnTarget && MouseEvent.MOUSE_RELEASED !in queued && MouseEvent.MOUSE_RELEASED !in received) {
+      if (!delivered) {
+        val entity = if (modalEntity is Component) describe(modalEntity) else modalEntity.javaClass.name
+        modalConfirmation = "Confirmed the click on $targetName without its release. The press reached the target, " +
+                            "and the modal context of $entity opened before the IDE event queue dispatched the release"
+      }
+      completed.countDown()
+    }
+  }
+
   /** Call it on the EDT before the IDE event queue dispatches the event. */
   @Synchronized
   fun queueDispatchStarted(event: AWTEvent) {
@@ -133,7 +171,19 @@ internal class ClickObservation(
     lastQueueEvents[event.id] = record(event)
     if (event.id == MouseEvent.MOUSE_CLICKED || !isCounted(event)) return
     queued[event.id] = mouseRecipientAt(event)
-    if (event.id == MouseEvent.MOUSE_PRESSED) dndPress = event.takeIf(isOverDnDSelection)
+    if (event.id == MouseEvent.MOUSE_PRESSED) {
+      dndPress = event.takeIf(isOverDnDSelection)
+      pressInDispatch = event
+    }
+  }
+
+  /** Call it on the EDT after the IDE event queue dispatches the event. */
+  @Synchronized
+  fun queueDispatchFinished(event: AWTEvent) {
+    if (event !== pressInDispatch) return
+    pressInDispatch = null
+    nestedRelease = null
+    nestedClickOnTarget = false
   }
 
   /**

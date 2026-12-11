@@ -151,6 +151,9 @@
     <extensionPoint qualifiedName="com.intellij.editor.interLineBreakpointConfigurationProvider"
                     interface="com.intellij.openapi.editor.impl.InterLineBreakpointConfigurationProvider"
                     dynamic="true"/>
+    <extensionPoint qualifiedName="com.intellij.editorTabPreCloseCheck"
+                    interface="com.intellij.openapi.fileEditor.impl.EditorTabPreCloseCheck"
+                    dynamic="true"/>
     <extensionPoint qualifiedName="com.intellij.editorEmptyTextProvider"
                     interface="com.intellij.openapi.fileEditor.impl.EditorEmptyTextProvider"
                     dynamic="true"/>
@@ -341,6 +344,7 @@
     <extensionPoint qualifiedName="com.intellij.newProjectWizard.languageGenerator" interface="com.intellij.ide.wizard.language.LanguageGeneratorNewProjectWizard" dynamic="true"/>
     <extensionPoint qualifiedName="com.intellij.newProjectWizard.generator" interface="com.intellij.ide.wizard.GeneratorNewProjectWizard" dynamic="true"/>
     <extensionPoint qualifiedName="com.intellij.newProject.onboarding.tips" interface="com.intellij.ide.wizard.NewProjectOnboardingTips" dynamic="true"/>
+    <extensionPoint qualifiedName="com.intellij.newProjectSeeder" interface="com.intellij.ide.wizard.impl.NewProjectSeeder" dynamic="true"/>
     <extensionPoint qualifiedName="com.intellij.projectOriginInfoProvider" interface="com.intellij.ide.impl.ProjectOriginInfoProvider" dynamic="true"/>
     <extensionPoint qualifiedName="com.intellij.trustedHostsConfigurableProvider" interface="com.intellij.ide.impl.TrustedHostsConfigurableProvider"
                     dynamic="true"/>
@@ -485,7 +489,6 @@
                         serviceImplementation="com.intellij.openapi.wm.impl.DialogBackgroundImageProviderImpl"/>
     <applicationLoadHandler implementation="com.intellij.util.imageio.ImageReaderWriterSpiRegistrar"/>
     <postStartupActivity implementation="com.intellij.ide.debug.ImageDebugUtilLoader"/>
-    <applicationActivity implementation="com.intellij.openapi.editor.impl.softwrap.SoftWrapSignFontPreloader"/>
     <applicationService serviceImplementation="com.intellij.ui.WaylandAppIconPatcher"
                         preload="notHeadless"
                         os="linux"/>
@@ -1503,10 +1506,12 @@
     <notificationGroup id="IDE and Plugin Updates" displayType="STICKY_BALLOON"
                        bundle="messages.IdeBundle" key="notification.group.ide.and.plugin.updates"
                        notificationIds="ide.update.channel.switched;ide.update.available;
-                       plugins.update.available;external.components.available;no.updates.available;dart.sdk.update.available"/>
+                       plugins.update.available;external.components.available;no.updates.available;dart.sdk.update.available;
+                       ide.migration.available"/>
     <notificationGroup id="IDE Update Results" displayType="STICKY_BALLOON" bundle="messages.IdeBundle"
                        key="notification.group.ide.update.results"
-                       notificationIds="ide.update.installed;ide.updated.by.snap;ide.patch.download.failed;ide.update.suggest.restart;ide.whats.new"/>
+                       notificationIds="ide.update.installed;ide.updated.by.snap;ide.patch.download.failed;ide.update.suggest.restart;ide.whats.new;
+                       ide.migration.install.failed;ide.migration.suggest.restart;ide.migration.app.missing"/>
     <notificationGroup id="Plugin Update Results" displayType="BALLOON"
                        bundle="messages.IdeBundle" key="notification.group.plugin.updates"
                        notificationIds="plugins.updated.without.restart;plugins.updated.after.restart;plugin.auto.switch;plugins.updated.restart.required;
@@ -1634,6 +1639,7 @@
     <postStartupActivity implementation="com.intellij.openapi.options.newEditor.SettingsFrameGuestActivity"/>
     <editorAutoClosingHandler implementation="com.intellij.openapi.options.newEditor.SettingsTabAutoClosingHandler"/>
     <virtualFilePreCloseCheck implementation="com.intellij.openapi.options.newEditor.SettingsTabPreCloseCheck"/>
+    <editorTabPreCloseCheck id="virtualFilePreCloseChecks" implementation="com.intellij.openapi.fileEditor.impl.VirtualFilePreCloseCheckAdapter"/>
     <advancedSetting id="ide.ui.simplified.splash.image" default="false" groupKey="group.advanced.settings.ui"
                      service="com.intellij.ide.ui.SimplifiedSplashSettingProvider" property="useSimplifiedSplashImage"/>
     <backgroundPostStartupActivity implementation="com.intellij.ide.plugins.DependencyFeatureCollector"/>

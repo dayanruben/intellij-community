@@ -365,6 +365,10 @@ a:com.intellij.openapi.fileEditor.history.IdeDocumentHistory
 - recentPlaceAdded(com.intellij.openapi.fileEditor.history.PlaceInfo,Z,java.lang.Object):V
 - recentPlaceRemoved(com.intellij.openapi.fileEditor.history.PlaceInfo,Z):V
 *f:com.intellij.openapi.fileEditor.history.RecentPlacesListener$Companion
+*:com.intellij.openapi.fileEditor.impl.EditorTabPreCloseCheck
+- *sf:Companion:com.intellij.openapi.fileEditor.impl.EditorTabPreCloseCheck$Companion
+- a:filterTabsToClose(java.util.List):java.util.List
+*f:com.intellij.openapi.fileEditor.impl.EditorTabPreCloseCheck$Companion
 f:com.intellij.openapi.fileEditor.impl.HTMLEditorProvider
 - com.intellij.openapi.fileEditor.FileEditorProvider
 - com.intellij.openapi.project.DumbAware
@@ -372,6 +376,15 @@ f:com.intellij.openapi.fileEditor.impl.HTMLEditorProvider
 f:com.intellij.openapi.fileEditor.impl.HTMLEditorProvider$Companion
 - *f:openEditorAsync(com.intellij.openapi.project.Project,java.lang.String,com.intellij.openapi.fileEditor.impl.HTMLEditorProvider$Request,kotlin.coroutines.Continuation):java.lang.Object
 - *f:openEditorWithoutBlocking(com.intellij.openapi.project.Project,java.lang.String,com.intellij.openapi.fileEditor.impl.HTMLEditorProvider$Request):V
+*:com.intellij.openapi.fileEditor.workspace.WorkspaceFileEditorManager
+- a:getAllComposites(com.intellij.openapi.vfs.VirtualFile):java.util.List
+- a:getAllSplitters():java.util.Set
+- a:getCurrentWindow():com.intellij.openapi.fileEditor.impl.EditorWindow
+- a:getDockContainer():com.intellij.ui.docking.DockContainer
+- a:getMainSplitters():com.intellij.openapi.fileEditor.impl.EditorsSplitters
+- a:getSplittersFor(java.awt.Component):com.intellij.openapi.fileEditor.impl.EditorsSplitters
+- a:getWindows():com.intellij.openapi.fileEditor.impl.EditorWindow[]
+- a:hasSplitOrUndockedWindows():Z
 c:com.intellij.openapi.options.ex.ConfigurableWrapper
 - com.intellij.openapi.options.ConfigurableWithId
 - com.intellij.openapi.options.SearchableConfigurable

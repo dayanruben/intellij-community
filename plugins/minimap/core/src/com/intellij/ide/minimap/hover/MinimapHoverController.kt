@@ -22,7 +22,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import java.awt.Graphics2D
 import java.awt.Point
-import kotlin.time.Duration
 
 class MinimapHoverController(
   coroutineScope: CoroutineScope,
@@ -36,13 +35,13 @@ class MinimapHoverController(
   private val settings = MinimapSettings.getInstance()
   private var lastSnapshot: MinimapSnapshot? = null
   private var lastMousePoint: Point? = null
-  private var delayNextHover = true
   private var dragging = false
   private var hoverEnabled = true
   private var hoverComputationJob: Job? = null
 
-  private val hoverStateMachine = MinimapHoverStateMachine(scope, panel) { target ->
+  private val hoverStateMachine = MinimapHoverStateMachine(scope) { target ->
     presenter.setTarget(target)
+    panel.repaint()
   }.also {
     Disposer.register(this, it)
   }
@@ -92,15 +91,9 @@ class MinimapHoverController(
   }
 
   @RequiresEdt
-  fun onMouseEntered() {
-    delayNextHover = true
-  }
-
-  @RequiresEdt
   fun onMouseExited() {
     if (dragging) {
       lastMousePoint = null
-      delayNextHover = true
       return
     }
     updateHover(null)
@@ -110,7 +103,6 @@ class MinimapHoverController(
   fun onScroll(point: Point?) {
     point?.let {
       lastMousePoint = Point(it)
-      delayNextHover = false
     }
     if (!hoverEnabled || dragging) return
     val snapshot = lastSnapshot ?: return
@@ -121,12 +113,38 @@ class MinimapHoverController(
   @RequiresEdt
   fun startDragging() {
     dragging = true
+    cancelHoverComputation()
+    hoverStateMachine.cancelPendingActivation()
   }
 
+  /**
+   * Hides the hover at once.
+   * After the drag, the next hover waits the full initial delay.
+   */
+  @RequiresEdt
+  fun onDragScroll() {
+    cancelHoverComputation()
+    hoverStateMachine.reset()
+  }
+
+  /**
+   * Ends the drag at [point].
+   * Hides the hover when [point] is outside the panel or off the shown entry.
+   * A new hover waits for the next pointer move.
+   */
   @RequiresEdt
   fun stopDragging(point: Point?) {
     dragging = false
-    updateHover(point)
+    if (point == null || !panel.contains(point)) {
+      updateHover(null)
+      return
+    }
+
+    lastMousePoint = Point(point)
+    val snapshot = lastSnapshot
+    if (hoverEnabled && snapshot != null) {
+      updateActiveTargetForPoint(snapshot, point)
+    }
   }
 
   @RequiresEdt
@@ -134,13 +152,10 @@ class MinimapHoverController(
     if (point == null) {
       cancelHoverComputation()
       lastMousePoint = null
-      delayNextHover = true
       hoverStateMachine.updateTarget(null)
       return
     }
 
-    val hoverDelay = if (delayNextHover && hoverStateMachine.activeTarget() == null) null else Duration.ZERO
-    delayNextHover = false
     lastMousePoint = Point(point)
 
     if (!hoverEnabled) return
@@ -150,10 +165,10 @@ class MinimapHoverController(
       return
     }
 
-    updateTargetForPoint(snapshot, point, hoverDelay)
+    updateTargetForPoint(snapshot, point)
   }
 
-  private fun updateTargetForPoint(snapshot: MinimapSnapshot, point: Point, delay: Duration?) {
+  private fun updateTargetForPoint(snapshot: MinimapSnapshot, point: Point) {
     if (!isDocumentCommitted() || snapshot.structureEntries.isEmpty()) {
       cancelHoverComputation()
       hoverStateMachine.updateTarget(null)
@@ -162,13 +177,9 @@ class MinimapHoverController(
 
     computeHoverTargetAsync(snapshot, point) { target ->
       if (target == null) {
-        hoverStateMachine.updateTarget(null)
-      }
-      else if (delay == null) {
+        hoverStateMachine.leaveTarget()
+      } else {
         hoverStateMachine.updateTarget(target)
-      }
-      else {
-        hoverStateMachine.updateTarget(target, delay)
       }
     }
   }
@@ -200,15 +211,22 @@ class MinimapHoverController(
   }
 
   private fun updateActiveTargetForPoint(snapshot: MinimapSnapshot, point: Point) {
-    if (hoverStateMachine.activeTarget() == null) return
+    if (hoverStateMachine.activeTarget() == null) {
+      if (hoverStateMachine.pendingTarget() != null) {
+        updateTargetForPoint(snapshot, point)
+      }
+      return
+    }
     computeHoverTargetAsync(snapshot, point) { target ->
       val active = hoverStateMachine.activeTarget() ?: return@computeHoverTargetAsync
-      if (target == null || !target.entry.isSameEntry(active.entry)) {
+      val pending = hoverStateMachine.pendingTarget()
+      val isShownOrPending = target != null &&
+                             (target.entry.isSameEntry(active.entry) || target.entry.isSameEntry(pending?.entry))
+      if (isShownOrPending) {
+        hoverStateMachine.updateTarget(target)
+      } else {
         hoverStateMachine.updateTarget(null)
-        return@computeHoverTargetAsync
       }
-
-      hoverStateMachine.syncActiveTarget(target)
     }
   }
 

@@ -8,10 +8,23 @@ import com.intellij.openapi.application.readAction
 import com.intellij.openapi.application.runReadActionBlocking
 import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.ControlFlowException
+import com.intellij.platform.lsp.api.Lsp4jClient
+import com.intellij.platform.lsp.api.Lsp4jServer
 import com.intellij.platform.lsp.api.LspClient
+import com.intellij.platform.lsp.api.LspServerNotificationsHandler
 import com.intellij.platform.lsp.api.LspServerState
+import com.intellij.platform.lsp.api.customization.LspDocumentHighlightsCustomizer
+import com.intellij.platform.lsp.api.customization.LspDocumentHighlightsSupport
+import com.intellij.platform.lsp.api.customization.LspFindReferencesCustomizer
+import com.intellij.platform.lsp.api.customization.LspFindReferencesDisabled
 import com.intellij.platform.lsp.api.customization.LspFoldingRangeCustomizer
 import com.intellij.platform.lsp.api.customization.LspFoldingRangeDisabled
+import com.intellij.platform.lsp.api.customization.LspHoverCustomizer
+import com.intellij.platform.lsp.api.customization.LspHoverDisabled
+import com.intellij.platform.lsp.api.customization.LspSemanticTokensCustomizer
+import com.intellij.platform.lsp.api.customization.LspSemanticTokensSupport
+import com.intellij.python.lsp.core.PyLspServer
+import com.intellij.python.lsp.core.PyLspServerCallbacks
 import com.intellij.python.lsp.core.PyLspToolCustomization
 import com.intellij.python.lsp.core.PyLspToolDescriptor
 import com.intellij.python.lsp.core.PyLspToolSettings
@@ -23,13 +36,19 @@ import com.intellij.python.pyrefly.PyreflyConfiguration
 import com.intellij.python.pyrefly.PyreflyExecutableProvider
 import com.intellij.python.pyrefly.PyreflyPyTool
 import com.intellij.python.pyrefly.PyreflyUsageCollector
+import com.intellij.openapi.editor.colors.TextAttributesKey
+import com.intellij.psi.PsiFile
+import com.jetbrains.python.highlighting.PyHighlighter
 import com.jetbrains.python.project.PyProject
 import com.jetbrains.python.project.name
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.eclipse.lsp4j.ClientCapabilities
 import org.eclipse.lsp4j.ConfigurationItem
 import org.eclipse.lsp4j.DidChangeConfigurationParams
 import org.eclipse.lsp4j.InitializeResult
+import org.eclipse.lsp4j.SemanticTokenModifiers
+import org.eclipse.lsp4j.SemanticTokenTypes
 import java.nio.file.Path
 import kotlin.io.path.isExecutable
 
@@ -52,8 +71,35 @@ class PyreflyLspClientDescriptor(
   override val toolConfig: PyLspToolSettings
     get() = if (runsBundledPyrefly) BundledPyreflyConfiguration.getInstance(project) else project.service<PyreflyConfiguration>()
 
+  override val lsp4jServerClass: Class<out Lsp4jServer> = PyLspServer::class.java
+
+  override fun createLsp4jClient(handler: LspServerNotificationsHandler): Lsp4jClient = PyLspServerCallbacks(handler, project)
+
+  override val clientCapabilities: ClientCapabilities
+    get() = super.clientCapabilities.apply {
+      if (runsBundledPyrefly) {
+        textDocument?.hover?.let { it.contentFormat = it.contentFormat.orEmpty() + PyLspServer.JSON_MARKUP_KIND }
+      }
+    }
+
   override val lspCustomization: PyLspToolCustomization = object : PyLspToolCustomization(toolConfig, pyTool, project, ::isActive) {
     override val foldingRangeCustomizer: LspFoldingRangeCustomizer = LspFoldingRangeDisabled
+
+    // `PyLspFindUsages` replaces the platform Find Usages, whose usages have no access and no usage type.
+    override val findReferencesCustomizer: LspFindReferencesCustomizer =
+      if (runsBundledPyrefly) LspFindReferencesDisabled else super.findReferencesCustomizer
+
+    // The platform hover cannot show the JSON hover of `PyLspDocumentation`.
+    // A getter, because the base customizer reads the Documentation setting on each call.
+    override val hoverCustomizer: LspHoverCustomizer
+      get() = if (runsBundledPyrefly) LspHoverDisabled else super.hoverCustomizer
+
+    // Without `documentHighlight`, caret highlighting searches the usages in the whole workspace.
+    override val documentHighlightsCustomizer: LspDocumentHighlightsCustomizer =
+      if (runsBundledPyrefly) PyreflyDocumentHighlights else super.documentHighlightsCustomizer
+
+    override val semanticTokensCustomizer: LspSemanticTokensCustomizer =
+      if (runsBundledPyrefly) PyreflyBuiltinNameTokens else super.semanticTokensCustomizer
 
     override val diagnosticsSupport: PyLspToolDiagnosticsSupport = object : PyLspToolDiagnosticsSupport() {
       override val showSourceAndCode: Boolean
@@ -81,8 +127,8 @@ class PyreflyLspClientDescriptor(
     }
   }
 
-  /** The `pyrefly` of the environment runs as a plain LSP tool. */
-  override fun lspArguments(): List<String> = listOf("lsp")
+  override fun lspArguments(): List<String> =
+    if (runsBundledPyrefly) listOf("lsp", "--workspace-indexing-limit", Int.MAX_VALUE.toString()) else listOf("lsp")
 
   override val usesSourceRoots: Boolean = true
 
@@ -126,6 +172,9 @@ class PyreflyLspClientDescriptor(
       put("pythonPath", pythonPath)
       put("pyrefly", buildPyreflyClientSettings())
       put("analysis", buildPyreflyAnalysisSettings())
+      if (runsBundledPyrefly) {
+        put("intellijExtensions", true)
+      }
     }
   }
 
@@ -225,5 +274,20 @@ class PyreflyLspClientDescriptor(
     suspend fun getPyreflyPath(): Path =
       System.getProperty(PYREFLY_BINARY_PATH_PROPERTY)?.takeIf { it.isNotBlank() }?.let(Path::of)
       ?: PyreflyExecutableProvider.getExecutable()
+  }
+}
+
+private object PyreflyDocumentHighlights : LspDocumentHighlightsSupport() {
+  override fun shouldAskServerForDocumentHighlights(psiFile: PsiFile): Boolean = true
+}
+
+/** The syntax annotators color the tokens without `defaultLibrary`. */
+private object PyreflyBuiltinNameTokens : LspSemanticTokensSupport() {
+  override fun shouldAskServerForSemanticTokens(psiFile: PsiFile): Boolean = true
+
+  override fun getTextAttributesKey(tokenType: String, modifiers: List<String>): TextAttributesKey? = when (tokenType) {
+    SemanticTokenTypes.Class, SemanticTokenTypes.Function, SemanticTokenTypes.Variable ->
+      if (SemanticTokenModifiers.DefaultLibrary in modifiers) PyHighlighter.PY_BUILTIN_NAME else null
+    else -> null
   }
 }

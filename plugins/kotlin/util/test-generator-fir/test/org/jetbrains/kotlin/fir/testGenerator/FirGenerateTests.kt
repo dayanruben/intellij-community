@@ -194,61 +194,61 @@ private fun assembleWorkspace(): TWorkspace = workspace() {
     generateK2GradleTests()
 
     testGroup("base/fir/analysis-api-platform") {
-        testClass<AbstractProjectWideSourceKotlinModificationTrackerTest> {
+        testClass<AbstractProjectWideSourceKotlinModificationTrackerTest>(junit5 = Junit5Suite()) {
             model("outOfBlockProjectWide", pattern = KT_WITHOUT_DOTS or JAVA)
         }
 
-        testClass<AbstractLocalSessionInvalidationTest> {
+        testClass<AbstractLocalSessionInvalidationTest>(junit5 = Junit5Suite()) {
             model("sessionInvalidation", pattern = DIRECTORY, isRecursive = false)
         }
 
-        testClass<AbstractGlobalSessionInvalidationTest> {
+        testClass<AbstractGlobalSessionInvalidationTest>(junit5 = Junit5Suite()) {
             model("sessionInvalidation", pattern = DIRECTORY, isRecursive = false)
         }
 
-        testClass<AbstractIdeKotlinAnnotationsResolverTest> {
+        testClass<AbstractIdeKotlinAnnotationsResolverTest>(junit5 = Junit5Suite()) {
             model("annotationsResolver", pattern = KT_WITHOUT_DOTS)
         }
 
-        testClass<AbstractModuleDependentsTest> {
+        testClass<AbstractModuleDependentsTest>(junit5 = Junit5Suite()) {
             model("moduleDependents", pattern = DIRECTORY, isRecursive = false)
         }
 
-        testClass<AbstractDirectInheritorsProviderTest> {
+        testClass<AbstractDirectInheritorsProviderTest>(junit5 = Junit5Suite()) {
             model("directInheritors", pattern = DIRECTORY, isRecursive = false)
         }
 
-        testClass<AbstractSealedInheritorsProviderTest> {
+        testClass<AbstractSealedInheritorsProviderTest>(junit5 = Junit5Suite()) {
             model("sealedInheritors", pattern = DIRECTORY, isRecursive = false)
         }
 
-        testClass<AbstractResolutionScopeStructureTest> {
+        testClass<AbstractResolutionScopeStructureTest>(junit5 = Junit5Suite()) {
             model("resolutionScopes", pattern = DIRECTORY, isRecursive = false)
         }
 
-        testClass<AbstractDeclarationModificationServiceCallExpressionCalleeResilienceTest> {
+        testClass<AbstractDeclarationModificationServiceCallExpressionCalleeResilienceTest>(junit5 = Junit5Suite()) {
             model("declarationModificationPsiResilience/callExpression", pattern = KT_WITHOUT_DOTS)
         }
 
-        testClass<AbstractDeclarationModificationServiceDotQualifiedExpressionReceiverResilienceTest> {
+        testClass<AbstractDeclarationModificationServiceDotQualifiedExpressionReceiverResilienceTest>(junit5 = Junit5Suite()) {
             model("declarationModificationPsiResilience/dotQualifiedExpression", pattern = KT_WITHOUT_DOTS)
         }
 
-        testClass<AbstractDeclarationModificationServiceDotQualifiedExpressionSelectorResilienceTest> {
+        testClass<AbstractDeclarationModificationServiceDotQualifiedExpressionSelectorResilienceTest>(junit5 = Junit5Suite()) {
             model("declarationModificationPsiResilience/dotQualifiedExpression", pattern = KT_WITHOUT_DOTS)
         }
 
-        testClass<AbstractDeclarationModificationServicePropertyDeclarationInitializerResilienceTest> {
+        testClass<AbstractDeclarationModificationServicePropertyDeclarationInitializerResilienceTest>(junit5 = Junit5Suite()) {
             model("declarationModificationPsiResilience/propertyDeclaration", pattern = KT_WITHOUT_DOTS)
         }
     }
 
     testGroup("base/fir/project-structure") {
-        testClass<AbstractCombinedSourceAndClassRootsScopeStructureTest> {
+        testClass<AbstractCombinedSourceAndClassRootsScopeStructureTest>(junit5 = Junit5Suite()) {
             model("combinedSourceAndClassRootsScope", pattern = DIRECTORY, isRecursive = false)
         }
 
-        testClass<AbstractCombinedSourceAndClassRootsScopeContainsTest> {
+        testClass<AbstractCombinedSourceAndClassRootsScopeContainsTest>(junit5 = Junit5Suite()) {
             model("combinedSourceAndClassRootsScope", pattern = DIRECTORY, isRecursive = false)
         }
     }
@@ -674,14 +674,14 @@ private fun assembleWorkspace(): TWorkspace = workspace() {
     }
 
     testGroup("coverage/tests") {
-        testClass<AbstractKotlinCoverageOutputFilesTest> {
+        testClass<AbstractKotlinCoverageOutputFilesTest>(junit5 = Junit5Suite()) {
             model("outputFiles")
         }
     }
 
     testGroup("maven/tests") {
-        testClass<AbstractMavenConfigureProjectByChangingFileTest> {
-            model("configurator/jvm", pattern = DIRECTORY, isRecursive = false, testMethodName = "doTestWithMaven")
+        testClass<AbstractMavenConfigureProjectByChangingFileTest>(junit5 = Junit5Suite()) {
+            model("configurator/jvm", pattern = DIRECTORY, isRecursive = false)
         }
 
         testClass<AbstractKotlinMavenInspectionTest>(
@@ -845,8 +845,8 @@ private fun assembleWorkspace(): TWorkspace = workspace() {
     }
 
     testGroup("copyright/fir-tests", testDataPath = "../../copyright/tests/testData", category = CODE_INSIGHT) {
-        testClass<AbstractFirUpdateKotlinCopyrightTest> {
-            model("update", pattern = KT_OR_KTS, testMethodName = "doTest")
+        testClass<AbstractFirUpdateKotlinCopyrightTest>(junit5 = Junit5Suite()) {
+            model("update", pattern = KT_OR_KTS)
         }
     }
 

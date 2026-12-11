@@ -1,6 +1,9 @@
 // Copyright 2000-2026 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package com.intellij.diff.tools.fragmented
 
+import com.intellij.codeInsight.daemon.impl.HighlightInfo
+import com.intellij.codeInsight.daemon.impl.HighlightInfoType
+import com.intellij.codeInsight.hint.TooltipRenderer
 import com.intellij.diff.DiffContentFactoryImpl
 import com.intellij.diff.DiffContext
 import com.intellij.diff.contents.DocumentContent
@@ -8,18 +11,26 @@ import com.intellij.diff.requests.SimpleDiffRequest
 import com.intellij.diff.tools.util.base.IgnorePolicy
 import com.intellij.diff.tools.util.base.TextDiffSettingsHolder.TextDiffSettings
 import com.intellij.diff.util.Side
+import com.intellij.ide.impl.HeadlessDataManager
 import com.intellij.openapi.actionSystem.CustomizedDataContext
 import com.intellij.openapi.actionSystem.DataContext
+import com.intellij.openapi.actionSystem.IdeActions
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.runWriteAction
 import com.intellij.openapi.application.writeIntentReadAction
+import com.intellij.openapi.editor.EditorMouseHoverPopupManager
 import com.intellij.openapi.editor.EditorProjection
+import com.intellij.openapi.editor.ex.EditorMarkupModel
+import com.intellij.openapi.editor.ex.ErrorStripTooltipRendererProvider
+import com.intellij.openapi.editor.ex.TooltipAction
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.fileTypes.PlainTextFileType
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.TextRange
+import com.intellij.testFramework.EditorTestUtil
+import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.common.timeoutRunBlocking
 import com.intellij.testFramework.junit5.TestApplication
 import com.intellij.testFramework.junit5.fixture.projectFixture
@@ -206,6 +217,58 @@ internal class UnifiedSideEditorTest {
     }
   }
 
+  /**
+   * Next Highlighted Error shows the tooltip of the error in the projection, whose markup model is empty.
+   * The tooltip must take its renderer from the markup model of the unified editor.
+   */
+  @Test
+  fun `the error tooltip of the projection takes the renderer of the unified editor`() = withViewer { viewer ->
+    val right = viewer.projection(Side.RIGHT)
+    val offset = rightText.indexOf("X")
+    val error = HighlightInfo.newHighlightInfo(HighlightInfoType.ERROR).range(offset, offset + 1).descriptionAndTooltip("error")
+      .createUnconditionally()
+    val tooltips = mutableListOf<String>()
+    val markupModel = viewer.editor.markupModel as EditorMarkupModel
+    val provider = markupModel.errorStripTooltipRendererProvider
+    markupModel.setErrorStripTooltipRendererProvider(object : ErrorStripTooltipRendererProvider by provider {
+      override fun calcTooltipRenderer(text: String, action: TooltipAction?, width: Int): TooltipRenderer {
+        tooltips.add(text)
+        return provider.calcTooltipRenderer(text, action, width)
+      }
+    })
+
+    right.caretModel.moveToOffset(offset)
+    EditorMouseHoverPopupManager.getInstance().showInfoTooltip(right, error, offset, false, true, false, true)
+
+    // a test editor is in no window, so the hint itself does not show
+    PlatformTestUtil.waitWithEventsDispatching("the renderer of the unified editor was not called", { tooltips.isNotEmpty() }, 10)
+    assertEquals(listOf(error.toolTip), tooltips)
+  }
+
+  /**
+   * Enter runs in the injected context, and the data context gives the projection at the caret as the injected editor.
+   * The projection is a viewer, so the unified editor must take the edit.
+   */
+  @Test
+  fun `Enter on a line of the projection inserts a line`() =
+    assertEditsUnifiedEditor(IdeActions.ACTION_EDITOR_ENTER, rightTextAfterEdit = "a\nB\n\nc\nX\nd\ne")
+
+  /** The Tab handler also casts the editor to [com.intellij.openapi.editor.ex.EditorEx], which the projection is not. */
+  @Test
+  fun `Tab on a line of the projection inserts an indent`() =
+    assertEditsUnifiedEditor(IdeActions.ACTION_EDITOR_TAB, rightTextAfterEdit = "a\nB\n    c\nX\nd\ne")
+
+  private fun assertEditsUnifiedEditor(actionId: String, rightTextAfterEdit: String) = withViewer(rightEditable = true) { viewer ->
+    // the production data manager runs the PSI data rule, which puts the projection into the injected context
+    HeadlessDataManager.fallbackToProductionDataManager(viewer)
+    viewer.editor.caretModel.moveToOffset(viewer.hostOffsetOfLine("c"))
+    assertSame(viewer.projection(Side.RIGHT), EditorProjection.findAt(viewer.editor, viewer.editor.caretModel.offset))
+
+    EditorTestUtil.executeAction(viewer.editor, actionId, true)
+
+    assertEquals(rightTextAfterEdit, viewer.getDocument(Side.RIGHT).text)
+  }
+
   private fun assertResolves(viewer: UnifiedDiffViewer, line: String, side: Side, offset: Int) {
     val hostOffset = viewer.hostOffsetOfLine(line)
     viewer.editor.caretModel.moveToOffset(hostOffset)
@@ -238,13 +301,16 @@ internal class UnifiedSideEditorTest {
     leftText: String = this.leftText,
     rightText: String = this.rightText,
     settings: TextDiffSettings = TextDiffSettings(),
+    rightEditable: Boolean = false,
     block: (UnifiedDiffViewer) -> Unit,
   ) {
     timeoutRunBlocking(context = Dispatchers.EDT) {
       writeIntentReadAction {
         val contentFactory = DiffContentFactoryImpl()
         val leftContent: DocumentContent = contentFactory.create(project, leftText, PlainTextFileType.INSTANCE)
-        val rightContent: DocumentContent = contentFactory.create(project, rightText, PlainTextFileType.INSTANCE)
+        val rightContent: DocumentContent =
+          if (rightEditable) contentFactory.createEditable(project, rightText, PlainTextFileType.INSTANCE)
+          else contentFactory.create(project, rightText, PlainTextFileType.INSTANCE)
         val context = TestDiffContext(project)
         context.putUserData(TextDiffSettings.KEY, settings)
 

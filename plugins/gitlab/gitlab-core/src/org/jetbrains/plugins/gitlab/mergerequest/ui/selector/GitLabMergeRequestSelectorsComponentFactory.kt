@@ -1,6 +1,7 @@
 // Copyright 2000-2025 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package org.jetbrains.plugins.gitlab.mergerequest.ui.selector
 
+import com.intellij.collaboration.async.combineState
 import com.intellij.collaboration.messages.CollaborationToolsBundle
 import com.intellij.collaboration.ui.CollaborationToolsUIUtil.isDefault
 import com.intellij.collaboration.ui.util.bindDisabledIn
@@ -15,7 +16,6 @@ import com.intellij.util.asSafely
 import git4idea.remote.hosting.ui.RepositoryAndAccountSelectorComponentFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import org.jetbrains.annotations.ApiStatus
 import org.jetbrains.plugins.gitlab.api.GitLabApiManager
@@ -25,7 +25,6 @@ import org.jetbrains.plugins.gitlab.authentication.GitLabLoginSource
 import org.jetbrains.plugins.gitlab.authentication.GitLabLoginUtil
 import org.jetbrains.plugins.gitlab.authentication.LoginResult
 import org.jetbrains.plugins.gitlab.authentication.accounts.GitLabAccount
-import org.jetbrains.plugins.gitlab.authentication.accounts.GitLabProjectDefaultAccountHolder
 import org.jetbrains.plugins.gitlab.authentication.ui.GitLabAccountsDetailsProvider
 import org.jetbrains.plugins.gitlab.mergerequest.ui.toolwindow.GitLabSelectorErrorStatusPresenter
 import org.jetbrains.plugins.gitlab.mergerequest.ui.toolwindow.model.GitLabRepositoryAndAccountSelectorViewModel
@@ -45,13 +44,11 @@ object GitLabMergeRequestSelectorsComponentFactory {
     project: Project,
     selectorVm: GitLabRepositoryAndAccountSelectorViewModel,
   ): JComponent {
-    val defaultAccountHolder = project.service<GitLabProjectDefaultAccountHolder>()
     val apiManager = service<GitLabApiManager>()
     val accountsDetailsProvider = GitLabAccountsDetailsProvider(cs, apiManager, selectorVm.accountManager)
 
     val selectors = RepositoryAndAccountSelectorComponentFactory(selectorVm).create(
       scope = cs,
-      defaultAccountHolder = defaultAccountHolder,
       repoNamer = { mapping ->
         val allProjects = selectorVm.repositoriesState.value.map { it.repository }
         getProjectDisplayName(allProjects, mapping.repository)
@@ -147,7 +144,7 @@ object GitLabMergeRequestSelectorsComponentFactory {
           vm.requestLogin(LoginRequest.Type.OAUTH, false, true)
         }
         bindDisabledIn(cs, vm.busyState)
-        bindVisibilityIn(cs, vm.isLoginAvailable.combine(vm.repoSelectionState) { loginAvailable, repoSelected ->
+        bindVisibilityIn(cs, vm.isLoginAvailable.combineState(vm.repoSelectionState) { loginAvailable, repoSelected ->
           loginAvailable && repoSelected?.repository?.serverPath == GitLabServerPath.DEFAULT_SERVER
         })
       },
@@ -159,7 +156,7 @@ object GitLabMergeRequestSelectorsComponentFactory {
           vm.requestLogin(LoginRequest.Type.OAUTH_CUSTOM_SERVER, false, true)
         }
         bindDisabledIn(cs, vm.busyState)
-        bindVisibilityIn(cs, vm.isLoginAvailable.combine(vm.repoSelectionState) { loginAvailable, repoSelected ->
+        bindVisibilityIn(cs, vm.isLoginAvailable.combineState(vm.repoSelectionState) { loginAvailable, repoSelected ->
           loginAvailable && repoSelected?.repository?.serverPath != GitLabServerPath.DEFAULT_SERVER
         })
       },

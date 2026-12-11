@@ -2,7 +2,6 @@
 package git4idea.remote.hosting.ui
 
 import com.intellij.collaboration.async.mapState
-import com.intellij.collaboration.auth.DefaultAccountHolder
 import com.intellij.collaboration.auth.ServerAccount
 import com.intellij.collaboration.auth.ui.AccountsPanelFactory
 import com.intellij.collaboration.auth.ui.LoadingAccountsDetailsProvider
@@ -31,7 +30,6 @@ import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import git4idea.remote.hosting.HostedGitRemoteMapping
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.flow.map
 import net.miginfocom.layout.CC
 import net.miginfocom.layout.LC
 import net.miginfocom.layout.PlatformDefaults
@@ -55,19 +53,8 @@ class RepositoryAndAccountSelectorComponentFactory<M : HostedGitRemoteMapping, A
     submitActionText: @Nls String,
     loginButtons: List<JButton>,
     errorPresenter: ErrorStatusPresenter<RepositoryAndAccountSelectorViewModel.Error>
-  ): JComponent = create(scope,null, repoNamer, detailsProvider,accountsPopupActionsSupplier,submitActionText,loginButtons,errorPresenter)
-
-  fun create(
-    scope: CoroutineScope,
-    defaultAccountHolder: DefaultAccountHolder<A>?,
-    repoNamer: (M) -> @Nls String,
-    detailsProvider: LoadingAccountsDetailsProvider<A, *>,
-    accountsPopupActionsSupplier: (M) -> List<Action>,
-    submitActionText: @Nls String,
-    loginButtons: List<JButton>,
-    errorPresenter: ErrorStatusPresenter<RepositoryAndAccountSelectorViewModel.Error>
   ): JComponent {
-    val repoCombo = SimpleComboboxWithActionsFactory(vm.repositoriesState, vm.repoSelectionState).create(scope, { mapping ->
+    val repoCombo = SimpleComboboxWithActionsFactory(vm.repoListSelectionState, vm::selectRepo).create(scope, { mapping ->
       SimpleComboboxWithActionsFactory.Presentation(
         repoNamer(mapping),
         mapping.remoteUrl.remote.name
@@ -77,9 +64,8 @@ class RepositoryAndAccountSelectorComponentFactory<M : HostedGitRemoteMapping, A
       bindDisabledIn(scope, vm.busyState)
     }
 
-    val accountCombo = AccountSelectorComponentFactory(vm.accountsState, vm.accountSelectionState).create(
+    val accountCombo = AccountSelectorComponentFactory(vm.accountListSelectionState, vm::selectAccount).create(
       scope,
-      defaultAccountHolder,
       detailsProvider,
       Avatar.Sizes.BASE,
       Avatar.Sizes.ACCOUNT,
@@ -114,8 +100,8 @@ class RepositoryAndAccountSelectorComponentFactory<M : HostedGitRemoteMapping, A
         val actionLinkListener = ActionLinkListener(this@htmlPane)
         addHyperlinkListener(actionLinkListener)
 
-        bindTextHtmlIn(scope, vm.errorState.map { error: RepositoryAndAccountSelectorViewModel.Error? ->
-          if (error == null) return@map ""
+        bindTextHtmlIn(scope, vm.errorState.mapState { error: RepositoryAndAccountSelectorViewModel.Error? ->
+          if (error == null) return@mapState ""
           val errorAction = errorPresenter.getErrorAction(error)
           actionLinkListener.action = errorAction
           when (errorPresenter) {
@@ -142,7 +128,7 @@ class RepositoryAndAccountSelectorComponentFactory<M : HostedGitRemoteMapping, A
       add(iconPanel, BorderLayout.WEST)
       add(errorTextPane, BorderLayout.CENTER)
 
-      bindVisibilityIn(scope, vm.errorState.map { it != null })
+      bindVisibilityIn(scope, vm.errorState.mapState { it != null })
     }
     val busyLabel = JLabel(AnimatedIcon.Default()).apply {
       bindVisibilityIn(scope, vm.busyState)

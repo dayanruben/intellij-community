@@ -1,0 +1,31 @@
+<idea-plugin visibility="internal">
+  <!-- region Generated dependencies - run `Generate Product Layouts` to regenerate -->
+  <dependencies>
+    <module name="fleet.rpc"/>
+    <module name="intellij.libraries.kotlinx.coroutines.core"/>
+    <module name="intellij.platform.containerEngine"/>
+    <module name="intellij.platform.containerEngine.docker"/>
+    <module name="intellij.platform.containerEngine.podman"/>
+    <module name="intellij.platform.containerEngine.settings.shared"/>
+    <module name="intellij.platform.core"/>
+    <module name="intellij.platform.core.ui"/>
+    <module name="intellij.platform.editor.ui"/>
+    <module name="intellij.platform.frontend"/>
+    <module name="intellij.platform.ide"/>
+    <module name="intellij.platform.ide.core"/>
+    <module name="intellij.platform.ide.observable"/>
+    <module name="intellij.platform.ide.progress"/>
+    <module name="intellij.platform.util.coroutines"/>
+    <module name="intellij.platform.util.ui"/>
+  </dependencies>
+  <!-- endregion -->
+  <extensions defaultExtensionNs="com.intellij">
+    <applicationConfigurable id="containerEngines"
+                             parentId="build"
+                             bundle="messages.ContainerEngineSettingsBundle"
+                             key="configurable.display.name"
+                             instance="com.intellij.platform.containerEngine.settings.frontend.ContainerEnginesConfigurable"/>
+    <search.optionContributor
+      implementation="com.intellij.platform.containerEngine.settings.frontend.ContainerEnginesSearchableOptionContributor"/>
+  </extensions>
+</idea-plugin>

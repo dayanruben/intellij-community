@@ -111,7 +111,13 @@ class MPSProperties : JetBrainsProductProperties() {
         }
 
         productLayout.addPlatformSpec { layout ->
-            for (moduleName in listOf("intellij.platform.testFramework", "intellij.platform.testFramework.common", "intellij.java.testFramework", "intellij.platform.testFramework.core", "intellij.platform.testFramework.teamCity")) {
+            val listOf = listOf("intellij.platform.testFramework",
+                                "intellij.platform.testFramework.common",
+                                "intellij.java.testFramework",
+                                "intellij.platform.testFramework.core",
+                                "intellij.platform.jps.build.testFramework",
+                                "intellij.platform.testFramework.teamCity")
+          for (moduleName in listOf) {
               layout.withModule(moduleName, "testFramework.jar")
             }
             // To be used in the app classpath
@@ -124,7 +130,7 @@ class MPSProperties : JetBrainsProductProperties() {
 
             layout.excludeFromModule("intellij.platform.testFramework", "mockito-extensions/**")
 
-            layout.withProjectLibrary("Eclipse", "lib.jar", "withProjectLibrary")
+            layout.withModuleLibrary("ecj", "intellij.java.libraries.eclipse", "lib.jar")
             // the JPS build process reads the library from lib/; the wrapper module itself ships with the aether dependency resolver plugin
             layout.withModuleLibrary("maven-resolver-provider", "intellij.libraries.maven.resolver.provider", "")
         }

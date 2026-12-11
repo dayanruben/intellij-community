@@ -88,6 +88,7 @@ class WelcomeScreenLeftPanelActions(val project: Project) {
     }
 
     return WelcomeScreenLeftToolbarPanel(toolbar, WelcomeScreenPaintTracker.getInstance(project), onActionsPainted) { sink ->
+      if (project.isDisposed) return@WelcomeScreenLeftToolbarPanel
       sink[WelcomeScreenActionsUtil.NON_MODAL_WELCOME_SCREEN] = true
       sink[CommonDataKeys.PROJECT] = project
       sink[LangDataKeys.IDE_VIEW] = getIdeView(project)
@@ -119,11 +120,11 @@ class WelcomeScreenLeftPanelActions(val project: Project) {
   }
 
   /**
-   * Needed for new file creation actions as part of the context
+   * Needed for new file creation actions as part of the context.
+   * The view gets the current Project View pane only when it selects an element.
    */
   private fun getIdeView(project: Project): IdeView {
-    val projectViewPane = ProjectView.getInstance(project).getCurrentProjectViewPane()
-    val baseView = IdeViewForProjectViewPane(Supplier { projectViewPane })
+    val baseView = IdeViewForProjectViewPane(Supplier { ProjectView.getInstance(project).getCurrentProjectViewPane() })
     return object : IdeView {
       override fun getDirectories(): Array<PsiDirectory> {
         val elements = orChooseDirectory ?: return PsiDirectory.EMPTY_ARRAY

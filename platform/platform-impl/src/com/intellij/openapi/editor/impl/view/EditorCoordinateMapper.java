@@ -22,6 +22,8 @@ import com.intellij.openapi.editor.impl.softwrap.SoftWrapEx;
 import com.intellij.util.IntPair;
 import com.intellij.util.ObjectUtils;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.VisibleForTesting;
 
 import javax.swing.JScrollBar;
 import java.awt.Insets;
@@ -123,54 +125,97 @@ final class EditorCoordinateMapper {
     }
     int offset = myView.logicalPositionToOffset(pos);
     int visualLine = offsetToVisualLine(document, offset, beforeSoftWrap);
-    int maxVisualColumn = 0;
-    int maxLogicalColumn = 0;
-    int endLogicalLine = line;
+    VisualColumnSearch search = new VisualColumnSearch(line, column, pos.leansForward, offset, visualLine);
     for (var fragment : VisualLineFragmentsIterator.create(myView, document, offset, beforeSoftWrap)) {
-      if (!pos.leansForward && offset == fragment.getVisualLineStartOffset()) {
-        return new VisualPosition(visualLine, fragment.getStartVisualColumn());
-      }
-      endLogicalLine = fragment.getEndLogicalLine();
-      maxVisualColumn = fragment.getEndVisualColumn();
-      FoldRegion foldRegion = fragment.getFoldRegion();
-      if (foldRegion != null) {
-        if (foldRegion instanceof CustomFoldRegion) {
-          return new VisualPosition(visualLine, 0);
-        }
-        int startLogicalLine = fragment.getStartLogicalLine();
-        int startLogicalColumn = fragment.getStartLogicalColumn();
-        int endLogicalColumn = fragment.getEndLogicalColumn();
-        if ((line > startLogicalLine || line == startLogicalLine && (column > startLogicalColumn || column == startLogicalColumn && pos.leansForward)) &&
-            (line < endLogicalLine || line == endLogicalLine && column < endLogicalColumn)) {
-          return new VisualPosition(visualLine, fragment.getStartVisualColumn(), true);
-        }
-        if (line == endLogicalLine && column == endLogicalColumn && !pos.leansForward) {
-          return new VisualPosition(visualLine, maxVisualColumn);
-        }
-        maxLogicalColumn = startLogicalLine == endLogicalLine
-                           ? Math.max(maxLogicalColumn, endLogicalColumn)
-                           : endLogicalColumn;
-      } else if (fragment.getInlay() == null) {
-        int minColumn = fragment.getMinLogicalColumn();
-        int maxColumn = fragment.getMaxLogicalColumn();
-        if (line == fragment.getStartLogicalLine() &&
-            (column > minColumn && column < maxColumn ||
-             column == minColumn && pos.leansForward ||
-             column == maxColumn && !pos.leansForward)) {
-          return new VisualPosition(
-            visualLine,
-            fragment.logicalToVisualColumn(column),
-            fragment.isRtl() ^ pos.leansForward
-          );
-        }
-        maxLogicalColumn = Math.max(maxLogicalColumn, maxColumn);
+      VisualPosition position = search.accept(fragment);
+      if (position != null) {
+        return position;
       }
     }
-    int resultColumn = maxVisualColumn + logToVisWithInlays(endLogicalLine, column - maxLogicalColumn, pos.leansForward);
-    if (resultColumn < 0) {
-      resultColumn = Integer.MAX_VALUE; // guarding against overflow
+    return search.afterLastFragment();
+  }
+
+  /**
+   * Returns {@link #offsetToVisualPosition}{@code (document, offset, false, false)} with the x that
+   * {@link #visualPositionToXY} gives for that position.
+   */
+  VisualPoint offsetToVisualPoint(DocumentText document, int offset) {
+    VisualPoint point = offsetToVisualPointInOnePass(document, offset);
+    if (point != null) {
+      return point;
     }
-    return new VisualPosition(visualLine, resultColumn, pos.leansForward);
+    VisualPosition position = offsetToVisualPosition(document, offset, false, false);
+    return new VisualPoint(position, (float)visualPositionToXY(document, position).getX());
+  }
+
+  /**
+   * Returns the result of {@link #offsetToVisualPoint} from one walk over the fragments of the visual line. Returns
+   * {@code null} when one walk does not decide the x, and for an offset inside a surrogate pair.
+   */
+  @VisibleForTesting
+  @Nullable VisualPoint offsetToVisualPointInOnePass(DocumentText document, int offset) {
+    if (offset < 0 || offset > document.length() || DocumentTextUtil.alignToCodePointBoundary(document, offset) != offset) {
+      return null;
+    }
+    int line = document.lineNumber(offset);
+    int column = myView.offsetToLogicalColumn(line, offset - document.lineStartOffset(line));
+    int visualLine = offsetToVisualLine(document, offset, line, false);
+    if (visualLine >= getVisibleLineCount(document)) {
+      return null;
+    }
+    EditorStateSnapshot state = getStateSnapshot();
+    int visualLineStartOffset = visualLineToOffset(document, visualLine);
+    float startX = getStartX(visualLine, state);
+    VisualColumnSearch search = new VisualColumnSearch(line, column, false, offset, visualLine);
+    boolean firstFragment = true;
+    int endColumn = 0; // the visual column after the fragments before
+    for (var fragment : VisualLineFragmentsIterator.createAligned(myView, document, visualLineStartOffset, false, state)) {
+      if (fragment.getStartVisualColumn() < endColumn) {
+        return null;
+      }
+      VisualPosition position = search.accept(fragment);
+      if (position != null) {
+        return pointInFragment(position, fragment, firstFragment, startX);
+      }
+      firstFragment = false;
+      endColumn = fragment.getEndVisualColumn();
+    }
+    VisualPosition position = search.afterLastFragment();
+    if (position.column == 0) {
+      return new VisualPoint(position, startX);
+    }
+    return null;
+  }
+
+  /**
+   * Returns the point of {@code position}, which {@code fragment} decided. Returns {@code null} when the walk of
+   * {@link #visualPositionToXY} does not end in {@code fragment}, or when its part after the line end adds to the x.
+   */
+  private static @Nullable VisualPoint pointInFragment(
+    VisualPosition position,
+    VisualLineFragment fragment,
+    boolean firstFragment,
+    float startX
+  ) {
+    if (fragment.getFoldRegion() instanceof CustomFoldRegion) {
+      if (firstFragment) {
+        return new VisualPoint(position, fragment.getStartX());
+      }
+      return null;
+    }
+    int column = position.column;
+    int startColumn = fragment.getStartVisualColumn();
+    if (column == startColumn && !position.leansRight) {
+      if (firstFragment && column == 0) {
+        return new VisualPoint(position, startX);
+      }
+      return null;
+    }
+    int endColumn = fragment.getEndVisualColumn();
+    if (column >= startColumn && (column < endColumn || column == endColumn && !position.leansRight)) {
+      return new VisualPoint(position, fragment.visualColumnToX(column));
+    }
+    return null;
   }
 
   @NotNull LogicalPosition visualToLogicalPosition(@NotNull DocumentText document, @NotNull VisualPosition pos) {
@@ -689,5 +734,89 @@ final class EditorCoordinateMapper {
 
   private int getInlaysHeight(int visualLine, boolean above) {
     return EditorUtil.getInlaysHeight(myInlayModel, visualLine, above);
+  }
+
+  /**
+   * Finds the visual position of a logical position on its visual line. It reads the fragments of the line in their order.
+   */
+  private final class VisualColumnSearch {
+    private final int line;
+    private final int column;
+    private final boolean leansForward;
+    private final int offset;
+    private final int visualLine;
+    private int maxVisualColumn;
+    private int maxLogicalColumn;
+    private int endLogicalLine;
+
+    /**
+     * Makes a search for the logical position {@code line}, {@code column} and {@code leansForward}, which is at
+     * {@code offset} on the visual line {@code visualLine}.
+     */
+    VisualColumnSearch(int line, int column, boolean leansForward, int offset, int visualLine) {
+      this.line = line;
+      this.column = column;
+      this.leansForward = leansForward;
+      this.offset = offset;
+      this.visualLine = visualLine;
+      this.endLogicalLine = line;
+    }
+
+    /**
+     * Returns the visual position when {@code fragment} decides it. Returns {@code null} to read the next fragment.
+     */
+    @Nullable VisualPosition accept(VisualLineFragment fragment) {
+      if (!leansForward && offset == fragment.getVisualLineStartOffset()) {
+        return new VisualPosition(visualLine, fragment.getStartVisualColumn());
+      }
+      endLogicalLine = fragment.getEndLogicalLine();
+      maxVisualColumn = fragment.getEndVisualColumn();
+      FoldRegion foldRegion = fragment.getFoldRegion();
+      if (foldRegion != null) {
+        if (foldRegion instanceof CustomFoldRegion) {
+          return new VisualPosition(visualLine, 0);
+        }
+        int startLogicalLine = fragment.getStartLogicalLine();
+        int startLogicalColumn = fragment.getStartLogicalColumn();
+        int endLogicalColumn = fragment.getEndLogicalColumn();
+        if ((line > startLogicalLine ||
+             line == startLogicalLine && (column > startLogicalColumn || column == startLogicalColumn && leansForward)) &&
+            (line < endLogicalLine || line == endLogicalLine && column < endLogicalColumn)) {
+          return new VisualPosition(visualLine, fragment.getStartVisualColumn(), true);
+        }
+        if (line == endLogicalLine && column == endLogicalColumn && !leansForward) {
+          return new VisualPosition(visualLine, maxVisualColumn);
+        }
+        maxLogicalColumn = startLogicalLine == endLogicalLine
+                           ? Math.max(maxLogicalColumn, endLogicalColumn)
+                           : endLogicalColumn;
+      } else if (fragment.getInlay() == null) {
+        int minColumn = fragment.getMinLogicalColumn();
+        int maxColumn = fragment.getMaxLogicalColumn();
+        if (line == fragment.getStartLogicalLine() &&
+            (column > minColumn && column < maxColumn ||
+             column == minColumn && leansForward ||
+             column == maxColumn && !leansForward)) {
+          return new VisualPosition(
+            visualLine,
+            fragment.logicalToVisualColumn(column),
+            fragment.isRtl() ^ leansForward
+          );
+        }
+        maxLogicalColumn = Math.max(maxLogicalColumn, maxColumn);
+      }
+      return null;
+    }
+
+    /**
+     * Returns the visual position when no fragment of the line decides it.
+     */
+    VisualPosition afterLastFragment() {
+      int resultColumn = maxVisualColumn + logToVisWithInlays(endLogicalLine, column - maxLogicalColumn, leansForward);
+      if (resultColumn < 0) {
+        resultColumn = Integer.MAX_VALUE; // guarding against overflow
+      }
+      return new VisualPosition(visualLine, resultColumn, leansForward);
+    }
   }
 }

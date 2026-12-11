@@ -3,7 +3,8 @@ package org.jetbrains.plugins.github.pullrequest.ui.toolwindow.create
 
 import com.intellij.collaboration.async.awaitCancelling
 import com.intellij.collaboration.async.collectScoped
-import com.intellij.collaboration.async.extensionListFlow
+import com.intellij.collaboration.async.combineState
+import com.intellij.collaboration.async.extensionListIn
 import com.intellij.collaboration.async.launchNow
 import com.intellij.collaboration.async.mapState
 import com.intellij.collaboration.ui.CollaborationToolsUIUtil
@@ -29,6 +30,7 @@ import com.intellij.collaboration.ui.codereview.list.error.ErrorStatusPresenter
 import com.intellij.collaboration.ui.codereview.list.search.ChooserPopupUtil
 import com.intellij.collaboration.ui.codereview.list.search.PopupConfig
 import com.intellij.collaboration.ui.codereview.list.search.ShowDirection
+import com.intellij.collaboration.ui.util.bindChildrenIn
 import com.intellij.collaboration.ui.util.bindContentIn
 import com.intellij.collaboration.ui.util.bindEnabledIn
 import com.intellij.collaboration.ui.util.gap
@@ -81,7 +83,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -197,7 +198,7 @@ internal object GHPRCreateComponentFactory {
     val descriptionEditor = CodeReviewTitleDescriptionComponentFactory.createDescriptionEditorIn(vm.project, cs, vm, GithubBundle.message("pull.request.create.description"))
     val textPanel = CodeReviewTitleDescriptionComponentFactory.createIn(cs, vm, titleEditor, descriptionEditor)
     return Wrapper().apply {
-      bindContentIn(cs, GHPRTitleAndDescriptionGeneratorExtension.EP_NAME.extensionListFlow()) { extensions ->
+      bindContentIn(cs, GHPRTitleAndDescriptionGeneratorExtension.EP_NAME.extensionListIn(cs)) { extensions ->
         if (extensions.isEmpty()) {
           return@bindContentIn textPanel
         }
@@ -364,9 +365,8 @@ internal object GHPRCreateComponentFactory {
 
   private fun CoroutineScope.createBranchesCheckState(vm: GHPRCreateViewModel): JComponent =
     HorizontalListPanel(TEXT_LINK_GAP).apply {
-      launchNow {
-        vm.branchesCheckState.debounce(50).collect { computedResult ->
-          removeAll()
+      bindChildrenIn(this@createBranchesCheckState, vm.debouncedBranchesCheckState) { computedResult ->
+        buildList {
           computedResult?.onInProgress {
             add(LoadingLabel(message("pull.request.create.checking.branches")))
             isVisible = true
@@ -395,38 +395,24 @@ internal object GHPRCreateComponentFactory {
           } ?: run {
             isVisible = false
           }
-          revalidate()
         }
       }
     }
 
   private fun CoroutineScope.createProgressState(vm: GHPRCreateViewModel): JComponent {
     return HorizontalListPanel(TEXT_LINK_GAP).apply {
-      launchNow {
-        vm.creationProgress.collectScoped {
-          if (it == null || it == CreationState.CollectingData || it == CreationState.Created) {
-            isVisible = false
-            return@collectScoped
-          }
-          isVisible = true
-          when (it) {
-            CreationState.Pushing -> add(LoadingLabel(message("pull.request.create.pushing")))
-            CreationState.CallingAPI -> add(LoadingLabel(message("pull.request.create.creating")))
-            CreationState.SettingMetadata -> add(LoadingLabel(message("pull.request.create.setting.metadata")))
-            is CreationState.Error -> {
-              add(ErrorLabel(message("pull.request.create.error")))
-              add(ErrorLink(it.error))
-            }
-            else -> Unit
-          }
-          revalidate()
-
-          try {
-            awaitCancellation()
-          }
-          finally {
-            removeAll()
-          }
+      bindChildrenIn(this@createProgressState, vm.creationProgress) {
+        if (it == null || it == CreationState.CollectingData || it == CreationState.Created) {
+          isVisible = false
+          return@bindChildrenIn emptyList()
+        }
+        isVisible = true
+        when (it) {
+          CreationState.Pushing -> listOf(LoadingLabel(message("pull.request.create.pushing")))
+          CreationState.CallingAPI -> listOf(LoadingLabel(message("pull.request.create.creating")))
+          CreationState.SettingMetadata -> listOf(LoadingLabel(message("pull.request.create.setting.metadata")))
+          is CreationState.Error -> listOf(ErrorLabel(message("pull.request.create.error")), ErrorLink(it.error))
+          else -> emptyList()
         }
       }
     }
@@ -434,7 +420,7 @@ internal object GHPRCreateComponentFactory {
 
   private fun CoroutineScope.actionsPanel(vm: GHPRCreateViewModel): JComponent {
     val cs = this
-    val creationEnabledFlow = vm.branchesCheckState.combine(vm.creationProgress) { check, progress ->
+    val creationEnabledFlow = vm.branchesCheckState.combineState(vm.creationProgress) { check, progress ->
       check?.getOrNull() == BranchesCheckResult.OK && (progress == null || progress is CreationState.Error)
     }
 

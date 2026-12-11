@@ -110,8 +110,8 @@ public final class LocalOptionsConfigurer {
       return getDefaultStartingDirectory(activeProject);
     }
     ProjectFrameCapabilitiesService capabilities = ApplicationManager.getApplication().getService(ProjectFrameCapabilitiesService.class);
-    if (capabilities.has(project, ProjectFrameCapability.SUPPRESS_OWN_PROJECT_SETTINGS)) {
-      // The project has no folder of the user, as the host of a workspace.
+    if (capabilities.has(project, ProjectFrameCapability.SUPPRESS_OWN_PROJECT_SETTINGS) || IdeFrameGuests.isHiddenGuest(project)) {
+      // The project has no folder of the user, as the host of a workspace or a hidden guest of its frame.
       return TerminalStartupKt.getUserHomePathBlocking(EelProviderUtil.getEelDescriptor(project));
     }
 

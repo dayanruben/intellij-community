@@ -56,6 +56,7 @@ import com.intellij.openapi.application.impl.InternalUICustomization;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.editor.CustomFoldRegion;
 import com.intellij.openapi.editor.EditorBundle;
+import com.intellij.openapi.editor.EditorDropHandler;
 import com.intellij.openapi.editor.EditorGutterAction;
 import com.intellij.openapi.editor.EditorKind;
 import com.intellij.openapi.editor.EditorSettings;
@@ -411,7 +412,7 @@ final class EditorGutterComponentImpl extends EditorGutterComponentEx
         }
         else if (attachedObject instanceof DnDNativeTarget.EventInfo dndEventInfo && settings().isDndEnabled()) {
           Transferable transferable = dndEventInfo.getTransferable();
-          if (transferable != null && transferable.isDataFlavorSupported(DataFlavor.stringFlavor)) {
+          if (transferable != null && canDrop(transferable)) {
             success = EditorImpl.handleDrop(myEditor, transferable, e.getAction().getActionId());
           }
         }
@@ -434,7 +435,7 @@ final class EditorGutterComponentImpl extends EditorGutterComponentEx
         }
         else if (attachedObject instanceof DnDNativeTarget.EventInfo dragEventInfo && settings().isDndEnabled()) {
           Transferable transferable = dragEventInfo.getTransferable();
-          if (transferable != null && transferable.isDataFlavorSupported(DataFlavor.stringFlavor)) {
+          if (transferable != null && canDrop(transferable)) {
             int line = convertPointToLineNumber(e.getPoint());
             if (line != -1) {
               e.setDropPossible(true);
@@ -453,6 +454,12 @@ final class EditorGutterComponentImpl extends EditorGutterComponentEx
       })
       .enableAsNativeTarget() // required to accept dragging from editor (as editor component doesn't use DnDSupport to implement drag-n-drop)
       .install();
+  }
+
+  private boolean canDrop(@NotNull Transferable transferable) {
+    EditorDropHandler dropHandler = myEditor.getDropHandler();
+    return dropHandler != null && dropHandler.canHandleDrop(transferable.getTransferDataFlavors()) ||
+           transferable.isDataFlavorSupported(DataFlavor.stringFlavor);
   }
 
   @NotNull Image getDragImage(@NotNull GutterMark renderer) {
@@ -895,10 +902,7 @@ final class EditorGutterComponentImpl extends EditorGutterComponentEx
   }
 
   private @NotNull Font getFontForLineNumbers() {
-    Font editorFont = myEditor.getColorsScheme().getFont(EditorFontType.PLAIN);
-    float editorFontSize = editorFont.getSize2D();
-    float delta = (float)AdvancedSettings.getInt("editor.gutter.linenumber.font.size.delta");
-    return editorFont.deriveFont(Math.max(1f, editorFontSize + delta));
+    return EditorUIUtil.getLineNumberFont(myEditor.getColorsScheme().getFont(EditorFontType.PLAIN));
   }
 
   private int calcLineNumbersAreaWidth(@NotNull String maxLineNumberText) {
@@ -2352,7 +2356,8 @@ final class EditorGutterComponentImpl extends EditorGutterComponentEx
   private @NotNull Rectangle rectangleByFoldOffset(int foldStart, int anchorWidth, int anchorX) {
     if (myNewUI) {
       //in the new ui folding anchor click area has full line height, see IDEA-296393
-      return new Rectangle(anchorX, myEditor.visualLineToY(foldStart), anchorWidth, myEditor.getLineHeight());
+      int[] lineRange = myEditor.visualLineToYRange(foldStart);
+      return new Rectangle(anchorX, lineRange[0], anchorWidth, lineRange[1] - lineRange[0]);
     }
     return new Rectangle(anchorX, (int)getFoldAnchorY(foldStart, anchorWidth), anchorWidth, anchorWidth);
   }

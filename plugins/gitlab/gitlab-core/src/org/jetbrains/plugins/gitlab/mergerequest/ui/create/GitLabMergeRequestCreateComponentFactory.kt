@@ -2,6 +2,7 @@
 package org.jetbrains.plugins.gitlab.mergerequest.ui.create
 
 import com.intellij.collaboration.async.launchNow
+import com.intellij.collaboration.async.mapState
 import com.intellij.collaboration.ui.CollaborationToolsUIUtil
 import com.intellij.collaboration.ui.LabeledListComponentsFactory
 import com.intellij.collaboration.ui.SingleValueModel
@@ -13,12 +14,13 @@ import com.intellij.collaboration.ui.codereview.commits.toCodeReviewCommit
 import com.intellij.collaboration.ui.codereview.create.CodeReviewCreateReviewLayoutBuilder
 import com.intellij.collaboration.ui.codereview.create.CodeReviewCreateReviewUIUtil
 import com.intellij.collaboration.ui.codereview.create.CodeReviewTitleDescriptionComponentFactory
-import com.intellij.collaboration.ui.util.bindSelected
+import com.intellij.collaboration.ui.util.bindSelectedIn
 import com.intellij.openapi.actionSystem.ActionGroup
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.UiDataProvider
 import com.intellij.openapi.project.Project
 import com.intellij.ui.dsl.builder.panel
+import com.intellij.util.ui.launchOnShow
 import git4idea.ui.branch.MergeDirectionComponentFactory
 import git4idea.ui.branch.MergeDirectionModel
 import kotlinx.coroutines.CoroutineScope
@@ -82,12 +84,20 @@ internal object GitLabMergeRequestCreateComponentFactory {
     panel {
       row {
         checkBox(GitLabBundle.message("merge.request.create.squash.commits"))
-          .bindSelected(vm.squashBeforeMerge, vm::setSquashBeforeMerge)
+          .applyToComponent {
+            launchOnShow("Checkbox state binding") {
+              bindSelectedIn(this, vm.squashBeforeMerge, vm::setSquashBeforeMerge)
+            }
+          }
           .enabled(!vm.squashBeforeMergeReadOnly)
       }
       row {
         checkBox(GitLabBundle.message("merge.request.create.delete.source.branch"))
-          .bindSelected(vm.removeSourceBranch, vm::setRemoveSourceBranch)
+          .applyToComponent {
+            launchOnShow("Checkbox state binding") {
+              bindSelectedIn(this, vm.removeSourceBranch, vm::setRemoveSourceBranch)
+            }
+          }
       }
     }
 
@@ -161,7 +171,7 @@ internal object GitLabMergeRequestCreateComponentFactory {
       .setEmptyCommitListText(GitLabBundle.message("merge.request.create.commits.empty.text"))
       .create()
 
-    return CollaborationToolsUIUtil.wrapWithProgressStripe(cs, createVm.commits.map { it == null }, commitsPanel)
+    return CollaborationToolsUIUtil.wrapWithProgressStripe(cs, createVm.commits.mapState { it == null }, commitsPanel)
   }
 
   private fun createMetadataPanel(createVm: GitLabMergeRequestCreateViewModel): JComponent {

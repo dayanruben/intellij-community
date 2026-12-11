@@ -49,5 +49,8 @@ object UnsupportedFeatureFixFactory {
             put(LanguageFeature.NameBasedDestructuring, LanguageVersion.KOTLIN_2_4)
             put(LanguageFeature.UnnamedLocalVariables, LanguageVersion.KOTLIN_2_4)
             put(LanguageFeature.IntrinsicConstEvaluation, LanguageVersion.KOTLIN_2_4)
+            put(LanguageFeature.ExplicitContextArguments, LanguageVersion.KOTLIN_2_4)
+            // 2.5
+            put(LanguageFeature.LateinitVals, LanguageVersion.KOTLIN_2_5)
         }
 }

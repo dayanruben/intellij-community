@@ -25,6 +25,7 @@ import com.intellij.openapi.editor.ex.util.EditorUtil;
 import com.intellij.openapi.editor.ex.util.LexerEditorHighlighter;
 import com.intellij.openapi.editor.impl.EditorImpl;
 import com.intellij.openapi.editor.impl.FoldingKeys;
+import com.intellij.openapi.editor.impl.view.IndentGuideHighlighterRenderer;
 import com.intellij.openapi.editor.markup.DefaultLineMarkerRenderer;
 import com.intellij.openapi.editor.markup.EffectType;
 import com.intellij.openapi.editor.markup.GutterIconRenderer;
@@ -338,10 +339,310 @@ public class EditorPaintingTest extends EditorPaintingTestCase {
       myFixture.addCollapsedFoldRegion(2, 3, "•");
       int guideEnd = myFixture.getEditor().getDocument().getLineStartOffset(3);
       RangeHighlighter guide = addRangeHighlighter(0, guideEnd, 0, null);
-      guide.setCustomRenderer(new IndentGuideRenderer());
+      guide.setCustomRenderer(IndentGuideHighlighterRenderer.GUIDE);
 
       assertTrue(containsRed(paintEditor(false, null, null)));
     });
+  }
+
+  @Test
+  public void testIndentGuideAfterFoldThatEndsAtOpeningLine() {
+    myFixture.runTest(() -> checkIndentGuideAfterFold("  f(\n    a\n  ) {\n    b\n  }\nx", "\n    a\n  "));
+  }
+
+  @Test
+  public void testIndentGuideAfterFoldThatHidesStartOfOpeningLine() {
+    myFixture.runTest(() -> checkIndentGuideAfterFold("  if {\n    a\n  } else {\n    b\n  }\nx", "{\n    a\n  }"));
+  }
+
+  @Test
+  public void testIndentGuideAfterFoldThatEndsAtStartOfOpeningLine() {
+    myFixture.runTest(() -> checkIndentGuideAfterFold("a\nb\n    c {\n      d\n    }\nx", "b\n"));
+  }
+
+  @Test
+  public void testIndentGuideAfterFoldInIndent() {
+    myFixture.runTest(() -> {
+      checkIndentGuideAfterFold("a\nb\n    c {\n      d\n    }\nx", "  ");
+      Editor editor = myFixture.getEditor();
+      editor.getColorsScheme().setColor(EditorColors.SELECTED_INDENT_GUIDE_COLOR, Color.blue);
+      editor.getCaretModel().moveToLogicalPosition(new LogicalPosition(3, 4));
+      editor.getIndentsModel().assumeIndents(List.of(new IndentGuideDescriptor(4, 2, 4)));
+      assertTrue(containsColor(paintEditor(false, null, null), Color.blue), "the guide in the logical indent column is the caret guide");
+    });
+  }
+
+  /**
+   * Adds a red indent guide from the line 2 to the line 4 of {@code text}. Checks that a collapsed fold region of
+   * {@code foldedText} keeps the guide at the indent of the line 2.
+   */
+  private void checkIndentGuideAfterFold(String text, String foldedText) throws IOException {
+    myFixture.initText(text);
+    myFixture.getEditor().getColorsScheme().setColor(EditorColors.INDENT_GUIDE_COLOR, Color.red);
+    Document document = myFixture.getEditor().getDocument();
+    RangeHighlighter guide = addRangeHighlighter(document.getLineStartOffset(2), document.getLineStartOffset(4), 0, null);
+    guide.setCustomRenderer(IndentGuideHighlighterRenderer.GUIDE);
+    int expandedX = firstColumnWithColor(paintEditor(false, null, null), Color.red);
+    assertNotEquals(-1, expandedX);
+    int foldStart = text.indexOf(foldedText);
+    myFixture.addCollapsedFoldRegion(foldStart, foldStart + foldedText.length(), "...");
+    assertEquals(expandedX, firstColumnWithColor(paintEditor(false, null, null), Color.red));
+  }
+
+  @Test
+  public void testIndentGuideUnderFoldOfOpeningIndent() {
+    myFixture.runTest(() -> {
+      addRedIndentGuide("  a\n    b\n    c\n  d\nx", 0, 3);
+      assertTrue(containsRed(paintEditor(false, null, null)));
+      myFixture.addCollapsedFoldRegion(2, 6, "...");
+      BufferedImage image = paintEditor(false, null, null);
+      assertFalse(containsRed(image), "the fold hides the indent of the opening line and the next line");
+    });
+  }
+
+  @Test
+  public void testIndentGuideInsideFoldedBlock() {
+    myFixture.runTest(() -> {
+      addRedIndentGuide("  a {\n    b\n    c\n  }\nx", 0, 3);
+      assertTrue(containsRed(paintEditor(false, null, null)));
+      myFixture.addCollapsedFoldRegion(4, 21, "{...}");
+      BufferedImage image = paintEditor(false, null, null);
+      assertFalse(containsRed(image), "the fold covers the end of the opening line and the start of the end line");
+    });
+  }
+
+  @Test
+  public void testIndentGuideInsideFoldedBlockAfterSoftWraps() {
+    myFixture.runTest(() -> {
+      addRedIndentGuide("  if aaaa bbbb cccc {\n    x\n  }\ny", 0, 2);
+      configureSoftWraps(8);
+      assertTrue(containsRed(paintEditor(false, null, null)));
+      myFixture.addCollapsedFoldRegion(20, 31, "{...}");
+      Editor editor = myFixture.getEditor();
+      assertTrue(editor.offsetToVisualLine(28, false) > editor.offsetToVisualLine(2, false) + 1, "the fold must be two rows below");
+      BufferedImage image = paintEditor(false, null, null);
+      assertFalse(containsRed(image), "the fold covers the end of the opening line and the start of the end line");
+    });
+  }
+
+  @Test
+  public void testIndentGuideInClipOfOneLine() {
+    myFixture.runTest(() -> {
+      addRedIndentGuide("  a\n    b\n    c\n    d\n  e\nx", 0, 4);
+      checkPartialRepaint(1);
+      checkPartialRepaint(2);
+      checkPartialRepaint(3);
+      checkPartialRepaint(4);
+    });
+  }
+
+  @Test
+  public void testIndentGuideToDocumentEndInClipOfOneLine() {
+    myFixture.runTest(() -> {
+      String text = "  a\n    b\n    c";
+      myFixture.initText(text);
+      myFixture.getEditor().getColorsScheme().setColor(EditorColors.INDENT_GUIDE_COLOR, Color.red);
+      RangeHighlighter guide = addRangeHighlighter(0, text.length(), 0, null);
+      guide.setCustomRenderer(IndentGuideHighlighterRenderer.GUIDE);
+      myFixture.addBlockInlay(text.length(), false, 0);
+      int lineHeight = myFixture.getEditor().getLineHeight();
+      assertEquals(2 * lineHeight, rowsWithColor(paintEditor(false, null, null), Color.red), "the guide stops above the inlay");
+      checkPartialRepaint(1);
+      checkPartialRepaint(2);
+      checkPartialRepaint(new Rectangle(0, myFixture.getEditor().visualLineToY(2), 1000, 1000));
+    });
+  }
+
+  @Test
+  public void testIndentGuidesOfOnePaintMatchSeparatePaints() {
+    myFixture.runTest(() -> {
+      String text = """
+          class A {
+            fun b(x) {
+              if (x) { aaaa bbbb cccc dddd eeee }
+                cccc dddd eeee ffff gggg
+            }
+          }
+        z""";
+      RangeHighlighter outer = addRedIndentGuide(text, 0, 5);
+      Editor editor = myFixture.getEditor();
+      editor.getColorsScheme().setColor(EditorColors.MATCHED_BRACES_INDENT_GUIDE_COLOR, Color.green);
+      Document document = editor.getDocument();
+      List<RangeHighlighter> guides = new ArrayList<>(List.of(outer));
+      for (int[] lines : new int[][]{{1, 4}, {2, 4}}) {
+        RangeHighlighter guide = addRangeHighlighter(document.getLineStartOffset(lines[0]), document.getLineStartOffset(lines[1]), 0, null);
+        guide.setCustomRenderer(IndentGuideHighlighterRenderer.GUIDE);
+        guides.add(guide);
+      }
+      configureSoftWraps(20, false);
+      myFixture.addBlockInlay(document.getLineStartOffset(3), true, 0);
+      myFixture.addBlockInlay(document.getLineStartOffset(1), false, 0);
+      RangeHighlighter marker = editor.getMarkupModel().addRangeHighlighter(
+        null, document.getLineStartOffset(1), document.getLineEndOffset(3), 0, HighlighterTargetArea.EXACT_RANGE);
+      marker.setLineMarkerRenderer(new DefaultLineMarkerRenderer(CodeInsightColors.MATCHED_BRACE_ATTRIBUTES, 1));
+      BufferedImage onePaint = paintEditor(false, null, null);
+      assertTrue(containsRed(onePaint));
+      for (RangeHighlighter guide : guides) {
+        guide.setCustomRenderer(new IndentGuideRenderer());
+      }
+      assertTrue(samePixels(onePaint, paintEditor(false, null, null)), "one paint of all guides paints each guide as alone");
+      for (RangeHighlighter guide : guides) {
+        guide.setCustomRenderer(IndentGuideHighlighterRenderer.GUIDE);
+      }
+      for (int visualLine = 1; visualLine < editor.offsetToVisualLine(document.getTextLength(), false); visualLine++) {
+        checkPartialRepaint(visualLine);
+      }
+    });
+  }
+
+  @Test
+  public void testIndentGuidesOfMatchedBracesInOnePaint() {
+    myFixture.runTest(() -> {
+      assumeTrue(ExperimentalUI.isNewUI(), "Only the new UI paints the guide of a line marker in the matched brace color");
+      RangeHighlighter first = addRedIndentGuide("  a\n    b\n  c\n    d\n  e\nx", 0, 2);
+      Editor editor = myFixture.getEditor();
+      editor.getColorsScheme().setColor(EditorColors.MATCHED_BRACES_INDENT_GUIDE_COLOR, Color.green);
+      Document document = editor.getDocument();
+      RangeHighlighter second = addRangeHighlighter(document.getLineStartOffset(2), document.getLineStartOffset(4), 0, null);
+      second.setCustomRenderer(first.getCustomRenderer());
+      DefaultLineMarkerRenderer renderer = new DefaultLineMarkerRenderer(CodeInsightColors.MATCHED_BRACE_ATTRIBUTES, 1);
+      RangeHighlighter marker = editor.getMarkupModel().addRangeHighlighter(
+        null, document.getLineStartOffset(2), document.getLineEndOffset(3), 0, HighlighterTargetArea.EXACT_RANGE);
+      marker.setLineMarkerRenderer(renderer);
+      BufferedImage image = paintEditor(false, null, null);
+      int guideX = firstColumnWithColor(image, Color.red);
+      int lineHeight = editor.getLineHeight();
+      assertEquals(Color.red.getRGB(), image.getRGB(guideX, lineHeight + lineHeight / 2), "the first guide has no line marker");
+      assertEquals(Color.green.getRGB(), image.getRGB(guideX, 3 * lineHeight + lineHeight / 2), "the second guide has one");
+      checkPartialRepaint(3);
+    });
+  }
+
+  @Test
+  public void testIndentGuideAtSoftWraps() {
+    myFixture.runTest(() -> {
+      addRedIndentGuide("  a\n    bbbb bbbb bbbb\n  c\nx", 0, 2);
+      Editor editor = myFixture.getEditor();
+      editor.getColorsScheme().setColor(EditorColors.SELECTED_INDENT_GUIDE_COLOR, Color.blue);
+      configureSoftWraps(10, false);
+      Document document = editor.getDocument();
+      int firstRow = editor.offsetToVisualLine(document.getLineStartOffset(1), false);
+      int rows = editor.offsetToVisualLine(document.getLineEndOffset(1), false) - firstRow + 1;
+      assertTrue(rows > 1, "the line 1 must wrap");
+      BufferedImage image = paintEditor(false, null, null);
+      assertEquals(editor.getLineHeight(), rowsWithColor(image, Color.red), "a soft wrap with a smaller indent breaks the guide");
+      editor.getCaretModel().moveToLogicalPosition(new LogicalPosition(1, 2));
+      editor.getIndentsModel().assumeIndents(List.of(new IndentGuideDescriptor(2, 0, 2)));
+      BufferedImage caretImage = paintEditor(false, null, null);
+      assertEquals(rows * editor.getLineHeight(), rowsWithColor(caretImage, Color.blue), "the caret guide crosses the soft wraps");
+    });
+  }
+
+  @Test
+  public void testIndentGuideAtSoftWrapInClipFromRowMiddle() {
+    myFixture.runTest(() -> {
+      addRedIndentGuide("  a\n    bbbb bbbb bbbb\n  c\nx", 0, 2);
+      configureSoftWraps(10, false);
+      Editor editor = myFixture.getEditor();
+      int wrappedRow = editor.offsetToVisualLine(editor.getDocument().getLineStartOffset(1), false) + 1;
+      int lineHeight = editor.getLineHeight();
+      checkPartialRepaint(new Rectangle(0, editor.visualLineToY(wrappedRow) + lineHeight / 2, 1000, lineHeight));
+    });
+  }
+
+  @Test
+  public void testIndentGuideOnStickyLines() {
+    myFixture.runTest(() -> {
+      addRedIndentGuide("  parent\n    child\n    child\n  next", 0, 3);
+      EditorImpl editor = (EditorImpl)myFixture.getEditor();
+      editor.getColorsScheme().setColor(EditorColors.SELECTED_INDENT_GUIDE_COLOR, Color.blue);
+      editor.setStickyLinePainting(true);
+      try {
+        assertFalse(containsRed(paintEditor(false, null, null)), "the sticky lines show only the caret guide");
+        editor.getCaretModel().moveToLogicalPosition(new LogicalPosition(1, 2));
+        editor.getIndentsModel().assumeIndents(List.of(new IndentGuideDescriptor(2, 0, 3)));
+        assertTrue(containsColor(paintEditor(false, null, null), Color.blue));
+      } finally {
+        editor.setStickyLinePainting(false);
+      }
+    });
+  }
+
+  @Test
+  public void testIndentGuideToDocumentEnd() {
+    myFixture.runTest(() -> {
+      String text = "  a\n    b\n    c";
+      myFixture.initText(text);
+      myFixture.getEditor().getColorsScheme().setColor(EditorColors.INDENT_GUIDE_COLOR, Color.red);
+      RangeHighlighter guide = addRangeHighlighter(0, text.length(), 0, null);
+      guide.setCustomRenderer(IndentGuideHighlighterRenderer.GUIDE);
+      int lineHeight = myFixture.getEditor().getLineHeight();
+      assertEquals(2 * lineHeight, rowsWithColor(paintEditor(false, null, null), Color.red), "the guide covers the last line");
+    });
+  }
+
+  @Test
+  public void testIndentGuideToDocumentEndOverCustomFoldRegion() {
+    myFixture.runTest(() -> {
+      String text = "  a\n    b\n    c";
+      myFixture.initText(text);
+      myFixture.getEditor().getColorsScheme().setColor(EditorColors.INDENT_GUIDE_COLOR, Color.red);
+      RangeHighlighter guide = addRangeHighlighter(0, text.length(), 0, null);
+      guide.setCustomRenderer(IndentGuideHighlighterRenderer.GUIDE);
+      assertNotNull(myFixture.addCustomFoldRegion(2, 2, 50));
+      int lineHeight = myFixture.getEditor().getLineHeight();
+      BufferedImage image = paintEditor(false, null, null);
+      assertEquals(lineHeight + 50, rowsWithColor(image, Color.red), "the guide covers the whole last line");
+      checkPartialRepaint(2);
+    });
+  }
+
+  @Test
+  public void testIndentGuideFromBlankLine() {
+    myFixture.runTest(() -> {
+      addRedIndentGuide("  a\n\n    b\n  c\nx", 1, 3);
+      BufferedImage image = paintEditor(false, null, null);
+      assertEquals(2 * myFixture.getEditor().getLineHeight(), rowsWithColor(image, Color.red), "the guide starts at the line above");
+    });
+  }
+
+  @Test
+  public void testIndentGuideOfRendererSubclass() {
+    myFixture.runTest(() -> {
+      RangeHighlighter guide = addRedIndentGuide("  parent\n    child\n    child\n  next\nx", 0, 3);
+      BufferedImage platformImage = paintEditor(false, null, null);
+      guide.setCustomRenderer(new IndentGuideRenderer());
+      assertTrue(samePixels(platformImage, paintEditor(false, null, null)), "the renderer paints the guide of the platform");
+
+      myFixture.getEditor().getColorsScheme().setColor(EditorColors.SELECTED_INDENT_GUIDE_COLOR, Color.blue);
+      guide.setCustomRenderer(new IndentGuideRenderer() {
+        @Override
+        public void paint(@NotNull Editor editor, @NotNull RangeHighlighter highlighter, @NotNull Graphics g) {
+          paint(editor, new VisualPosition(1, 2), new VisualPosition(3, 0), 2, highlighter.getEndOffset(), editor.getDocument(), g);
+        }
+
+        @Override
+        protected boolean isSelected(@NotNull Editor editor, int endOffset, int off, int indentColumn) {
+          return true;
+        }
+      });
+      int lineHeight = myFixture.getEditor().getLineHeight();
+      BufferedImage partImage = paintEditor(false, null, null);
+      assertEquals(lineHeight, rowsWithColor(partImage, Color.blue), "the subclass paints its part as the caret guide");
+    });
+  }
+
+  /**
+   * Opens {@code text} and adds a red indent guide from the start of {@code startLine} to the start of {@code endLine}.
+   * Returns the highlighter of the guide.
+   */
+  private RangeHighlighter addRedIndentGuide(String text, int startLine, int endLine) {
+    myFixture.initText(text);
+    myFixture.getEditor().getColorsScheme().setColor(EditorColors.INDENT_GUIDE_COLOR, Color.red);
+    Document document = myFixture.getEditor().getDocument();
+    RangeHighlighter guide = addRangeHighlighter(document.getLineStartOffset(startLine), document.getLineStartOffset(endLine), 0, null);
+    guide.setCustomRenderer(IndentGuideHighlighterRenderer.GUIDE);
+    return guide;
   }
 
   @Test
@@ -351,7 +652,7 @@ public class EditorPaintingTest extends EditorPaintingTestCase {
       myFixture.getEditor().getColorsScheme().setColor(EditorColors.INDENT_GUIDE_COLOR, Color.red);
       int guideEnd = myFixture.getEditor().getDocument().getLineStartOffset(3);
       RangeHighlighter guide = addRangeHighlighter(0, guideEnd, 0, null);
-      guide.setCustomRenderer(new IndentGuideRenderer());
+      guide.setCustomRenderer(IndentGuideHighlighterRenderer.GUIDE);
       BufferedImage image = paintEditor(false, null, null);
       int guideX = firstColumnWithColor(image, Color.red);
       assertNotEquals(-1, guideX);
@@ -392,7 +693,7 @@ public class EditorPaintingTest extends EditorPaintingTestCase {
       scheme.setColor(EditorColors.INDENT_GUIDE_COLOR, Color.red);
       scheme.setColor(EditorColors.SELECTED_INDENT_GUIDE_COLOR, Color.blue);
       RangeHighlighter guide = addRangeHighlighter(0, myFixture.getEditor().getDocument().getLineStartOffset(3), 0, null);
-      guide.setCustomRenderer(new IndentGuideRenderer());
+      guide.setCustomRenderer(IndentGuideHighlighterRenderer.GUIDE);
       CaretModel caretModel = myFixture.getEditor().getCaretModel();
       caretModel.moveToLogicalPosition(new LogicalPosition(1, 2));
       assertTrue(containsRed(paintEditor(false, null, null)), "the indents model has no guide at the caret");
@@ -469,7 +770,7 @@ public class EditorPaintingTest extends EditorPaintingTestCase {
     scheme.setColor(EditorColors.MATCHED_BRACES_INDENT_GUIDE_COLOR, Color.green);
     Document document = myFixture.getEditor().getDocument();
     RangeHighlighter guide = addRangeHighlighter(0, document.getLineStartOffset(3), 0, null);
-    guide.setCustomRenderer(new IndentGuideRenderer());
+    guide.setCustomRenderer(IndentGuideHighlighterRenderer.GUIDE);
     DefaultLineMarkerRenderer renderer = new DefaultLineMarkerRenderer(CodeInsightColors.MATCHED_BRACE_ATTRIBUTES, 1);
     assertNotNull(renderer.getColor());
     RangeHighlighter marker = myFixture.getEditor().getMarkupModel().addRangeHighlighter(
@@ -2133,6 +2434,37 @@ public class EditorPaintingTest extends EditorPaintingTestCase {
 
   private static boolean containsColor(BufferedImage image, Color color) {
     return firstColumnWithColor(image, color) >= 0;
+  }
+
+  private static boolean samePixels(BufferedImage expected, BufferedImage actual) {
+    if (expected.getWidth() != actual.getWidth() || expected.getHeight() != actual.getHeight()) {
+      return false;
+    }
+    for (int y = 0; y < expected.getHeight(); y++) {
+      for (int x = 0; x < expected.getWidth(); x++) {
+        if (expected.getRGB(x, y) != actual.getRGB(x, y)) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Returns the number of image rows with a pixel of {@code color}.
+   */
+  private static int rowsWithColor(BufferedImage image, Color color) {
+    int rgb = color.getRGB();
+    int rows = 0;
+    for (int y = 0; y < image.getHeight(); y++) {
+      for (int x = 0; x < image.getWidth(); x++) {
+        if (image.getRGB(x, y) == rgb) {
+          rows++;
+          break;
+        }
+      }
+    }
+    return rows;
   }
 
   /**

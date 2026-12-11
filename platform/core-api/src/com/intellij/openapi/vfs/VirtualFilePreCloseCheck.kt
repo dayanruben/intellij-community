@@ -5,7 +5,13 @@ import com.intellij.openapi.extensions.ExtensionPointName
 import org.jetbrains.annotations.ApiStatus.Internal
 import org.jetbrains.annotations.ApiStatus.Experimental
 
+/**
+ * A check before a file closes.
+ *
+ * The platform closes editor tabs, not files, so the check cannot tell how many tabs of a file a request closes.
+ */
 @Experimental
+@Deprecated("Implement com.intellij.openapi.fileEditor.impl.EditorTabPreCloseCheck, which gets the editor tabs that a request closes")
 interface VirtualFilePreCloseCheck {
   companion object {
     val EP_NAME: ExtensionPointName<VirtualFilePreCloseCheck> = ExtensionPointName("com.intellij.virtualFilePreCloseCheck")

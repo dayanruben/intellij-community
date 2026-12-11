@@ -123,6 +123,8 @@ intellij.gradle.tests.integration.service
 intellij.gradle.tests.unit
 intellij.gradle.toolingExtension.tests.compatibility
 intellij.gradle.toolingExtension.tests.util
+intellij.gradle.xdl.tests
+intellij.grazie.air.tests
 intellij.grazie.markdown.specification.tests
 intellij.grazie.tests
 intellij.groovy.jps.tests
@@ -192,6 +194,7 @@ intellij.jvm.analysis.java.tests.refactoring
 intellij.kotlin.builder.jps.tests
 intellij.kotlin.gradle.gradle.tests
 intellij.kotlin.gradle.multiplatform.tests
+intellij.kotlin.gradle.multiplatform.tests.k2
 intellij.kotlin.gradle.tooling.impl.tests
 intellij.kotlin.gradle.tooling.tests
 intellij.kotlin.jvm.debugger.eval4j.tests
@@ -205,6 +208,7 @@ intellij.kotlin.propertyBased.tests
 intellij.lombok.tests
 intellij.markdown.jewel.tests
 intellij.markdown.tests
+intellij.markdown.tests.jcef
 intellij.maven.groovy.tests
 intellij.maven.integration.tests
 intellij.maven.integration.tests.docker
@@ -237,6 +241,12 @@ intellij.platform.collaborationTools.tests
 intellij.platform.completion.common.tests
 intellij.platform.compose.swing.tests
 intellij.platform.compose.tests
+intellij.platform.containerEngine.docker.tests
+intellij.platform.containerEngine.eel.tests
+intellij.platform.containerEngine.podman.tests
+intellij.platform.containerEngine.settings.frontend.tests
+intellij.platform.containerEngine.settings.tests
+intellij.platform.containerEngine.tests
 intellij.platform.concurrency.tests
 intellij.platform.configurationStore.tests
 intellij.platform.core.impl.tests

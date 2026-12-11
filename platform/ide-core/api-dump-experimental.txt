@@ -36,8 +36,6 @@ c:com.intellij.notification.Notification
 *f:com.intellij.notification.NotificationLocation$Companion
 - f:getDefaultLocation():com.intellij.notification.NotificationLocation
 - f:getLocation(java.lang.String):com.intellij.notification.NotificationLocation
-f:com.intellij.notification.Notifications$Bus
-- *s:notifyAndHide(com.intellij.notification.Notification,com.intellij.openapi.project.Project):V
 c:com.intellij.openapi.fileChooser.FileChooserDescriptor
 - *:withPathFilter(com.intellij.openapi.util.Condition):com.intellij.openapi.fileChooser.FileChooserDescriptor
 *:com.intellij.openapi.fileChooser.universal.FileWatcherAdapter
@@ -58,10 +56,12 @@ c:com.intellij.openapi.fileChooser.FileChooserDescriptor
 - getPresentation(java.nio.file.Path,kotlin.coroutines.Continuation):java.lang.Object
 - a:getRoots(kotlin.coroutines.Continuation):java.lang.Object
 - a:getTabTitle():java.lang.String
+- getToolbarActions():java.util.List
 - mount(java.nio.file.Path,kotlin.coroutines.Continuation):java.lang.Object
 - mountVirtualRoot(com.intellij.openapi.fileChooser.universal.UniversalFileChooserContributor$Root,kotlin.coroutines.Continuation):java.lang.Object
 - a:ownsPath(java.nio.file.Path):Z
 - parsePresentablePath(java.lang.String):java.nio.file.Path
+- rootChanges():kotlinx.coroutines.flow.Flow
 *f:com.intellij.openapi.fileChooser.universal.UniversalFileChooserContributor$Companion
 - f:asDefaultRoot(java.nio.file.Path):com.intellij.openapi.fileChooser.universal.UniversalFileChooserContributor$Root
 - f:getFilteredSystemRoots(kotlin.jvm.functions.Function1):java.util.List

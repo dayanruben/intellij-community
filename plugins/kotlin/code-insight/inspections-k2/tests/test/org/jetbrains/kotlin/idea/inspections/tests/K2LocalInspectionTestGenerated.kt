@@ -1699,6 +1699,18 @@ abstract class K2LocalInspectionTestGenerated {
         }
 
         @Test
+        @TestMetadata("nameBasedAnnotationComment.kt")
+        fun testNameBasedAnnotationComment() {
+            runTest("../../../idea/tests/testData/intentions/destructuringVariables/nameBasedAnnotationComment.kt")
+        }
+
+        @Test
+        @TestMetadata("nameBasedAnnotationCommentOwnLine.kt")
+        fun testNameBasedAnnotationCommentOwnLine() {
+            runTest("../../../idea/tests/testData/intentions/destructuringVariables/nameBasedAnnotationCommentOwnLine.kt")
+        }
+
+        @Test
         @TestMetadata("nameBasedAnnotationSameLine.kt")
         fun testNameBasedAnnotationSameLine() {
             runTest("../../../idea/tests/testData/intentions/destructuringVariables/nameBasedAnnotationSameLine.kt")
@@ -1738,6 +1750,12 @@ abstract class K2LocalInspectionTestGenerated {
         @TestMetadata("noInitializer.kt")
         fun testNoInitializer() {
             runTest("../../../idea/tests/testData/intentions/destructuringVariables/noInitializer.kt")
+        }
+
+        @Test
+        @TestMetadata("positionalAnnotationComment.kt")
+        fun testPositionalAnnotationComment() {
+            runTest("../../../idea/tests/testData/intentions/destructuringVariables/positionalAnnotationComment.kt")
         }
 
         @Test
@@ -1842,6 +1860,12 @@ abstract class K2LocalInspectionTestGenerated {
         }
 
         @Test
+        @TestMetadata("DataClassNameBasedAnnotation.kt")
+        fun testDataClassNameBasedAnnotation() {
+            runTest("../../../idea/tests/testData/intentions/iterationOverMap/DataClassNameBasedAnnotation.kt")
+        }
+
+        @Test
         @TestMetadata("DataClassNameConflict.kt")
         fun testDataClassNameConflict() {
             runTest("../../../idea/tests/testData/intentions/iterationOverMap/DataClassNameConflict.kt")
@@ -1875,6 +1899,12 @@ abstract class K2LocalInspectionTestGenerated {
         @TestMetadata("DataClassParametersOrder.kt")
         fun testDataClassParametersOrder() {
             runTest("../../../idea/tests/testData/intentions/iterationOverMap/DataClassParametersOrder.kt")
+        }
+
+        @Test
+        @TestMetadata("DataClassPositionalAnnotation.kt")
+        fun testDataClassPositionalAnnotation() {
+            runTest("../../../idea/tests/testData/intentions/iterationOverMap/DataClassPositionalAnnotation.kt")
         }
 
         @Test
@@ -13948,9 +13978,33 @@ abstract class K2LocalInspectionTestGenerated {
                 }
 
                 @Test
+                @TestMetadata("joinToNullableElements.kt")
+                fun testJoinToNullableElements() {
+                    runTest("../../../idea/tests/testData/inspectionsLocal/collections/simplifiableCallChain/collectionsOperations/joinToNullableElements.kt")
+                }
+
+                @Test
                 @TestMetadata("joinToString.kt")
                 fun testJoinToString() {
                     runTest("../../../idea/tests/testData/inspectionsLocal/collections/simplifiableCallChain/collectionsOperations/joinToString.kt")
+                }
+
+                @Test
+                @TestMetadata("joinToStringNullableElements.kt")
+                fun testJoinToStringNullableElements() {
+                    runTest("../../../idea/tests/testData/inspectionsLocal/collections/simplifiableCallChain/collectionsOperations/joinToStringNullableElements.kt")
+                }
+
+                @Test
+                @TestMetadata("joinToStringNullableElementsWithElvis.kt")
+                fun testJoinToStringNullableElementsWithElvis() {
+                    runTest("../../../idea/tests/testData/inspectionsLocal/collections/simplifiableCallChain/collectionsOperations/joinToStringNullableElementsWithElvis.kt")
+                }
+
+                @Test
+                @TestMetadata("joinToStringNullableTypeParameter.kt")
+                fun testJoinToStringNullableTypeParameter() {
+                    runTest("../../../idea/tests/testData/inspectionsLocal/collections/simplifiableCallChain/collectionsOperations/joinToStringNullableTypeParameter.kt")
                 }
 
                 @Test
@@ -13975,6 +14029,12 @@ abstract class K2LocalInspectionTestGenerated {
                 @TestMetadata("joinToStringViaBuilder.kt")
                 fun testJoinToStringViaBuilder() {
                     runTest("../../../idea/tests/testData/inspectionsLocal/collections/simplifiableCallChain/collectionsOperations/joinToStringViaBuilder.kt")
+                }
+
+                @Test
+                @TestMetadata("joinToStringWithNullableReference.kt")
+                fun testJoinToStringWithNullableReference() {
+                    runTest("../../../idea/tests/testData/inspectionsLocal/collections/simplifiableCallChain/collectionsOperations/joinToStringWithNullableReference.kt")
                 }
 
                 @Test
@@ -14738,6 +14798,12 @@ abstract class K2LocalInspectionTestGenerated {
                 @TestMetadata("joinToString.kt")
                 fun testJoinToString() {
                     runTest("../../../idea/tests/testData/inspectionsLocal/collections/simplifiableCallChain/sequencesOperations/joinToString.kt")
+                }
+
+                @Test
+                @TestMetadata("joinToStringNullableElements.kt")
+                fun testJoinToStringNullableElements() {
+                    runTest("../../../idea/tests/testData/inspectionsLocal/collections/simplifiableCallChain/sequencesOperations/joinToStringNullableElements.kt")
                 }
 
                 @Test
@@ -22373,6 +22439,59 @@ abstract class K2LocalInspectionTestGenerated {
 
         @TestApplication
         @TestDataPath("\$PROJECT_ROOT/community/plugins/kotlin/code-insight/inspections-k2/tests")
+        @TestMetadata("testData/inspectionsLocal/implicitInlineValueClassMigration")
+        class ImplicitInlineValueClassMigration : AbstractK2LocalInspectionTest() {
+            @Test
+            @TestMetadata("alreadyInline.kt")
+            fun testAlreadyInline() {
+                runTest("testData/inspectionsLocal/implicitInlineValueClassMigration/alreadyInline.kt")
+            }
+
+            @Test
+            @TestMetadata("fullValueClasses.kt")
+            fun testFullValueClasses() {
+                runTest("testData/inspectionsLocal/implicitInlineValueClassMigration/fullValueClasses.kt")
+            }
+
+            @Test
+            @TestMetadata("jvmInlineKept.kt")
+            fun testJvmInlineKept() {
+                runTest("testData/inspectionsLocal/implicitInlineValueClassMigration/jvmInlineKept.kt")
+            }
+
+            @Test
+            @TestMetadata("keptParts.kt")
+            fun testKeptParts() {
+                runTest("testData/inspectionsLocal/implicitInlineValueClassMigration/keptParts.kt")
+            }
+
+            @Test
+            @TestMetadata("notAvailableBefore25.kt")
+            fun testNotAvailableBefore25() {
+                runTest("testData/inspectionsLocal/implicitInlineValueClassMigration/notAvailableBefore25.kt")
+            }
+
+            @Test
+            @TestMetadata("replaceJvmInline.kt")
+            fun testReplaceJvmInline() {
+                runTest("testData/inspectionsLocal/implicitInlineValueClassMigration/replaceJvmInline.kt")
+            }
+
+            @Test
+            @TestMetadata("simple.kt")
+            fun testSimple() {
+                runTest("testData/inspectionsLocal/implicitInlineValueClassMigration/simple.kt")
+            }
+
+            @Test
+            @TestMetadata("twoProperties.kt")
+            fun testTwoProperties() {
+                runTest("testData/inspectionsLocal/implicitInlineValueClassMigration/twoProperties.kt")
+            }
+        }
+
+        @TestApplication
+        @TestDataPath("\$PROJECT_ROOT/community/plugins/kotlin/code-insight/inspections-k2/tests")
         @TestMetadata("testData/inspectionsLocal/implicitNullableNothingType")
         class ImplicitNullableNothingType : AbstractK2LocalInspectionTest() {
             @Test
@@ -22707,6 +22826,77 @@ abstract class K2LocalInspectionTestGenerated {
             @TestMetadata("simple_positive.kt")
             fun testSimple_positive() {
                 runTest("testData/inspectionsLocal/javaIoSerializableObjectMustHaveReadResolve/simple_positive.kt")
+            }
+        }
+
+        @TestApplication
+        @TestDataPath("\$PROJECT_ROOT/community/plugins/kotlin/code-insight/inspections-k2/tests")
+        @TestMetadata("testData/inspectionsLocal/jvmInlineValueClassToInlineValueClass")
+        class JvmInlineValueClassToInlineValueClass : AbstractK2LocalInspectionTest() {
+            @Test
+            @TestMetadata("alreadyInline.kt")
+            fun testAlreadyInline() {
+                runTest("testData/inspectionsLocal/jvmInlineValueClassToInlineValueClass/alreadyInline.kt")
+            }
+
+            @Test
+            @TestMetadata("caretOnAnnotation.kt")
+            fun testCaretOnAnnotation() {
+                runTest("testData/inspectionsLocal/jvmInlineValueClassToInlineValueClass/caretOnAnnotation.kt")
+            }
+
+            @Test
+            @TestMetadata("fullValueClass.kt")
+            fun testFullValueClass() {
+                runTest("testData/inspectionsLocal/jvmInlineValueClassToInlineValueClass/fullValueClass.kt")
+            }
+
+            @Test
+            @TestMetadata("fullValueClasses.kt")
+            fun testFullValueClasses() {
+                runTest("testData/inspectionsLocal/jvmInlineValueClassToInlineValueClass/fullValueClasses.kt")
+            }
+
+            @Test
+            @TestMetadata("keptJvmExposeBoxed.kt")
+            fun testKeptJvmExposeBoxed() {
+                runTest("testData/inspectionsLocal/jvmInlineValueClassToInlineValueClass/keptJvmExposeBoxed.kt")
+            }
+
+            @Test
+            @TestMetadata("keptParts.kt")
+            fun testKeptParts() {
+                runTest("testData/inspectionsLocal/jvmInlineValueClassToInlineValueClass/keptParts.kt")
+            }
+
+            @Test
+            @TestMetadata("notAvailableBefore25.kt")
+            fun testNotAvailableBefore25() {
+                runTest("testData/inspectionsLocal/jvmInlineValueClassToInlineValueClass/notAvailableBefore25.kt")
+            }
+
+            @Test
+            @TestMetadata("otherJvmInlineValueClass.kt")
+            fun testOtherJvmInlineValueClass() {
+                runTest("testData/inspectionsLocal/jvmInlineValueClassToInlineValueClass/otherJvmInlineValueClass.kt")
+            }
+
+            @Test
+            @TestMetadata("qualified.kt")
+            fun testQualified() {
+                runTest("testData/inspectionsLocal/jvmInlineValueClassToInlineValueClass/qualified.kt")
+            }
+
+            @Test
+            @TestMetadata("simple.kt")
+            fun testSimple() {
+                runTest("testData/inspectionsLocal/jvmInlineValueClassToInlineValueClass/simple.kt")
+            }
+
+            @Test
+            @TestMetadata("unusedImport.kt")
+            fun testUnusedImport() {
+                runTest("testData/inspectionsLocal/jvmInlineValueClassToInlineValueClass/unusedImport.kt")
             }
         }
 

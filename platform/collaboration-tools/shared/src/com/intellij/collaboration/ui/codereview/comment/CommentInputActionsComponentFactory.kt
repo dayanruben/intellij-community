@@ -1,11 +1,13 @@
 package com.intellij.collaboration.ui.codereview.comment
 
+import com.intellij.collaboration.async.combineState
+import com.intellij.collaboration.async.combineStates
 import com.intellij.collaboration.messages.CollaborationToolsBundle
 import com.intellij.collaboration.ui.CollaborationToolsUIUtil.isDefault
 import com.intellij.collaboration.ui.HorizontalListPanel
 import com.intellij.collaboration.ui.VerticalListPanel
-import com.intellij.collaboration.ui.util.ActivatableCoroutineScopeProvider
 import com.intellij.collaboration.ui.util.bindChildIn
+import com.intellij.collaboration.ui.util.bindChildrenIn
 import com.intellij.collaboration.ui.util.name
 import com.intellij.collaboration.ui.util.performAction
 import com.intellij.collaboration.ui.util.toAnAction
@@ -28,13 +30,11 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import net.miginfocom.layout.CC
 import net.miginfocom.layout.LC
 import net.miginfocom.swing.MigLayout
-import org.jetbrains.annotations.ApiStatus
 import org.jetbrains.annotations.Nls
 import java.awt.Dimension
 import javax.swing.Action
@@ -84,10 +84,10 @@ object CommentInputActionsComponentFactory {
 
   private fun createActionButtonsComponent(cs: CoroutineScope, cfg: Config): JComponent {
     val panel = HorizontalListPanel(8)
-    val buttonsFlow = combine(cfg.primaryAction,
-                              cfg.secondaryActions,
-                              cfg.additionalActions,
-                              cfg.cancelAction) { primary, secondary, additional, cancel ->
+    val actionsState = combineStates(cfg.primaryAction, cfg.secondaryActions, cfg.additionalActions, ::Triple)
+      .combineState(cfg.cancelAction, ::Pair)
+    panel.bindChildrenIn(cs, actionsState) { (submitActions, cancel) ->
+      val (primary, secondary, additional) = submitActions
       val buttons = mutableListOf<JComponent>()
       if (cancel != null && cancel.name.orEmpty().isNotEmpty()) {
         buttons.add(JButton(cancel).apply {
@@ -108,18 +108,6 @@ object CommentInputActionsComponentFactory {
       }
       buttons.toList()
     }
-    cs.launch {
-      buttonsFlow.collect { buttons ->
-        with(panel) {
-          removeAll()
-          for (button in buttons) {
-            add(button)
-          }
-          revalidate()
-          repaint()
-        }
-      }
-    }
 
     return panel
   }
@@ -131,35 +119,6 @@ object CommentInputActionsComponentFactory {
     val cancelAction: StateFlow<Action?> = MutableStateFlow(null),
     val submitHint: StateFlow<@Nls String>
   )
-
-  @ApiStatus.ScheduledForRemoval
-  @Deprecated("Use a version with CoroutineScope")
-  fun attachActions(component: JComponent, cfg: Config): JComponent {
-    return VerticalListPanel().apply {
-      add(component)
-    }.apply {
-      ActivatableCoroutineScopeProvider().apply {
-        launchInScope {
-          val actionsPanel = create(this, cfg)
-          add(actionsPanel)
-          validate()
-          repaint()
-
-          installActionShortcut(this, cfg.primaryAction, SUBMIT_SHORTCUT, true)
-          installActionShortcut(this, cfg.cancelAction, CANCEL_SHORTCUT)
-
-          try {
-            awaitCancellation()
-          }
-          finally {
-            remove(actionsPanel)
-            revalidate()
-            repaint()
-          }
-        }
-      }.activateWith(this)
-    }
-  }
 
   fun attachActions(cs: CoroutineScope, component: JComponent, cfg: Config): JComponent =
     VerticalListPanel().apply {

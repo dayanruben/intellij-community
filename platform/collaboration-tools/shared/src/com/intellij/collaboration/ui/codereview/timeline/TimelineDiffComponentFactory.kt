@@ -7,6 +7,7 @@ import com.intellij.collaboration.ui.codereview.comment.CodeReviewCommentUIUtil
 import com.intellij.collaboration.ui.codereview.diff.DiffLineLocation
 import com.intellij.collaboration.ui.util.bindChildIn
 import com.intellij.collaboration.ui.util.bindVisibilityIn
+import com.intellij.collaboration.ui.util.launchUiBinding
 import com.intellij.diff.util.DiffDrawUtil
 import com.intellij.diff.util.LineRange
 import com.intellij.diff.util.TextDiffType
@@ -35,10 +36,8 @@ import com.intellij.util.ui.InlineIconButton
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import net.miginfocom.layout.CC
 import net.miginfocom.layout.LC
@@ -192,24 +191,22 @@ object TimelineDiffComponentFactory {
                            fileNameClickListener: Flow<ActionListener?>,
                            diffComponentFactory: CoroutineScope.() -> JComponent): JComponent {
     val expandCollapseButton = InlineIconButton(EmptyIcon.ICON_16).apply {
-      cs.launch(start = CoroutineStart.UNDISPATCHED) {
-        collapseVm.collapsed.collect { collapsed ->
-          icon = if (collapsed) {
-            AllIcons.General.ExpandComponent
-          }
-          else {
-            AllIcons.General.CollapseComponent
-          }
-          hoveredIcon = if (collapsed) {
-            AllIcons.General.ExpandComponentHover
-          }
-          else {
-            AllIcons.General.CollapseComponentHover
-          }
+      cs.launchUiBinding(collapseVm.collapsed) { collapsed ->
+        icon = if (collapsed) {
+          AllIcons.General.ExpandComponent
+        }
+        else {
+          AllIcons.General.CollapseComponent
+        }
+        hoveredIcon = if (collapsed) {
+          AllIcons.General.ExpandComponentHover
+        }
+        else {
+          AllIcons.General.CollapseComponentHover
+        }
 
-          actionListener = ActionListener {
-            collapseVm.setCollapsed(!collapsed)
-          }
+        actionListener = ActionListener {
+          collapseVm.setCollapsed(!collapsed)
         }
       }
       bindVisibilityIn(cs, collapseVm.collapsible)
@@ -224,7 +221,7 @@ object TimelineDiffComponentFactory {
       }
 
       add(cs.createFileNameComponent(filePath, expandCollapseButton, fileNameClickListener))
-      bindChildIn(cs, collapseVm.collapsed.distinctUntilChanged()) { collapsed ->
+      bindChildIn(cs, collapseVm.collapsed) { collapsed ->
         if (collapsed) return@bindChildIn null
         diffComponentFactory().apply {
           border = IdeBorderFactory.createBorder(SideBorder.TOP)

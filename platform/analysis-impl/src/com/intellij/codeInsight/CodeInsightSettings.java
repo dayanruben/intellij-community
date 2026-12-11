@@ -37,7 +37,7 @@ import java.beans.PropertyChangeListener;
 import java.lang.reflect.Field;
 import java.util.List;
 
-@State(name = "CodeInsightSettings", storages = @Storage("editor.xml"), category = SettingsCategory.CODE, perClient = true)
+@State(name = "CodeInsightSettings", storages = @Storage("editor.xml"), category = SettingsCategory.CODE)
 public final class CodeInsightSettings implements PersistentStateComponent<Element>, Cloneable {
   private static final Logger LOG = Logger.getInstance(CodeInsightSettings.class);
   private final List<PropertyChangeListener> myListeners = ContainerUtil.createLockFreeCopyOnWriteList();
@@ -280,6 +280,9 @@ public final class CodeInsightSettings implements PersistentStateComponent<Eleme
    */
   @ApiStatus.Internal
   public static final class Provider implements OptionControllerProvider {
+
+    public static final String CODE_INSIGHT_SETTINGS = "CodeInsightSettings";
+
     @Override
     public @NotNull OptionController forContext(@NotNull PsiElement context) {
       return OptionController.fieldsOf(getInstance());
@@ -287,7 +290,7 @@ public final class CodeInsightSettings implements PersistentStateComponent<Eleme
 
     @Override
     public @NotNull String name() {
-      return "CodeInsightSettings";
+      return CODE_INSIGHT_SETTINGS;
     }
   }
 }

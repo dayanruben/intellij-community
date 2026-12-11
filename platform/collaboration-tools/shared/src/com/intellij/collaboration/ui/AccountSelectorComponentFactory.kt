@@ -2,9 +2,9 @@
 package com.intellij.collaboration.ui
 
 import com.intellij.collaboration.auth.Account
-import com.intellij.collaboration.auth.DefaultAccountHolder
 import com.intellij.collaboration.auth.ServerAccount
 import com.intellij.collaboration.ui.icon.IconsProvider
+import com.intellij.collaboration.ui.util.ListWithSelection
 import com.intellij.collaboration.ui.util.bindIn
 import com.intellij.collaboration.ui.util.name
 import com.intellij.openapi.project.Project
@@ -33,13 +33,12 @@ import javax.swing.event.ListDataEvent
 import javax.swing.event.ListDataListener
 
 class AccountSelectorComponentFactory<A : Account>(
-  private val accountsState: StateFlow<Collection<A>>,
-  private val selectionState: MutableStateFlow<A?>,
+  private val selection: StateFlow<ListWithSelection<A>>,
+  private val onSelected: (A) -> Unit,
 ) {
 
   fun create(
     scope: CoroutineScope,
-    defaultAccountHolder: DefaultAccountHolder<A>?,
     avatarIconsProvider: IconsProvider<A>,
     avatarSize: Int,
     popupAvatarSize: Int,
@@ -47,22 +46,7 @@ class AccountSelectorComponentFactory<A : Account>(
     actions: StateFlow<List<Action>> = MutableStateFlow(emptyList()),
   ): JComponent {
     val comboModel = ComboBoxWithActionsModel<A>().apply {
-      bindIn(scope, accountsState, selectionState, actions, Comparator.comparing { it.name })
-
-      val defaultAccount = defaultAccountHolder?.account
-      if (selectedItem == null && defaultAccount != null) {
-        selectedItem = ComboBoxWithActionsModel.Item.Wrapper(defaultAccount)
-      }
-
-      if (size > 0 && selectedItem == null) {
-        for (i in 0 until size) {
-          val item = getElementAt(i)
-          if (item is ComboBoxWithActionsModel.Item.Wrapper) {
-            selectedItem = item
-            break
-          }
-        }
-      }
+      bindIn(scope, selection, actions, onSelected)
     }
 
     val label = JLabel().apply {

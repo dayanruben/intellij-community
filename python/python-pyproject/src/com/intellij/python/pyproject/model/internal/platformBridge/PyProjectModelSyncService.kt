@@ -25,7 +25,9 @@ import com.intellij.python.pyproject.model.internal.notifyModelRebuilt
 import com.intellij.python.pyproject.model.internal.pyProjectToml.findPyProjectTomlWithContent
 import com.intellij.python.pyproject.model.internal.toolsByModule
 import com.intellij.python.pyproject.model.internal.workspaceBridge.collectExcludedPaths
+import com.intellij.python.pyproject.model.internal.workspaceBridge.collectSourceRootPaths
 import com.intellij.python.pyproject.model.internal.workspaceBridge.rebuildProjectModel
+import com.intellij.python.pyproject.model.spi.PyProjectStructureOwner
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -81,6 +83,12 @@ internal class PyProjectModelSyncService(private val project: Project, private v
     val previousBuildJob = buildJob
     buildJob = scope.launch {
       previousBuildJob?.join()
+      if (PyProjectStructureOwner.ownsProjectStructure(project)) {
+        log.info("Another build system owns the project structure, so the pyproject.toml model does not run")
+        // The listeners configure the interpreters, as when the model is off.
+        notifyModelRebuilt(project, modulesWithOtherTools = emptySet())
+        return@launch
+      }
       awaitVfsAndJpsModel()
       trackChanges()
     }
@@ -196,9 +204,10 @@ internal class PyProjectModelSyncService(private val project: Project, private v
     val projectRoots = getRootPaths(project)
     knownRoots = projectRoots
     val excludedPaths = collectExcludedPaths(project)
+    val sourceRootPaths = collectSourceRootPaths(project)
     // The two DEBUG lines below are the measurement of PY-91841. Keep them: the search and the apply have
     // very different costs, and only a split number tells which one a slow project load comes from.
-    val (files, searchTime) = measureTimedValue { findPyProjectTomlWithContent(projectRoots, excludedPaths) }
+    val (files, searchTime) = measureTimedValue { findPyProjectTomlWithContent(projectRoots, excludedPaths, sourceRootPaths) }
     log.debug { "Build $build found ${files.tomlFiles.size} pyproject.toml files in $searchTime" }
     log.debug { "Files found: ${files.tomlFiles.keys.joinToString(", ")}" }
 

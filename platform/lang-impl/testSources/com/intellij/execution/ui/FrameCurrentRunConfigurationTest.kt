@@ -270,6 +270,39 @@ internal class FrameCurrentRunConfigurationTest {
   }
 
   @Test
+  fun `Current File runs the file of a hidden guest while the frame shows its editors`(): Unit = timeoutRunBlocking {
+    Registry.get("run.current.file.item.in.run.configurations.combobox").setValue(true, disposable)
+    RunConfigurationProducer.EP_NAME.point.registerExtension(FileNameProducer(), disposable)
+    val owner = openOwner("owner")
+    val guest = openGuest("guest", owner)
+    val hidden = openGuest("hidden", owner)
+    ExtensionTestUtil.maskExtensions(ProjectFrameCapabilitiesService.EP_NAME, listOf(object : ProjectFrameCapabilitiesProvider {
+      override fun getCapabilities(project: Project): Set<ProjectFrameCapability> = when {
+        project === owner -> setOf(ProjectFrameCapability.SUPPRESS_OWN_RUN_CONFIGURATIONS)
+        project === hidden -> setOf(ProjectFrameCapability.HIDDEN_FRAME_GUEST)
+        else -> emptySet()
+      }
+
+      override fun getUiPolicy(project: Project, capabilities: Set<ProjectFrameCapability>): ProjectFrameUiPolicy? = null
+    }), disposable)
+    openInEditor(guest, "guest.txt")
+    openInEditor(hidden, "hidden.txt")
+    val run = ActionManager.getInstance().getAction(IdeActions.ACTION_DEFAULT_RUNNER)
+
+    // the guest is the only run project of the frame, and the frame shows the editors of its active project
+    for ((shown, fileName) in listOf(hidden to "hidden.txt", guest to "guest.txt")) {
+      activate(shown)
+      val event = eventOf(run, owner)
+      Utils.initUpdateSession(event)
+      withContext(Dispatchers.EDT) { runReadAction { run.update(event) } }
+
+      assertThat(FrameRunConfigurations.runProjectsOf(owner)).describedAs("the selector lists no hidden guest").containsExactly(guest)
+      assertThat(event.presentation.text).describedAs("the frame shows $fileName").contains(fileName)
+      assertThat(FrameRunConfigurations.startProjectOf(owner)).describedAs("the process of $fileName").isSameAs(shown)
+    }
+  }
+
+  @Test
   fun `a pick in the remaining project drops the choice of a guest that left`(): Unit = timeoutRunBlocking {
     val owner = openOwner("owner")
     val guest = openGuest("guest", owner)
@@ -339,6 +372,41 @@ internal class FrameCurrentRunConfigurationTest {
     assertThat(FrameRunConfigurations.runProjectsOf(owner)).isEmpty()
 
     assertThat(StopAction.getProjectsToStopIn(eventOf(stopAction(), owner))).containsExactly(owner)
+  }
+
+  @Test
+  fun `Stop covers a process of a hidden guest, and no row names the hidden guest`(): Unit = timeoutRunBlocking {
+    val owner = openOwner("owner")
+    val guest = openGuest("guest", owner)
+    val hidden = openGuest("hidden", owner)
+    ExtensionTestUtil.maskExtensions(ProjectFrameCapabilitiesService.EP_NAME, listOf(object : ProjectFrameCapabilitiesProvider {
+      override fun getCapabilities(project: Project): Set<ProjectFrameCapability> = when {
+        project === owner -> setOf(ProjectFrameCapability.SUPPRESS_OWN_RUN_CONFIGURATIONS)
+        project === hidden -> setOf(ProjectFrameCapability.HIDDEN_FRAME_GUEST)
+        else -> emptySet()
+      }
+
+      override fun getUiPolicy(project: Project, capabilities: Set<ProjectFrameCapability>): ProjectFrameUiPolicy? = null
+    }), disposable)
+    // the frame shows the editors of the hidden guest, and "Current File" started a process in it
+    activate(hidden)
+    showRunningProcess(hidden, "hidden.txt")
+    val stop = stopAction()
+
+    assertThat(FrameRunConfigurations.runProjectsOf(owner)).describedAs("the selector lists no hidden guest").containsExactly(guest)
+    for (place in GLOBAL_PLACES) {
+      assertThat(StopAction.getProjectsToStopIn(eventOf(stop, owner, place))).describedAs("at the place '$place'").containsExactly(guest, hidden)
+      val presentation = update(stop, eventOf(stop, owner, place))
+      assertThat(presentation.isEnabledAndVisible).describedAs("at the place '$place'").isTrue()
+      assertThat(presentation.text).describedAs("at the place '$place'").contains("hidden.txt")
+    }
+
+    // the one run project and the hidden guest are not several projects for the user
+    showRunningProcess(guest, "guest-app")
+    val chooserRows = readStopPopup(stop, eventOf(stop, owner, ActionPlaces.MAIN_MENU), ::chooserRowsOf)
+    assertThat(chooserRows.dropLast(1)).describedAs("no row names a project").containsExactly("guest-app", "hidden.txt")
+    val rows = readStopPopup(stop, toolbarEventOf(stop, owner), ::toolbarRowsOf)
+    assertThat(rows.map { it.projectName }).describedAs("no row shows a project").containsExactly(null, null, null)
   }
 
   @Test

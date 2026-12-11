@@ -17,6 +17,7 @@ import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.actionSystem.Separator
 import com.intellij.openapi.actionSystem.ToggleAction
+import com.intellij.openapi.actionSystem.toolbarLayout.ToolbarLayoutStrategy
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.ModalityState
@@ -39,6 +40,7 @@ import com.intellij.openapi.fileChooser.universal.UniversalFileChooser.validateC
 import com.intellij.openapi.fileChooser.universal.UniversalFileChooserContributor.MountStatus
 import com.intellij.openapi.observable.util.whenDisposed
 import com.intellij.openapi.progress.runBlockingMaybeCancellable
+import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.project.ProjectManager
@@ -69,6 +71,7 @@ import com.intellij.platform.util.progress.ProgressState
 import com.intellij.platform.util.progress.RawProgressReporter
 import com.intellij.platform.util.progress.createProgressPipe
 import com.intellij.platform.util.progress.reportRawProgress
+import com.intellij.ui.ClientProperty
 import com.intellij.ui.ColoredListCellRenderer
 import com.intellij.ui.OnePixelSplitter
 import com.intellij.ui.PopupHandler
@@ -82,6 +85,7 @@ import com.intellij.ui.components.panels.VerticalLayout
 import com.intellij.ui.dsl.builder.AlignX
 import com.intellij.ui.dsl.builder.AlignY
 import com.intellij.ui.dsl.builder.panel
+import com.intellij.ui.tree.ui.DefaultTreeUI
 import com.intellij.ui.treeStructure.Tree
 import com.intellij.util.Consumer
 import com.intellij.util.SystemProperties
@@ -104,6 +108,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -126,6 +131,8 @@ import java.awt.event.MouseEvent
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.function.Function
 import java.util.function.Predicate
 import java.util.function.Supplier
 import javax.swing.Icon
@@ -157,6 +164,32 @@ private const val defaultWidth: Int = 700
 private const val defaultHeight: Int = 500
 
 private val LOG = logger<UniversalFileChooser>()
+
+/**
+ * The holder of the toolbar in the tab of a contributor. The holder has no size while the toolbar has nothing to show.
+ *
+ * Before its first update, the toolbar has only a loading label, and [ActionToolbar.hasVisibleActions] is false.
+ * After an update, the toolbar has nothing to show when each of its components is hidden or has an empty preferred size.
+ * A change of the toolbar or of a component calls `revalidate`, which reaches the holder and lays out the tab again.
+ */
+private class TabToolbarRow(private val toolbar: ActionToolbar) : JPanel(BorderLayout()) {
+  init {
+    isOpaque = false
+    add(toolbar.component, BorderLayout.CENTER)
+  }
+
+  private val hasContent: Boolean
+    get() = toolbar.hasVisibleActions() && toolbar.component.components.any {
+      it.isVisible && it.preferredSize.let { size -> size.width > 0 && size.height > 0 }
+    }
+
+  override fun getPreferredSize(): Dimension = if (hasContent) super.getPreferredSize() else Dimension(0, 0)
+
+  override fun getMinimumSize(): Dimension = if (hasContent) super.getMinimumSize() else Dimension(0, 0)
+}
+
+/** The place of the toolbar in the tab of a contributor. */
+internal const val TAB_TOOLBAR_PLACE = "UniversalFileChooserTabToolbar"
 
 object UniversalFileChooser {
   @JvmStatic
@@ -496,7 +529,10 @@ object UniversalFileChooser {
         for (fileView in fileViews) {
           tabbedPane.addTab(fileView.contributor.tabTitle, fileView.topComponent)
         }
-        tabbedPane.addChangeListener { updateOkEnabled() }
+        tabbedPane.addChangeListener {
+          updateOkEnabled()
+          topToolbar.updateActionsAsync()
+        }
         tabbedPane
       }
 
@@ -668,7 +704,7 @@ object UniversalFileChooser {
         override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.EDT
 
         override fun actionPerformed(e: AnActionEvent) {
-          getActiveFileView()?.fileTree?.updateTree()
+          refresh()
         }
       }
 
@@ -906,6 +942,19 @@ object UniversalFileChooser {
       return component.getUserData(FILE_VIEW_KEY)
     }
 
+    internal fun refresh() {
+      getActiveFileView()?.refresh()
+    }
+
+    /** Starts a normal load, for the tests. */
+    internal fun reload() {
+      getActiveFileView()?.loadRoots()
+    }
+
+    internal val finishedLoads: Int get() = getActiveFileView()?.finishedLoads ?: 0
+
+    internal val isMountPollActive: Boolean get() = getActiveFileView()?.isMountPollActive == true
+
     /** The running [updateOkEnabled] computation. Only the last one updates the OK button. */
     private var okEnabledJob: Job? = null
 
@@ -1061,6 +1110,15 @@ object UniversalFileChooser {
       private val foreignPathNavigator: (String) -> Path? = { null },
     ) {
       internal val topComponent: JComponent
+
+      /**
+       * The toolbar of the actions of the contributor. It is null when the contributor has no actions,
+       * and when [UniversalFileChooserContributor.getToolbarActions] throws.
+       */
+      internal val tabToolbar: ActionToolbar?
+
+      /** The row of [tabToolbar] above the path field. It has no size while the toolbar has nothing to show. */
+      internal val tabToolbarRow: JComponent?
       internal val fileTree: NioFileSystemTree
       internal val roots: MutableList<String> = mutableListOf()
       private val environmentRestricted: Boolean = restrictRootsToProjectEnvironment
@@ -1132,6 +1190,24 @@ object UniversalFileChooser {
       private var loadRootsJob: Job? = null
       private val contentPanel = JPanel(cardLayout)
       private val tree = Tree()
+      private val defaultEmptyText: String = tree.emptyText.text
+
+      /** What the tree shows from the last successful load, without icons. Only the EDT reads and writes it. */
+      private var loadedSignature: List<RootSignature>? = null
+
+      /**
+       * Tells that a load with a loading card has not ended. A quiet load that replaces such a load runs as a normal load.
+       * The older callers of [loadRoots] run on any thread, so the flag is atomic.
+       */
+      private val normalLoadPending = AtomicBoolean(false)
+
+      /** The number of loads that ended in the EDT part, for the tests. */
+      @Volatile
+      internal var finishedLoads: Int = 0
+        private set
+
+      internal val isMountPollActive: Boolean get() = cacheUpdateJob?.isActive == true
+
       val mountStatusCache: MutableMap<String, MountStatus> = ConcurrentHashMap()
       private val presentationCache: MutableMap<String, UniversalFileChooserContributor.Presentation> = ConcurrentHashMap()
 
@@ -1159,8 +1235,10 @@ object UniversalFileChooser {
 
         tree.isRootVisible = false
         tree.showsRootHandles = true
+        // The tree must not expand a node whose expansion mounts a root.
+        ClientProperty.put(tree, DefaultTreeUI.AUTO_EXPAND_FILTER, Function<Any, Boolean> { isMountingNode(it) })
         tree.selectionModel.selectionMode = TreeSelectionModel.DISCONTIGUOUS_TREE_SELECTION
-        contributor.getNoEntriesText()?.let { tree.emptyText.text = it }
+        updateEmptyText()
         tree.addTreeWillExpandListener(object : TreeWillExpandListener {
           override fun treeWillExpand(event: TreeExpansionEvent) {
             val virtualRoot = fileTree.getVirtualRoot(event.path)
@@ -1271,15 +1349,79 @@ object UniversalFileChooser {
           }.resizableRow()
         }
 
-        topComponent = mainPanel
+        val toolbar = createTabToolbar()
+        tabToolbar = toolbar
+        tabToolbarRow = toolbar?.let { TabToolbarRow(it) }
+        topComponent = if (tabToolbarRow == null) {
+          mainPanel
+        }
+        else {
+          JPanel(BorderLayout()).apply {
+            add(tabToolbarRow, BorderLayout.NORTH)
+            add(mainPanel, BorderLayout.CENTER)
+          }
+        }
         topComponent.putUserData(FILE_VIEW_KEY, this)
 
+        scope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+          try {
+            contributor.rootChanges().conflate().collect {
+              withContext(Dispatchers.EDT + ModalityState.any().asContextElement()) { loadRoots(isQuiet = true) }
+            }
+          }
+          catch (e: Exception) {
+            rethrowControlFlowException(e)
+            LOG.warn("Failed to watch the root changes of ${contributor.tabTitle}", e)
+          }
+        }
         loadRoots()
 
       }
 
-      fun loadRoots() {
-        cardLayout.show(contentPanel, LOADING_CARD)
+      /**
+       * Asks the contributor one time for its actions. Returns null when there is no action or the contributor fails.
+       * The toolbar has no border and no background. It does not wrap its actions into a chevron.
+       */
+      private fun createTabToolbar(): ActionToolbar? {
+        val actions = try {
+          contributor.getToolbarActions()
+        }
+        catch (e: Throwable) {
+          rethrowControlFlowException(e)
+          LOG.error("Failed to get the toolbar actions of ${contributor.tabTitle}", e)
+          return null
+        }
+        if (actions.isEmpty()) return null
+        val group = object : ActionGroup(), DumbAware {
+          override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.BGT
+
+          override fun getChildren(e: AnActionEvent?): Array<AnAction> = actions.toTypedArray()
+        }
+        val toolbar = ActionManager.getInstance().createActionToolbar(TAB_TOOLBAR_PLACE, group, true)
+        toolbar.targetComponent = tree
+        toolbar.layoutStrategy = ToolbarLayoutStrategy.NOWRAP_STRATEGY
+        toolbar.component.border = JBUI.Borders.empty()
+        toolbar.component.isOpaque = false
+        return toolbar
+      }
+
+      private fun updateEmptyText() {
+        tree.emptyText.text = contributor.getNoEntriesText() ?: defaultEmptyText
+      }
+
+      internal fun refresh() {
+        fileTree.updateTree()
+        loadRoots(isQuiet = true)
+      }
+
+      /**
+       * Loads the roots. A quiet load shows no loading card. It keeps the tree when the roots stay the same
+       * or when the load fails after an earlier success.
+       */
+      fun loadRoots(isQuiet: Boolean = false) {
+        val quiet = isQuiet && !normalLoadPending.get()
+        if (!quiet) normalLoadPending.set(true)
+        if (!quiet) cardLayout.show(contentPanel, LOADING_CARD)
         loadRootsJob?.cancel()
         val job = scope.launch(start = CoroutineStart.LAZY) {
           val loadJob = coroutineContext.job
@@ -1292,7 +1434,11 @@ object UniversalFileChooser {
               LOG.warn("Failed to load the roots of ${contributor.tabTitle}", e)
               withContext(Dispatchers.EDT + ModalityState.any().asContextElement()) {
                 if (loadRootsJob !== loadJob) return@withContext
+                normalLoadPending.set(false)
+                finishedLoads++
+                if (quiet && loadedSignature != null) return@withContext
                 cacheUpdateJob?.cancel()
+                loadedSignature = null
                 showLoadingError(e)
                 rootsLoaded.complete(Unit)
               }
@@ -1311,6 +1457,16 @@ object UniversalFileChooser {
             }
             runOnEdt {
               if (loadRootsJob !== loadJob) return@runOnEdt
+              normalLoadPending.set(false)
+              finishedLoads++
+              updateEmptyText()
+              val signature = allRoots.map { rootSignature(it, presentations, mountStatuses) }
+              if (quiet && signature == loadedSignature) {
+                if (!isMountPollActive) startCacheUpdates()
+                cardLayout.show(contentPanel, TREE_CARD)
+                return@runOnEdt
+              }
+              loadedSignature = signature
               roots.clear()
               roots.addAll(realRoots.map { it.path!!.invariantSeparatorsPathString })
               presentationCache.clear()
@@ -1547,6 +1703,17 @@ object UniversalFileChooser {
       private fun isUnmountedRoot(nioPath: Path): Boolean? {
         val rootPath = findRootPath(nioPath) ?: return false
         return mountStatusCache[rootPath]?.let{ it == MountStatus.Unmounted }
+      }
+
+      /**
+       * Tells if an expansion of [node] mounts a root.
+       * This holds for a virtual root, for a node under an unmounted root, and for a node under a root with an unknown status.
+       */
+      private fun isMountingNode(node: Any?): Boolean {
+        if (node !is NioFileNode) return false
+        if (fileTree.isVirtualRoot(node)) return true
+        val nioPath = node.path ?: return false
+        return isUnmountedRoot(nioPath) ?: true
       }
 
       private fun isUnderUnmountedRoot(treePath: TreePath): Boolean? {
@@ -1831,6 +1998,28 @@ object UniversalFileChooser {
     ApplicationManager.getApplication().invokeLater(runnable, ModalityState.any())
   }
 
+}
+
+/** What the tree shows for a root. It has no icon, so a new icon object does not count as a change. */
+private data class RootSignature(
+  val id: String,
+  val path: Path?,
+  val name: String,
+  val comment: String?,
+  val presentedName: String?,
+  val presentedComment: String?,
+  val mountStatus: MountStatus?,
+)
+
+private fun rootSignature(
+  root: UniversalFileChooserContributor.Root,
+  presentations: Map<String, UniversalFileChooserContributor.Presentation>,
+  mountStatuses: Map<String, MountStatus>,
+): RootSignature {
+  val key = root.path?.invariantSeparatorsPathString
+  val presentation = key?.let { presentations[it] }
+  return RootSignature(root.id, root.path, root.presentation.presentableName, root.presentation.comment,
+                       presentation?.presentableName, presentation?.comment, key?.let { mountStatuses[it] })
 }
 
 /**

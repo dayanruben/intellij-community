@@ -2,6 +2,7 @@
 package com.jetbrains.performancePlugin.remotedriver.robot
 
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -40,8 +41,10 @@ internal class ClickObservationTest {
 
   /** Dispatches the event through the queue. A null [recipient] means that the IDE consumes the event. */
   private fun ClickObservation.dispatch(id: Int, recipient: Component? = target) {
-    queueDispatchStarted(queueEvent(id))
+    val event = queueEvent(id)
+    queueDispatchStarted(event)
     if (recipient != null) send(id, recipient)
+    queueDispatchFinished(event)
   }
 
   private fun queueEvent(id: Int) = MouseEvent(window, id, 1, 0, 105, 105, point.x, point.y, 1, false, BUTTON1)
@@ -209,6 +212,21 @@ internal class ClickObservationTest {
   }
 
   @Test
+  fun `a late copy of the first release on the target keeps the second press`() {
+    val header = JPanel().apply {
+      addMouseListener(object : MouseAdapter() {})
+      add(target)
+    }
+    val click = observe(header, count = 2)
+    click.send(MOUSE_PRESSED, count = 1)
+    click.send(MOUSE_RELEASED, count = 1)
+    click.send(MOUSE_PRESSED, count = 2)
+    click.send(MOUSE_RELEASED, header, count = 1)
+    click.send(MOUSE_RELEASED, count = 2)
+    assertTrue(click.delivered)
+  }
+
+  @Test
   fun `a release on the target completes an ordinary click`() {
     val click = observe()
     click.send(MOUSE_PRESSED)
@@ -256,6 +274,40 @@ internal class ClickObservationTest {
         selection.clearSelectedPath()
       }
     }
+  }
+
+  /** An earlier AWT listener runs a nested event loop in the dispatch of the press, so the release and the clicked event come first. */
+  private fun ClickObservation.pressWithNestedLoop(pressRecipient: Component = target, pressAfterDispatch: Boolean = false) {
+    val press = queueEvent(MOUSE_PRESSED)
+    queueDispatchStarted(press)
+    dispatch(MOUSE_RELEASED)
+    send(MOUSE_CLICKED)
+    if (pressAfterDispatch) queueDispatchFinished(press)
+    send(MOUSE_PRESSED, pressRecipient)
+    queueDispatchFinished(press)
+  }
+
+  @Test
+  fun `a press after its nested release and clicked event confirms the click`() {
+    for (strict in listOf(false, true)) {
+      val click = observe(strict = strict)
+      click.pressWithNestedLoop()
+      assertTrue(click.delivered, "strict=$strict")
+    }
+  }
+
+  @Test
+  fun `a press after the end of its queue dispatch cannot confirm an earlier release`() {
+    val click = observe()
+    click.pressWithNestedLoop(pressAfterDispatch = true)
+    assertFalse(click.delivered)
+  }
+
+  @Test
+  fun `a press on another component cannot confirm the nested release on the target`() {
+    val click = observe()
+    click.pressWithNestedLoop(pressRecipient = JButton("OK"))
+    assertFalse(click.delivered)
   }
 
   @Test
@@ -341,5 +393,37 @@ internal class ClickObservationTest {
     assertTrue(warnings.single().contains("Last event of each type: none"))
     assertTrue(warnings.single().contains("Last queue event of each type: none"))
     assertThrows(IllegalStateException::class.java) { click.verify(true, warnings::add) }
+  }
+
+  @Test
+  fun `a modal context that opens after the press confirms the click`() {
+    val click = observe()
+    click.dispatch(MOUSE_PRESSED)
+    click.beforeModalityStateChanged(true, Any())
+    click.verify(true) { error("Unexpected warning: $it") }
+    assertTrue(click.delivered)
+    assertFalse(click.missed)
+    val reason = click.modalConfirmation!!
+    assertTrue(reason.contains("Confirmed the click on javax.swing.JButton@"))
+    assertTrue(reason.contains("the modal context of java.lang.Object opened"))
+  }
+
+  @Test
+  fun `a modal context before the press cannot confirm the click`() {
+    val click = observe()
+    click.beforeModalityStateChanged(true, Any())
+    click.dispatch(MOUSE_PRESSED)
+    assertFalse(click.delivered)
+    assertNull(click.modalConfirmation)
+    assertThrows(IllegalStateException::class.java) { click.verify(true) { error("Unexpected warning") } }
+  }
+
+  @Test
+  fun `a modal context cannot confirm a strict click`() {
+    val click = observe(strict = true)
+    click.dispatch(MOUSE_PRESSED)
+    click.beforeModalityStateChanged(true, Any())
+    assertFalse(click.delivered)
+    assertNull(click.modalConfirmation)
   }
 }

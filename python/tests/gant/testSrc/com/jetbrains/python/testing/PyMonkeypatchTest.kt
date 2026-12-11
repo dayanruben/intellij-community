@@ -167,7 +167,7 @@ class PyMonkeypatchTest {
 
     val refs = readAction { PyMockPatchTargetReferenceSet(strArg!!, false).createReferences() }
     val lastRef = refs.last()
-    assertFalse(lastRef.isSoft, "Reference should be hard")
+    assertFalse(readAction { lastRef.isSoft }, "Reference should be hard")
     readAction { assertNull(lastRef.resolve(), "DoesNotExist should not resolve") }
   }
 
@@ -419,6 +419,71 @@ class PyMonkeypatchTest {
     val resolved = readAction { strArg.references.last().resolve() }
     assertInstanceOf(PyFunction::class.java, resolved)
     assertEquals("object", (resolved as PyFunction).containingClass?.name)
+  }
+
+  @TestFor(issues = ["PY-91101"])
+  @Test
+  fun `test re-exported name and inherited method are resolved`(): Unit = timeoutRunBlocking {
+    py.fixture.configureByText("test_members.py", """
+      import asyncio
+
+      class Base:
+          def base_method(self): ...
+
+      class Child(Base):
+          pass
+
+      def test_foo(monkeypatch):
+          monkeypatch.setattr(asyncio, "sleep", None)
+          monkeypatch.setattr(Child, "base_method", None)
+          monkeypatch.setattr(asyncio, "<error descr="Unresolved reference 'does_not_exist'">does_not_exist</error>", None)
+    """.trimIndent())
+    py.fixture.enableInspections(PyUnresolvedReferencesInspection::class.java)
+    py.fixture.checkHighlighting(true, false, false)
+  }
+
+  @TestFor(issues = ["PY-91101"])
+  @Test
+  fun `test raising False allows a missing attribute`(): Unit = timeoutRunBlocking {
+    py.fixture.configureByText("test_raising.py", """
+      class A: ...
+      class B: ...
+
+      def test_foo(monkeypatch, obj: A | B):
+          monkeypatch.setattr(obj, "new_attr", 1, raising=False)
+          monkeypatch.setattr(obj, "new_attr", 1, False)
+          monkeypatch.setattr(obj, "new_attr", 1, raising=(False))
+          monkeypatch.setattr("test_raising.A.new_attr", 1, raising=False)
+          monkeypatch.delattr(obj, "new_attr", raising=False)
+          monkeypatch.delattr(obj, "new_attr", False)
+          monkeypatch.delattr("test_raising.A.new_attr", raising=False)
+          monkeypatch.setattr(obj, "<error descr="Unresolved reference 'new_attr'">new_attr</error>", 1)
+          monkeypatch.setattr(obj, "<error descr="Unresolved reference 'new_attr'">new_attr</error>", 1, True)
+          monkeypatch.setattr("test_raising.<error descr="Unresolved reference 'Missing'">Missing</error>.new_attr", 1, raising=False)
+          monkeypatch.delattr("test_raising.<error descr="Unresolved reference 'Missing'">Missing</error>.new_attr", raising=False)
+          monkeypatch.setattr("test_raising.A.<error descr="Unresolved reference 'new_attr'">new_attr</error>", 1, False)
+          monkeypatch.delattr("test_raising.A.<error descr="Unresolved reference 'new_attr'">new_attr</error>", False)
+    """.trimIndent())
+    py.fixture.enableInspections(PyUnresolvedReferencesInspection::class.java)
+    py.fixture.checkHighlighting(true, false, false)
+  }
+
+  @TestFor(issues = ["PY-91101"])
+  @Test
+  fun `test attribute of a class with dynamic attributes is not checked`(): Unit = timeoutRunBlocking {
+    py.fixture.configureByText("test_dynamic.py", """
+      class Dyn:
+          "@DynamicAttrs"
+
+      class OtherDyn:
+          "@DynamicAttrs"
+
+      def test_foo(monkeypatch, d: Dyn, either: Dyn | OtherDyn):
+          monkeypatch.setattr(d, "anything", 1)
+          monkeypatch.setattr(either, "anything", 1)
+    """.trimIndent())
+    py.fixture.enableInspections(PyUnresolvedReferencesInspection::class.java)
+    py.fixture.checkHighlighting(true, false, false)
   }
 
   private fun addClientModule() {

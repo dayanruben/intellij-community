@@ -1,7 +1,7 @@
 // Copyright 2000-2026 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package com.intellij.collaboration.ui.codereview.details
 
-import com.intellij.collaboration.async.launchNow
+import com.intellij.collaboration.async.mapState
 import com.intellij.collaboration.ui.CollaborationToolsUIUtil
 import com.intellij.collaboration.ui.SingleValueModel
 import com.intellij.collaboration.ui.codereview.CodeReviewTitleUIUtil
@@ -10,11 +10,11 @@ import com.intellij.collaboration.ui.codereview.details.model.CodeReviewDetailsV
 import com.intellij.collaboration.ui.util.bindTextHtmlIn
 import com.intellij.collaboration.ui.util.bindVisibilityIn
 import com.intellij.collaboration.ui.util.emptyBorders
+import com.intellij.collaboration.ui.util.launchUiBinding
 import com.intellij.openapi.actionSystem.ActionGroup
 import com.intellij.ui.PopupHandler
 import com.intellij.util.ui.JBFont
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.flow.map
 import net.miginfocom.layout.AC
 import net.miginfocom.layout.CC
 import net.miginfocom.layout.LC
@@ -35,7 +35,7 @@ object CodeReviewDetailsTitleComponentFactory {
     val titleLabel = htmlPaneFactory().apply {
       name = "Review details title panel"
       font = JBFont.h3().asBold()
-      bindTextHtmlIn(scope, detailsVm.title.map { title ->
+      bindTextHtmlIn(scope, detailsVm.title.mapState { title ->
         CodeReviewTitleUIUtil.createTitleText(
           title = title,
           reviewNumber = detailsVm.number,
@@ -46,14 +46,12 @@ object CodeReviewDetailsTitleComponentFactory {
       PopupHandler.installPopupMenu(this, actionGroup, "CodeReviewDetailsPopup")
     }
     val stateTextModel = SingleValueModel<@Nls String?>(null)
-    scope.launchNow {
-      detailsVm.reviewRequestState.collect { reviewRequestState ->
-        stateTextModel.value = ReviewDetailsUIUtil.getRequestStateText(reviewRequestState)
-      }
+    scope.launchUiBinding(detailsVm.reviewRequestState) { reviewRequestState ->
+      stateTextModel.value = ReviewDetailsUIUtil.getRequestStateText(reviewRequestState)
     }
 
     val stateLabel = CollaborationToolsUIUtil.createTagLabel(stateTextModel).apply {
-      bindVisibilityIn(scope, detailsVm.reviewRequestState.map { it != ReviewRequestState.OPENED })
+      bindVisibilityIn(scope, detailsVm.reviewRequestState.mapState { it != ReviewRequestState.OPENED })
     }
 
     return JPanel(MigLayout(

@@ -119,7 +119,6 @@ import com.intellij.openapi.vfs.InvalidVirtualFileAccessException
 import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.VirtualFileManager
-import com.intellij.openapi.vfs.VirtualFilePreCloseCheck
 import com.intellij.openapi.vfs.newvfs.BulkFileListener
 import com.intellij.openapi.vfs.newvfs.events.VFileDeleteEvent
 import com.intellij.openapi.vfs.newvfs.events.VFileEvent
@@ -241,7 +240,7 @@ open class FileEditorManagerImpl(
   }
 
   // temporarily used during initialization
-  private val state: AtomicReference<EditorSplitterState?> = AtomicReference<EditorSplitterState?>()
+  private val state: AtomicReference<LoadedEditorState?> = AtomicReference<LoadedEditorState?>()
 
   lateinit var mainSplitters: EditorsSplitters
     private set
@@ -499,7 +498,17 @@ open class FileEditorManagerImpl(
   @ApiStatus.Internal
   suspend fun init(): kotlin.Pair<EditorsSplitters, EditorSplitterState?> {
     initJob.join()
-    return mainSplitters to state.getAndSet(null)
+    return mainSplitters to state.getAndSet(null)?.splitterState
+  }
+
+  /**
+   * Shows the startup skeleton of the saved editor state in [mainSplitters], see [EditorsSplitters.showStartupSkeleton].
+   * The frame calls it when it puts [mainSplitters] into the frame. The state stays for [init].
+   */
+  @RequiresEdt
+  internal fun showStartupSkeleton() {
+    val loadedState = state.get() ?: return
+    mainSplitters.showStartupSkeleton(state = loadedState.splitterState, savedState = loadedState.element)
   }
 
   @ApiStatus.Internal
@@ -971,42 +980,15 @@ open class FileEditorManagerImpl(
    */
   @RequiresEdt
   internal fun closeFile(window: EditorWindow, composite: EditorComposite, runChecks: Boolean): Boolean {
-    val file = composite.file
-    if (runChecks && !canCloseFile(file)) {
+    if (runChecks && EditorTabPreCloseCheck.filterClosableTabs(listOf(composite)).isEmpty()) {
       return false
     }
 
     openFileSetModificationCount.increment()
     WriteIntentReadAction.run {
-      window.closeFile(file = file, composite = composite)
+      window.closeFile(file = composite.file, composite = composite)
     }
     return true
-  }
-
-  /**
-   * Runs pre-close checks on virtual file
-   * @return true if all the checks were successfully passed and the file can be closed
-   */
-  private fun canCloseFile(file: VirtualFile): Boolean {
-    return canCloseAllFiles(listOf(file))
-  }
-
-  private fun canCloseAllFiles(files: Collection<VirtualFile>): Boolean {
-    return files.isEmpty() || filterClosableFiles(files).size == files.size
-  }
-
-  private fun filterClosableFiles(files: Collection<VirtualFile>): List<VirtualFile> {
-    val filesToClose = files.toMutableList()
-
-    for (check in VirtualFilePreCloseCheck.EP_NAME.extensionsIfPointIsRegistered) {
-      filesToClose.retainAll(check.filterFilesToClose(filesToClose).toHashSet())
-
-      if (filesToClose.isEmpty()) {
-        break
-      }
-    }
-
-    return filesToClose
   }
 
   @RequiresEdt
@@ -1021,35 +1003,34 @@ open class FileEditorManagerImpl(
    */
   @RequiresEdt
   override fun closeFilesWithChecks(filesWithWindows: List<Pair<EditorComposite, EditorWindow>>): Boolean {
-    val filesToClose = filesWithWindows.filter { it.second.getComposite(it.first.file) != null }
-    if (filesToClose.isEmpty()) {
+    val tabsToClose = filesWithWindows.mapNotNull { fileWithWindow ->
+      fileWithWindow.second.getComposite(fileWithWindow.first.file)?.let { Pair.create(it, fileWithWindow.second) }
+    }
+    if (tabsToClose.isEmpty()) {
       return true
     }
-    val filesToCheck = filesToClose.mapTo(LinkedHashSet()) { it.first.file }
-    val closableFiles = filterClosableFiles(filesToCheck)
-    if (closableFiles.isEmpty()) {
+    val closableTabs = EditorTabPreCloseCheck.filterClosableTabs(tabsToClose.map { it.first }).toHashSet()
+    if (closableTabs.isEmpty()) {
       return false
     }
-    val closableFilesSet = closableFiles.toHashSet()
 
     openFileSetModificationCount.increment()
     WriteIntentReadAction.run {
-      for (fileWithWindow in filesToClose) {
-        if (fileWithWindow.first.file !in closableFilesSet) {
+      for (tabToClose in tabsToClose) {
+        if (tabToClose.first !in closableTabs) {
           continue
         }
 
-        val window = fileWithWindow.second
-        val currentComposite = window.getComposite(fileWithWindow.first.file)
+        val window = tabToClose.second
+        val currentComposite = window.getComposite(tabToClose.first.file)
         if (currentComposite != null) {
           window.closeFile(file = currentComposite.file, composite = currentComposite)
         }
       }
     }
 
-    // Some requested files may have been rejected by a pre-close check.
-    // Return true only if all requested files were approved for closing.
-    return closableFiles.size == filesToCheck.size
+    // Return true only if each requested tab was approved for closing.
+    return closableTabs.size == tabsToClose.size
   }
 
   @RequiresEdt
@@ -1159,8 +1140,18 @@ open class FileEditorManagerImpl(
         }
       }
       else if (mode == OpenMode.RIGHT_SPLIT) {
-        openInRightSplit(file, options)?.let {
-          return it
+        openInRightSplit(file, options)?.let { composite ->
+          // a new split window opens its composite with no wait
+          if (composite is EditorComposite && options.waitForCompositeOpen) {
+            blockingWaitForCompositeFileOpen(composite)
+            if (composite.providerSequence.none()) {
+              windows.firstOrNull { it.getComposite(composite.file) === composite }?.let {
+                closeFile(window = it, composite = composite, runChecks = false)
+              }
+              return FileEditorComposite.EMPTY
+            }
+          }
+          return composite
         }
       }
     }
@@ -2342,7 +2333,8 @@ open class FileEditorManagerImpl(
   }
 
   override fun loadState(state: Element) {
-    this.state.set(EditorSplitterState(state).takeIf { it.leaf != null || it.splitters != null })
+    val splitterState = EditorSplitterState(state).takeIf { it.leaf != null || it.splitters != null }
+    this.state.set(splitterState?.let { LoadedEditorState(splitterState = it, element = state) })
   }
 
   open fun getComposite(editor: FileEditor): EditorComposite? {
@@ -2764,6 +2756,10 @@ open class FileEditorManagerImpl(
         }
 
         createdComposites.add(composite)
+        if (fileEntry.currentInTab) {
+          // the selected tab replaces a leaf of the startup skeleton, and a later tab starts its own fade-in
+          window.owner.startupSkeletonFadeIn?.let(composite::continueSkeletonFadeIn)
+        }
         composite.preparationVisibleInStatusBar = false
         val isInitializedNow = fileEntry.currentInTab || !isLazyComposite
         if (isInitializedNow) {
@@ -3120,6 +3116,10 @@ private fun reopenVirtualFileInEditor(
 @ApiStatus.Internal
 fun blockingWaitForCompositeFileOpen(composite: EditorComposite) {
   ThreadingAssertions.assertEventDispatchThread()
+  if (composite.availableJob.isCompleted) {
+    composite.initDeferred.complete(Unit)
+    return
+  }
 
   val job = composite.coroutineScope.launch {
     composite.waitForAvailable()
@@ -3334,6 +3334,11 @@ data class TabToOpenOnStartup(
 ) {
   val composite: EditorComposite get() = tab.composite
 }
+
+/**
+ * The saved editor state that [FileEditorManagerImpl.loadState] read, and the element that it read it from.
+ */
+private class LoadedEditorState(val splitterState: EditorSplitterState, val element: Element)
 
 @ApiStatus.Internal
 interface EditorCompositeProvider {

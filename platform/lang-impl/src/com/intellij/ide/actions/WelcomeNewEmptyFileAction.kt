@@ -1,6 +1,7 @@
 // Copyright 2000-2026 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package com.intellij.ide.actions
 
+import com.intellij.diagnostic.rethrowControlFlowException
 import com.intellij.ide.IdeBundle
 import com.intellij.ide.scratch.RootType
 import com.intellij.ide.scratch.ScratchFileCreationHelper
@@ -21,7 +22,11 @@ import com.intellij.openapi.actionSystem.DataKey
 import com.intellij.openapi.actionSystem.impl.FusAwareAction
 import com.intellij.openapi.application.ApplicationBundle
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.command.CommandProcessor
 import com.intellij.openapi.command.undo.UndoUtil
+import com.intellij.openapi.diagnostic.logger
+import com.intellij.openapi.editor.Document
+import com.intellij.openapi.editor.ex.DocumentEx
 import com.intellij.openapi.fileChooser.FileChooserDescriptorFactory
 import com.intellij.openapi.fileChooser.FileChooserFactory
 import com.intellij.openapi.fileChooser.FileSaverDescriptor
@@ -45,14 +50,19 @@ import com.intellij.openapi.util.io.FileUtil
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.findFile
+import com.intellij.openapi.vfs.toNioPathOrNull
 import com.intellij.psi.PsiDocumentManager
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiManager
+import com.intellij.ui.UIBundle
 import com.intellij.util.Consumer
 import com.intellij.util.SystemProperties
 import com.intellij.util.containers.toArray
 import org.jetbrains.annotations.ApiStatus
+import java.io.IOException
 import java.nio.file.Path
+
+private val LOG = logger<WelcomeNewEmptyFileAction>()
 
 /**
  * The extension of the new Home file.
@@ -222,93 +232,150 @@ fun askSaveWelcomeFiles(files: List<VirtualFile>, project: Project): Int {
 /**
  * Copies the Home [files] to a target the user selects, then closes and deletes them.
  * One file gets the save dialog. Several files get a directory chooser and keep their names.
+ * Each dialog starts in [startDirectory], or in the user home.
  * Returns false when the user cancels the dialog. Then nothing changes.
+ * Returns false also when the write of a file fails. That file stays open, and the other files are closed and deleted.
+ * [onSaved] gets the directory that holds the copies, when one file or more is written.
  */
 @ApiStatus.Internal
-fun saveWelcomeFilesOnClose(project: Project, files: List<VirtualFile>): Boolean {
+fun saveWelcomeFilesOnClose(
+  project: Project,
+  files: List<VirtualFile>,
+  startDirectory: Path? = null,
+  onSaved: (directory: Path) -> Unit = {},
+): Boolean {
   val file = files.singleOrNull()
-  return if (file != null) doSaveFileOnExit(project, file) else doSaveFilesOnExit(project, files)
+  return if (file != null) {
+    doSaveFileOnExit(project, file, startDirectory, onSaved)
+  }
+  else {
+    doSaveFilesOnExit(project, files, startDirectory, onSaved)
+  }
 }
 
 /**
  * Shows the save dialog and copies the Home [file] to the target. Then it opens the target and deletes [file].
+ * The dialog starts in [startDirectory], or in the user home.
+ * [openTarget] opens the target in place of an editor of [project]. A caller gives it when another project must show the target.
  * Returns false when the user cancels the dialog. Nothing is copied when [file] is deleted before the copy starts.
+ * When the copy fails, [file] stays open and the target does not open.
  */
 @ApiStatus.Internal
-fun saveWelcomeFileAs(project: Project, file: VirtualFile, closeCurrentTab: Boolean): Boolean {
-  val targetFile = showSaveFileDialog(project, file) ?: return false
+fun saveWelcomeFileAs(
+  project: Project,
+  file: VirtualFile,
+  closeCurrentTab: Boolean,
+  startDirectory: Path? = null,
+  openTarget: ((VirtualFile) -> Unit)? = null,
+): Boolean {
+  val targetFile = showSaveFileDialog(project, file, startDirectory) ?: return false
 
   ApplicationManager.getApplication().invokeLater(
     {
-      ApplicationManager.getApplication().runWriteAction(Runnable {
-        if (!file.isValid) {
-          return@Runnable
-        }
+      if (!file.isValid || writeWelcomeFiles(project, listOf(file)) { targetFile }.isEmpty()) {
+        return@invokeLater
+      }
+      FileDocumentManager.getInstance().getCachedDocument(targetFile)?.let {
+        PsiDocumentManager.getInstance(project).commitDocument(it)
+      }
 
-        val fileDocumentManager = FileDocumentManager.getInstance()
-        writeFile(fileDocumentManager, file, targetFile)
-        fileDocumentManager.getCachedDocument(targetFile)?.let {
-          PsiDocumentManager.getInstance(project).commitDocument(it)
-        }
+      ApplicationManager.getApplication().invokeLater(
+        {
+          val fileEditorManager = FileEditorManager.getInstance(project)
 
-        ApplicationManager.getApplication().invokeLater(
-          {
-            val fileEditorManager = FileEditorManager.getInstance(project)
+          if (closeCurrentTab) {
+            closeAllEditors(fileEditorManager, file)
+          }
+          if (openTarget == null) fileEditorManager.openFile(targetFile) else openTarget(targetFile)
 
-            if (closeCurrentTab) {
-              closeAllEditors(fileEditorManager, file)
-            }
-            fileEditorManager.openFile(targetFile)
+          IdeDocumentHistory.getInstance(project).includeCurrentPlaceAsChangePlace()
 
-            IdeDocumentHistory.getInstance(project).includeCurrentPlaceAsChangePlace()
-
-            deleteWelcomeFile(project, file)
-          }, project.disposed)
-      })
+          deleteWelcomeFile(project, file)
+        }, project.disposed)
     }, project.disposed)
 
   return true
 }
 
-private fun doSaveFileOnExit(project: Project, file: VirtualFile): Boolean {
-  val targetFile = showSaveFileDialog(project, file) ?: return false
+private fun doSaveFileOnExit(project: Project, file: VirtualFile, startDirectory: Path?, onSaved: (directory: Path) -> Unit): Boolean {
+  val targetFile = showSaveFileDialog(project, file, startDirectory) ?: return false
 
-  ApplicationManager.getApplication().runWriteAction(Runnable {
-    writeFile(FileDocumentManager.getInstance(), file, targetFile)
-  })
+  if (writeWelcomeFiles(project, listOf(file)) { targetFile }.isEmpty()) {
+    return false
+  }
+  targetFile.parent?.toNioPathOrNull()?.let(onSaved)
 
   deleteWelcomeFilesOnClose(project, listOf(file))
 
   return true
 }
 
-private fun showSaveFileDialog(project: Project, file: VirtualFile): VirtualFile? {
+private fun showSaveFileDialog(project: Project, file: VirtualFile, startDirectory: Path?): VirtualFile? {
   val descriptor = FileSaverDescriptor(IdeBundle.message("dialog.title.save.as"), IdeBundle.message("label.choose.target.file"))
   file.extension?.let { descriptor.withExtensionFilter(it) }
   val dialog = FileChooserFactory.getInstance().createSaveFileDialog(descriptor, project)
 
-  val fileWrapper = dialog.save(Path.of(SystemProperties.getUserHome()), file.name)
+  val fileWrapper = dialog.save(startDirectory ?: Path.of(SystemProperties.getUserHome()), file.name)
 
   return fileWrapper?.getVirtualFile(true) // DOTO: slowOps
 }
 
-private fun doSaveFilesOnExit(project: Project, files: List<VirtualFile>): Boolean {
+private fun doSaveFilesOnExit(
+  project: Project,
+  files: List<VirtualFile>,
+  startDirectory: Path?,
+  onSaved: (directory: Path) -> Unit,
+): Boolean {
+  val start = startDirectory?.let { VfsUtil.findFile(it, true) } ?: VfsUtil.getUserHomeDir()
   val targetDir = FileChooserFactory.getInstance()
     .createFileChooser(FileChooserDescriptorFactory.singleDir(), project, null)
-    .choose(project, VfsUtil.getUserHomeDir())
+    .choose(project, start)
     .firstOrNull() ?: return false
 
+  val written = writeWelcomeFiles(project, files) { createChildFile(targetDir, it) }
+  if (written.isNotEmpty()) {
+    targetDir.toNioPathOrNull()?.let(onSaved)
+  }
+
+  deleteWelcomeFilesOnClose(project, written)
+
+  return written.size == files.size
+}
+
+/**
+ * Writes each file of the Home [files] to the file that [target] gives for it. One write action holds all the writes.
+ * A write that fails does not stop the next writes.
+ * Returns the files that their targets hold now.
+ * A failure with an exception goes to the log, and one error dialog names all such files.
+ * A file whose target document stays unsaved gets no dialog here, see [writeFile].
+ * The target document of a write that fails keeps no text of the Home file, so a later save of all documents does not write it.
+ */
+private fun writeWelcomeFiles(project: Project, files: List<VirtualFile>, target: (VirtualFile) -> VirtualFile): List<VirtualFile> {
+  val written = ArrayList<VirtualFile>()
+  val failed = ArrayList<VirtualFile>()
   ApplicationManager.getApplication().runWriteAction(Runnable {
     val manager = FileDocumentManager.getInstance()
 
     for (file in files) {
-      writeFile(manager, file, createChildFile(targetDir, file))
+      try {
+        if (writeFile(manager, file, target(file))) {
+          written += file
+        }
+      }
+      catch (e: Exception) {
+        rethrowControlFlowException(e)
+        LOG.warn("Cannot save the Home file ${file.path}", e)
+        failed += file
+      }
     }
   })
 
-  deleteWelcomeFilesOnClose(project, files)
-
-  return true
+  if (failed.isNotEmpty()) {
+    Messages.showErrorDialog(project,
+                             IdeBundle.message("welcome.files.save.error.message", failed.joinToString("<br>") { it.name }),
+                             UIBundle.message("cannot.save.files.dialog.title"))
+  }
+  return written
 }
 
 private fun createChildFile(targetDir: VirtualFile, file: VirtualFile): VirtualFile {
@@ -335,23 +402,104 @@ private fun createChildFile(targetDir: VirtualFile, name: String, extensionWithD
   }
 }
 
-private fun writeFile(manager: FileDocumentManager, file: VirtualFile, targetFile: VirtualFile) {
-  val source = manager.getDocument(file)!!
-  val target = manager.getDocument(targetFile)
+/**
+ * Writes the content of the Home [file] to [targetFile].
+ * The text of the document of [file] goes to the document of [targetFile], and that document is saved.
+ * Three cases copy the file on disk instead, see [copyFile]:
+ * - [file] has no document.
+ * - The document of [file] is a preview of a large file.
+ * - [targetFile] has no writable document. A binary file format is an example.
+ *
+ * Returns false when the document of [targetFile] stays unsaved. For an I/O error of that save, the platform shows its own dialog.
+ * After a save that fails, also with an exception, the document of [targetFile] gets back the text from before the write.
+ * Throws an [IOException] when the copy on disk fails.
+ */
+@Throws(IOException::class)
+private fun writeFile(manager: FileDocumentManager, file: VirtualFile, targetFile: VirtualFile): Boolean {
+  val source = manager.getDocument(file)
+  if (source == null || manager.isPartialPreviewOfALargeFile(source)) {
+    // The copy needs no document of the target, so it does not load one.
+    copyFile(manager, file, source, targetFile, manager.getCachedDocument(targetFile))
+    return true
+  }
 
+  val target = manager.getDocument(targetFile)
   if (target == null || !target.isWritable) {
-    // binary file format
-    FileUtil.copy(file.toNioPath().toFile(), targetFile.toNioPath().toFile())
+    copyFile(manager, file, source, targetFile, target)
   }
   else {
     targetFile.refresh(false, false)
-    target.setText(source.charsSequence)
-    manager.saveDocument(target)
+    val wasUnsaved = manager.isDocumentUnsaved(target)
+    val previousText = target.immutableCharSequence
+    val previousStamp = target.modificationStamp
+    var saved = false
+    try {
+      target.setText(source.charsSequence)
+      manager.saveDocument(target)
+      saved = !manager.isDocumentUnsaved(target)
+    }
+    finally {
+      if (!saved) {
+        restoreTarget(manager, targetFile, target, previousText, previousStamp, wasUnsaved)
+      }
+    }
+    if (!saved) {
+      return false
+    }
 
     NonProjectFileWritingAccessProvider.allowWriting(listOf(targetFile))
 
-    val locatedProject = TrustedProjectsLocator.locateProject(targetFile.fileSystem.getNioPath(targetFile) ?: return, null)
+    val locatedProject = TrustedProjectsLocator.locateProject(targetFile.fileSystem.getNioPath(targetFile) ?: return true, null)
     TrustedProjects.setProjectTrusted(locatedProject, true)
+  }
+  return true
+}
+
+/**
+ * Puts [text] and [stamp] back into [target], the document of [targetFile], after a save of [target] that failed.
+ * With [wasUnsaved], the document stays unsaved, as it was before the save. Without it, the document has no unsaved text again.
+ * A failure goes to the log, so the exception of the save stays the one that the caller gets.
+ */
+private fun restoreTarget(
+  manager: FileDocumentManager,
+  targetFile: VirtualFile,
+  target: Document,
+  text: CharSequence,
+  stamp: Long,
+  wasUnsaved: Boolean,
+) {
+  try {
+    CommandProcessor.getInstance().executeCommand(null, { (target as DocumentEx).replaceText(text, stamp) }, "", null)
+    if (!wasUnsaved) {
+      // The text and the stamp equal the file again, so the save writes nothing.
+      manager.saveDocument(target)
+    }
+  }
+  catch (e: Exception) {
+    rethrowControlFlowException(e)
+    LOG.warn("Cannot put back the text of the document of ${targetFile.path}", e)
+  }
+}
+
+/**
+ * Copies the Home [file] on disk to [targetFile].
+ * [source] is the document of [file], and [target] is the document of [targetFile]. Each is `null` when the file has none.
+ * The unsaved text of [source] goes to disk first. The unsaved text of [target] is lost: the user replaces that file.
+ */
+@Throws(IOException::class)
+private fun copyFile(manager: FileDocumentManager, file: VirtualFile, source: Document?, targetFile: VirtualFile, target: Document?) {
+  if (source != null) {
+    manager.saveDocument(source)
+    if (manager.isDocumentUnsaved(source)) {
+      throw IOException("Cannot write the text of ${file.path} to disk before its copy to ${targetFile.path}")
+    }
+  }
+  FileUtil.copy(file.toNioPath().toFile(), targetFile.toNioPath().toFile())
+  // The copy does not go through the VFS.
+  VfsUtil.markDirtyAndRefresh(false, false, false, targetFile)
+  // The refresh reloads only a document with no unsaved text.
+  if (target != null && manager.isDocumentUnsaved(target)) {
+    manager.reloadFromDisk(target)
   }
 }
 
@@ -365,6 +513,16 @@ private fun closeAllEditors(fileEditorManager: FileEditorManager, file: VirtualF
   else {
     fileEditorManager.closeFile(file)
   }
+}
+
+/**
+ * The count of the editor tabs of this file in [project], over each editor area, also of a detached window.
+ * An editor manager with no windows has one tab for an open file.
+ */
+@ApiStatus.Internal
+fun VirtualFile.editorTabCount(project: Project): Int {
+  val manager = FileEditorManager.getInstance(project)
+  return if (manager is FileEditorManagerImpl) manager.getAllComposites(this).size else if (manager.isFileOpen(this)) 1 else 0
 }
 
 /**

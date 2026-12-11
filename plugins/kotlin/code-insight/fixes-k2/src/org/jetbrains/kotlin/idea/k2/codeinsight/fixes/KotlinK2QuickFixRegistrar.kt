@@ -167,6 +167,7 @@ class KotlinK2QuickFixRegistrar : KotlinQuickFixRegistrar() {
         registerFactory(AddJvmInlineAnnotationFixFactory.addJvmInlineAnnotationFixFactory)
         registerFactory(AddInlineModifierToValueClassFixFactories.inlineValueClassWithoutExplicitInlineErrorFactory)
         registerFactory(AddInlineModifierToValueClassFixFactories.inlineValueClassWithoutExplicitInlineWarningFactory)
+        registerFactory(RemoveRedundantJvmInlineAnnotationFixFactory.redundantJvmInline)
         registerFactory(RemoveNoConstructorFixFactory.removeNoConstructorFixFactory)
         registerFactory(ArgumentTypeMismatchFactory.addArrayOfTypeFixFactory)
         registerFactory(ArgumentTypeMismatchFactory.wrapWithArrayLiteralFixFactory)
@@ -757,6 +758,7 @@ class KotlinK2QuickFixRegistrar : KotlinQuickFixRegistrar() {
         registerFactory(OptInFixFactories.optInToInheritanceErrorFactory)
         registerFactory(OptInFixFactories.optInOverrideFactory)
         registerFactory(OptInFixFactories.optInOverrideErrorFactory)
+        registerFactory(MergeRepeatedAnnotationFixFactory.repeatedAnnotation)
     }
 
     private val multiplatform = KtQuickFixesListBuilder.registerPsiQuickFix {

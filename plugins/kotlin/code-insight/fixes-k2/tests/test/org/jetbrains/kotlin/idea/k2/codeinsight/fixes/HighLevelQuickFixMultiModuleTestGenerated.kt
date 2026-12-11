@@ -983,6 +983,12 @@ abstract class HighLevelQuickFixMultiModuleTestGenerated {
         }
 
         @Test
+        @TestMetadata("inlineClassWithJvmOnlyType")
+        fun testInlineClassWithJvmOnlyType() {
+            runTest("../../../idea/tests/testData/multiModuleQuickFix/createExpect/inlineClassWithJvmOnlyType/")
+        }
+
+        @Test
         @TestMetadata("innerClassWithTypeParam")
         fun testInnerClassWithTypeParam() {
             runTest("../../../idea/tests/testData/multiModuleQuickFix/createExpect/innerClassWithTypeParam/")
@@ -1016,6 +1022,12 @@ abstract class HighLevelQuickFixMultiModuleTestGenerated {
         @TestMetadata("internalFunction")
         fun testInternalFunction() {
             runTest("../../../idea/tests/testData/multiModuleQuickFix/createExpect/internalFunction/")
+        }
+
+        @Test
+        @TestMetadata("jvmInlineValueClassWithJvmOnlyType")
+        fun testJvmInlineValueClassWithJvmOnlyType() {
+            runTest("../../../idea/tests/testData/multiModuleQuickFix/createExpect/jvmInlineValueClassWithJvmOnlyType/")
         }
 
         @Test
@@ -1130,6 +1142,12 @@ abstract class HighLevelQuickFixMultiModuleTestGenerated {
         @TestMetadata("typeAlias")
         fun testTypeAlias() {
             runTest("../../../idea/tests/testData/multiModuleQuickFix/createExpect/typeAlias/")
+        }
+
+        @Test
+        @TestMetadata("valueClassWithJvmOnlyType")
+        fun testValueClassWithJvmOnlyType() {
+            runTest("../../../idea/tests/testData/multiModuleQuickFix/createExpect/valueClassWithJvmOnlyType/")
         }
 
         @Test
@@ -1830,6 +1848,53 @@ abstract class HighLevelQuickFixMultiModuleTestGenerated {
         @TestMetadata("expectTopLevelProperty")
         fun testExpectTopLevelProperty() {
             runTest("../../../idea/tests/testData/multiModuleQuickFix/redundantNullableReturnType/expectTopLevelProperty/")
+        }
+    }
+
+    @TestApplication
+    @TestDataPath("\$PROJECT_ROOT/community/plugins/kotlin/code-insight/fixes-k2/tests")
+    @TestMetadata("../../../idea/tests/testData/multiModuleQuickFix/willBecomeValue")
+    class WillBecomeValue : AbstractHighLevelQuickFixMultiModuleTest() {
+        @Test
+        @TestMetadata("actualClass")
+        fun testActualClass() {
+            runTest("../../../idea/tests/testData/multiModuleQuickFix/willBecomeValue/actualClass/")
+        }
+
+        @Test
+        @TestMetadata("actualTypealias")
+        fun testActualTypealias() {
+            runTest("../../../idea/tests/testData/multiModuleQuickFix/willBecomeValue/actualTypealias/")
+        }
+
+        @Test
+        @TestMetadata("actualTypealiasHierarchy")
+        fun testActualTypealiasHierarchy() {
+            runTest("../../../idea/tests/testData/multiModuleQuickFix/willBecomeValue/actualTypealiasHierarchy/")
+        }
+
+        @Test
+        @TestMetadata("actualTypealiasToLibraryClass")
+        fun testActualTypealiasToLibraryClass() {
+            runTest("../../../idea/tests/testData/multiModuleQuickFix/willBecomeValue/actualTypealiasToLibraryClass/")
+        }
+
+        @Test
+        @TestMetadata("actualTypealiasToOpenClass")
+        fun testActualTypealiasToOpenClass() {
+            runTest("../../../idea/tests/testData/multiModuleQuickFix/willBecomeValue/actualTypealiasToOpenClass/")
+        }
+
+        @Test
+        @TestMetadata("convertActualTypealias")
+        fun testConvertActualTypealias() {
+            runTest("../../../idea/tests/testData/multiModuleQuickFix/willBecomeValue/convertActualTypealias/")
+        }
+
+        @Test
+        @TestMetadata("convertActualTypealiasToLibraryClass")
+        fun testConvertActualTypealiasToLibraryClass() {
+            runTest("../../../idea/tests/testData/multiModuleQuickFix/willBecomeValue/convertActualTypealiasToLibraryClass/")
         }
     }
 }
