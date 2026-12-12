@@ -1,4 +1,4 @@
-// Copyright 2000-2024 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
+// Copyright 2000-2026 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package com.intellij.openapi.updateSettings.impl;
 
 import com.intellij.ide.plugins.PluginManagementPolicy;
@@ -39,9 +39,7 @@ public class UpdateSettings implements PersistentStateComponentWithModificationT
     return myState.getLastBuildChecked();
   }
 
-  /**
-   * @see RepositoryHelper#getCustomPluginRepositoryHosts()
-   */
+  /// @see RepositoryHelper#getCustomPluginRepositoryHosts()
   public @NotNull List<String> getStoredPluginHosts() {
     return myState.getPluginHosts();
   }
@@ -54,14 +52,10 @@ public class UpdateSettings implements PersistentStateComponentWithModificationT
     myState.setCheckNeeded(value);
   }
 
-  /**
-   * Usages must also honor {@link PluginManagementPolicy#isPluginAutoUpdateAllowed()}
-   */
+  /// Usages must also honor [PluginManagementPolicy#isPluginAutoUpdateAllowed()]
   public boolean isPluginsAutoUpdateEnabled() { return myState.isPluginsAutoUpdateEnabled(); }
 
-  /**
-   * Usages must also honor {@link PluginManagementPolicy#isPluginAutoUpdateAllowed()}
-   */
+  /// Usages must also honor [PluginManagementPolicy#isPluginAutoUpdateAllowed()]
   public void setPluginsAutoUpdateEnabled(boolean value) { myState.setPluginsAutoUpdateEnabled(value); }
 
   public boolean isPluginsCheckNeeded() {
@@ -108,19 +102,21 @@ public class UpdateSettings implements PersistentStateComponentWithModificationT
   }
 
   public @NotNull ChannelStatus getSelectedActiveChannel() {
-    var tweaker = UpdateStrategyCustomization.getInstance();
     var current = getSelectedChannelStatus();
-    return tweaker.isChannelActive(current)
-           ? current
-           : getActiveChannels().stream().filter(ch -> ch.compareTo(current) > 0).findFirst().orElse(ChannelStatus.RELEASE);
+    return (
+      UpdateStrategyCustomization.getInstance().isChannelActive(current)
+      ? current
+      : getActiveChannels().stream().filter(ch -> ch.compareTo(current) > 0).findFirst().orElse(ChannelStatus.RELEASE)
+    );
   }
 
-  /** @deprecated same as {@link #getStoredPluginHosts()} */
+  /// @deprecated same as [#getStoredPluginHosts()]
   @Deprecated(forRemoval = true)
   public @NotNull List<String> getPluginHosts() {
     return getStoredPluginHosts();
   }
 
+  @SuppressWarnings("unused")
   public void forceCheckForUpdateAfterRestart() {
     myState.setLastTimeChecked(0);
   }

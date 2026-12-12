@@ -14,6 +14,8 @@ import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.FileEditorManagerEvent
 import com.intellij.openapi.fileEditor.FileEditorManagerListener
 import com.intellij.openapi.fileEditor.ex.FileEditorManagerEx
+import com.intellij.openapi.fileEditor.impl.FileEditorManagerImpl
+import com.intellij.openapi.fileEditor.workspace.WorkspaceFileEditorManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.project.displayUrlRelativeToProject
 import com.intellij.openapi.util.CheckedDisposable
@@ -27,6 +29,7 @@ import com.intellij.openapi.wm.impl.FrameTitleBuilder
 import com.intellij.openapi.wm.impl.PlatformFrameTitleBuilder
 import com.intellij.openapi.wm.impl.TitleInfoProvider.Companion.getProviders
 import com.intellij.openapi.wm.impl.customFrameDecorations.header.CustomHeader
+import com.intellij.openapi.workspace.workspace
 import com.intellij.platform.ide.CoreUiCoroutineScopeHolder
 import com.intellij.ui.AncestorListenerAdapter
 import com.intellij.util.ui.JBUI
@@ -236,7 +239,7 @@ internal open class SelectedEditorFilePath(frame: JFrame) {
     components = shrinkingPaths
     updateTitlePaths()
 
-    busConnection.subscribe(FileEditorManagerListener.FILE_EDITOR_MANAGER, object : FileEditorManagerListener {
+    project.workspace.messageBus.connect(disposable).subscribe(FileEditorManagerListener.WORKSPACE_FILE_EDITOR_MANAGER, object : FileEditorManagerListener {
       override fun fileOpened(source: FileEditorManager, file: VirtualFile) {
         schedulePathUpdate()
       }
@@ -303,7 +306,9 @@ internal open class SelectedEditorFilePath(frame: JFrame) {
 
     val fileEditorManager = FileEditorManager.getInstance(project)
     val file = withContext(Dispatchers.EDT) {
-      val file = (fileEditorManager as? FileEditorManagerEx)?.getSplittersFor(view)?.currentFile ?: fileEditorManager?.selectedEditor?.file
+      val workspaceManager = if (fileEditorManager is FileEditorManagerImpl) WorkspaceFileEditorManager.getInstance(project) else null
+      val splitters = workspaceManager?.getSplittersFor(view)
+      val file = splitters?.currentFile ?: fileEditorManager?.selectedEditor?.file
       if (file == null) {
         classTitle.classPath = ""
         classTitle.longText = ""

@@ -3,6 +3,7 @@ package com.intellij.python.processOutput.common
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.util.NlsContexts
 import com.intellij.openapi.util.NlsSafe
+import com.intellij.platform.project.ProjectId
 import com.intellij.platform.rpc.topics.ApplicationRemoteTopic
 import com.intellij.platform.rpc.topics.ApplicationRemoteTopicListener
 import com.intellij.platform.rpc.topics.sendToClient
@@ -97,6 +98,8 @@ data class ExecErrorDto(
   val reason: ExecErrorReasonDto,
   val loggedProcessId: ProcessId? = null,
   val additionalMessageToUser: @NlsContexts.DialogTitle String? = null,
+  /** The project that shows the error, or `null` when the sender knows none, see [isOf]. */
+  val projectId: ProjectId? = null,
 )
 
 @ApiStatus.Internal
@@ -127,8 +130,9 @@ sealed interface ProcessOutputEventDto {
   @Serializable
   data class ExecError(val execErrorDto: ExecErrorDto) : ProcessOutputEventDto
 
+  /** Opens the tool window of the project [projectId] and selects the process of the trace [uuid]. */
   @Serializable
-  data class OpenToolWindowByTraceUuid(val uuid: TraceContextUuid, val openIfNotFound: Boolean) : ProcessOutputEventDto
+  data class OpenToolWindowByTraceUuid(val uuid: TraceContextUuid, val projectId: ProjectId, val openIfNotFound: Boolean) : ProcessOutputEventDto
 }
 
 private val PROCESS_OUTPUT_TOPIC: ApplicationRemoteTopic<ProcessOutputEventDto> =
@@ -140,8 +144,8 @@ interface ProcessOutputTopicSender {
   fun sendNewOutputLineEvent(processId: ProcessId, outputLine: OutputLineDto)
   fun sendProcessExitEvent(processId: ProcessId, exitedAt: Instant, exitValue: Int)
   fun sendExecErrorEvent(execErrorDto: ExecErrorDto)
-  fun sendOpenToolWindowByTraceUuidEvent(uuid: UUID, openIfNotFound: Boolean = false)
-  fun sendOpenToolWindowByTraceUuidEvent(uuid: String, openIfNotFound: Boolean = false)
+  fun sendOpenToolWindowByTraceUuidEvent(uuid: UUID, projectId: ProjectId, openIfNotFound: Boolean = false)
+  fun sendOpenToolWindowByTraceUuidEvent(uuid: String, projectId: ProjectId, openIfNotFound: Boolean = false)
 }
 
 @ApiStatus.Internal
@@ -162,14 +166,15 @@ object ProcessOutputTopic : ProcessOutputTopicSender {
     PROCESS_OUTPUT_TOPIC.sendToClient(ProcessOutputEventDto.ExecError(execErrorDto))
   }
 
-  override fun sendOpenToolWindowByTraceUuidEvent(uuid: UUID, openIfNotFound: Boolean) {
-    sendOpenToolWindowByTraceUuidEvent(uuid.toString(), openIfNotFound)
+  override fun sendOpenToolWindowByTraceUuidEvent(uuid: UUID, projectId: ProjectId, openIfNotFound: Boolean) {
+    sendOpenToolWindowByTraceUuidEvent(uuid.toString(), projectId, openIfNotFound)
   }
 
-  override fun sendOpenToolWindowByTraceUuidEvent(uuid: String, openIfNotFound: Boolean) {
+  override fun sendOpenToolWindowByTraceUuidEvent(uuid: String, projectId: ProjectId, openIfNotFound: Boolean) {
     PROCESS_OUTPUT_TOPIC.sendToClient(
       ProcessOutputEventDto.OpenToolWindowByTraceUuid(
         TraceContextUuid(uuid),
+        projectId,
         openIfNotFound,
       )
     )

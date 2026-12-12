@@ -19,10 +19,12 @@ import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.FileEditorManagerEvent
 import com.intellij.openapi.fileEditor.FileEditorManagerListener
+import com.intellij.openapi.fileEditor.FileEditorManagerListener.WORKSPACE_FILE_EDITOR_MANAGER
 import com.intellij.openapi.fileEditor.TextEditor
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.ThrowableComputable
 import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.openapi.workspace.workspace
 import com.intellij.util.SingleAlarm
 import com.intellij.util.concurrency.AppExecutorUtil
 import com.intellij.util.concurrency.ThreadingAssertions
@@ -52,6 +54,8 @@ open class HighlightingPanel(project: Project, state: ProblemsViewState) // open
     tree.showsRootHandles = false
     project.messageBus.connect(this)
       .subscribe(FileEditorManagerListener.FILE_EDITOR_MANAGER, this)
+    project.workspace.messageBus.connect(this)
+      .subscribe(WORKSPACE_FILE_EDITOR_MANAGER, this)
     ApplicationManager.getApplication().messageBus.connect(this)
       .subscribe(PowerSaveMode.TOPIC, this)
   }

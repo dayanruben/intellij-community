@@ -280,11 +280,11 @@ The generator publishes the suite facts that the controller reads, as
   An iteration which leaves no report stops the run, and the reply names each later lane as not run.
   [@test] ../crates/avl-vm/src/daemon/command/tests.rs
 
-- `shard`, `flake` and `bt.cmd` run one lane, so they refuse an answer of two lanes as
+- `shard` and `flake` run one lane, so they refuse an answer of two lanes as
   `affected_lanes_ambiguous`. The refusal names the lanes and the number of suites of each lane. It orders
   the lanes as the controller declares them, and it recommends no lane.
   [@test] ../crates/avl-vm/src/lane/affected/tests.rs
-  [@test] ../../bt/crates/bt-core/src/suites/tests.rs
+  [@test] ../crates/avl-affected/src/suites/tests.rs
 
 - The answer says when every reached suite came from a `module:` endpoint. Such an answer covers whole
   modules, so a flow tag on the path narrows it.
@@ -297,26 +297,25 @@ The generator publishes the suite facts that the controller reads, as
 
 - A flow id selects every generated suite whose scenarios tell or walk that flow. It also selects every suite
   whose story flows implement that flow. A suite id selects that one suite, generated or authored. `vm.cmd run`
-  and `bt.cmd` accept both.
-  [@test] ../../bt/crates/bt-core/src/suites/tests.rs
-  [@test] ../../bt/crates/bt-core/src/selector/tests/kinds.rs
+  accepts both.
+  [@test] ../crates/avl-affected/src/suites/tests.rs
   [@test] ../crates/avl-vm/src/daemon/run/tests.rs
 
 - A flow or a suite selector makes the selection that `run --changed` makes, one lane or several.
-  [@test] ../../bt/crates/bt-core/src/suites/tests.rs
+  [@test] ../crates/avl-affected/src/suites/tests.rs
   [@test] ../crates/avl-vm/src/lane/affected/tests.rs
 
-- The lane table names the document lane of each explicit-only lane, `UI_PERF` for `ui-perf`. A changed path, a flow
+- The suite catalog table names the document lane of each explicit-only lane, `UI_PERF` for `ui-perf`. A changed path, a flow
   and a suite id never reach a suite of such a lane. A suite id of one is refused as `explicit_only_lane`, and the
   refusal names `--lane <lane>`. The table refuses a lane that states both a catalog lane and a document lane.
-  [@test] ../../bt/crates/bt-core/src/suites/tests.rs (`no_flow_or_suite_id_reaches_a_suite_of_an_explicit_only_lane`)
-  [@test] ../../bt/crates/bt-core/src/lanes/tests.rs (`the_parser_refuses_a_document_lane_that_contradicts_its_lane`)
+  [@test] ../crates/avl-affected/src/suites/tests.rs (`no_flow_or_suite_id_reaches_a_suite_of_an_explicit_only_lane`)
+  [@test] ../crates/avl-affected/src/catalog_table/tests.rs (`the_parser_refuses_a_suite_lane_that_contradicts_its_lane`)
   [@test] ../crates/avl-affected/src/affected/tests.rs (`a_harness_path_reaches_no_suite_of_an_explicit_only_lane`)
 
 - An unknown flow id or suite id is refused as `usage`, and the refusal names the nearest known ids. A story
   flow which no generated suite tests is refused as `no_affected_suite`, with the reason "no e2e suite tests
   this flow". The two refusals come before a build and before a lease.
-  [@test] ../../bt/crates/bt-core/src/suites/tests.rs
+  [@test] ../crates/avl-affected/src/suites/tests.rs
   [@test] ../crates/avl-vm/src/daemon/run/tests.rs
   [@test] ../crates/avl-vm/src/daemon/command/tests.rs
 
@@ -2178,12 +2177,14 @@ The run slot of a worker holds the `lane-daemon` verb of the installed guest age
   recycles the IDE. The decision of a run recycles it too. It does so for an IDE that exited or does not answer, and
   for a change of the context plugins. It also does so for a failed reload, after a bare suite and after the suites of
   a variant. While no IDE runs,
-  the daemon removes the components `FileEditorManager` and `DockManager` from each product workspace file of the
-  context, `config/workspace/*.xml`. The platform reopens the tabs of a project from these two components. Every other
+  the daemon removes the components `FileEditorManager`, `DockManager`, `WorkspaceFileEditorManager` and
+  `WorkspaceDockManager` from each product workspace file of the context, `config/workspace/*.xml`. The platform
+  reopens the tabs of a project from these components. A file of an older build holds the first two names. Every other
   component stays, and a file that does not parse goes as a whole. A `restart-ide` keeps the tabs, because its
   scenario tests what a restart restores. A fresh context and a bare context hold no such file.
   [@test] ../crates/avl-guest/src/lane/context/editors/tests.rs (`the_clear_removes_the_restored_tabs_and_keeps_every_other_component`)
   [@test] ../crates/avl-guest/src/lane/context/editors/tests.rs (`a_file_with_a_component_that_does_not_close_goes_as_a_whole`)
+  [@test] ../crates/avl-guest/src/lane/context/editors/tests.rs (`the_clear_removes_the_workspace_components_and_the_old_ones`)
   [@test] ../crates/avl-guest/src/lane/ide/tests.rs (`a_recycle_removes_the_restored_tabs_and_a_restart_keeps_them`)
 
 - A bare IDE keeps the plugin set of the product, as the IDE of a user does. So it disables no plugin of the lane

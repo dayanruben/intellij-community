@@ -48,6 +48,7 @@ import com.jetbrains.python.psi.PyCallExpression.PyArgumentsMapping
 import com.jetbrains.python.psi.PyCallable
 import com.jetbrains.python.psi.PyClass
 import com.jetbrains.python.psi.PyComprehensionElement
+import com.jetbrains.python.psi.PyDecorator
 import com.jetbrains.python.psi.PyDictLiteralExpression
 import com.jetbrains.python.psi.PyDisjointBaseUtil.areDisjoint
 import com.jetbrains.python.psi.PyDoubleStarExpression
@@ -57,6 +58,7 @@ import com.jetbrains.python.psi.PyExpression
 import com.jetbrains.python.psi.PyForStatement
 import com.jetbrains.python.psi.PyFunction
 import com.jetbrains.python.psi.PyKeywordArgument
+import com.jetbrains.python.psi.PyKnownDecoratorUtil
 import com.jetbrains.python.psi.PyLambdaExpression
 import com.jetbrains.python.psi.PyListLiteralExpression
 import com.jetbrains.python.psi.PyNamedParameter
@@ -87,6 +89,7 @@ import com.jetbrains.python.psi.impl.PyCallExpressionHelper
 import com.jetbrains.python.psi.impl.PyCallExpressionHelper.analyzeArguments
 import com.jetbrains.python.psi.impl.PyCallExpressionHelper.knownFixedTupleLength
 import com.jetbrains.python.psi.impl.PyCallExpressionHelper.mapArguments
+import com.jetbrains.python.psi.impl.PyNamedParameterImpl
 import com.jetbrains.python.psi.impl.PyPsiUtils
 import com.jetbrains.python.psi.impl.PyPsiUtils.flattenParens
 import com.jetbrains.python.psi.impl.PyReferenceExpressionImpl
@@ -100,6 +103,7 @@ import com.jetbrains.python.psi.types.PyABCUtil.isSubtype
 import com.jetbrains.python.psi.types.PyAnyType
 import com.jetbrains.python.psi.types.PyCallableArgument
 import com.jetbrains.python.psi.types.PyCallableParameter
+import com.jetbrains.python.psi.types.PyCallableParameterImpl
 import com.jetbrains.python.psi.types.PyCallableParameterListType
 import com.jetbrains.python.psi.types.PyCallableType
 import com.jetbrains.python.psi.types.PyClassLikeType
@@ -108,6 +112,7 @@ import com.jetbrains.python.psi.types.PyClassTypeImpl
 import com.jetbrains.python.psi.types.PyCollectionTypeImpl
 import com.jetbrains.python.psi.types.PyConcatenateType
 import com.jetbrains.python.psi.types.PyDescriptorTypeUtil.getExpectedValueTypeForDunderSet
+import com.jetbrains.python.psi.types.PyFunctionTypeImpl
 import com.jetbrains.python.psi.types.PyLiteralType.Companion.promoteToLiteral
 import com.jetbrains.python.psi.types.PyLiteralType.Companion.upcastLiteralToClass
 import com.jetbrains.python.psi.types.PyNarrowedType
@@ -116,6 +121,7 @@ import com.jetbrains.python.psi.types.PyParamSpecType
 import com.jetbrains.python.psi.types.PyPositionalVariadicType
 import com.jetbrains.python.psi.types.PySelfType
 import com.jetbrains.python.psi.types.PySentinelType
+import com.jetbrains.python.psi.types.PyStructuralType
 import com.jetbrains.python.psi.types.PyTupleType
 import com.jetbrains.python.psi.types.PyType
 import com.jetbrains.python.psi.types.PyTypeChecker
@@ -124,6 +130,7 @@ import com.jetbrains.python.psi.types.PyTypeChecker.containsAny
 import com.jetbrains.python.psi.types.PyTypeChecker.explainMismatch
 import com.jetbrains.python.psi.types.PyTypeChecker.getTargetTypeFromTupleAssignment
 import com.jetbrains.python.psi.types.PyTypeChecker.hasGenerics
+import com.jetbrains.python.psi.types.PyTypeChecker.collectGenerics
 import com.jetbrains.python.psi.types.PyTypeChecker.isUnknown
 import com.jetbrains.python.psi.types.PyTypeChecker.match
 import com.jetbrains.python.psi.types.PyTypeChecker.substitute
@@ -154,6 +161,7 @@ import com.jetbrains.python.psi.types.isAnyOrUnknown
 import com.jetbrains.python.psi.types.isNoneType
 import com.jetbrains.python.psi.types.isObject
 import com.jetbrains.python.psi.types.isUnknown
+import com.jetbrains.python.psi.types.PyCallableParameterListTypeImpl
 import com.jetbrains.python.pyi.PyiUtil.isOverload
 import org.jetbrains.annotations.PropertyKey
 import kotlin.math.min
@@ -206,6 +214,9 @@ open class PyTypeCheckerInspection : PyInspection() {
     private val typedDictProblemReporter = TypedDictProblemReporter()
 
     private val inheritedReturnStatementTypes = HashMap<PyFunction, Ref<PyType?>>()
+
+    /** The type of the function that each checked decorator receives. See [checkDecoratorApplications]. */
+    private val decoratorArgumentTypes = HashMap<PyDecorator, PyType?>()
 
     // TODO: Visit decorators with arguments
     override fun visitPyCallExpression(node: PyCallExpression) {
@@ -283,7 +294,8 @@ open class PyTypeCheckerInspection : PyInspection() {
 
     override fun visitPySubscriptionExpression(node: PySubscriptionExpression) {
       val operandType = myTypeEvalContext.getType(node.operand)
-      if (operandType is PyTupleType && !operandType.isHomogeneous) {
+      if (operandType is PyTupleType && !operandType.isHomogeneous &&
+          operandType.asUnpackedTupleType().elementTypes.none { it is PyPositionalVariadicType }) {
         val indexExpression = node.indexExpression
         for (index in PySubscriptionExpressionImpl.getIndexExpressionPossibleValues(
           indexExpression,
@@ -716,9 +728,11 @@ open class PyTypeCheckerInspection : PyInspection() {
 
       val actual = myTypeEvalContext.getType(assignedValue)
 
-      if (expected is PySentinelType) {
-        if (actual.isObject) return
+      val createsSentinel = expected is PySentinelType && when (expected.origin) {
+        PySentinelType.Origin.OBJECT_CALL -> actual.isObject
+        PySentinelType.Origin.SENTINEL_CALL -> expected == PySentinelType.fromSentinelCall(node, myTypeEvalContext)
       }
+      if (createsSentinel) return
 
       if (!matchesExpectedType(expected, actual, assignedValue, null)) {
         // `tryPromotingType` may preserve element literals in a collection value (e.g. `list[Literal[1]]`),
@@ -812,7 +826,7 @@ open class PyTypeCheckerInspection : PyInspection() {
     ): Boolean {
       // Answer this before substituting the types: a non-creational expression can only end in `false`.
       val isCreational = expExpr is PySequenceExpression
-                         || expExpr is PyCallExpression && expExpr.callee !is PySubscriptionExpression
+                         || expExpr is PyCallExpression && expExpr !is PyDecorator && expExpr.callee !is PySubscriptionExpression
                          || expExpr is PyParenthesizedExpression && expExpr.containedExpression is PyTupleExpression
       if (!isCreational) return false
 
@@ -1057,6 +1071,8 @@ open class PyTypeCheckerInspection : PyInspection() {
     }
 
     override fun visitPyFunction(node: PyFunction) {
+      checkDecoratorApplications(node)
+
       if (hasExplicitType(node)) {
         val annotation = node.annotation
         val expected: PyType? = getExpectedReturnStatementType(node, myTypeEvalContext)
@@ -1131,7 +1147,7 @@ open class PyTypeCheckerInspection : PyInspection() {
       val expected = expectedRef.get()
       val actual = myTypeEvalContext.getType(defaultValue)
 
-      if (actual is PySentinelType) return
+      if (actual is PySentinelType && actual.origin == PySentinelType.Origin.OBJECT_CALL) return
 
       if (!matchesExpectedType(expected, actual, defaultValue, null)) {
         val promotedType = tryPromotingType(defaultValue, expected)
@@ -1221,29 +1237,8 @@ open class PyTypeCheckerInspection : PyInspection() {
           }
         }
 
-        val calleeTypeComponents = PyCallExpressionHelper
-          .getCalleeType(callee, resolveContext)
-          .compositeComponents
-
-        val argumentMappingsPerCallee: List<List<PyArgumentsMapping>> = calleeTypeComponents
-          .mapNotNull { componentType ->
-            val callableItems = getCallableItems(componentType)
-            if (callableItems.isEmpty()) return@mapNotNull null
-
-            callableItems.map { callable ->
-              mapArguments(callSite, callable, myTypeEvalContext)
-            }
-          }
-
-        // Calling a value of a union type is valid only if *every* member is callable and accepts the arguments
-        // (a member that is not callable at all is reported by PyCallingNonCallableInspection). This differs from an
-        // overloaded callable (a `PyOverloadType`, not a `PyUnionType`), for which matching *any* overload is enough.
-        // An intersection callee needs the overload-set rule, not this one, which PY-90282 tracks.
-        for (mappings in argumentMappingsPerCallee) {
-          if (reportArgumentTypeMismatch(callSite, mappings)) {
-            return
-          }
-        }
+        reportCalleeArgumentTypeMismatch(callSite, PyCallExpressionHelper.getCalleeType(callee, resolveContext),
+                                         callSite.arguments.asList())
       }
       else if (callSite is PyQualifiedElement) {
         val resolvedOperators = PyCallExpressionHelper.multiResolveOperator(callSite, resolveContext)
@@ -1258,6 +1253,108 @@ open class PyTypeCheckerInspection : PyInspection() {
         reportArgumentTypeMismatch(callSite, mapArguments(callSite, resolveContext))
       }
     }
+
+    private fun reportCalleeArgumentTypeMismatch(callSite: PyElement, calleeType: PyType?, arguments: List<PyExpression>) {
+      // A value of an unsafe union is callable with the arguments that one of its members accepts, as an overloaded callable.
+      if (calleeType is PyUnsafeUnionType) {
+        // The members of `LiteralString | str` share the overloads of `str`, but `list[int] | list[str]` methods take other types.
+        val mappings = calleeType.compositeComponents
+          .flatMap { componentType -> getCallableItems(componentType) }
+          .map { callable -> mapArguments(callSite, arguments, callable, myTypeEvalContext) }
+          .distinctBy { mapping ->
+            val callableType = mapping.callableType ?: return@distinctBy mapping
+            callableType.callable to callableType.getParameters(myTypeEvalContext)?.map { it.getType(myTypeEvalContext) }
+          }
+        reportArgumentTypeMismatch(callSite, mappings)
+        return
+      }
+
+      // Calling a value of a union type is valid only if *every* member is callable and accepts the arguments
+      // (a member that is not callable at all is reported by PyCallingNonCallableInspection). This differs from an
+      // overloaded callable (a `PyOverloadType`, not a `PyUnionType`), for which matching *any* overload is enough.
+      // An intersection callee needs the overload-set rule, not this one, which PY-90282 tracks.
+      for (componentType in calleeType.compositeComponents) {
+        val callableItems = getCallableItems(componentType)
+        if (callableItems.isEmpty()) continue
+
+        val mappings = callableItems.map { callable -> mapArguments(callSite, arguments, callable, myTypeEvalContext) }
+        if (reportArgumentTypeMismatch(callSite, mappings)) return
+      }
+    }
+
+    /**
+     * Checks the function that each decorator of [function] receives, from the innermost decorator outward. The innermost
+     * decorator receives the [declaredType] of [function], and an outer decorator receives the result of the decorator
+     * below it. A known decorator, such as `classmethod`, passes the function on unchanged, as in the reference type
+     * checkers. In the argument mapping, the decorator stands for the function that it receives. See [argumentType].
+     */
+    private fun checkDecoratorApplications(function: PyFunction) {
+      val decorators = function.decoratorList?.decorators ?: return
+      var decorated: PyType? = declaredType(function)
+      for ((index, decorator) in decorators.withIndex().reversed()) {
+        if (PyKnownDecoratorUtil.knownDecoratorsOf(decorator, myTypeEvalContext).isKnown()) continue
+
+        val decoratorExpression = if (decorator.hasArgumentList()) decorator else decorator.callee ?: return
+        val decoratorType = PyCallExpressionHelper.getCalleeType(decoratorExpression, resolveContext)
+        if (!isPropertyAccessor(decoratorType, decorator)) {
+          decoratorArgumentTypes[decorator] = decorated
+          reportCalleeArgumentTypeMismatch(decorator, decoratorType, listOf(decorator))
+        }
+        if (index > 0) {
+          decorated = PyCallExpressionHelper.getCallType(decoratorType, listOf(PyCallableArgument(decorated)), myTypeEvalContext)
+        }
+      }
+    }
+
+    /**
+     * The type of [function] as its signature declares it, without its decorators. A parameter without an annotation has
+     * an unknown type, except the implicit `self` or `cls`.
+     */
+    private fun declaredType(function: PyFunction): PyType {
+      val implicitSelfType = PyNamedParameterImpl.getImplicitSelfType(function)
+      val parameters = function.parameterList.parameters.map { parameter ->
+        when {
+          parameter !is PyNamedParameter || parameter.isPositionalContainer || parameter.isKeywordContainer ||
+          hasExplicitType(parameter) -> PyCallableParameterImpl.psi(parameter)
+          parameter.isSelf && implicitSelfType != null -> PyCallableParameterImpl.psi(parameter, implicitSelfType)
+          else -> PyCallableParameterImpl.psi(parameter, PyAnyType.unknown)
+        }
+      }
+      return PyFunctionTypeImpl(function, parameters)
+    }
+
+    /**
+     * Tells if [decoratorType] is an accessor of a property, such as `@x.setter`. As in the reference type checkers, the
+     * function of an accessor is not checked.
+     */
+    private fun isPropertyAccessor(decoratorType: PyType?, anchor: PsiElement): Boolean {
+      val propertyClass = PyBuiltinCache.getInstance(anchor).getClass(PyNames.PROPERTY) ?: return false
+      return getCallableItems(decoratorType).any {
+        (it.callable as? PyFunction)?.containingClass?.isSubclass(propertyClass, myTypeEvalContext) == true
+      }
+    }
+
+    /**
+     * The type that [parameter] expects of its argument at [callSite]. As in the reference type checkers, a parameter of a
+     * decorator without an annotation accepts any function. A type that PyCharm infers for it, such as a structural type
+     * from its usages, does not count.
+     */
+    private fun expectedArgumentType(parameter: PyCallableParameter, callSite: PyElement): PyType? {
+      val declaration = parameter.parameter as? PyNamedParameter
+      if (callSite is PyDecorator && declaration != null && !hasExplicitType(declaration)) return PyAnyType.unknown
+      return parameter.getArgumentType(myTypeEvalContext)
+    }
+
+    /**
+     * The type of [argument]. A decorator is never an argument of a call, so in an argument mapping it stands for the
+     * function that it receives.
+     */
+    private fun argumentType(argument: PyExpression): PyType? =
+      if (argument is PyDecorator) decoratorArgumentTypes[argument] else myTypeEvalContext.getType(argument)
+
+    /** Gives no literal type for a decorator, because a decorator stands for the function that it receives. */
+    private fun promoteArgumentToLiteral(argument: PyExpression, expected: PyType?, substitutions: GenericSubstitutions): PyType? =
+      if (argument is PyDecorator) PyAnyType.unknown else promoteToLiteral(argument, expected, myTypeEvalContext, substitutions)
 
     private fun analyzeOperatorCallees(
       callSite: PyElement,
@@ -1302,8 +1399,8 @@ open class PyTypeCheckerInspection : PyInspection() {
 
       if (lhsType !is PyUnionType && rhsType !is PyUnionType) return false
 
-      val leftTypes = lhsType?.strictUnionSequence()?.filterNotNull()?.filterNot { it.containsAny(context = myTypeEvalContext) }?.toList().orEmpty()
-      val rightTypes = rhsType?.strictUnionSequence()?.filterNotNull()?.filterNot { it.containsAny(context = myTypeEvalContext) }?.toList().orEmpty()
+      val leftTypes = lhsType?.strictUnionSequence()?.filterNotNull()?.filterNot { isUnknownOperand(it) }?.toList().orEmpty()
+      val rightTypes = rhsType?.strictUnionSequence()?.filterNotNull()?.filterNot { isUnknownOperand(it) }?.toList().orEmpty()
       if (leftTypes.isEmpty() || rightTypes.isEmpty()) return false
 
       val operatorElement = callSite.nameElement?.psi ?: return false
@@ -1347,6 +1444,10 @@ open class PyTypeCheckerInspection : PyInspection() {
       return reportUnsupportedOperandCombinations(operatorText, operatorElement, directCandidates, reflectedCandidates,
                                                   unsupportedPairs, directOperators, reflectedOperators)
     }
+
+    /** A structural type inferred from the usages of a parameter knows no signatures of its operators, so it counts as unknown. */
+    private fun isUnknownOperand(type: PyType): Boolean =
+      type.containsAny(context = myTypeEvalContext) || type is PyStructuralType && type.isInferredFromUsages
 
     /**
      * The (left member, right member) combinations for which neither a direct operator on the left member
@@ -2014,7 +2115,8 @@ open class PyTypeCheckerInspection : PyInspection() {
       val unexpectedArgumentForParamSpecs = ArrayList<UnexpectedArgumentForParamSpec>()
       val unfilledParameterFromParamSpecs = ArrayList<UnfilledParameterFromParamSpec>()
 
-      var substitutions = unifyReceiver(mapping, myTypeEvalContext)
+      // The constraints of a decorator call site come from the arguments of the decorator expression, not of the application.
+      var substitutions = if (mapping.callSite is PyDecorator) GenericSubstitutions() else unifyReceiver(mapping, myTypeEvalContext)
 
       val mappedParameters = mapping.mappedParameters
       val regularMappedParameters = PyCallExpressionHelper.getRegularMappedParameters(mappedParameters)
@@ -2022,8 +2124,8 @@ open class PyTypeCheckerInspection : PyInspection() {
       for (entry in regularMappedParameters.entries) {
         val argument: PyExpression = entry.key!!
         val parameter: PyCallableParameter = entry.value
-        val expected = parameter.getArgumentType(myTypeEvalContext)
-        val actual = myTypeEvalContext.getType(argument)
+        val expected = expectedArgumentType(parameter, mapping.callSite)
+        val actual = argumentType(argument)
 
         if (expected is PyParamSpecType) {
           analyzeParamSpec(
@@ -2073,7 +2175,7 @@ open class PyTypeCheckerInspection : PyInspection() {
           val matched = matchParameterAndArgument(expected, actual, argument, substitutionsCopy, reportProblems)
           val actualPromoted = if (matched) actual else {
             // fallback/promotion approach: only worth trying if the plain match failed
-            val promoted = promoteToLiteral(argument, expected, myTypeEvalContext, substitutions)
+            val promoted = promoteArgumentToLiteral(argument, expected, substitutions)
             if (isUnknown(promoted, myTypeEvalContext)) actual else promoted
           }
           val isMatched = if (actualPromoted == actual) {
@@ -2097,6 +2199,13 @@ open class PyTypeCheckerInspection : PyInspection() {
       val allArguments = positionalArguments + keywordArguments
 
       val paramSpecType = getParamSpecTypeFromContainerParameters(keywordContainer, positionalContainer)
+      if (paramSpecType != null && isLeftUnboundByDynamicArgument(paramSpecType, regularMappedParameters, substitutions)) {
+        // As for the return type, an unbound ParamSpec of the call accepts any arguments
+        val anyParameters = PyCallableParameterListTypeImpl(listOf(
+          PyCallableParameterImpl.positionalContainerNonPsi("args", PyAnyType.unknown),
+          PyCallableParameterImpl.keywordContainerNonPsi("kwargs", PyAnyType.unknown)))
+        substitutions = substitutions.addToCopy(paramSpecs = mapOf(paramSpecType to anyParameters))
+      }
       if (paramSpecType != null) {
         // Keyword arguments for positional parameters preceding *args: P.args
         // might shadow the values in ParamSpec, causing runtime errors. Report them when P is unsubstituted.
@@ -2147,6 +2256,20 @@ open class PyTypeCheckerInspection : PyInspection() {
       )
     }
 
+    /** Returns true if no argument binds [paramSpec] because the callable argument for it has an unknown or `Any` type. */
+    private fun isLeftUnboundByDynamicArgument(
+      paramSpec: PyParamSpecType,
+      regularMappedParameters: Map<PyExpression, PyCallableParameter>,
+      substitutions: GenericSubstitutions,
+    ): Boolean {
+      if (substitutions.paramSpecs[paramSpec] != null) return false
+      return regularMappedParameters.any { [argument, parameter] ->
+        val parameterGenerics = parameter.getArgumentType(myTypeEvalContext).collectGenerics(myTypeEvalContext)
+        val argumentType = myTypeEvalContext.getType(argument)
+        paramSpec in parameterGenerics.paramSpecs && argumentType.isAnyOrUnknown
+      }
+    }
+
     private fun analyzeParamSpec(
       paramSpec: PyParamSpecType, arguments: List<PyExpression>,
       substitutions: GenericSubstitutions,
@@ -2163,7 +2286,7 @@ open class PyTypeCheckerInspection : PyInspection() {
 
       val mapping = analyzeArguments(arguments.map { PyCallableArgument(it) }, paramSpecSubst, myTypeEvalContext)
       for ((argument, parameter) in mapping.mappedParameters) {
-        val argType = argument.getType(myTypeEvalContext)
+        val argType = argument.expression?.let { argumentType(it) }
         val paramType = parameter.getType(myTypeEvalContext)
         val matched = matchParameterAndArgument(paramType, argType, argument.expression, substitutions, reportProblems)
         argument.expression?.let { argExpr ->
@@ -2228,7 +2351,7 @@ open class PyTypeCheckerInspection : PyInspection() {
       for (i in 0..<size) {
         val expected = types[i]
         val argument = arguments[i]
-        val actual = myTypeEvalContext.getType(argument)
+        val actual = argumentType(argument)
         val matched = matchParameterAndArgument(expected, actual, argument, substitutions, reportProblems)
         result.add(AnalyzeArgumentResult(argument, null, expected, substituteGenerics(expected, substitutions), actual, matched))
       }
@@ -2244,7 +2367,7 @@ open class PyTypeCheckerInspection : PyInspection() {
 
       if (container.isPositionalContainer && expected is PyPositionalVariadicType) {
         val argumentTypes = PyUnpackedTupleTypeImpl.create(
-          arguments.map { myTypeEvalContext.getType(it) }
+          arguments.map { argumentType(it) }
         )
         val matched = matchParameterAndArgument(expected, argumentTypes, null, substitutions, reportProblems)
         return arguments.map { argument ->
@@ -2259,22 +2382,21 @@ open class PyTypeCheckerInspection : PyInspection() {
         // otherwise, match as usual arguments, passed to a function
         if (container.isKeywordContainer) {
           val actualJoin = PyUnionType.unionOrUnknown(
-            arguments.map { myTypeEvalContext.getType(it) }
+            arguments.map { argumentType(it) }
           )
           matchParameterAndArgument(expected, actualJoin, null, substitutions, reportProblems)
         }
         return arguments.map {
           // Then match each argument type against the expected type after these substitutions.
-          val actual = myTypeEvalContext.getType(it)
+          val actual = argumentType(it)
           val matched = matchParameterAndArgument(expected, actual, it, substitutions, reportProblems)
           AnalyzeArgumentResult(it, container, expected, substituteGenerics(expected, substitutions), actual, matched)
         }
       }
       else {
         return arguments.map { argument ->
-          val promotedToLiteral =
-            promoteToLiteral(argument, expected, myTypeEvalContext, substitutions)
-          val actual = promotedToLiteral.takeUnless { isUnknown(it, myTypeEvalContext) } ?: myTypeEvalContext.getType(argument)
+          val promotedToLiteral = promoteArgumentToLiteral(argument, expected, substitutions)
+          val actual = promotedToLiteral.takeUnless { isUnknown(it, myTypeEvalContext) } ?: argumentType(argument)
           val matched = matchParameterAndArgument(expected, actual, argument, substitutions, reportProblems)
           val expectedWithSubstitutions = substituteGenerics(expected, substitutions)
           AnalyzeArgumentResult(argument, container, expected, expectedWithSubstitutions, actual, matched)

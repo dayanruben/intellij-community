@@ -5,9 +5,14 @@ import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.FileEditorManagerKeys
-import com.intellij.openapi.fileEditor.ex.FileEditorManagerEx
 import com.intellij.openapi.fileEditor.impl.EditorWindow
-import com.intellij.openapi.fileEditor.impl.FileEditorOpenOptions
+import com.intellij.openapi.fileEditor.impl.FileEditorManagerImpl
+import com.intellij.openapi.fileEditor.workspace.EditorClosePurpose
+import com.intellij.openapi.fileEditor.workspace.EditorOpenRequest
+import com.intellij.openapi.fileEditor.workspace.EditorTabActivation
+import com.intellij.openapi.fileEditor.workspace.ProjectFileEditorManager
+import com.intellij.openapi.fileEditor.workspace.WorkspaceFileEditorManager
+import com.intellij.openapi.fileEditor.workspace.inputEventTabPlace
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.toolWindow.InternalDecoratorImpl
@@ -45,16 +50,10 @@ internal class ToolWindowEditorTabTransferController(private val project: Projec
     }
 
     val file = tabManager.createEditorTabFileForContent(toolWindow.id, content)
-    FileEditorManagerEx.getInstanceEx(project).openFile(
-      file = file,
-      window = window,
-      options = FileEditorOpenOptions(
-        requestFocus = true,
-        // Keep the default: Wait for the editor composite to be fully opened so the check `isFileOpen`
-        // observes the final result rather than racing an asynchronous open.
-        waitForCompositeOpen = true,
-      )
-    )
+    val place = window?.takeIf { !it.isDisposed }?.tabPlace() ?: inputEventTabPlace()
+    // The open waits for the editors, so the `isFileOpen` check below sees the final result and does not race an asynchronous open.
+    val request = EditorOpenRequest(file, EditorTabActivation.FOCUS, place)
+    ProjectFileEditorManager.getInstance(project).openBlocking(request)
 
     // Restore the content to the tool window if opening the editor tab failed. This is unexpected, but still possible.
     if (!FileEditorManager.getInstance(project).isFileOpen(file)) {
@@ -79,9 +78,8 @@ internal class ToolWindowEditorTabTransferController(private val project: Projec
     val tabManager = ToolWindowEditorTabManager.getInstance(project)
     val content = tabManager.getOrRestoreSession(file)?.content
 
-    val editorManager = FileEditorManagerEx.getInstanceEx(project)
-    val sourceWindow = editorManager.currentWindow?.takeIf { it.getComposite(file) != null }
-                       ?: editorManager.windows.firstOrNull { it.getComposite(file) != null }
+    val composite = (FileEditorManager.getInstance(project) as? FileEditorManagerImpl)?.getComposite(file)
+    val sourceWindow = composite?.let { WorkspaceFileEditorManager.getInstance(project).windowOf(it) }
 
     file.putUserData(FileEditorManagerKeys.CLOSING_TO_REOPEN, true)
     try {
@@ -94,7 +92,7 @@ internal class ToolWindowEditorTabTransferController(private val project: Projec
         // the editor and reselect a stale composite,
         // which triggers the exception.
         // The next editor tab does not take the focus, because restoreContentToToolWindow() focuses the content.
-        else -> sourceWindow.closeFile(file = file, transferFocus = false)
+        else -> sourceWindow.closeTabs(listOfNotNull(composite), EditorClosePurpose.REOPEN, transferFocus = false)
       }
     }
     finally {

@@ -224,7 +224,7 @@ class PyTypingTypeProvider : PyTypeProviderWithCustomContext<Context?>() {
       val defaultValue = param.defaultValue
       if (defaultValue != null) {
         val defaultType = context.typeContext.getType(defaultValue)
-        if (defaultType is PySentinelType) {
+        if (defaultType is PySentinelType && defaultType.origin == PySentinelType.Origin.OBJECT_CALL) {
           return Ref(PyUnionType.unionOrUnknown(type, defaultType))
         }
       }
@@ -341,6 +341,10 @@ class PyTypingTypeProvider : PyTypeProviderWithCustomContext<Context?>() {
       if (assignedValue != null &&
           referenceTarget.stub?.getCustomStub(PyTypingAliasStub::class.java) != null &&
           !context.typeContext.maySwitchToAST(referenceTarget)) {
+        // A bare `None` is a value, as with the AST, though the stub keeps it as a possible alias for annotations
+        if (PyPsiUtils.flattenParens(assignedValue) is PyNoneLiteralExpression) {
+          return Ref(PyBuiltinCache.getInstance(referenceTarget).noneType)
+        }
         val type = getType(assignedValue, context)?.get()
         if (type is PyInstantiableType<*>) {
           return Ref(type.toClass())
@@ -382,6 +386,11 @@ class PyTypingTypeProvider : PyTypeProviderWithCustomContext<Context?>() {
       val scopeOwner = ScopeUtil.getScopeOwner(referenceTarget)
       if (name == null || scopeOwner == null) {
         return null
+      }
+
+      val sentinelType = PySentinelType.fromSentinelCall(referenceTarget, context.typeContext)
+      if (sentinelType != null) {
+        return Ref(sentinelType)
       }
 
       val qName = referenceTarget.qualifiedName
@@ -1354,6 +1363,10 @@ class PyTypingTypeProvider : PyTypeProviderWithCustomContext<Context?>() {
           if (typeFromTypeAlias != null) {
             return typeFromTypeAlias
           }
+        }
+        val sentinelType = (resolved as? PyTargetExpression)?.let { PySentinelType.fromSentinelCall(it, context.typeContext) }
+        if (sentinelType != null) {
+          return Ref(sentinelType)
         }
         val neverType: PyType? = getNeverType(resolved)
         if (neverType != null) {

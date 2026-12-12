@@ -14,13 +14,14 @@ import com.intellij.openapi.actionSystem.IdeActions
 import com.intellij.openapi.fileEditor.impl.EditorWindow
 import com.intellij.openapi.fileEditor.impl.composite
 import com.intellij.openapi.fileEditor.impl.editorTabKeyImpl
+import com.intellij.openapi.fileEditor.workspace.EditorClosePurpose
 import com.intellij.openapi.fileEditor.workspace.impl.EditorTabKeyImpl
+import com.intellij.openapi.fileEditor.workspace.impl.fileEditorManager
 import com.intellij.openapi.keymap.KeymapUtil
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.ui.ShadowAction
 import com.intellij.openapi.ui.popup.util.PopupUtil
 import com.intellij.openapi.util.Key
-import com.intellij.openapi.util.Pair
 import com.intellij.openapi.util.SystemInfo
 import com.intellij.openapi.util.registry.Registry
 import com.intellij.openapi.util.text.TextWithMnemonic
@@ -133,19 +134,13 @@ class CloseTab(
     }
 
     val file = tab.composite.file
-    val fileEditorManager = editorWindow.manager
-    val window = if (ActionPlaces.EDITOR_TAB == e.place) editorWindow else fileEditorManager.currentWindow
+    val fileEditorManager = tab.composite.project.fileEditorManager
+    val window = if (ActionPlaces.EDITOR_TAB == e.place) key.window
+    else key.window.owner.workspaceManager.currentWindow
     if (window != null) {
       if (isAltClick(e)) {
-        val filesToClose = window.fileList.mapNotNull { candidateFile ->
-          if (candidateFile != file && !window.isFilePinned(candidateFile)) {
-            window.getComposite(candidateFile)?.let { Pair.create(it, window) }
-          }
-          else {
-            null
-          }
-        }
-        fileEditorManager.closeFilesWithChecks(filesToClose)
+        val composites = window.allComposites.filter { it.file != file && !it.isPinned }
+        window.closeTabs(composites, EditorClosePurpose.USER)
       }
       else {
         fileEditorManager.closeFileWithChecks(file = file, window = window)

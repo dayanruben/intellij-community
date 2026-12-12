@@ -18,6 +18,7 @@ import com.jetbrains.python.psi.PyAugAssignmentStatement
 import com.jetbrains.python.psi.PyBinaryExpression
 import com.jetbrains.python.psi.PyCallExpression
 import com.jetbrains.python.psi.PyCallable
+import com.jetbrains.python.psi.PyDecorator
 import com.jetbrains.python.psi.PyElement
 import com.jetbrains.python.psi.PyExpression
 import com.jetbrains.python.psi.PySubscriptionExpression
@@ -113,32 +114,32 @@ internal object PyTypeCheckerInspectionProblemRegistrar {
       )
     }
 
-    if (callSite is PyCallExpression) {
-      val argumentList = callSite.argumentList
-      if (argumentList != null) {
-        val rpar = getFirstChildOfType(argumentList, PyTokenTypes.RPAR)
-        if (rpar != null) {
-          for (unfilledParameterFromParamSpec in calleeResults.unmatchedParameters) {
-            val parameterName = unfilledParameterFromParamSpec.parameter.name
-            val paramSpecTypeName = unfilledParameterFromParamSpec.paramSpecType.variableName
-            if (parameterName != null) {
-              registerProblem(
-                holder, code, rpar, PyPsiBundle.problemMessage(
-                  "INSP.type.checker.unfilled.parameter.for.paramspec", parameterName,
-                  paramSpecTypeName
-                ),
-              )
-            }
-          }
-
-          for (unfilledParameterFromParamSpec in calleeResults.unfilledPositionalVarargs) {
-            val varargName = unfilledParameterFromParamSpec.varargName
-            val expectedType = PyInspectionMessages.CodifiedParam.ofType(unfilledParameterFromParamSpec.expectedType, rpar, context)
-            registerProblem(
-              holder, code, rpar, PyPsiBundle.problemMessage("INSP.type.checker.unfilled.vararg", varargName, expectedType),
-            )
-          }
+    // The arguments of a decorator call are not the arguments that the decorator gets.
+    val unfilledAnchor = when (callSite) {
+      is PyDecorator -> callSite
+      is PyCallExpression -> callSite.argumentList?.let { getFirstChildOfType(it, PyTokenTypes.RPAR) }
+      else -> null
+    }
+    if (unfilledAnchor != null) {
+      for (unfilledParameterFromParamSpec in calleeResults.unmatchedParameters) {
+        val parameterName = unfilledParameterFromParamSpec.parameter.name
+        val paramSpecTypeName = unfilledParameterFromParamSpec.paramSpecType.variableName
+        if (parameterName != null) {
+          registerProblem(
+            holder, code, unfilledAnchor, PyPsiBundle.problemMessage(
+              "INSP.type.checker.unfilled.parameter.for.paramspec", parameterName,
+              paramSpecTypeName
+            ),
+          )
         }
+      }
+
+      for (unfilledParameterFromParamSpec in calleeResults.unfilledPositionalVarargs) {
+        val varargName = unfilledParameterFromParamSpec.varargName
+        val expectedType = PyInspectionMessages.CodifiedParam.ofType(unfilledParameterFromParamSpec.expectedType, unfilledAnchor, context)
+        registerProblem(
+          holder, code, unfilledAnchor, PyPsiBundle.problemMessage("INSP.type.checker.unfilled.vararg", varargName, expectedType),
+        )
       }
     }
   }
@@ -177,7 +178,7 @@ internal object PyTypeCheckerInspectionProblemRegistrar {
     context: TypeEvalContext,
     hiddenCandidates: Int = 0,
   ) {
-    val header = PyMismatchTooltips.header(calleesResults.map { it.callable })
+    val header = PyMismatchTooltips.header(calleesResults.map { it.callable }, context)
     val argumentSlots = getReferenceResults(calleesResults).map { argumentResult ->
       PyMismatchTooltips.Slot.argument(argumentResult.argument, argumentResult.actualType, context,
                                        !argumentMatchesNoCallee(argumentResult.argument, calleesResults))
@@ -318,6 +319,8 @@ internal object PyTypeCheckerInspectionProblemRegistrar {
 
   private fun getMultiCalleeElementToHighlight(callSite: PyElement): PsiElement {
     return when (callSite) {
+      // The arguments of a decorator call are not the arguments that the decorator gets.
+      is PyDecorator -> callSite
       is PyCallExpression -> {
         val argumentList = callSite.argumentList
 
@@ -406,16 +409,21 @@ internal object PyTypeCheckerInspectionProblemRegistrar {
     // Show the parameter's DECLARED type (e.g. the type variable `T`), not the type solved for it at this call site
     // (`int`) — the signature is written in terms of its type parameters, which are shown as a `[T: bound]` prefix.
     // The slot records its argument, so the tooltip can break the argument type down against it. A `*args` or
-    // `**kwargs` parameter does not record it: its declared type is the container, not the type of one argument.
+    // `**kwargs` parameter does not record it: it takes several arguments.
     val parameter = argumentResult.parameter
                     ?: return PyMismatchTooltips.Slot.ofType(argumentResult.expectedType, context, matched).mappedTo(argumentResult.argument)
     val container = parameter.isPositionalContainer || parameter.isKeywordContainer
     return PyMismatchTooltips.Slot.parameter(parameter, context, matched).mappedTo(argumentResult.argument.takeUnless { container })
   }
 
-  /** The argument expression as a single-line, length-capped label for the call-site prose (e.g. `to_app_page()`). */
-  private fun shortenExpression(expression: PyExpression): String =
-    StringUtil.shortenTextWithEllipsis(expression.text.replace(WHITESPACE_RUN, " ").trim(), 40, 0)
+  /**
+   * The argument expression as a single-line, length-capped label for the call-site prose (e.g. `to_app_page()`).
+   * A decorator stands for the function that it receives, so its label is the name of that function.
+   */
+  private fun shortenExpression(expression: PyExpression): String {
+    val text = (expression as? PyDecorator)?.target?.name ?: expression.text
+    return StringUtil.shortenTextWithEllipsis(text.replace(WHITESPACE_RUN, " ").trim(), 40, 0)
+  }
 
   /**
    * The callee rendered as a clickable `name()` span (a navigable `#element/` link to the function/method) for

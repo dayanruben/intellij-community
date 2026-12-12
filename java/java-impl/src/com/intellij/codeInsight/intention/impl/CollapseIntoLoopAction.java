@@ -26,9 +26,11 @@ import com.intellij.psi.PsiJavaFile;
 import com.intellij.psi.PsiJavaToken;
 import com.intellij.psi.PsiLambdaExpression;
 import com.intellij.psi.PsiLiteralExpression;
+import com.intellij.psi.PsiLocalVariable;
 import com.intellij.psi.PsiLoopStatement;
 import com.intellij.psi.PsiMember;
 import com.intellij.psi.PsiPrimitiveType;
+import com.intellij.psi.PsiReferenceExpression;
 import com.intellij.psi.PsiStatement;
 import com.intellij.psi.PsiSwitchBlock;
 import com.intellij.psi.PsiType;
@@ -36,7 +38,14 @@ import com.intellij.psi.PsiTypes;
 import com.intellij.psi.PsiVariable;
 import com.intellij.psi.codeStyle.JavaCodeStyleManager;
 import com.intellij.psi.codeStyle.VariableKind;
+import com.intellij.psi.controlFlow.AnalysisCanceledException;
+import com.intellij.psi.controlFlow.ControlFlow;
+import com.intellij.psi.controlFlow.ControlFlowFactory;
+import com.intellij.psi.controlFlow.ControlFlowSubRange;
+import com.intellij.psi.controlFlow.ControlFlowUtil;
+import com.intellij.psi.controlFlow.LocalsOrMyInstanceFieldsControlFlowPolicy;
 import com.intellij.psi.util.PsiTreeUtil;
+import com.intellij.psi.util.PsiTypesUtil;
 import com.intellij.psi.util.PsiUtil;
 import com.intellij.util.containers.ContainerUtil;
 import com.siyeh.ig.psiutils.CommentTracker;
@@ -53,6 +62,7 @@ import org.jetbrains.annotations.Nullable;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -104,6 +114,7 @@ public final class CollapseIntoLoopAction implements ModCommandAction {
     void generate() {
       PsiStatement context = myStatements.get(0);
       PsiElementFactory factory = JavaPsiFacade.getElementFactory(context.getProject());
+      Set<PsiLocalVariable> variablesToInitialize = findVariablesToInitialize(myStatements, myStatementCount);
       String loopDeclaration;
       String varName;
       if (myType == null) {
@@ -130,6 +141,9 @@ public final class CollapseIntoLoopAction implements ModCommandAction {
       PsiCodeBlock block = ((PsiBlockStatement)Objects.requireNonNull(loop.getBody())).getCodeBlock();
       PsiJavaToken brace = Objects.requireNonNull(block.getRBrace());
 
+      for (PsiLocalVariable variable : variablesToInitialize) {
+        variable.setInitializer(factory.createExpressionFromText(PsiTypesUtil.getDefaultValueOfType(variable.getType()), variable));
+      }
       PsiExpression ref = factory.createExpressionFromText(varName, context);
       myExpressionsToReplace.forEach(expr -> expr.replace(ref));
       block.addRangeBefore(myStatements.get(0), myStatements.get(myStatementCount - 1), brace);
@@ -240,6 +254,56 @@ public final class CollapseIntoLoopAction implements ModCommandAction {
       statements = statements.subList(0, offset);
       PsiType type = expressionsToIterate.isEmpty() ? null : expressionsToIterate.get(0).getType();
       return new LoopModel(expressionsToIterate, expressionsToReplace, statements, count, type);
+    }
+
+    /**
+     * A variable is definitely assigned at a read when every path to the read assigns it (JLS 16).
+     * A loop body can run zero times, so its assignment does not count after the loop:
+     * <pre>{@code
+     * String s;
+     * for (int i : new int[]{1, 2}) s = f(i);
+     * System.out.println(s); // error: s might not have been initialized
+     * }</pre>
+     *
+     * The loop always runs at least twice, so a default initializer keeps the behavior and fixes the compilation error.
+     *
+     * @return the assigned local variables that the loop leaves not definitely assigned at a later read
+     */
+    private static @NotNull Set<PsiLocalVariable> findVariablesToInitialize(@NotNull List<PsiStatement> statements, int count) {
+      PsiStatement first = statements.getFirst();
+      PsiStatement last = statements.getLast();
+      Set<PsiLocalVariable> result = new LinkedHashSet<>();
+      for (PsiStatement statement : statements.subList(0, count)) {
+        for (PsiReferenceExpression ref : PsiTreeUtil.findChildrenOfType(statement, PsiReferenceExpression.class)) {
+          if (PsiUtil.isAccessedForWriting(ref) &&
+              ref.resolve() instanceof PsiLocalVariable variable &&
+              !variable.hasInitializer() &&
+              !PsiTreeUtil.isAncestor(statement, variable, true) &&
+              !result.contains(variable) &&
+              isReadAfterWithoutDefiniteAssignment(variable, first, last)) {
+            result.add(variable);
+          }
+        }
+      }
+      return result;
+    }
+
+    private static boolean isReadAfterWithoutDefiniteAssignment(@NotNull PsiLocalVariable variable,
+                                                                @NotNull PsiStatement first,
+                                                                @NotNull PsiStatement last) {
+      if (!(variable.getParent() instanceof PsiDeclarationStatement declaration) || declaration.getParent() == null) return true;
+      try {
+        ControlFlow flow = ControlFlowFactory.getInstance(variable.getProject())
+          .getControlFlow(declaration.getParent(), LocalsOrMyInstanceFieldsControlFlowPolicy.getInstance());
+        int start = flow.getStartOffset(first);
+        int end = flow.getEndOffset(last);
+        if (start < 0 || end < 0) return true;
+        if (start > 0 && ControlFlowUtil.isVariableDefinitelyAssigned(variable, new ControlFlowSubRange(flow, 0, start))) return false;
+        return ControlFlowUtil.needVariableValueAt(variable, flow, end);
+      }
+      catch (AnalysisCanceledException e) {
+        return true;
+      }
     }
 
     private static boolean tryConsumeIteration(@NotNull List<PsiStatement> statements,

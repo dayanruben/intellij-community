@@ -5,15 +5,21 @@ import com.intellij.openapi.actionSystem.ActionUpdateThread;
 import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.actionSystem.remoting.ActionRemoteBehaviorSpecification;
+import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.fileEditor.FileEditorManagerKeys;
+import com.intellij.openapi.fileEditor.impl.EditorComposite;
 import com.intellij.openapi.fileEditor.impl.EditorWindow;
 import com.intellij.openapi.fileEditor.impl.FileEditorManagerImpl;
 import com.intellij.openapi.fileEditor.impl.FileEditorSplitCopy;
+import com.intellij.openapi.fileEditor.workspace.EditorClosePurpose;
 import com.intellij.openapi.project.DumbAware;
+import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Key;
 import com.intellij.openapi.vfs.VirtualFile;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+
+import java.util.List;
 
 /**
  * @author Konstantin Bulenkov
@@ -42,17 +48,22 @@ public abstract class SplitAction extends AnAction implements DumbAware, ActionR
 
     VirtualFile file = window.getContextFile();
     if (!closeSource && file != null && FileEditorManagerImpl.forbidSplitFor(file)) {
-      FileEditorSplitCopy.open(window.getManager().getProject(), file, copy -> window.split(orientation, true, copy, true));
+      Project project = projectOfContextTab(window);
+      if (project != null) {
+        FileEditorSplitCopy.open(project, file, copy -> window.split(orientation, true, copy, true));
+      }
       return;
     }
 
     if (closeSource && file != null) {
       Boolean previousClosingToReopen = file.getUserData(FileEditorManagerKeys.CLOSING_TO_REOPEN);
-      file.putUserData(FileEditorManagerKeys.CLOSING_TO_REOPEN, true);
       file.putUserData(EditorWindow.DRAG_START_PINNED_KEY,  window.isFilePinned(file));
 
       try {
-        window.closeFile(file, false, false);
+        EditorComposite composite = window.getContextComposite();
+        if (composite != null) {
+          window.closeTabs(List.of(composite), EditorClosePurpose.REOPEN, true, false);
+        }
       }
       finally {
         file.putUserData(FileEditorManagerKeys.CLOSING_TO_REOPEN, previousClosingToReopen);
@@ -80,10 +91,19 @@ public abstract class SplitAction extends AnAction implements DumbAware, ActionR
     if (file == null || window == null) {
       return false;
     }
-    if (!closeSource && !FileEditorManagerImpl.canOpenInSplit(window.getManager(), file, /* allowSplitCopy = */ true)) {
-      return false;
+    if (!closeSource) {
+      Project project = projectOfContextTab(window);
+      if (project == null || !FileEditorManagerImpl.canOpenInSplit(FileEditorManager.getInstance(project), file, /* allowSplitCopy = */ true)) {
+        return false;
+      }
     }
     int minimum = closeSource ? 2 : 1;
     return window.getTabCount() >= minimum;
+  }
+
+  /** The project of the tab in the context of {@code window}. A window of a workspace holds the tabs of several projects. */
+  private static @Nullable Project projectOfContextTab(@NotNull EditorWindow window) {
+    EditorComposite composite = window.getContextComposite();
+    return composite == null ? null : composite.project;
   }
 }

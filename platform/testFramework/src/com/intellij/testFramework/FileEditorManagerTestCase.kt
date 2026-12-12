@@ -4,7 +4,6 @@ package com.intellij.testFramework
 import com.intellij.ide.impl.OpenProjectTask
 import com.intellij.openapi.components.ComponentManagerEx
 import com.intellij.openapi.components.ExpandMacroToPathMap
-import com.intellij.openapi.components.serviceIfCreated
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.FileEditorManagerKeys
 import com.intellij.openapi.fileEditor.ex.FileEditorProviderManager
@@ -12,6 +11,7 @@ import com.intellij.openapi.fileEditor.history.EditorHistoryManager
 import com.intellij.openapi.fileEditor.impl.EditorSplitterState
 import com.intellij.openapi.fileEditor.impl.FileEditorManagerImpl
 import com.intellij.openapi.fileEditor.impl.FileEditorProviderManagerImpl
+import com.intellij.openapi.fileEditor.workspace.impl.projectEditorSplitters
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.JDOMUtil
 import com.intellij.openapi.util.io.FileUtil
@@ -24,6 +24,7 @@ import com.intellij.testFramework.common.runAll
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.ui.docking.DockContainer
 import com.intellij.ui.docking.DockManager
+import com.intellij.ui.docking.impl.dockManagerIfCreated
 import com.intellij.util.io.write
 import org.jetbrains.jps.model.serialization.PathMacroUtil
 import java.nio.file.Path
@@ -72,7 +73,7 @@ abstract class FileEditorManagerTestCase : BasePlatformTestCase() {
       {
         manager = null
         if (project != null) {
-          assertSize(1, project.serviceIfCreated<DockManager>()?.containers ?: emptySet<DockContainer>())
+          assertSize(1, dockManagerIfCreated(project)?.containers ?: emptySet<DockContainer>())
         }
       },
       { super.tearDown() }
@@ -100,8 +101,8 @@ abstract class FileEditorManagerTestCase : BasePlatformTestCase() {
     map.addMacroExpand(PathMacroUtil.PROJECT_DIR_MACRO_NAME, testDataPath)
     map.substitute(rootElement, true, true)
     runWithModalProgressBlocking(project, "") {
-      manager!!.mainSplitters.restoreEditors(EditorSplitterState(rootElement))
-      manager!!.mainSplitters.windows().flatMap { it.composites() }.forEach {
+      projectEditorSplitters(project).restoreEditors(EditorSplitterState(rootElement))
+      projectEditorSplitters(project).windows().flatMap { it.composites() }.forEach {
         it.waitForAvailable()
       }
     }

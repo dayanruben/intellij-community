@@ -49,15 +49,21 @@ import com.intellij.openapi.fileEditor.FileEditorManagerListener
 import com.intellij.openapi.fileEditor.editorTabKey
 import com.intellij.openapi.fileEditor.history.IdeDocumentHistory
 import com.intellij.openapi.fileEditor.impl.tabActions.CloseTab
+import com.intellij.openapi.fileEditor.workspace.EditorClosePurpose
 import com.intellij.openapi.fileEditor.workspace.impl.EditorTabKeyImpl
+import com.intellij.openapi.fileEditor.workspace.impl.baseTabTitle
+import com.intellij.openapi.fileEditor.workspace.impl.refreshTabPresentation
+import com.intellij.openapi.fileEditor.workspace.impl.refreshTabTitles
+import com.intellij.openapi.fileEditor.workspace.impl.setBaseTabTitle
 import com.intellij.openapi.options.advanced.AdvancedSettings
+import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.ActionCallback
 import com.intellij.openapi.util.Disposer
-import com.intellij.openapi.util.Pair
 import com.intellij.openapi.util.SystemInfoRt
 import com.intellij.openapi.util.registry.Registry
 import com.intellij.openapi.util.text.HtmlChunk
 import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.openapi.workspace.LegacyWorkspaceHostApi
 import com.intellij.toolWindow.ToolWindowHeader
 import com.intellij.ui.ColorUtil
 import com.intellij.ui.ComponentWithMnemonics
@@ -76,6 +82,7 @@ import com.intellij.ui.tabs.JBTabsPosition
 import com.intellij.ui.tabs.TabInfo
 import com.intellij.ui.tabs.TabInfo.DragOutDelegate
 import com.intellij.ui.tabs.TabInfoIconHolder
+import com.intellij.ui.tabs.TabsListener
 import com.intellij.ui.tabs.UiDecorator
 import com.intellij.ui.tabs.UiDecorator.UiDecoration
 import com.intellij.ui.tabs.impl.DragHelper
@@ -147,13 +154,15 @@ class EditorTabbedContainer internal constructor(
     }
 
     val editorTabsFactory = EditorTabsFactory.EP_NAME.extensionList.firstOrNull()
-    editorTabs = editorTabsFactory?.create(coroutineScope, disposable, window)
+    // the tab row shows the tabs of each project, and the factory takes one project: the host project of the frame
+    @OptIn(LegacyWorkspaceHostApi::class)
+    val hostProject = window.owner.workspace.hostProject
+    editorTabs = editorTabsFactory?.create(coroutineScope, disposable, window, hostProject)
                  ?: EditorTabs(coroutineScope = coroutineScope, parentDisposable = disposable, window = window)
 
     dragOutDelegate = EditorTabbedContainerDragOutDelegate(window = window, editorTabs = editorTabs)
 
-    val project = window.manager.project
-    project.messageBus.connect(coroutineScope).subscribe(FileEditorManagerListener.FILE_EDITOR_MANAGER, object : FileEditorManagerListener {
+    window.owner.workspace.messageBus.connect(coroutineScope).subscribe(FileEditorManagerListener.WORKSPACE_FILE_EDITOR_MANAGER, object : FileEditorManagerListener {
       override fun fileOpened(source: FileEditorManager, file: VirtualFile) {
         editorTabs.updateActive()
       }
@@ -164,6 +173,11 @@ class EditorTabbedContainer internal constructor(
 
       override fun selectionChanged(event: FileEditorManagerEvent) {
         editorTabs.updateActive()
+      }
+    })
+    editorTabs.addListener(object : TabsListener {
+      override fun tabRemoved(tabToRemove: TabInfo) {
+        refreshTabTitles(window.owner, setOf(baseTabTitle(tabToRemove)))
       }
     })
     editorTabs.component.isFocusable = false
@@ -178,13 +192,14 @@ class EditorTabbedContainer internal constructor(
       .addTabMouseListener(TabMouseListener(window = window, editorTabs = editorTabs)).presentation
       .setTabLabelActionsMouseDeadzone(TimedDeadzone.NULL).setTabLabelActionsAutoHide(false)
 
-    editorTabs.setSelectionChangeHandler { _, _, doChangeSelection ->
+    editorTabs.setSelectionChangeHandler { info, _, doChangeSelection ->
       if (window.isDisposed) {
         return@setSelectionChangeHandler ActionCallback.DONE
       }
       val result = ActionCallback()
-      val ideDocumentHistory = IdeDocumentHistory.getInstance(project)
-      CommandProcessor.getInstance().executeCommand(project, {
+      val tabProject = info.composite.project
+      val ideDocumentHistory = IdeDocumentHistory.getInstance(tabProject)
+      CommandProcessor.getInstance().executeCommand(tabProject, {
         ideDocumentHistory.onSelectionChanged()
         result.notify(doChangeSelection.run())
       }, "EditorChange", null)
@@ -220,7 +235,7 @@ class EditorTabbedContainer internal constructor(
   fun removeTabAt(componentIndex: Int, indexToSelect: Int) {
     val info = editorTabs.getTabAt(componentIndex)
     // removing the hidden tab happens at the end of the drag-out, we've already selected the correct tab for this case in dragOutStarted
-    if (info.isHidden || !window.manager.project.isOpen || window.isDisposed) {
+    if (info.isHidden || !info.composite.project.isOpen || window.isDisposed) {
       editorTabs.removeTabWithoutChangingSelection(info = info)
     }
     else {
@@ -287,7 +302,7 @@ class EditorTabbedContainer internal constructor(
       window = window,
       editorActionGroup = ActionManager.getInstance().getAction("EditorTabActionGroup"),
       customizer = {
-        it.setText(file.presentableName)
+        setBaseTabTitle(it, file.presentableName)
         it.setTooltipText(tooltip)
         if (UISettings.getInstance().showFileIconInTabs) {
           it.setIconHolder(holderCreator(it)).setIcon(icon)
@@ -299,24 +314,20 @@ class EditorTabbedContainer internal constructor(
       tab.setTabPaneActions(it)
     }
 
-    coroutineScope.launch {
-      val title = EditorTabPresentationUtil.getCustomEditorTabTitleAsync(window.manager.project, file) ?: return@launch
-      withContext(Dispatchers.EDT) {
-        tab.setText(title)
-      }
-    }
-    val project = window.manager.project
-    coroutineScope.launch {
-      val color = readAction { EditorTabPresentationUtil.getEditorTabBackgroundColor(project, file) }
-      withContext(Dispatchers.EDT + ModalityState.any().asContextElement()) {
-        tab.setTabColor(color)
-      }
+    coroutineScope.launch(ModalityState.any().asContextElement()) {
+      refreshTabPresentation(composite)
     }
 
     tab.setDragOutDelegate(dragOutDelegate)
 
     editorTabs.addTabSilently(info = tab, index = indexToInsert)
     return tab
+  }
+
+  /** Adds the restored [tab] at [index]. The tab gets the drag-out delegate of this window. */
+  internal fun addRestoredTab(tab: TabInfo, index: Int) {
+    tab.setDragOutDelegate(dragOutDelegate)
+    editorTabs.addTab(tab, index)
   }
 
   /** Each tab gets a new key of this window. */
@@ -351,6 +362,10 @@ class DockableEditor(
   /** The identity hash of the source tabs, or `null` when no tab is the source. */
   @JvmField internal val dragSourceTabsHash: Int? = null,
 ) : DockableContent<VirtualFile?> {
+  /** The project of the dragged editor tab. `null` when no editor tab is the source. */
+  internal val project: Project?
+    get() = (tabKey as? EditorTabKeyImpl)?.composite?.project
+
   override fun getKey(): VirtualFile = file
 
   override fun getPreviewImage(): Image? = img
@@ -369,7 +384,9 @@ private fun doProcessDoubleClick(e: MouseEvent, editorTabs: JBTabsImpl, window: 
     val composite = info.composite
     if (composite.isPreview) {
       composite.isPreview = false
-      window.owner.scheduleUpdateFileColor(composite.file)
+      window.owner.coroutineScope.launch(ModalityState.any().asContextElement()) {
+        refreshTabPresentation(composite)
+      }
       return
     }
   }
@@ -443,13 +460,13 @@ private class TabMouseListener(private val window: EditorWindow, private val edi
     IdeEventQueue.getInstance().blockNextEvents(e)
     if (e.isAltDown && e.button == MouseEvent.BUTTON1) { //close others
       val allTabs = editorTabs.tabs
-      val filesToClose = mutableListOf<Pair<EditorComposite, EditorWindow>>()
+      val composites = mutableListOf<EditorComposite>()
       for (tabInfo in allTabs) {
         if (tabInfo != info) {
-          tabInfo.editorTabKeyImpl?.composite?.let { filesToClose.add(Pair.create(it, window)) }
+          tabInfo.editorTabKeyImpl?.composite?.let { composites.add(it) }
         }
       }
-      window.manager.closeFilesWithChecks(filesToClose)
+      window.closeTabs(composites, EditorClosePurpose.USER)
     }
     else {
       info.editorTabKey?.close()
@@ -496,7 +513,7 @@ internal class EditorTabbedContainerDragOutDelegate(private val window: EditorWi
     presentation.icon = info.icon
     val editors = info.composite.allEditors
     val isSingletonEditorInWindow = isSingletonEditorInWindow(editors)
-    session = DockManager.getInstance(window.manager.project).createDragSession(
+    session = DockManager.getInstance(info.composite.project).createDragSession(
       mouseEvent,
       DockableEditor(
         img = img,
@@ -548,7 +565,7 @@ internal class EditorTabbedContainerDragOutDelegate(private val window: EditorWi
       source.isHidden = false
     }
     else {
-      val dockContainer = DockManager.getInstance(window.manager.project)
+      val dockContainer = DockManager.getInstance(source.composite.project)
         .getContainerFor(editorTabs) { it is DockableEditorTabbedContainer } as? DockableEditorTabbedContainer
       if (!source.isHidden && dockContainer?.isSameWindowCenterDrop(editorTabs) == true) {
         session!!.cancel()
@@ -557,14 +574,9 @@ internal class EditorTabbedContainerDragOutDelegate(private val window: EditorWi
         session = null
         return
       }
-      val file = file!!
-      file.putUserData(FileEditorManagerImpl.CLOSING_TO_REOPEN, true)
-      window.manager.closeFile(window = window, composite = source.composite, runChecks = false)
+      window.closeTabs(listOf(source.composite), EditorClosePurpose.REOPEN)
     }
     session!!.process(event)
-    if (!copy) {
-      file!!.putUserData(FileEditorManagerImpl.CLOSING_TO_REOPEN, null)
-    }
     file = null
     session = null
   }
@@ -600,7 +612,7 @@ internal fun createTabInfo(
 private class EditorTabbedContainerTransferHandler(private val window: EditorWindow) : TransferHandler() {
   override fun importData(comp: JComponent, t: Transferable): Boolean {
     if (containsFileDropTargets(t.transferDataFlavors)) {
-      window.manager.project.service<FileDropManager>().scheduleDrop(transferable = t, editor = null, editorWindowCandidate = window)
+      window.owner.activeProject.service<FileDropManager>().scheduleDrop(transferable = t, editor = null, editorWindowCandidate = window)
       return true
     }
     return false
@@ -614,7 +626,8 @@ private const val EDITOR_TABS_ENTRY_POINT_ACTION_GROUP_ID: String = "EditorTabsE
 
 @Internal
 interface EditorTabsFactory {
-  fun create(coroutineScope: CoroutineScope, parentDisposable: Disposable, window: EditorWindow): EditorTabs
+  /** Creates the tab row of [window]. [hostProject] is the project that owns the frame of the window. */
+  fun create(coroutineScope: CoroutineScope, parentDisposable: Disposable, window: EditorWindow, hostProject: Project): EditorTabs
 
   companion object {
     @Internal
@@ -636,8 +649,10 @@ open class EditorTabs(
   coroutineScope = coroutineScope,
   tabListOptions = tabListOptions,
 ), ComponentWithMnemonics, EditorWindowHolder, CloseTarget {
+  // the tab row shows the tabs of each project, and JBEditorTabs takes one project: the host project of the frame
+  @OptIn(LegacyWorkspaceHostApi::class)
   constructor(coroutineScope: CoroutineScope, parentDisposable: Disposable, window: EditorWindow) : this(
-    project = window.manager.project,
+    project = window.owner.workspace.hostProject,
     parentDisposable = parentDisposable,
     coroutineScope = coroutineScope,
     tabListOptions = createEditorTabListOptions(),
@@ -724,7 +739,7 @@ open class EditorTabs(
 
   override fun uiDataSnapshot(sink: DataSink) {
     super.uiDataSnapshot(sink)
-    sink[CommonDataKeys.PROJECT] = window.owner.manager.project
+    sink[CommonDataKeys.PROJECT] = window.selectedComposite?.project
     sink[EditorWindow.DATA_KEY] = window
     sink[CloseTarget.KEY] = if (selectedInfo == null) null else this
 

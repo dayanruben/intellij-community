@@ -45,7 +45,7 @@ bt prints a short summary of the run, the digest. The rules:
 - **A `--filter` class is a prefix.** It also runs the classes whose names start with it. A `Class#method` runs only the named method. The method is the exact name, so a `*` in it is no wildcard.
 - **The `env` of a rule can change the filter.** A target that sets `JB_TEST_FILTER` in the `env` of its rule runs only the classes of its rule. A target that sets `JB_TEST_JUNIT5_FILTERS` in its rule drops a package filter.
 - **Read the package from the `package` line of the file, not from its directory.** A class or a package that does not exist gives `NO TESTS`. A method that does not exist gives `NO TESTS`, and the cause names the `#method` filter.
-- **`--lane <name>` alone runs the lane.** Beside a selector, `--lane` works only with a flow or a suite selector. These two are Air selectors.
+- **`--lane <name>` alone runs the lane.** bt refuses `--lane` beside a selector.
 - **A cached result is not a new run.** For one target, the PASS line marks it `cached`. For several targets, the `cost` line of the digest counts the cached targets. Use `--no-cache` to run a passed test again.
 - **The digest names the log of a failed run on its `log` line.** The logs of the last run are in `out/bazel-testlogs/<package>/<target>/`. A community target of the ultimate root is under `external/community+/`, and a sharded run adds `shard_<n>_of_<m>/`. The directory has `test.log`, `test.xml`, and `test.outputs/logs/idea.log` when the test writes one. The next run of the target writes over them. For a failed shard, bt keeps a copy in `out/bt-runs/<run>/`, and the digest names it on its `kept` line.
 - **A compile error gives `BUILD FAILED`** with the first six errors of the compiler. The digest leaves out the warnings. A label or a pattern that Bazel cannot load gives `BUILD FAILED` with the error of Bazel, such as `no such package`. An error in a `BUILD.bazel` file can give `BUILD FAILED` with no error. bt then writes the last lines of the Bazel output to the stderr, and these can miss the error. Then run again with `--verbose`.
@@ -74,18 +74,16 @@ bt gives all arguments after `--` to Bazel without a change. Run `./community/to
 | 5 | The build failed before the tests. |
 | 6 | Infrastructure failure. |
 
-### The check record and `bt build`
+### `bt build`
 
-A green bt run in a linked work tree, such as a Branch Deck lease, records the tree that it saw: one line in `bd-checks.jsonl` of the git directory. `brd lease pick` reads the record. A repository can set `pick_requires_check` in `.branchdeck.toml`, and then the pick refuses a lease whose tree has no green build or test. A run during which the files changed records nothing. A red run records nothing.
-
-Check the last tree with bt, not with a raw `./bazel.cmd build`. `bazel.cmd` gives the process to bazelisk, so it leaves no record. Commit or delete scratch files before the last check: a record of local changes counts only for a commit of the same files, and bt names those files on the stderr.
+`bt build` runs `bazel build -k` with the UI of bazel silenced and answers one digest: `BUILD OK`, or `BUILD FAILED` with the compile errors.
 
 ```bash
-./community/tools/bt.cmd build //plugins/air/...     # ./bazel.cmd build -k, one digest line, and the record
+./community/tools/bt.cmd build //plugins/air/...
 ./community/tools/bt.cmd build //plugins/air/... --host studio
 ```
 
-`bt build` exits 0 for a green build, 4 for `BUILD EMPTY`, 5 for a build failure, and 6 for an infrastructure failure. A `--host` run records the tree of the commit that ran on the host. The [bt README](../../../tools/bt/README.md#the-check-record) gives the record format.
+`bt build` exits 0 for a green build, 4 for `BUILD EMPTY`, 5 for a build failure, and 6 for an infrastructure failure.
 
 ### When bt refuses the module
 

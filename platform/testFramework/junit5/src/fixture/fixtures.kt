@@ -26,6 +26,7 @@ import com.intellij.openapi.fileEditor.ex.FileEditorProviderManager
 import com.intellij.openapi.fileEditor.history.EditorHistoryManager
 import com.intellij.openapi.fileEditor.impl.FileEditorManagerImpl
 import com.intellij.openapi.fileEditor.impl.FileEditorProviderManagerImpl
+import com.intellij.openapi.fileEditor.workspace.WorkspaceFileEditorManager
 import com.intellij.openapi.module.Module
 import com.intellij.openapi.module.ModuleManager
 import com.intellij.openapi.project.Project
@@ -63,6 +64,7 @@ import com.intellij.testFramework.replaceService
 import com.intellij.ui.EditorNotifications
 import com.intellij.ui.EditorNotificationsImpl
 import com.intellij.ui.docking.DockManager
+import com.intellij.ui.docking.impl.dockManagerIfCreated
 import com.intellij.util.application
 import com.intellij.util.io.createDirectories
 import kotlinx.coroutines.Dispatchers
@@ -491,15 +493,12 @@ fun TestFixture<PsiFile>.editorFixture(): TestFixture<Editor> = testFixture { _ 
  * This is a JUnit 5 fixture alternative to `FileEditorManagerTestCase`.
  */
 @TestOnly
-fun TestFixture<Project>.fileEditorManagerFixture(initDockableContentFactory: Boolean = false): TestFixture<FileEditorManagerImpl> =
+fun TestFixture<Project>.fileEditorManagerFixture(): TestFixture<FileEditorManagerImpl> =
   testFixture {
     val project = this@fileEditorManagerFixture.init()
     project.putUserData(FileEditorManagerKeys.ALLOW_IN_LIGHT_PROJECT, true)
 
     val manager = FileEditorManagerImpl(project, (project as ComponentManagerEx).getCoroutineScope().childScope("FileEditorManagerFixture"))
-    if (initDockableContentFactory) {
-      manager.initDockableContentFactory()
-    }
 
     val disposable = Disposer.newDisposable()
     project.replaceService(FileEditorManager::class.java, manager, disposable)
@@ -543,7 +542,9 @@ fun TestFixture<Project>.fileEditorManagerFixture(initDockableContentFactory: Bo
         {
           runBlocking {
             withContext(Dispatchers.UiWithModelAccess) {
-              val dockContainers = project.serviceIfCreated<DockManager>()?.containers.orEmpty()
+              // the dock manager is a service of the workspace, so its containers hold the main container of the one tree too
+              val mainDockContainer = WorkspaceFileEditorManager.getInstance(project).dockContainer
+              val dockContainers = dockManagerIfCreated(project)?.containers.orEmpty().filter { it !== mainDockContainer }
               val dockContainerCount = dockContainers.size
               check(dockContainerCount <= 1) {
                 "The previous test didn't clear the state (containers: $dockContainerCount)"

@@ -341,12 +341,10 @@ a:com.intellij.openapi.fileEditor.ex.FileEditorManagerEx
 - com.intellij.openapi.fileEditor.FileEditorManager
 - *f:awaitLoaded(com.intellij.openapi.editor.Editor,kotlin.coroutines.Continuation):java.lang.Object
 - *:openFile(com.intellij.openapi.vfs.VirtualFile,com.intellij.openapi.fileEditor.FileEditorOpenRequest,kotlin.coroutines.Continuation):java.lang.Object
-- *f:openFileInWindow(com.intellij.openapi.vfs.VirtualFile,com.intellij.openapi.fileEditor.impl.EditorWindow,com.intellij.openapi.fileEditor.FileEditorOpenRequest,kotlin.coroutines.Continuation):java.lang.Object
 - *:openTextEditor(com.intellij.openapi.fileEditor.OpenFileDescriptor,com.intellij.openapi.fileEditor.FileEditorOpenRequest,kotlin.coroutines.Continuation):java.lang.Object
 - *:requestOpenEditor(com.intellij.openapi.fileEditor.FileEditorNavigatable,com.intellij.openapi.fileEditor.FileEditorOpenRequest):java.util.concurrent.CompletableFuture
 - *f:requestOpenFile(com.intellij.openapi.vfs.VirtualFile):java.util.concurrent.CompletableFuture
 - *:requestOpenFile(com.intellij.openapi.vfs.VirtualFile,com.intellij.openapi.fileEditor.FileEditorOpenRequest):java.util.concurrent.CompletableFuture
-- *f:requestOpenFileInWindow(com.intellij.openapi.vfs.VirtualFile,com.intellij.openapi.fileEditor.impl.EditorWindow,com.intellij.openapi.fileEditor.FileEditorOpenRequest):java.util.concurrent.CompletableFuture
 - *:requestOpenTextEditor(com.intellij.openapi.fileEditor.OpenFileDescriptor,com.intellij.openapi.fileEditor.FileEditorOpenRequest):java.util.concurrent.CompletableFuture
 a:com.intellij.openapi.fileEditor.history.IdeDocumentHistory
 - *a:reallyExcludeCurrentCommandAsNavigation():V
@@ -369,6 +367,10 @@ a:com.intellij.openapi.fileEditor.history.IdeDocumentHistory
 - *sf:Companion:com.intellij.openapi.fileEditor.impl.EditorTabPreCloseCheck$Companion
 - a:filterTabsToClose(java.util.List):java.util.List
 *f:com.intellij.openapi.fileEditor.impl.EditorTabPreCloseCheck$Companion
+c:com.intellij.openapi.fileEditor.impl.EditorsSplitters
+- javax.swing.JPanel
+- com.intellij.ide.ui.UISettingsListener
+- *f:getWorkspace():com.intellij.openapi.workspace.Workspace
 f:com.intellij.openapi.fileEditor.impl.HTMLEditorProvider
 - com.intellij.openapi.fileEditor.FileEditorProvider
 - com.intellij.openapi.project.DumbAware
@@ -377,14 +379,27 @@ f:com.intellij.openapi.fileEditor.impl.HTMLEditorProvider$Companion
 - *f:openEditorAsync(com.intellij.openapi.project.Project,java.lang.String,com.intellij.openapi.fileEditor.impl.HTMLEditorProvider$Request,kotlin.coroutines.Continuation):java.lang.Object
 - *f:openEditorWithoutBlocking(com.intellij.openapi.project.Project,java.lang.String,com.intellij.openapi.fileEditor.impl.HTMLEditorProvider$Request):V
 *:com.intellij.openapi.fileEditor.workspace.WorkspaceFileEditorManager
-- a:getAllComposites(com.intellij.openapi.vfs.VirtualFile):java.util.List
+- *sf:Companion:com.intellij.openapi.fileEditor.workspace.WorkspaceFileEditorManager$Companion
 - a:getAllSplitters():java.util.Set
 - a:getCurrentWindow():com.intellij.openapi.fileEditor.impl.EditorWindow
 - a:getDockContainer():com.intellij.ui.docking.DockContainer
+- *s:getInstance(com.intellij.openapi.project.Project):com.intellij.openapi.fileEditor.workspace.WorkspaceFileEditorManager
+- *s:getInstance(com.intellij.openapi.workspace.Workspace):com.intellij.openapi.fileEditor.workspace.WorkspaceFileEditorManager
 - a:getMainSplitters():com.intellij.openapi.fileEditor.impl.EditorsSplitters
+- a:getSelectedComposite():com.intellij.openapi.fileEditor.impl.EditorComposite
+- a:getSelectedCompositeFlow():kotlinx.coroutines.flow.StateFlow
+- a:getSelectedComposites():java.util.List
 - a:getSplittersFor(java.awt.Component):com.intellij.openapi.fileEditor.impl.EditorsSplitters
+- a:getTabSelectionHistory():java.util.List
 - a:getWindows():com.intellij.openapi.fileEditor.impl.EditorWindow[]
 - a:hasSplitOrUndockedWindows():Z
+- a:setTabPinned(com.intellij.openapi.fileEditor.impl.EditorComposite,Z):V
+- a:windowOf(com.intellij.openapi.fileEditor.impl.EditorComposite):com.intellij.openapi.fileEditor.impl.EditorWindow
+*f:com.intellij.openapi.fileEditor.workspace.WorkspaceFileEditorManager$Companion
+- f:getInstance(com.intellij.openapi.project.Project):com.intellij.openapi.fileEditor.workspace.WorkspaceFileEditorManager
+- f:getInstance(com.intellij.openapi.workspace.Workspace):com.intellij.openapi.fileEditor.workspace.WorkspaceFileEditorManager
+- f:getInstanceAsync(com.intellij.openapi.project.Project,kotlin.coroutines.Continuation):java.lang.Object
+- f:getInstanceAsync(com.intellij.openapi.workspace.Workspace,kotlin.coroutines.Continuation):java.lang.Object
 c:com.intellij.openapi.options.ex.ConfigurableWrapper
 - com.intellij.openapi.options.ConfigurableWithId
 - com.intellij.openapi.options.SearchableConfigurable

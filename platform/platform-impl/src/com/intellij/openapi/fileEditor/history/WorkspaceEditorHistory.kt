@@ -10,32 +10,40 @@ import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.State
 import com.intellij.openapi.components.Storage
 import com.intellij.openapi.components.StoragePathMacros
+import com.intellij.openapi.fileEditor.impl.EditorWindow
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
-import com.intellij.openapi.util.io.FileUtil
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.VirtualFileManager
 import com.intellij.openapi.vfs.pointers.VirtualFilePointer
 import com.intellij.openapi.vfs.pointers.VirtualFilePointerManager
-import com.intellij.openapi.workspace.LegacyWorkspaceHostApi
 import com.intellij.openapi.workspace.Workspace
+import com.intellij.openapi.workspace.WorkspaceMembersListener
+import com.intellij.openapi.workspace.impl.memberKey
 import com.intellij.util.asDisposable
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.serialization.Serializable
 import org.jetbrains.annotations.ApiStatus
 
 /**
- * The order of the recent files of all members. This order is the source of truth. A join adds the other files of the
- * member at the oldest end.
+ * The order of the recent files of all members. This order is the source of truth. The order registers each member
+ * itself: it reads [Workspace.projects] and listens to [WorkspaceMembersListener]. [EditorHistoryManager] of a member
+ * then gives its files, and a file with no record goes to the oldest end.
  *
  * The list is oldest first, as the entries of [EditorHistoryManager]. The order holds no editor state.
- * A record of a member that is not registered keeps only the key of its project and the URL of its file.
+ * Each record keeps the key of its project and a [VirtualFilePointer] to its file, as a [HistoryEntry] does.
+ * A record of a member that is not registered has no project.
+ *
+ * The workspace keeps its own order, because the order of one project has no value that compares with the order of
+ * another project. [EditorHistoryManager] stays the service of one project for the editor state. It sends its events
+ * here, and its order members answer from this order with a filter by its project. The close order of the tab limit
+ * and the selection after a close in [EditorWindow] read this order.
  */
 @ApiStatus.Internal
 @Suppress("NonDefaultConstructor", "MismatchedLightServiceLevelAndCtor")
 @Service(Service.Level.WORKSPACE)
 @State(name = "WorkspaceEditorHistory", storages = [Storage(StoragePathMacros.PRODUCT_WORKSPACE_FILE)])
-class WorkspaceEditorHistory(private val workspace: Workspace, coroutineScope: CoroutineScope)
+class WorkspaceEditorHistory(private val workspace: Workspace, private val coroutineScope: CoroutineScope)
   : PersistentStateComponent<WorkspaceEditorHistory.State> {
   /** The saved order. */
   @Serializable
@@ -72,6 +80,30 @@ class WorkspaceEditorHistory(private val workspace: Workspace, coroutineScope: C
   }
 
   /**
+   * Registers each member after the store loaded the saved order, so that a saved record gets its project.
+   * A member that joins or leaves later gives a [WorkspaceMembersListener] event.
+   */
+  override fun initializeComponent() {
+    workspace.messageBus.connect(coroutineScope).subscribe(WorkspaceMembersListener.TOPIC, object : WorkspaceMembersListener {
+      override fun memberAdded(project: Project) {
+        register(project, emptyList())
+      }
+
+      override fun memberRemoved(project: Project) {
+        unregister(project)
+      }
+    })
+    registerMembers()
+  }
+
+  /** Registers each project of [Workspace.projects]. A registered project stays as it is. */
+  private fun registerMembers() {
+    for (project in workspace.projects) {
+      register(project, emptyList())
+    }
+  }
+
+  /**
    * Joins the order of [project]. Each saved record of [project] keeps its position.
    *
    * [seed] is the order of the project, oldest first. A file of [seed] with no record goes to the oldest end, so the trim
@@ -79,7 +111,7 @@ class WorkspaceEditorHistory(private val workspace: Workspace, coroutineScope: C
    */
   @Synchronized
   fun register(project: Project, seed: List<VirtualFile>) {
-    val key = keyOf(project)
+    val key = workspace.memberKey(project)
     for (record in records) {
       if (record.key == key && (record.project == null || record.project === project)) {
         record.project = project
@@ -113,12 +145,18 @@ class WorkspaceEditorHistory(private val workspace: Workspace, coroutineScope: C
     }
   }
 
-  /** Moves [file] of [project] to the newest end. A file with no record gets a new record there. */
+  /**
+   * Moves [file] of [project] to the newest end. A file with no record gets a new record there.
+   * A saved record of [project] gets its project here, when the event comes before the registration.
+   */
   @Synchronized
   fun moveToTop(project: Project, file: VirtualFile) {
     val url = file.url
-    val index = records.indexOfFirst { it.project === project && it.pointer.url == url }
-    records.add(if (index < 0) newRecord(keyOf(project), file, project) else records.removeAt(index))
+    val key = workspace.memberKey(project)
+    val index = records.indexOfFirst { it.pointer.url == url && (it.project === project || it.project == null && it.key == key) }
+    val record = if (index < 0) newRecord(key, file, project) else records.removeAt(index)
+    record.project = project
+    records.add(record)
     trim()
   }
 
@@ -160,6 +198,7 @@ class WorkspaceEditorHistory(private val workspace: Workspace, coroutineScope: C
     removeRecords { true }
     state.entries.filter { hasFileSystem(it.url) }.mapTo(records) { newRecord(it) }
     trim()
+    registerMembers()
   }
 
   /** The record of [file] of a registered member. The pointer comes from the file, so a light file keeps its file. */
@@ -206,11 +245,5 @@ class WorkspaceEditorHistory(private val workspace: Workspace, coroutineScope: C
     while (records.size > limit) {
       Disposer.dispose(records.removeAt(0).disposable)
     }
-  }
-
-  /** The key of [project] in this order: `null` for the host project of [workspace], the system-independent `basePath` else. */
-  @OptIn(LegacyWorkspaceHostApi::class)
-  private fun keyOf(project: Project): String? {
-    return if (project === workspace.hostProject) null else project.basePath?.let(FileUtil::toSystemIndependentName)
   }
 }

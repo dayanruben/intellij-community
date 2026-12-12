@@ -20,11 +20,15 @@ import com.intellij.openapi.fileEditor.impl.EditorComposite
 import com.intellij.openapi.fileEditor.impl.EditorOpenTracker
 import com.intellij.openapi.fileEditor.impl.EditorWindow
 import com.intellij.openapi.fileEditor.impl.EditorsSplitters
-import com.intellij.openapi.fileEditor.impl.FileEditorOpenOptions
 import com.intellij.openapi.fileEditor.impl.launchEditorOpenFuture
 import com.intellij.openapi.fileEditor.impl.selectPreferredTextEditor
 import com.intellij.openapi.fileEditor.impl.text.AsyncEditorLoader
 import com.intellij.openapi.fileEditor.impl.text.AsyncEditorLoader.Companion.performWhenLoaded
+import com.intellij.openapi.fileEditor.workspace.EditorClosePurpose
+import com.intellij.openapi.fileEditor.workspace.EditorOpenRequest
+import com.intellij.openapi.fileEditor.workspace.EditorTabActivation
+import com.intellij.openapi.fileEditor.workspace.ProjectFileEditorManager
+import com.intellij.openapi.fileEditor.workspace.inputEventTabPlace
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Pair
 import com.intellij.openapi.vfs.VirtualFile
@@ -38,8 +42,8 @@ import org.jetbrains.annotations.ApiStatus.Internal
 import java.awt.Component
 import javax.swing.JComponent
 
-@Suppress("OVERRIDE_DEPRECATION")
-abstract class FileEditorManagerEx : FileEditorManager() {
+@Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
+abstract class FileEditorManagerEx : FileEditorManager(), ProjectFileEditorManager {
   companion object {
     @JvmStatic
     fun getInstanceEx(project: Project): FileEditorManagerEx = getInstance(project) as FileEditorManagerEx
@@ -51,12 +55,20 @@ abstract class FileEditorManagerEx : FileEditorManager() {
     }
   }
 
+  @Deprecated(
+    "The tab UI is a workspace service. Use WorkspaceFileEditorManager.dockContainer.",
+    ReplaceWith("WorkspaceFileEditorManager.getInstance(project).dockContainer", "com.intellij.openapi.fileEditor.workspace.WorkspaceFileEditorManager"),
+  )
   open val dockContainer: DockContainer?
     get() = null
 
   /**
    * @return `JComponent` which represent the place where all editors are located
    */
+  @Deprecated(
+    "The tab UI is a workspace service. Use WorkspaceFileEditorManager.mainSplitters. It answers null when the tree has no main splitters yet.",
+    ReplaceWith("WorkspaceFileEditorManager.getInstance(project).mainSplitters", "com.intellij.openapi.fileEditor.workspace.WorkspaceFileEditorManager"),
+  )
   abstract val component: JComponent?
 
   /**
@@ -74,18 +86,26 @@ abstract class FileEditorManagerEx : FileEditorManager() {
    * Synchronous version of [.getActiveWindow]. Will return `null` if invoked not from EDT.
    * @return current window in splitters
    */
+  @Deprecated(
+    "The tab UI is a workspace service. Use WorkspaceFileEditorManager.currentWindow to read the window. To set it, call EditorWindow.setAsCurrentWindow(true).",
+    ReplaceWith("WorkspaceFileEditorManager.getInstance(project).currentWindow", "com.intellij.openapi.fileEditor.workspace.WorkspaceFileEditorManager"),
+  )
   abstract var currentWindow: EditorWindow?
 
   /**
    * Asynchronous version of [.getCurrentWindow]. Execution happens after focus settles down. Can be invoked on any thread.
    */
+  @Deprecated("The tab UI is a workspace service. Use WorkspaceFileEditorManager.currentWindow in the EDT. It does not wait until the focus settles down.")
   abstract val activeWindow: CompletableFuture<EditorWindow?>
 
   /**
    * Close editors for the file opened in a particular window.
    * @param file file to be closed. Cannot be null.
    */
-  abstract fun closeFile(file: VirtualFile, window: EditorWindow)
+  @RequiresEdt
+  open fun closeFile(file: VirtualFile, window: EditorWindow) {
+    window.closeTabs(listOf(window.getComposite(project, file) ?: return), EditorClosePurpose.PROGRAM)
+  }
 
   /**
    * Close editors for the file opened in a particular window.
@@ -94,29 +114,33 @@ abstract class FileEditorManagerEx : FileEditorManager() {
    * @param file file to be closed. Cannot be null.
    * @return true if the window was closed; false otherwise
    */
-  abstract fun closeFileWithChecks(file: VirtualFile, window: EditorWindow): Boolean
-
-  /**
-   * Close editors opened in particular windows after running pre-close checks.
-   * @return true if all requested editors were closed; false otherwise
-   */
-  @Internal
   @RequiresEdt
-  open fun closeFilesWithChecks(filesWithWindows: List<Pair<EditorComposite, EditorWindow>>): Boolean {
-    for (fileWithWindow in filesWithWindows) {
-      if (!closeFileWithChecks(fileWithWindow.first.file, fileWithWindow.second)) {
-        return false
-      }
-    }
-    return true
+  open fun closeFileWithChecks(file: VirtualFile, window: EditorWindow): Boolean {
+    return window.closeTabs(listOf(window.getComposite(project, file) ?: return false), EditorClosePurpose.USER)
   }
 
+  @Deprecated(
+    "The tab UI is a workspace service. Use WorkspaceFileEditorManager.currentWindow and EditorWindow.unsplitAll().",
+    ReplaceWith("WorkspaceFileEditorManager.getInstance(project).currentWindow?.unsplitAll()", "com.intellij.openapi.fileEditor.workspace.WorkspaceFileEditorManager"),
+  )
   abstract fun unsplitAllWindow()
 
+  @Deprecated(
+    "The tab UI is a workspace service. Use WorkspaceFileEditorManager.currentWindow and EditorsSplitters.splitCount. It counts the splitters of the current window.",
+    ReplaceWith("WorkspaceFileEditorManager.getInstance(project).currentWindow?.owner?.splitCount ?: 0", "com.intellij.openapi.fileEditor.workspace.WorkspaceFileEditorManager"),
+  )
   abstract val windowSplitCount: Int
 
+  @Deprecated(
+    "The tab UI is a workspace service. Use WorkspaceFileEditorManager.hasSplitOrUndockedWindows().",
+    ReplaceWith("WorkspaceFileEditorManager.getInstance(project).hasSplitOrUndockedWindows()", "com.intellij.openapi.fileEditor.workspace.WorkspaceFileEditorManager"),
+  )
   abstract fun hasSplitOrUndockedWindows(): Boolean
 
+  @Deprecated(
+    "The tab UI is a workspace service. Use WorkspaceFileEditorManager.windows.",
+    ReplaceWith("WorkspaceFileEditorManager.getInstance(project).windows", "com.intellij.openapi.fileEditor.workspace.WorkspaceFileEditorManager"),
+  )
   abstract val windows: Array<EditorWindow>
 
   /**
@@ -125,10 +149,22 @@ abstract class FileEditorManagerEx : FileEditorManager() {
    */
   abstract fun getSiblings(file: VirtualFile): Collection<VirtualFile>
 
+  @Deprecated(
+    "The tab UI is a workspace service. Use WorkspaceFileEditorManager.currentWindow and EditorWindow.split().",
+    ReplaceWith("(window ?: WorkspaceFileEditorManager.getInstance(project).currentWindow)?.split(orientation, true, null, false)", "com.intellij.openapi.fileEditor.workspace.WorkspaceFileEditorManager"),
+  )
   abstract fun createSplitter(orientation: Int, window: EditorWindow?)
 
+  @Deprecated(
+    "The tab UI is a workspace service. Use WorkspaceFileEditorManager.currentWindow and EditorWindow.changeOrientation().",
+    ReplaceWith("WorkspaceFileEditorManager.getInstance(project).currentWindow?.changeOrientation()", "com.intellij.openapi.fileEditor.workspace.WorkspaceFileEditorManager"),
+  )
   abstract fun changeSplitterOrientation()
 
+  @Deprecated(
+    "The tab UI is a workspace service. Use WorkspaceFileEditorManager.currentWindow and EditorWindow.inSplitter().",
+    ReplaceWith("WorkspaceFileEditorManager.getInstance(project).currentWindow?.inSplitter() == true", "com.intellij.openapi.fileEditor.workspace.WorkspaceFileEditorManager"),
+  )
   abstract val isInSplitter: Boolean
 
   abstract fun hasOpenedFile(): Boolean
@@ -160,16 +196,43 @@ abstract class FileEditorManagerEx : FileEditorManager() {
     closeAllFiles()
   }
 
+  /** A manager with no [EditorComposite] gives an empty list. */
+  @get:Internal
+  override val openComposites: List<EditorComposite>
+    get() = emptyList()
+
+  /** A manager with no [EditorComposite] gives an empty list. */
+  @Internal
+  override fun getAllComposites(file: VirtualFile): List<EditorComposite> = emptyList()
+
+  /** A manager with no [EditorComposite] gives `null`. */
+  @Internal
+  override fun getComposite(editor: FileEditor): EditorComposite? = null
+
+  @Deprecated("The tab UI is a workspace service. Use the owner of WorkspaceFileEditorManager.currentWindow for the active splitters, or WorkspaceFileEditorManager.mainSplitters.")
   abstract val splitters: EditorsSplitters
 
+  @Deprecated(
+    "The tab UI is a workspace service. Use WorkspaceFileEditorManager.currentWindow and EditorsSplitters.getAllComposites(). The list is empty when no window is current.",
+    ReplaceWith("WorkspaceFileEditorManager.getInstance(project).currentWindow?.owner?.getAllComposites().orEmpty()", "com.intellij.openapi.fileEditor.workspace.WorkspaceFileEditorManager"),
+  )
   @get:RequiresEdt(generateAssertion = false /* IJPL-115548 */)
   open val activeSplittersComposites: List<EditorComposite>
     get() = splitters.getAllComposites()
 
   override fun openFile(file: VirtualFile, focusEditor: Boolean): Array<FileEditor> {
-    return openFile(file = file, window = null, options = FileEditorOpenOptions(requestFocus = focusEditor))
-      .allEditors
-      .toTypedArray()
+    return openBlocking(inputEventRequest(file, focusEditor)).allEditors.toTypedArray()
+  }
+
+  /** The request of an old blocking open of [file]: the current input event names the place. */
+  private fun inputEventRequest(file: VirtualFile, focusEditor: Boolean, reuseOpen: Boolean = false): EditorOpenRequest {
+    require(file.isValid) { "file is not valid: $file" }
+    return EditorOpenRequest(
+      file = file,
+      activation = if (focusEditor) EditorTabActivation.FOCUS else EditorTabActivation.SELECT,
+      place = inputEventTabPlace(),
+      reuseOpen = reuseOpen,
+    )
   }
 
   /**
@@ -182,45 +245,11 @@ abstract class FileEditorManagerEx : FileEditorManager() {
 
   @ApiStatus.Experimental
   override fun requestOpenFile(file: VirtualFile, request: FileEditorOpenRequest): CompletableFuture<FileEditorComposite> =
-    requestOpenFile(file, buildFileEditorOpenOptions(resolveOpenMode(request), waitForCompositeOpen = false))
-
-  /**
-   * Opens in [window] ignoring the input event.
-   * The request must use [FileEditorOpenMode.MANAGED] or [FileEditorOpenMode.DEFAULT].
-   * A disposed window uses the normal window selection.
-   * Remote Development managers ignore the local window placement.
-   */
-  @ApiStatus.Experimental
-  fun requestOpenFileInWindow(file: VirtualFile, window: EditorWindow, request: FileEditorOpenRequest): CompletableFuture<FileEditorComposite> {
-    require(request.openMode == FileEditorOpenMode.MANAGED || request.openMode == FileEditorOpenMode.DEFAULT) {
-      "An explicit window requires MANAGED or DEFAULT placement"
-    }
-    require(window.manager === this) { "The window belongs to another editor manager" }
-    return requestOpenFile(
-      file,
-      options = buildFileEditorOpenOptions(request, waitForCompositeOpen = false).copy(window = window)
-    )
-  }
-
-  /**
-   * Opens in [window] and waits for the composite. The request must use [FileEditorOpenMode.MANAGED] or [FileEditorOpenMode.DEFAULT].
-   * A disposed window uses the normal window selection. Remote Development managers ignore the local window placement.
-   */
-  @ApiStatus.Experimental
-  suspend fun openFileInWindow(file: VirtualFile, window: EditorWindow, request: FileEditorOpenRequest): FileEditorComposite {
-    require(request.openMode == FileEditorOpenMode.MANAGED || request.openMode == FileEditorOpenMode.DEFAULT) {
-      "An explicit window requires MANAGED or DEFAULT placement"
-    }
-    require(window.manager === this) { "The window belongs to another editor manager" }
-    return openFile(
-      file,
-      options = buildFileEditorOpenOptions(request).copy(window = window)
-    )
-  }
+    requestOpen(resolveOpenMode(request).toEditorOpenRequest(file))
 
   @ApiStatus.Experimental
   override suspend fun openFile(file: VirtualFile, request: FileEditorOpenRequest): FileEditorComposite =
-    openFile(file, buildFileEditorOpenOptions(request))
+    open(request.toEditorOpenRequest(file))
 
   @ApiStatus.Experimental
   override suspend fun openTextEditor(descriptor: OpenFileDescriptor, request: FileEditorOpenRequest): Editor? {
@@ -230,10 +259,11 @@ abstract class FileEditorManagerEx : FileEditorManager() {
     }
   }
 
-  private fun requestOpenFile(file: VirtualFile, options: FileEditorOpenOptions): CompletableFuture<FileEditorComposite> {
+  private fun requestOpen(request: EditorOpenRequest): CompletableFuture<FileEditorComposite> {
     return EditorOpenTracker.getInstance(project).launchEditorOpenFuture(submitContext()) {
       val composite = withContext(Dispatchers.EDT) {
-        openFile(file = file, window = null, options = options)
+        require(request.file.isValid) { "file is not valid: ${request.file}" }
+        openBlocking(request.copy(waitForAvailability = false))
       }
       if (composite is EditorComposite) {
         composite.waitForAvailable()
@@ -265,93 +295,67 @@ abstract class FileEditorManagerEx : FileEditorManager() {
   private fun submitContext() = ModalityState.defaultModalityState().asContextElement() + ClientId.coroutineContext()
 
   /**
-   * Opens the file, waits for the composite, and navigates the first editor that accepts the descriptor.
-   * NB: the returned composite is available, but a text editor inside it may still be loading.
-   *
-   * For external plugins use [openEditor] or [openTextEditor].
-   */
-  @Internal
-  open suspend fun openInEditor(
-    descriptor: FileEditorNavigatable,
-    focusEditor: Boolean,
-    openMode: FileEditorOpenMode = FileEditorOpenMode.DEFAULT,
-  ): FileEditorComposite {
-    return openEditor(descriptor, FileEditorOpenRequest.fromDescriptor(descriptor)
-      .withRequestFocus(focusEditor).withOpenMode(openMode))
-  }
-
-  /**
-   * For external plugins use [requestOpenFile] or [openFile] with [FileEditorOpenRequest] parameter.
-   *
-   * The [window] provided by call sites that already hold a resolved window.
-   * It's processed first, then one from [options]
-   *
-   * Implementations must keep this overload and the suspending [openFile] semantically aligned;
-   * the synchronous variant is planned to become a facade over the suspending one (IJPL-247133).
-   */
-  @Internal
-  abstract fun openFile(
-    file: VirtualFile,
-    window: EditorWindow?,
-    options: FileEditorOpenOptions = FileEditorOpenOptions(),
-  ): FileEditorComposite
-
-  /**
-   * Preloads the document before opening the file.
-   * Uses the current progress or creates a cancellable background task when loading is needed.
-   *
-   * For external plugins use [requestOpenFile] or [openFile] with [FileEditorOpenRequest] parameter.
-   *
-   * Implementations must keep this overload and the synchronous [openFile] semantically aligned;
-   * the synchronous variant is planned to become a facade over the suspending one (IJPL-247133).
-   */
-  @Internal
-  abstract suspend fun openFile(file: VirtualFile, options: FileEditorOpenOptions = FileEditorOpenOptions()): FileEditorComposite
-
-  /**
    * Legacy synchronous API.
    * Prefer [requestOpenFile] if editor instances are not needed immediately,
    * or [openFile] from coroutine code.
    */
   final override fun openFile(file: VirtualFile): List<FileEditor> {
-    return openFile(file = file, window = null, options = FileEditorOpenOptions(requestFocus = false)).allEditors
+    return openBlocking(inputEventRequest(file, focusEditor = false)).allEditors
   }
 
   final override fun openFile(file: VirtualFile, focusEditor: Boolean, searchForOpen: Boolean): Array<FileEditor> {
-    return openFile(
-      file = file,
-      window = null,
-      options = FileEditorOpenOptions(requestFocus = focusEditor, reuseOpen = searchForOpen),
-    )
-      .allEditors
-      .toTypedArray()
+    return openBlocking(
+      inputEventRequest(
+        file, focusEditor, reuseOpen = searchForOpen
+      )
+    ).allEditors.toTypedArray()
   }
 
-  @Deprecated(message = "Use openFile()", ReplaceWith("openFile(file, window, options)"), level = DeprecationLevel.ERROR)
+  @Deprecated(message = "Use openBlocking()", ReplaceWith("openBlocking(request)"), level = DeprecationLevel.ERROR)
   fun openFileWithProviders(file: VirtualFile,
                             focusEditor: Boolean,
                             searchForSplitter: Boolean): Pair<Array<FileEditor>, Array<FileEditorProvider>> {
-    val openOptions = FileEditorOpenOptions(requestFocus = focusEditor, reuseOpen = searchForSplitter)
-    return openFile(file = file, window = null, options = openOptions).retrofit()
+    return openBlocking(
+      inputEventRequest(
+        file, focusEditor, reuseOpen = searchForSplitter
+      )
+    ).retrofit()
   }
 
-  @Deprecated(message = "Use openFile()", ReplaceWith("openFile(file, window, options)"), level = DeprecationLevel.ERROR)
+  @Deprecated(message = "Use openBlocking()", ReplaceWith("openBlocking(request)"), level = DeprecationLevel.ERROR)
   fun openFileWithProviders(file: VirtualFile,
                             focusEditor: Boolean,
                             window: EditorWindow): Pair<Array<FileEditor>, Array<FileEditorProvider>> {
-    return openFile(file = file, window = window, options = FileEditorOpenOptions(requestFocus = focusEditor)).retrofit()
+    require(file.isValid) { "file is not valid: $file" }
+    return openBlocking(EditorOpenRequest(
+      file = file,
+      activation = if (focusEditor) EditorTabActivation.FOCUS else EditorTabActivation.SELECT,
+      place = window.takeUnless { it.isDisposed }?.tabPlace() ?: inputEventTabPlace(),
+    )).retrofit()
   }
 
   abstract fun isChanged(editor: EditorComposite): Boolean
 
+  @Deprecated(
+    "The tab UI is a workspace service. Use EditorsSplitters.getNextWindow of window.owner. It orders the windows of window.owner, not of the active splitters.",
+    ReplaceWith("window.owner.getNextWindow(window)"),
+  )
   abstract fun getNextWindow(window: EditorWindow): EditorWindow?
 
+  @Deprecated(
+    "The tab UI is a workspace service. Use EditorsSplitters.getPrevWindow of window.owner. It orders the windows of window.owner, not of the active splitters.",
+    ReplaceWith("window.owner.getPrevWindow(window)"),
+  )
   abstract fun getPrevWindow(window: EditorWindow): EditorWindow?
 
   open fun updateFileName(file: VirtualFile) {}
 
   open fun refreshIcons() {}
 
+  @Deprecated(
+    "The tab UI is a workspace service. Use WorkspaceFileEditorManager.getSplittersFor(component). It answers null when the tree has no main splitters yet.",
+    ReplaceWith("WorkspaceFileEditorManager.getInstance(project).getSplittersFor(component)", "com.intellij.openapi.fileEditor.workspace.WorkspaceFileEditorManager"),
+  )
   abstract fun getSplittersFor(component: Component): EditorsSplitters?
 
   abstract fun notifyPublisher(runnable: Runnable)

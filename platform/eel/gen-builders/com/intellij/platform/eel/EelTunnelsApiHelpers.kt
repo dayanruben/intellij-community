@@ -4,6 +4,7 @@
  */
 package com.intellij.platform.eel
 
+import com.intellij.platform.eel.EelTunnelsApi.ConnectToUnixSocketArgs
 import com.intellij.platform.eel.EelTunnelsApi.Connection
 import com.intellij.platform.eel.EelTunnelsApi.ConnectionAcceptor
 import com.intellij.platform.eel.EelTunnelsApi.GetConnectionToRemotePortArgs
@@ -17,25 +18,62 @@ import kotlin.time.Duration.Companion.seconds
 
 
 /**
- * **For applied usages, please consider [withConnectionToRemotePort]**.
+ * Opens a connection from the IDE to a Unix-domain socket inside the environment. The socket gets connected in the environment,
+ * as if the IDE process ran there.
  * 
- * Accepts remote connections to a named host specified by the [HostAddress].
+ * The path in [ConnectToUnixSocketArgs.path] belongs to the filesystem of the environment. The IDE host and a WSL distribution
+ * or container each have their own filesystem, so the same path means a different socket in each of them. The path must also
+ * fit the operating system limit of an `AF_UNIX` address, which is near 107 bytes on Linux.
  * 
- * If an error occurs during creation of the server, an [EelConnectionError] will be thrown.
- * Otherwise, a [ConnectionAcceptor] object is returned, which means that the server was created successfully.
+ * If the connection cannot be established, a subtype of [EelConnectionError] is thrown.
+ * Otherwise, a [Connection] object is returned, which means that the connection is ready to use.
  * 
- * Locally, the server exists as a channel of [Connection]s, which allows imitating a server on the IDE side.
+ * The connection exists as a pair of channels [Connection.sendChannel] and [Connection.receiveChannel],
+ * which allow communicating to the socket peer from the IDE side.
  * 
- * Packets sent to the channels and received from the channel may be split and/or concatenated.
+ * Packets sent to the channel and received from the channel may be split and/or concatenated.
  * The packets may be split only if their size exceeds `RECOMMENDED_MAX_PACKET_SIZE`.
  * 
- * If the connections get closed, then the channels also get closed in the sense of [SendChannel.close].
+ * The local implementation works on *nix and on modern Windows, which both support Unix-domain sockets natively.
  * 
- * If an exception happens during sending, then [Connection.sendChannel] gets closed exceptionally with [RemoteNetworkException].
+ * Like [listenOnUnixSocket], this exposes `AF_UNIX` sockets only. Windows named pipes (`\\.\pipe\…`) are not addressed by a
+ * filesystem path and are out of scope here.
  * 
- * [Connection.sendChannel] can be closed separately with [SendChannel.close]. In this case, the EOF is sent to the server.
+ * [Connection.sendChannel] can be closed separately with [SendChannel.close]. In this case, the EOF is sent to the peer.
  * Note, that [Connection.receiveChannel] is __not__ closed in this case.
  * 
+ * One should not forget to invoke [Connection.close] when the connection is not needed.
+ */
+@GeneratedBuilder.Result
+@ApiStatus.Experimental
+fun EelTunnelsApi.connectToUnixSocket(
+  path: EelPath,
+): EelTunnelsApiHelpers.ConnectToUnixSocket =
+  EelTunnelsApiHelpers.ConnectToUnixSocket(
+    owner = this,
+    path = path,
+  )
+
+/**
+ * **For applied usages, please consider [withConnectionToRemotePort]**.
+ *
+ * Accepts remote connections to a named host specified by the [HostAddress].
+ *
+ * If an error occurs during creation of the server, an [EelConnectionError] will be thrown.
+ * Otherwise, a [ConnectionAcceptor] object is returned, which means that the server was created successfully.
+ *
+ * Locally, the server exists as a channel of [Connection]s, which allows imitating a server on the IDE side.
+ *
+ * Packets sent to the channels and received from the channel may be split and/or concatenated.
+ * The packets may be split only if their size exceeds `RECOMMENDED_MAX_PACKET_SIZE`.
+ *
+ * If the connections get closed, then the channels also get closed in the sense of [SendChannel.close].
+ *
+ * If an exception happens during sending, then [Connection.sendChannel] gets closed exceptionally with [RemoteNetworkException].
+ *
+ * [Connection.sendChannel] can be closed separately with [SendChannel.close]. In this case, the EOF is sent to the server.
+ * Note, that [Connection.receiveChannel] is __not__ closed in this case.
+ *
  * One should not forget to invoke [Connection.close] when the connection is not needed.
  */
 @GeneratedBuilder.Result
@@ -47,27 +85,27 @@ fun EelTunnelsApi.getAcceptorForRemotePort(): EelTunnelsApiHelpers.GetAcceptorFo
 
 /**
  * **For applied usages, consider using [withConnectionToRemotePort]**.
- * 
+ *
  * Creates a connection to a TCP socket to a named host specified by the [HostAddress].
- * 
+ *
  * If an error occurs during establishment of the connection, an [EelConnectionError] will be thrown.
  * Otherwise, a [Connection] object is returned, which means that the connection is ready to use.
- * 
+ *
  * The connection exists as a pair of channels [Connection.sendChannel] and [Connection.receiveChannel],
  * which allow communicating to a remote server from the IDE side.
- * 
+ *
  * Packets sent to the channel and received from the channel may be split and/or concatenated.
  * The packets may be split only if their size exceeds `RECOMMENDED_MAX_PACKET_SIZE`.
- * 
+ *
  * If the connection gets closed from the server, then the channels also get closed in the sense of [SendChannel.close].
- * 
+ *
  * If an exception happens during sending, then [Connection.receiveChannel] gets closed exceptionally with [RemoteNetworkException].
- * 
+ *
  * [Connection.sendChannel] can be closed separately with [SendChannel.close]. In this case, the EOF is sent to the server.
  * Note, that [Connection.receiveChannel] is __not__ closed in this case.
- * 
+ *
  * One should not forget to invoke [Connection.close] when the connection is not needed.
- * 
+ *
  * To configure a socket before connection use [GetConnectionToRemotePortArgs.configureSocketBeforeConnection]. After that, use [Connection.configureSocket]
  */
 @GeneratedBuilder.Result
@@ -89,6 +127,51 @@ fun EelTunnelsApi.listenOnUnixSocket(): EelTunnelsApiHelpers.ListenOnUnixSocket 
 
 @ApiStatus.Experimental
 object EelTunnelsApiHelpers {
+  /**
+   * Create it via [com.intellij.platform.eel.EelTunnelsApi.connectToUnixSocket].
+   */
+  @GeneratedBuilder.Result
+  @ApiStatus.Experimental
+  class ConnectToUnixSocket(
+    private val owner: EelTunnelsApi,
+    private var path: EelPath,
+  ) : EelOwnedBuilder<Connection> {
+    private var connectionTimeout: Duration = 10.seconds
+
+    /**
+     * Sets timeout for connecting to the socket.
+     * If the connection could not be established before [connectionTimeout], then an [EelConnectionError] is thrown
+     * by [connectToUnixSocket].
+     *
+     * Default value: 10 seconds.
+     * The recognizable granularity is milliseconds.
+     */
+    @ApiStatus.Experimental
+    fun connectionTimeout(arg: Duration): ConnectToUnixSocket = apply {
+      this.connectionTimeout = arg
+    }
+
+    fun path(arg: EelPath): ConnectToUnixSocket = apply {
+      this.path = arg
+    }
+
+    /**
+     * Complete the builder and call [com.intellij.platform.eel.EelTunnelsApi.connectToUnixSocket]
+     * with an instance of [com.intellij.platform.eel.EelTunnelsApi.ConnectToUnixSocketArgs].
+     */
+    @Throws(EelConnectionError::class)
+    @ThrowsChecked(EelConnectionError::class)
+    override suspend fun eelIt(): Connection =
+      owner.connectToUnixSocket(
+        ConnectToUnixSocketArgsImpl(
+          connectionTimeout = connectionTimeout,
+          path = path,
+        )
+      )
+
+    override val eelDescriptor: EelDescriptor get() = owner.descriptor
+  }
+
   /**
    * Create it via [com.intellij.platform.eel.EelTunnelsApi.getAcceptorForRemotePort].
    */

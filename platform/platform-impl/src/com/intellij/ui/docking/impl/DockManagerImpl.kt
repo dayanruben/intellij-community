@@ -15,16 +15,19 @@ import com.intellij.openapi.components.PersistentStateComponent
 import com.intellij.openapi.components.State
 import com.intellij.openapi.components.Storage
 import com.intellij.openapi.components.StoragePathMacros
+import com.intellij.openapi.components.serviceIfCreated
 import com.intellij.openapi.fileEditor.FileEditor
 import com.intellij.openapi.fileEditor.FileEditorComposite
 import com.intellij.openapi.fileEditor.FileEditorManagerKeys
-import com.intellij.openapi.fileEditor.ex.FileEditorManagerEx
 import com.intellij.openapi.fileEditor.impl.DockableEditor
 import com.intellij.openapi.fileEditor.impl.DockableEditorTabbedContainer
 import com.intellij.openapi.fileEditor.impl.EditorComposite
 import com.intellij.openapi.fileEditor.impl.EditorWindow
 import com.intellij.openapi.fileEditor.impl.FileEditorManagerImpl
 import com.intellij.openapi.fileEditor.impl.createEditorDockContainer
+import com.intellij.openapi.fileEditor.workspace.WorkspaceFileEditorManager
+import com.intellij.openapi.fileEditor.workspace.impl.WorkspaceFileEditorManagerImpl
+import com.intellij.openapi.fileEditor.workspace.impl.projectEditorTree
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.project.ProjectManager
 import com.intellij.openapi.ui.popup.PopupCornerType
@@ -38,6 +41,9 @@ import com.intellij.openapi.wm.IdeFrame
 import com.intellij.openapi.wm.IdeGlassPaneUtil
 import com.intellij.openapi.wm.ex.WindowManagerEx
 import com.intellij.openapi.wm.impl.executeOnCancelInEdt
+import com.intellij.openapi.workspace.LegacyWorkspaceHostApi
+import com.intellij.openapi.workspace.Workspace
+import com.intellij.openapi.workspace.workspaceOrNull
 import com.intellij.platform.util.coroutines.childScope
 import com.intellij.ui.ComponentUtil
 import com.intellij.ui.ScreenUtil
@@ -81,12 +87,28 @@ import javax.swing.JLabel
 import javax.swing.SwingConstants
 import javax.swing.SwingUtilities
 
+/**
+ * The detached windows of a workspace. Each window has the host project of the workspace and can hold the tabs of each member.
+ *
+ * It is one workspace service. [DockManager.getInstance] of each project of the workspace gives it. One editor
+ * factory builds the detached trees of each project. In production the frame allocator of the host registers that
+ * factory, because the registration restores the saved windows, and a restored window needs the frame. A window does not
+ * close with a member. The close of a member removes the tabs of the member, and a window with no tab closes.
+ *
+ * The state name is `WorkspaceDockManager`. No code reads the old state `DockManager`.
+ */
 @ApiStatus.Internal
-@State(name = "DockManager", storages = [Storage(StoragePathMacros.PRODUCT_WORKSPACE_FILE)], getStateRequiresEdt = true)
-class DockManagerImpl(@JvmField internal val project: Project, private val coroutineScope: CoroutineScope)
+@Suppress("NonDefaultConstructor")
+@State(name = "WorkspaceDockManager", storages = [Storage(StoragePathMacros.PRODUCT_WORKSPACE_FILE)], getStateRequiresEdt = true)
+class DockManagerImpl(@JvmField internal val workspace: Workspace, private val coroutineScope: CoroutineScope)
   : DockManager(), PersistentStateComponent<Element> {
   private val factories = HashMap<String, DockContainerFactory>()
+
+  /** The registered factories of each type, in the order of the registration. [factories] holds the last one. */
+  private val registeredFactories = HashMap<String, ArrayList<DockContainerFactory>>()
+
   private val containers = HashSet<DockContainer>()
+
   private val containerToWindow = HashMap<DockContainer, DockWindow>()
   private var currentDragSession: MyDragSession? = null
   private val dragSessionListeners = CopyOnWriteArrayList<DockDragSessionListener>()
@@ -96,7 +118,9 @@ class DockManagerImpl(@JvmField internal val project: Project, private val corou
   }
 
   private var windowIdCounter = 1
-  private var loadedState: Element? = null
+
+  /** The saved windows that no factory restored yet: of a type with no factory, or of a member that is not open. */
+  private val pendingWindows = ArrayList<Element>()
 
   companion object {
     @Deprecated("Prefer using FileEditorManagerKeys.SHOW_NORTH_PANEL",
@@ -158,17 +182,44 @@ class DockManagerImpl(@JvmField internal val project: Project, private val corou
   }
 
   override fun register(id: String, factory: DockContainerFactory, parentDisposable: Disposable) {
+    registeredFactories.getOrPut(id) { ArrayList() }.add(factory)
     factories.put(id, factory)
-    if (parentDisposable !== project) {
-      Disposer.register(parentDisposable) { factories.remove(id) }
-    }
-    readStateFor(id, true)
+    Disposer.register(parentDisposable) { unregister(id, factory) }
+    restoreWindows(takePendingWindows { contentTypeOf(it) == id }, requestFocus = true)
   }
 
-  fun readState(requestFocus: Boolean) {
-    for (id in factories.keys) {
-      readStateFor(id, requestFocus)
+  /** Removes [factory] of the type [id]. The last factory of [id] that stays registered serves the type again. */
+  private fun unregister(id: String, factory: DockContainerFactory) {
+    val registered = registeredFactories.get(id) ?: return
+    registered.remove(factory)
+    if (registered.isEmpty()) {
+      registeredFactories.remove(id)
     }
+    if (factories.get(id) === factory) {
+      val last = registered.lastOrNull()
+      if (last == null) {
+        factories.remove(id)
+      }
+      else {
+        factories.put(id, last)
+      }
+    }
+  }
+
+  /**
+   * The containers of the workspace. Each window of the workspace can hold the tabs of [project], so no filter applies.
+   * The query reads the editor dock container only when the editor tree exists, so it starts no file editor service.
+   */
+  fun containersOf(@Suppress("unused") project: Project): Set<DockContainer> {
+    val editorContainer = (workspace.serviceIfCreated<WorkspaceFileEditorManager>() as? WorkspaceFileEditorManagerImpl)?.dockContainerIfCreated
+    return (sequenceOfNotNull(editorContainer) + containers.asSequence() + containerToWindow.keys).toSet()
+  }
+
+  /** Restores the windows of the task context of [project]. */
+  fun restoreWindowsOf(@Suppress("unused") project: Project, state: Element, requestFocus: Boolean) {
+    val windows = state.getChildren("window")
+    skipSavedWindowIds(windows)
+    restoreWindows(windows, requestFocus)
   }
 
   override fun getContainers(): Set<DockContainer> = getAllContainers().toSet()
@@ -177,25 +228,31 @@ class DockManagerImpl(@JvmField internal val project: Project, private val corou
     return ComponentUtil.findUltimateParent(container.containerComponent) as? IdeFrame
   }
 
+  // IdeFocusManager takes a project, and the frame of the workspace is the frame of the host project
+  @OptIn(LegacyWorkspaceHostApi::class)
   override fun getDimensionKeyForFocus(key: String): String {
-    val owner = IdeFocusManager.getInstance(project).focusOwner ?: return key
+    val owner = IdeFocusManager.getInstance(workspace.hostProject).focusOwner ?: return key
     val window = containerToWindow.get(getContainerFor(owner) { _ -> true })
     return if (window == null) key else "$key#${window.id}"
   }
 
   @Contract("null, _ -> null")
   override fun getContainerFor(c: Component?, filter: Predicate<in DockContainer>): DockContainer? {
+    return findContainerFor(getAllContainers(), c, filter)
+  }
+
+  private fun findContainerFor(containers: Sequence<DockContainer>, c: Component?, filter: Predicate<in DockContainer>): DockContainer? {
     if (c == null) {
       return null
     }
 
-    for (eachContainer in getAllContainers()) {
+    for (eachContainer in containers) {
       if (SwingUtilities.isDescendingFrom(c, eachContainer.containerComponent) && filter.test(eachContainer)) {
         return eachContainer
       }
     }
     val parent = ComponentUtil.findUltimateParent(c)
-    for (eachContainer in getAllContainers()) {
+    for (eachContainer in containers) {
       if (parent === ComponentUtil.findUltimateParent(eachContainer.containerComponent) && filter.test(eachContainer)) {
         return eachContainer
       }
@@ -488,7 +545,7 @@ class DockManagerImpl(@JvmField internal val project: Project, private val corou
     openFile: (EditorWindow) -> FileEditorComposite,
   ): FileEditorComposite {
     val container = createEditorDockContainer(
-      fileEditorManager = fileEditorManager,
+      tree = checkNotNull(projectEditorTree(fileEditorManager.project)) { "No editor tree for ${fileEditorManager.project}" },
       loadingState = false,
       coroutineScope = coroutineScope.childScope(),
       isSingletonEditorInWindow = isSingletonEditorInWindow,
@@ -541,10 +598,18 @@ class DockManagerImpl(@JvmField internal val project: Project, private val corou
     return result
   }
 
-  private fun createWindowFor(dimensionKey: String?, id: String?, container: DockContainer, canReopenWindow: Boolean): DockWindow {
+  // a window holds the tabs of each member, so it takes the host project, the owner of the frame
+  @OptIn(LegacyWorkspaceHostApi::class)
+  private fun createWindowFor(
+    dimensionKey: String?,
+    id: String?,
+    container: DockContainer,
+    canReopenWindow: Boolean,
+  ): DockWindow {
     val windowId = id ?: (windowIdCounter++).toString()
     val coroutineScope = coroutineScope.childScope("DockWindow #$windowId")
     val window = DockWindow(dockManager = this,
+                            project = workspace.hostProject,
                             coroutineScope = coroutineScope,
                             dimensionKey = dimensionKey,
                             id = windowId,
@@ -578,20 +643,28 @@ class DockManagerImpl(@JvmField internal val project: Project, private val corou
   override fun getState(): Element {
     val root = Element("state")
     for (container in getAllContainers()) {
-      val window = containerToWindow.get(container)
-      if (window != null && window.supportReopen && container is DockContainer.Persistent) {
-        val eachWindowElement = Element("window")
-        eachWindowElement.setAttribute("id", window.id)
-        eachWindowElement.setAttribute("withNorthPanel", window.northPanelAvailable.toString())
-        eachWindowElement.setAttribute("withToolWindowPane", (window.toolWindowPane != null).toString())
-        val content = Element("content")
-        content.setAttribute("type", container.dockContainerType)
-        content.addContent(container.state)
-        eachWindowElement.addContent(content)
-        root.addContent(eachWindowElement)
-      }
+      val window = containerToWindow.get(container) ?: continue
+      windowElement(container, window)?.let(root::addContent)
+    }
+    for (pendingWindow in pendingWindows) {
+      root.addContent(pendingWindow.clone())
     }
     return root
+  }
+
+  private fun windowElement(container: DockContainer, window: DockWindow): Element? {
+    if (!window.supportReopen || container !is DockContainer.Persistent) {
+      return null
+    }
+    val eachWindowElement = Element("window")
+    eachWindowElement.setAttribute("id", window.id)
+    eachWindowElement.setAttribute("withNorthPanel", window.northPanelAvailable.toString())
+    eachWindowElement.setAttribute("withToolWindowPane", (window.toolWindowPane != null).toString())
+    val content = Element("content")
+    content.setAttribute("type", container.dockContainerType)
+    content.addContent(container.state)
+    eachWindowElement.addContent(content)
+    return eachWindowElement
   }
 
   private fun getAllContainers(): Sequence<DockContainer> {
@@ -612,30 +685,57 @@ class DockManagerImpl(@JvmField internal val project: Project, private val corou
     return dragSessionListeners.asSequence() + crossProjectListeners
   }
 
+  /** The dock manager of each other workspace, one time each. */
+  // the default project has no frame, and it is the host project only of its own workspace
+  @OptIn(LegacyWorkspaceHostApi::class)
   private fun getOtherProjectDockManagers(): Sequence<DockManagerImpl> {
-    if (project.isDefault) return emptySequence()
+    if (workspace.hostProject.isDefault) return emptySequence()
     val projectManager = ProjectManager.getInstanceIfCreated() ?: return emptySequence()
     return projectManager.openProjects.asSequence()
-      .filter { it !== project && !it.isDisposed && !it.isDefault }
-      .mapNotNull { it.getServiceIfCreated(DockManager::class.java) as? DockManagerImpl }
+      .filter { !it.isDisposed && !it.isDefault }
+      .mapNotNull { workspaceDockManagerOf(it) }
+      .filter { it !== this }
+      .distinct()
   }
 
+  private fun workspaceDockManagerOf(project: Project): DockManagerImpl? {
+    return project.workspaceOrNull?.serviceIfCreated<DockManager>() as? DockManagerImpl
+  }
+
+  /** The main editor container of the active project of the frame. A hidden card is no drop target. */
+  // the default project has no frame, and it is the host project only of its own workspace
+  @OptIn(LegacyWorkspaceHostApi::class)
   private fun getFileManagerContainer(): DockContainer? {
-    return if (project.isDefault) null else FileEditorManagerEx.getInstanceEx(project).dockContainer
+    return if (workspace.hostProject.isDefault) null else WorkspaceFileEditorManager.getInstance(workspace).dockContainer
   }
 
+  // TODO IJPL-264707: import the detached windows of the old project-level DockManager state
   override fun loadState(state: Element) {
-    loadedState = state
+    val windows = state.getChildren("window")
+    pendingWindows.clear()
+    windows.mapTo(pendingWindows) { it.clone() }
+    skipSavedWindowIds(windows)
   }
 
-  private fun readStateFor(type: String, requestFocus: Boolean) {
-    for (windowElement in (loadedState ?: return).getChildren("window")) {
+  /** Sets the window id counter above each numeric id of [windows], so a new window never takes a saved id. */
+  private fun skipSavedWindowIds(windows: List<Element>) {
+    val maxSavedId = windows.maxOfOrNull { it.getAttributeValue("id")?.toIntOrNull() ?: 0 } ?: 0
+    windowIdCounter = maxOf(windowIdCounter, maxSavedId + 1)
+  }
+
+  /** Removes the windows that match [predicate] from [pendingWindows] and gives them. */
+  private fun takePendingWindows(predicate: (Element) -> Boolean): List<Element> {
+    val result = pendingWindows.filter(predicate)
+    pendingWindows.removeAll(result)
+    return result
+  }
+
+  private fun contentTypeOf(windowElement: Element): String? = windowElement.getChild("content")?.getAttributeValue("type")
+
+  private fun restoreWindows(windows: List<Element>, requestFocus: Boolean) {
+    for (windowElement in windows) {
       val eachContent = windowElement.getChild("content") ?: continue
       val eachType = eachContent.getAttributeValue("type")
-      if (type != eachType || !factories.containsKey(eachType)) {
-        continue
-      }
-
       val factory = factories.get(eachType) as? DockContainerFactory.Persistent ?: continue
       val container = factory.loadContainerFrom(eachContent)
 

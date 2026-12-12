@@ -1,12 +1,15 @@
 // Copyright 2000-2026 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package com.intellij.platform.editorTabGrouping.impl
 
+import com.intellij.configurationStore.NonPersistentStore
 import com.intellij.mock.MockProjectEx
 import com.intellij.openapi.Disposable
+import com.intellij.openapi.components.impl.stores.IComponentStore
+import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.impl.EditorWindow
 import com.intellij.openapi.fileEditor.impl.FileEditorManagerImpl
+import com.intellij.openapi.fileEditor.workspace.WorkspaceFileEditorManager
 import com.intellij.openapi.module.Module
-import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.ContentIterator
 import com.intellij.openapi.roots.OrderEntry
 import com.intellij.openapi.roots.ProjectFileIndex
@@ -14,6 +17,7 @@ import com.intellij.openapi.roots.impl.RootDescriptor
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.VirtualFileFilter
+import com.intellij.openapi.workspace.workspace
 import com.intellij.platform.workspace.jps.entities.LibraryEntity
 import com.intellij.platform.workspace.jps.entities.SdkEntity
 import com.intellij.ui.SimpleColoredComponent
@@ -100,8 +104,14 @@ internal class StubProjectFileIndex(var contentRootForFile: VirtualFile? = null)
 
 /**
  * Creates an [EditorWindow] of a new [FileEditorManagerImpl] for the [project].
+ *
+ * The workspace manager keeps its state in the store of the host project, and a mock project has no store.
+ * So the function gives the [project] a store that keeps no state.
  */
-internal fun createTestEditorWindow(project: Project, parentDisposable: Disposable): EditorWindow {
+internal fun createTestEditorWindow(project: MockProjectEx, parentDisposable: Disposable): EditorWindow {
+  if (project.getService(IComponentStore::class.java) == null) {
+    project.registerService(IComponentStore::class.java, NonPersistentStore)
+  }
   @Suppress("SSBasedInspection")
   val coroutineScope = CoroutineScope(SupervisorJob())
   Disposer.register(parentDisposable) { coroutineScope.cancel() }
@@ -109,7 +119,11 @@ internal fun createTestEditorWindow(project: Project, parentDisposable: Disposab
   // The constructor registers a listener under the manager itself. Without a parent the manager
   // stays under the root disposable and the leak check fails after the test class.
   Disposer.register(parentDisposable, manager)
-  return EditorWindow(manager, coroutineScope)
+  // a test reads the manager of the project as the source of a file event, as the window has no manager
+  if (project.getService(FileEditorManager::class.java) == null) {
+    project.registerService(FileEditorManager::class.java, manager)
+  }
+  return EditorWindow(WorkspaceFileEditorManager.getInstance(project.workspace), coroutineScope)
 }
 
 /** Resolves the groups at once, or after the [gate] completes. */

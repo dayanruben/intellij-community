@@ -29,8 +29,8 @@ import com.intellij.openapi.vfs.JarFileSystem
 import com.intellij.openapi.vfs.VFileProperty
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.platform.ide.navigation.AsyncNavigatable
 import com.intellij.platform.ide.navigation.NavigationOptions
-import com.intellij.platform.ide.navigation.impl.AsyncNavigatable
 import com.intellij.platform.ide.navigation.impl.IdeNavigationServiceExecutor
 import com.intellij.pom.NavigatableWithText
 import com.intellij.psi.PsiFile
@@ -39,6 +39,7 @@ import com.intellij.ui.IconManager
 import com.intellij.util.ReflectionUtil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.jetbrains.annotations.ApiStatus
 import javax.swing.Icon
 
 /**
@@ -145,7 +146,10 @@ open class PsiFileNode(project: Project?, value: PsiFile, viewSettings: ViewSett
     super<BasePsiNode>.navigate(requestFocus)
   }
 
-  override suspend fun navigateAsync(requestFocus: Boolean) {
+  @ApiStatus.Experimental
+  @ApiStatus.OverrideOnly
+  override suspend fun navigateAsync(options: NavigationOptions) {
+    val requestFocus = options.requestFocus
     val jarRoot = jarRoot
     val project = project
     if (requestFocus && jarRoot != null && project != null) {

@@ -183,7 +183,7 @@ private val INITIAL_EMPTY = object : ArrayList<FileEditorWithProvider>() {
 open class EditorComposite internal constructor(
   val file: VirtualFile,
   model: Flow<EditorCompositeModel>,
-  @JvmField internal val project: Project,
+  @JvmField @Internal val project: Project,
   @JvmField @Internal val coroutineScope: CoroutineScope,
 ) : FileEditorComposite, Disposable {
   internal val clientId: ClientId = ClientId.current
@@ -228,7 +228,7 @@ open class EditorComposite internal constructor(
   @Internal
   val shownDeferred: CompletableDeferred<Unit> = CompletableDeferred()
 
-  /** `true` for a composite that the startup restore built from a saved tab, see `StartupEditorCompositeProvider`. */
+  /** `true` for a composite that the startup restore built from a saved tab, see `StartupFileEditorOpenOptionsHint`. */
   @Internal
   var isRestoredOnStartup: Boolean = false
     internal set
@@ -305,10 +305,12 @@ open class EditorComposite internal constructor(
     coroutineScope.launch {
       // listen for preview status change to update file tooltip, skip the first value as it is the initial value
       isPreviewFlow.drop(1).collect {
-        FileEditorManagerEx.getInstanceEx(project).updateFileName(file)
+        projectManager()?.updateFileName(file)
       }
     }
   }
+
+  private fun projectManager(): FileEditorManagerImpl? = FileEditorManager.getInstance(project) as? FileEditorManagerImpl
 
   private suspend fun collectModelUntilEditorsPublished(model: Flow<EditorCompositeModel>, visibleInStatusBar: Boolean) = supervisorScope {
     val pipe = if (model is DocumentPreparedEditorModel) {
@@ -351,14 +353,7 @@ open class EditorComposite internal constructor(
       if (isAvailable() || isDisposed() || project.isDisposed) {
         return@withContext
       }
-      if (clientId.isLocal) {
-        val manager = FileEditorManagerEx.getInstanceEx(project)
-        val window = manager.windows.firstOrNull { it.getComposite(file) === this@EditorComposite } ?: return@withContext
-        manager.closeFile(file, window)
-      }
-      else {
-        ClientFileEditorManager.getCurrentInstance(project).removeComposite(this@EditorComposite)
-      }
+      projectManager()?.closeUnavailableComposite(this@EditorComposite)
     }
   }
 
@@ -491,7 +486,7 @@ open class EditorComposite internal constructor(
     state: FileEntry?,
   ): List<FileEditorState?> {
     val states = fileEditorWithProviders.map { (_, provider) ->
-      if (state == null) {
+      if (state == null || state.providers.isEmpty()) {
         // We have to try to get state from the history only in case of the editor is not opened.
         // Otherwise, history entry might have a state out of sync with the current editor state.
         EditorHistoryManager.getInstance(project).getState(file, provider)
@@ -663,7 +658,7 @@ open class EditorComposite internal constructor(
     }
 
   private suspend fun getSelectedEditor(fileEditorWithProviders: List<FileEditorWithProvider>, state: FileEntry?): FileEditorProvider? {
-    return if (state != null) {
+    return if (state != null && state.providers.isNotEmpty()) {
       state.selectedProvider?.let { selectedProvider ->
         fileEditorWithProviders.firstOrNull { it.provider.editorTypeId == selectedProvider }?.provider
       }
@@ -694,7 +689,7 @@ open class EditorComposite internal constructor(
   }
 
   private suspend fun getEditorState(provider: FileEditorProvider, state: FileEntry?): FileEditorState? {
-    return if (state != null) {
+    return if (state != null && state.providers.isNotEmpty()) {
       readSavedEditorState(provider, state)
     }
     else {

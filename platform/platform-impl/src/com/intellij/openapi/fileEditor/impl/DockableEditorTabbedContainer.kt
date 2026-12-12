@@ -12,6 +12,10 @@ import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.ActionPlaces
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.DataContext
+import com.intellij.openapi.fileEditor.workspace.EditorClosePurpose
+import com.intellij.openapi.fileEditor.workspace.EditorOpenRequest
+import com.intellij.openapi.fileEditor.workspace.EditorTabActivation
+import com.intellij.openapi.fileEditor.workspace.impl.fileEditorManager
 import com.intellij.openapi.options.advanced.AdvancedSettings.Companion.getBoolean
 import com.intellij.openapi.ui.AbstractPainter
 import com.intellij.openapi.util.Disposer
@@ -245,13 +249,15 @@ class DockableEditorTabbedContainer internal constructor(
     recordDragStats(if (dropIntoNewlyCreatedWindow) -1 else SwingConstants.CENTER, sameWindow)
     val selectAsCurrent = !sameWindow || !Registry.`is`("ide.tabs.smooth.drag", true) || dockableEditor.isSelected
     coroutineScope.launch {
-      val openOptions = FileEditorOpenOptions(
-        index = index,
-        selectAsCurrent = selectAsCurrent,
-        requestFocus = selectAsCurrent,
+      // a drop does not wait for the editors
+      val tabProject = dockableEditor.project
+      (tabProject ?: splitters.activeProject).fileEditorManager.open(EditorOpenRequest(
+        file = file,
+        activation = if (selectAsCurrent) EditorTabActivation.FOCUS else EditorTabActivation.BACKGROUND,
+        place = window.tabPlace(index),
         pin = pinFromDrag == true || (dropInBetweenPinnedTabs ?: dockableEditor.isPinned),
-      )
-      splitters.manager.checkForbidSplitAndOpenFile(window = window, file = file, options = openOptions)
+        waitForAvailability = false,
+      ))
     }
   }
 
@@ -272,7 +278,7 @@ class DockableEditorTabbedContainer internal constructor(
         null,
         DataContext.EMPTY_CONTEXT
       )
-      recordActionInvoked(splitters.manager.project, ActionManager.getInstance().getAction(actionId), event) { eventPairs ->
+      recordActionInvoked(splitters.activeProject, ActionManager.getInstance().getAction(actionId), event) { eventPairs ->
         eventPairs.add(ActionsEventLogGroup.ADDITIONAL.with(ObjectEventData(DragEditorTabsFusEventFields.SAME_WINDOW.with(sameWindow))))
       }
     }
@@ -365,14 +371,8 @@ class DockableEditorTabbedContainer internal constructor(
 
   override fun getContainerComponent(): JComponent = splitters
 
-  fun close(file: VirtualFile) {
-    splitters.closeFile(file, false)
-  }
-
   override fun closeAll() {
-    for (each in splitters.openFileList) {
-      close(each)
-    }
+    splitters.closeComposites(splitters.getAllComposites(), EditorClosePurpose.PROGRAM, moveFocus = false)
   }
 
   override fun addListener(listener: DockContainer.Listener, parent: Disposable) {

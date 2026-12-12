@@ -14,10 +14,17 @@ import com.intellij.openapi.fileEditor.FileEditorOpenMode
 import com.intellij.openapi.fileEditor.FileEditorOpenRequest
 import com.intellij.openapi.fileEditor.FileOpenedSyncListener
 import com.intellij.openapi.fileEditor.ex.FileEditorWithProvider
-import com.intellij.openapi.fileEditor.ex.buildFileEditorOpenOptions
+import com.intellij.openapi.fileEditor.ex.tabPlace
+import com.intellij.openapi.fileEditor.ex.toEditorOpenRequest
 import com.intellij.openapi.fileEditor.impl.EditorWindow
 import com.intellij.openapi.fileEditor.impl.FileEditorManagerImpl
-import com.intellij.openapi.fileEditor.impl.FileEditorOpenOptions
+import com.intellij.openapi.fileEditor.workspace.EditorClosePurpose
+import com.intellij.openapi.fileEditor.workspace.EditorCloseRequest
+import com.intellij.openapi.fileEditor.workspace.EditorOpenRequest
+import com.intellij.openapi.fileEditor.workspace.EditorTabActivation
+import com.intellij.openapi.fileEditor.workspace.EditorTabPlace
+import com.intellij.openapi.fileEditor.workspace.WorkspaceFileEditorManager
+import com.intellij.openapi.fileEditor.workspace.toTabPlace
 import com.intellij.openapi.options.advanced.AdvancedSettingsChangeListener
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
@@ -37,16 +44,12 @@ internal class DiffEditorTabFilesManagerImpl(
   override fun showDiffFile(diffFile: VirtualFile, focusEditor: Boolean, openInEditor: Boolean): Array<out FileEditor> {
     val editorManager = FileEditorManager.getInstance(project) as FileEditorManagerImpl
     val openMode = if (openInEditor) FileEditorManagerImpl.OpenMode.DEFAULT else FileEditorManagerImpl.OpenMode.NEW_WINDOW
-    val newTab = editorManager.openFile(
+    val newTab = editorManager.openBlocking(EditorOpenRequest(
       file = diffFile,
-      window = null,
-      options = FileEditorOpenOptions(
-        openMode = openMode,
-        isSingletonEditorInWindow = true,
-        reuseOpen = true,
-        requestFocus = focusEditor,
-      ),
-    )
+      activation = if (focusEditor) EditorTabActivation.FOCUS else EditorTabActivation.SELECT,
+      place = openMode.toTabPlace(singleEditor = true),
+      reuseOpen = true,
+    ))
     return newTab.allEditors.toTypedArray()
   }
 
@@ -91,7 +94,9 @@ internal class DiffEditorTabFilesManagerImpl(
 
   private suspend fun openInWindow(diffFile: VirtualFile, request: FileEditorOpenRequest): List<FileEditor> {
     val editorManager = FileEditorManager.getInstanceAsync(project) as FileEditorManagerImpl
-    return editorManager.openFile(diffFile, buildFileEditorOpenOptions(request).copy(isSingletonEditorInWindow = true)).allEditors
+    val requestPlace = request.tabPlace()
+    val place = if (requestPlace is EditorTabPlace.NewWindow) EditorTabPlace.NewWindow(singleEditor = true) else requestPlace
+    return editorManager.open(request.toEditorOpenRequest(diffFile, place)).allEditors
   }
 
   override fun isDiffOpenedInWindow(file: VirtualFile): Boolean {
@@ -100,7 +105,8 @@ internal class DiffEditorTabFilesManagerImpl(
     val editorManager = FileEditorManager.getInstance(project)
     if (editorManager !is FileEditorManagerImpl) return false
 
-    val window = editorManager.windows.find { it.isFileOpen(file) } ?: return false
+    val composite = editorManager.getAllComposites(file).firstOrNull() ?: return false
+    val window = WorkspaceFileEditorManager.getInstance(project).windowOf(composite) ?: return false
     return isSingletonEditorInWindow(window)
   }
 }
@@ -161,7 +167,7 @@ internal class EditorTabDiffPreviewAdvancedSettingsListener : AdvancedSettingsCh
       // Close every copy first (this path handles all clients and splitters), so the reopen can not reuse a stale one.
       for (files in filesByClient.values) {
         for (file in files) {
-          editorManager.closeFile(file, false, closeAllCopies = true)
+          editorManager.closeBlocking(EditorCloseRequest.File(file, EditorClosePurpose.PROGRAM, moveFocus = false))
         }
       }
 
@@ -193,13 +199,9 @@ internal class DiffInWindowDndListener : FileOpenedSyncListener {
     // flag is not properly set for async editor opening
     //if (file.getUserData(FileEditorManagerImpl.CLOSING_TO_REOPEN) != true) return
 
-    val openedFileEditors = editorsWithProviders.map { it.fileEditor }
-    val window = editorManager.windows.find { editorWindow ->
-      editorWindow.allComposites.any { editorComposite ->
-        editorComposite.allEditors.any { editor ->
-          openedFileEditors.contains(editor)
-        }
-      }
+    val workspaceFileEditorManager = WorkspaceFileEditorManager.getInstance(editorManager.project)
+    val window = editorsWithProviders.firstNotNullOfOrNull { editorWithProvider ->
+      editorManager.getComposite(editorWithProvider.fileEditor)?.let { workspaceFileEditorManager.windowOf(it) }
     } ?: return
 
     val isFileInEditor = !isSingletonEditorInWindow(window)

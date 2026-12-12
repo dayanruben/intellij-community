@@ -59,8 +59,7 @@ fn child_process() {
                 "cwd={}",
                 std::env::current_dir()
                     .and_then(|dir| dir.canonicalize())
-                    .map(|dir| dir.display().to_string())
-                    .unwrap_or_default()
+                    .map_or_default(|dir| dir.display().to_string())
             );
             0
         }
@@ -143,19 +142,6 @@ fn both_of_a_childs_streams_are_collected_and_its_exit_code_is_answered() {
     assert!(result.output.contains("said on stderr"), "{}", result.output);
 }
 
-/// Apart, not merged: the stdout is the answer of the child, and each stderr line reaches the sink as it comes.
-#[test]
-fn a_streamed_child_answers_its_stdout_and_passes_on_its_stderr_lines() {
-    let lines = Mutex::new(Vec::new());
-    let sink = |line: &str| lines.lock().expect("the sink lock").push(line.to_owned());
-    let result = stream_to_end(child(None, "streams"), &sink);
-    assert_eq!(result.exit_code, 3, "{}", result.output);
-    // The harness of the child writes its own header to the stdout first.
-    assert!(result.output.ends_with("said on stdout\n"), "{}", result.output);
-    assert!(!result.output.contains("said on stderr"), "{}", result.output);
-    assert!(lines.lock().expect("the sink lock").iter().any(|line| line == "said on stderr"));
-}
-
 /// The tail, because a lane run's bazel output is megabytes and only its end says why it failed.
 #[test]
 fn output_is_truncated_to_its_tail() {
@@ -199,11 +185,11 @@ fn a_command_that_cannot_start_is_an_infra_exit() {
 /// The controller's spawn, which is a refusal: a selector is resolved from inside a held lease.
 #[test]
 fn refusing_to_spawn_starts_nothing_and_says_what_it_was_asked() {
-    let argv: Vec<OsString> = ["/bin/sh", "bazel.cmd", "test", "//plugins/air/..."].map(OsString::from).into();
+    let argv: Vec<OsString> = ["/bin/sh", "bazel.cmd", "test", "//plugins/sample/..."].map(OsString::from).into();
     let result = refuse_spawn(&argv);
     assert_eq!(result.exit_code, 127);
     assert!(result.output.contains("must not spawn"), "{}", result.output);
-    assert!(result.output.contains("//plugins/air/..."), "{}", result.output);
+    assert!(result.output.contains("//plugins/sample/..."), "{}", result.output);
     // And a runtime that was never told what spawning means for it refuses too, rather than inheriting one.
     let dir = tempfile::tempdir().expect("a temporary directory");
     let silent = OsRuntime::builder(dir.path()).build().spawn(&[OsString::from("bazel")], None);
@@ -356,88 +342,10 @@ fn add_lease(main: &Path) -> PathBuf {
     main.parent().expect("a parent of the main checkout").join("lease")
 }
 
-/// The tree of HEAD with the files of the work tree that `add -A` stages for `pathspec`, written through a scratch
-/// index outside the checkout, so `add -A` does not stage the index file itself.
-fn expected_tree(repo: &Path, pathspec: &[&str]) -> String {
-    let scratch = tempfile::tempdir().expect("a temporary directory");
-    let expected_index = scratch.path().join("expected-index");
-    git_in(repo, &["read-tree", "HEAD"], Some(&expected_index));
-    let mut add = vec!["add", "-A"];
-    add.extend_from_slice(pathspec);
-    git_in(repo, &add, Some(&expected_index));
-    git_in(repo, &["write-tree"], Some(&expected_index))
-}
-
-/// The listing is that of `git ls-files`, so the case needs a repository that git makes: a tracked file, an untracked
-/// one, an ignored one, and a tracked file that is gone from the disk. Skipped where no git is installed.
-#[test]
-fn the_listing_holds_tracked_and_untracked_files_and_nothing_ignored() {
-    let Some(dir) = repository_dir() else {
-        return;
-    };
-    let repo = dir.path();
-    let write = |path: &str, text: &str| write_in(repo, path, text);
-    write(".gitignore", "out/\n");
-    write("module/src/Tracked.kt", "tracked");
-    write("module/src/Gone.kt", "gone");
-    write("module/src/with space.kt", "untracked");
-    write("module/out/Built.class", "ignored");
-    write("other/Outside.kt", "outside the directory");
-    git_in(repo, &["init", "-q"], None);
-    git_in(
-        repo,
-        &[
-            "add",
-            ".gitignore",
-            "module/src/Tracked.kt",
-            "module/src/Gone.kt",
-            "other/Outside.kt",
-        ],
-        None,
-    );
-    std::fs::remove_file(repo.join("module/src/Gone.kt")).expect("remove");
-
-    let module = repo.join("module");
-    let files = OsRuntime::builder(repo).build().list_files(&module).expect("git lists the module");
-
-    assert_eq!(
-        files,
-        [module.join("src").join("Tracked.kt"), module.join("src").join("with space.kt"),]
-    );
-}
-
-/// A link to the directory and a `..` in it give the files of its real path, with the paths spelled as the caller spelled
-/// the directory. A link from outside the checkout reads the checkout too.
-#[cfg(unix)]
-#[test]
-fn the_listing_follows_the_real_path_of_the_directory() {
-    let Some(dir) = repository_dir() else {
-        return;
-    };
-    let repo = dir.path().join("repo");
-    write_in(&repo, "module/src/Tracked.kt", "tracked");
-    write_in(&repo, "module/src/Untracked.kt", "untracked");
-    git_in(&repo, &["init", "-q"], None);
-    git_in(&repo, &["add", "module/src/Tracked.kt"], None);
-    std::os::unix::fs::symlink("module", repo.join("link")).expect("a link");
-    let outside = dir.path().join("outside");
-    std::os::unix::fs::symlink(repo.join("module"), &outside).expect("a link");
-
-    let runtime = OsRuntime::builder(&repo).build();
-    for listed in [repo.join("link/src"), repo.join("module/src/../src"), outside.join("src")] {
-        assert_eq!(
-            runtime.list_files(&listed).expect("the directory is listed"),
-            [listed.join("Tracked.kt"), listed.join("Untracked.kt")],
-            "{}",
-            listed.display()
-        );
-    }
-}
-
 /// A revision reads a file as the commit holds it, answers no text for a file that the commit does not hold, and is an
-/// error when the checkout holds no such commit. The upstream base is where `HEAD` meets the upstream of its branch.
+/// error when the checkout holds no such commit.
 #[test]
-fn a_revision_reads_its_files_and_the_upstream_base_is_the_merge_base() {
+fn a_revision_reads_its_files() {
     if !git_available() {
         eprintln!("skipped: no git on this host");
         return;
@@ -470,13 +378,10 @@ fn a_revision_reads_its_files_and_the_upstream_base_is_the_merge_base() {
     git(&["add", "module/Driver.kt"]);
     git(&["commit", "-q", "-m", "first"]);
     let base = git(&["rev-parse", "HEAD"]);
-    git(&["branch", "published"]);
-    git(&["branch", "-q", "--set-upstream-to=published"]);
     std::fs::write(repo.join("module/Driver.kt"), "second\n").expect("write");
     git(&["commit", "-q", "-am", "second"]);
 
     let host = OsRuntime::builder(repo).build();
-    assert_eq!(host.upstream_base().expect("the branch has an upstream"), base);
     assert_eq!(
         host.revision_text(&base, "module/Driver.kt").expect("git reads"),
         Some("first\n".to_owned())
@@ -488,12 +393,10 @@ fn a_revision_reads_its_files_and_the_upstream_base_is_the_merge_base() {
     assert_eq!(host.revision_text(&base, "module/Gone.kt").expect("git reads"), None);
     host.revision_text("no-such-revision", "module/Driver.kt")
         .expect_err("the checkout holds no such revision");
-    git(&["checkout", "-q", "--detach"]);
-    host.upstream_base().expect_err("a detached HEAD without origin has no upstream");
 }
 
 /// The changed paths since the merge base hold the commits after it, the index, the work tree, a deleted file and an
-/// untracked file under an untracked directory, and no ignored file. Named local paths stand in for the status.
+/// untracked file under an untracked directory, and no ignored file.
 #[test]
 fn the_changed_paths_hold_the_commits_and_the_local_changes() {
     let Some(dir) = repository_dir() else {
@@ -519,42 +422,22 @@ fn the_changed_paths_hold_the_commits_and_the_local_changes() {
     let merge_base = host.merge_base("published").expect("the branch meets HEAD");
     assert_eq!(merge_base, git_in(&repo, &["rev-parse", "published"], None));
     assert_eq!(
-        host.changed_paths(&merge_base, None).expect("git lists the paths"),
+        host.changed_paths(&merge_base).expect("git lists the paths"),
         ["a/Committed.kt", "a/Deleted.kt", "a/Edited.kt", "a/Staged.kt", "b/c/Untracked.kt"]
-    );
-    assert_eq!(
-        host.changed_paths(&merge_base, Some(&["z/Named.kt".to_owned()]))
-            .expect("git lists the paths"),
-        ["a/Committed.kt", "z/Named.kt"]
     );
     host.merge_base("no-such-branch").expect_err("the checkout holds no such branch");
 }
 
-/// A directory that cannot be listed is an error that names it, never an empty listing: an empty one reads as "this
-/// directory holds no file", which is a different answer. The listing needs no git.
+/// The local changes are the paths that `git add -A` would stage: a changed file, a new file, the files of a new
+/// directory, a deleted file, and no ignored file. A nested checkout is left out, both under a tracked directory and
+/// under a new directory. The answer is the same in each mode of `status.showUntrackedFiles`. The index of the work
+/// tree stays as it was.
 #[test]
-fn a_directory_that_cannot_be_listed_is_an_error() {
-    let dir = tempfile::tempdir().expect("a temporary directory");
-    let absent = dir.path().join("gone");
-    let error = OsRuntime::builder(&absent)
-        .build()
-        .list_files(&absent)
-        .expect_err("an absent directory is not listable");
-    assert!(error.to_string().contains(&absent.display().to_string()), "{error}");
-}
-
-/// Only a linked work tree has a tree: no git, a main checkout and a host slot answer none. The tree of a clean work
-/// tree is the tree of HEAD. With local changes it is the tree that `git add -A` would stage: a changed file, a new
-/// file, the files of a new directory, a deleted file, and no ignored file. A nested checkout is left out, both under
-/// a tracked directory and under a new directory. The answer
-/// is the same in each mode of `status.showUntrackedFiles`. The index of the work tree stays as it was.
-#[test]
-fn the_tree_of_a_checkout_holds_its_local_changes_and_leaves_its_index_alone() {
+fn the_local_changes_leave_out_nested_checkouts_and_ignored_files() {
     let Some(dir) = repository_dir() else {
         return;
     };
     let main = dir.path().join("main");
-    let main_runtime = OsRuntime::builder(&main).build();
     for (path, text) in [
         (".gitignore", "out/\n"),
         ("src/Changed.kt", "before"),
@@ -562,32 +445,13 @@ fn the_tree_of_a_checkout_holds_its_local_changes_and_leaves_its_index_alone() {
     ] {
         write_in(&main, path, text);
     }
-    assert_eq!(main_runtime.checkout_tree().expect("no git is no error"), None);
-
     commit_everything(&main);
-    assert_eq!(main_runtime.checkout_tree().expect("a main checkout is no error"), None);
     let repo = &add_lease(&main);
     let runtime = OsRuntime::builder(repo).build();
-    let head = git_in(repo, &["rev-parse", "HEAD"], None);
-    let head_tree = git_in(repo, &["rev-parse", "HEAD^{tree}"], None);
-
-    let clean = runtime
-        .checkout_tree()
-        .expect("git reads a clean checkout")
-        .expect("a linked work tree");
     assert_eq!(
-        clean,
-        CheckoutTree {
-            head: head.clone(),
-            tree: head_tree.clone(),
-            changed: Vec::new(),
-        }
+        runtime.changed_paths("HEAD").expect("git reads a clean checkout"),
+        Vec::<String>::new()
     );
-    assert_eq!(runtime.commit_tree(&head).expect("the tree of HEAD"), head_tree);
-    let host_slot = OsRuntime::builder(repo).host_slot(true).build();
-    assert_eq!(host_slot.checkout_tree().expect("a host slot is no error"), None);
-    let records = runtime.git_path("bd-checks.jsonl").expect("a git path");
-    assert!(records.ends_with(".git/worktrees/lease/bd-checks.jsonl"), "{}", records.display());
 
     for (path, text) in [
         ("src/Changed.kt", "after"),
@@ -610,39 +474,18 @@ fn the_tree_of_a_checkout_holds_its_local_changes_and_leaves_its_index_alone() {
     std::fs::remove_file(repo.join("src/Deleted.kt")).expect("remove");
     let status = git_in(repo, &["status", "--porcelain"], None);
 
-    let dirty = runtime
-        .checkout_tree()
-        .expect("git reads a changed checkout")
-        .expect("a git checkout");
-
-    let expected = expected_tree(
-        repo,
-        &[
-            "--",
-            ".",
-            ":(exclude)src/nested",
-            ":(exclude)added/nested",
-            ":(exclude)only-nested/nested",
-        ],
-    );
+    let changed = runtime.changed_paths("HEAD").expect("git reads a changed checkout");
     assert_eq!(
-        dirty,
-        CheckoutTree {
-            head,
-            tree: expected,
-            changed: [
-                "added/Top.kt",
-                "added/deep/File.kt",
-                "glob[1]/File.kt",
-                "src/Changed.kt",
-                "src/Deleted.kt",
-                "src/with space.kt",
-            ]
-            .map(str::to_owned)
-            .to_vec(),
-        }
+        changed,
+        [
+            "added/Top.kt",
+            "added/deep/File.kt",
+            "glob[1]/File.kt",
+            "src/Changed.kt",
+            "src/Deleted.kt",
+            "src/with space.kt",
+        ]
     );
-    assert_ne!(dirty.tree, head_tree);
     assert_eq!(
         git_in(repo, &["status", "--porcelain"], None),
         status,
@@ -651,12 +494,9 @@ fn the_tree_of_a_checkout_holds_its_local_changes_and_leaves_its_index_alone() {
 
     git_in(repo, &["config", "status.showUntrackedFiles", "all"], None);
     assert_eq!(
-        runtime
-            .checkout_tree()
-            .expect("git reads a changed checkout")
-            .expect("a git checkout"),
-        dirty,
-        "the mode `all` gives another tree"
+        runtime.changed_paths("HEAD").expect("git reads a changed checkout"),
+        changed,
+        "the mode `all` gives other paths"
     );
 }
 
@@ -670,11 +510,11 @@ fn the_pathspecs_go_in_parts_of_at_most_the_limit() {
     assert_eq!(pathspec_parts(&dirs, 1024), [&dirs[..]]);
 }
 
-/// A new directory with a name that is not UTF-8 gives the same tree as `git add -A`: the files come from one status in
-/// the mode `all`. Only Linux makes such a name, because macOS and Windows refuse it.
+/// A new directory with a name that is not UTF-8 gives its files: they come from one status in the mode `all`. Only
+/// Linux makes such a name, because macOS and Windows refuse it.
 #[cfg(target_os = "linux")]
 #[test]
-fn a_new_directory_with_a_name_that_is_not_utf8_is_in_the_tree() {
+fn a_new_directory_with_a_name_that_is_not_utf8_is_in_the_local_changes() {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
 
@@ -684,20 +524,18 @@ fn a_new_directory_with_a_name_that_is_not_utf8_is_in_the_tree() {
     let main = dir.path().join("main");
     write_in(&main, "src/Kept.kt", "kept");
     commit_everything(&main);
-    let repo = &add_lease(&main);
+    let repo = &main;
     let odd = repo.join(OsStr::from_bytes(b"odd-\xff"));
     std::fs::create_dir_all(odd.join("deep")).expect("mkdir");
     std::fs::write(odd.join("deep/File.kt"), "new").expect("write");
     write_in(repo, "added/Top.kt", "new");
 
-    let tree = OsRuntime::builder(repo)
+    let changed = OsRuntime::builder(repo)
         .build()
-        .checkout_tree()
-        .expect("git reads a changed checkout")
-        .expect("a linked work tree");
+        .changed_paths("HEAD")
+        .expect("git reads a changed checkout");
 
-    assert_eq!(tree.tree, expected_tree(repo, &[]));
-    assert_eq!(tree.changed, ["added/Top.kt", "odd-\u{fffd}/deep/File.kt"]);
+    assert_eq!(changed, ["added/Top.kt", "odd-\u{fffd}/deep/File.kt"]);
 }
 
 /// The kept evidence of a run: a copy creates its directories, a copy of a read-only bazel output is a file the

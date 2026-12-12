@@ -4,6 +4,12 @@ import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.ide.CopyPasteManager
+import com.intellij.openapi.project.Project
+import com.intellij.openapi.project.ProjectManager
+import com.intellij.openapi.wm.IdeFocusManager
+import com.intellij.platform.project.ProjectId
+import com.intellij.platform.project.projectId
+import com.intellij.python.processOutput.common.ExecErrorDto
 import com.intellij.python.processOutput.common.FrontendTopicListener
 import com.intellij.python.processOutput.common.FrontendTopicService
 import com.intellij.python.processOutput.common.LoggedProcessDto
@@ -16,6 +22,7 @@ import com.intellij.python.processOutput.common.ProcessOutputEventDto
 import com.intellij.python.processOutput.common.TraceContextDto
 import com.intellij.python.processOutput.common.TraceContextKind
 import com.intellij.python.processOutput.common.TraceContextUuid
+import com.intellij.python.processOutput.common.isOf
 import com.intellij.python.processOutput.frontend.ui.shortenedCommandString
 import com.intellij.util.applyIf
 import kotlinx.coroutines.CoroutineScope
@@ -42,16 +49,26 @@ internal object Limits {
 }
 
 @Service(Service.Level.PROJECT)
-internal class ProcessOutputControllerService(coroutineScope: CoroutineScope) {
+internal class ProcessOutputControllerService(project: Project, coroutineScope: CoroutineScope) {
   val controller: ProcessOutputController
     field = ProcessOutputControllerImpl(
       coroutineScope = coroutineScope,
       frontendTopic = ApplicationManager.getApplication().service<FrontendTopicService>(),
       iconMappingData = ProcessOutputIconMappingDataImpl,
       usageCollector = ProcessOutputUsageCollectorImpl,
-      clipboardCopier = { CopyPasteManager.copyTextToClipboard(it) }
+      clipboardCopier = { CopyPasteManager.copyTextToClipboard(it) },
+      showsExecError = { it.isOf(project) ?: (project == projectForErrorWithoutProject()) },
+      isOwnProject = { it == project.projectId() },
     )
 }
+
+/**
+ * The project that shows an error whose sender named no project: the project of the last focused frame, or the first
+ * open project when no frame had the focus. Each open project listens to the errors, and one error shows once (PY-94878).
+ */
+private fun projectForErrorWithoutProject(): Project? =
+  IdeFocusManager.getGlobalInstance().lastFocusedFrame?.project?.takeUnless { it.isDisposed }
+  ?: ProjectManager.getInstance().openProjects.firstOrNull()
 
 internal fun interface ClipboardCopier {
   fun copyToClipboard(text: String)
@@ -63,6 +80,10 @@ internal class ProcessOutputControllerImpl(
   iconMappingData: ProcessOutputIconMappingData,
   private val usageCollector: ProcessOutputUsageCollector,
   private val clipboardCopier: ClipboardCopier,
+  /** Whether this controller shows an error. Each open project has a controller, and one error shows only once (PY-94878). */
+  private val showsExecError: (ExecErrorDto) -> Boolean,
+  /** Whether a project is the project of this controller. A request to open the tool window names its project. */
+  private val isOwnProject: (ProjectId) -> Boolean,
 ) : ProcessOutputController {
   private var processMap = LinkedHashMap<ProcessId, MutableLoggedProcess>()
   private val isInfoExpandedFlow = MutableStateFlow(false)
@@ -289,14 +310,18 @@ internal class ProcessOutputControllerImpl(
               }
             }
 
-            uiEvents.emit(
-              UiEvent.DisplayExecError(
-                execErrorDto = error,
-                associatedProcess = process,
+            if (showsExecError(error)) {
+              uiEvents.emit(
+                UiEvent.DisplayExecError(
+                  execErrorDto = error,
+                  associatedProcess = process,
+                )
               )
-            )
+            }
           }
           is ProcessOutputEventDto.OpenToolWindowByTraceUuid -> {
+            // The topic is application-wide, so each open project gets the request (PY-93151).
+            if (!isOwnProject(event.projectId)) return@collect
             coroutineScope.launch {
               val process =
                 withTimeoutOrNull(Limits.OPEN_TOOL_WINDOW_BY_TRACE_UUID_TIMEOUT) {

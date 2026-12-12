@@ -155,6 +155,117 @@ class PyMockPatchArgumentCountTest : PyCodeInsightTestCase() {
     """.trimIndent())
 
   @Test
+  @TestFor(issues = ["PY-94687"])
+  fun `ddt data gives its values as positional arguments before the mocks`() = test("""
+    import unittest
+    from unittest import mock
+
+    import ddt
+    from ddt import data
+
+    @ddt.ddt
+    class FooTest(unittest.TestCase):
+        @ddt.data(True, False)
+        @mock.patch("os.path.exists")
+        def test_data(self, flag, exists_mock):
+    #                       │     ^^^^^^^^^^^ TYPE MagicMock
+    #                       ^^^^ TYPE Unknown
+            pass
+
+        @mock.patch("os.path.exists")
+        @data((1, 2))
+        @ddt.unpack
+        def test_unpack(self, first, second, exists_mock):
+    #                         │      │       ^^^^^^^^^^^ TYPE MagicMock
+    #                         │      ^^^^^^ TYPE Unknown
+    #                         ^^^^^ TYPE Unknown
+            pass
+
+        @mock.patch("os.path.exists")
+        def test_extra(self, exists_mock, extra): # WARNING Function has 1 extra parameter(s) not matched by @patch decorators
+            pass
+    """.trimIndent(), "ddt.py" to """
+    def ddt(cls): ...
+    def data(*values): ...
+    def unpack(func): ...
+    """.trimIndent())
+
+  @Test
+  @TestFor(issues = ["PY-94687", "PY-94722"])
+  fun `unknown decorator of a TestCase method calls it with its own arguments before the mocks`() = test("""
+    import unittest
+    from unittest import mock
+
+    from cases import cases
+
+    class FooTest(unittest.TestCase):
+        @cases(1, 2)
+        @mock.patch("os.path.exists")
+        def test_cases(self, number, exists_mock):
+    #                        │       ^^^^^^^^^^^ TYPE MagicMock
+    #                        ^^^^^^ TYPE Unknown
+            pass
+
+        @unittest.skip("slow")
+        @mock.patch("os.path.exists")
+        def test_skip(self, exists_mock, extra): # WARNING Function has 1 extra parameter(s) not matched by @patch decorators
+            pass
+
+        @mock.patch.dict("os.environ", {"A": "1"})
+        @mock.patch("os.path.exists")
+        def test_dict(self, exists_mock, extra): # WARNING Function has 1 extra parameter(s) not matched by @patch decorators
+            pass
+    """.trimIndent(), "cases.py" to """
+    def cases(*values): ...
+    """.trimIndent())
+
+  @Test
+  @TestFor(issues = ["PY-94722"])
+  fun `parameterized expand gives its values as positional arguments before the mocks`() = test("""
+    import unittest
+    from unittest import mock
+
+    from parameterized import parameterized
+
+    class FooTest(unittest.TestCase):
+        @parameterized.expand([(1, "a"), (2, "b")])
+        @mock.patch("os.path.exists")
+        def test_expand(self, number, name, exists_mock):
+    #                         │       │     ^^^^^^^^^^^ TYPE MagicMock
+    #                         │       ^^^^ TYPE Unknown
+    #                         ^^^^^^ TYPE Unknown
+            pass
+
+        @mock.patch("os.path.exists")
+        def test_extra(self, exists_mock, extra): # WARNING Function has 1 extra parameter(s) not matched by @patch decorators
+            pass
+
+    @mock.patch("os.getcwd")
+    class ClassPatchTest(unittest.TestCase):
+        @parameterized.expand([(1,), (2,)])
+        def test_class_mock(self, getcwd_mock, number):
+    #                             │            ^^^^^^ TYPE Unknown
+    #                             ^^^^^^^^^^^ TYPE MagicMock
+            pass
+
+        @parameterized.expand([(1,), (2,)])
+        @mock.patch("os.path.exists", new_callable=mock.AsyncMock)
+        def test_both(self, number, exists_mock, getcwd_mock):
+    #                       │       │            ^^^^^^^^^^^ TYPE MagicMock
+    #                       │       ^^^^^^^^^^^ TYPE AsyncMock
+    #                       ^^^^^^ TYPE Unknown
+            pass
+    """.trimIndent(), "parameterized/__init__.py" to """
+    from .parameterized import parameterized
+    """.trimIndent(), "parameterized/parameterized.py" to """
+    class parameterized:
+        def __init__(self, input, doc_func=None): ...
+        def __call__(self, test_func): ...
+        @classmethod
+        def expand(cls, input, name_func=None, doc_func=None, skip_on_empty=False, **legacy): ...
+    """.trimIndent())
+
+  @Test
   fun `other function gets the caller arguments before the mocks`() = test("""
     from unittest.mock import patch
 

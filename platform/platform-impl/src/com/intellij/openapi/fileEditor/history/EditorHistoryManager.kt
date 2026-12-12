@@ -34,32 +34,28 @@ import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.VirtualFileManager
 import com.intellij.openapi.vfs.pointers.VirtualFilePointerManager
-import com.intellij.openapi.workspace.workspace
+import com.intellij.openapi.workspace.workspaceOrNull
 import com.intellij.psi.PsiDocumentManager
 import com.intellij.util.PlatformUtils
 import com.intellij.util.SlowOperations
 import com.intellij.util.concurrency.ThreadingAssertions
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.launch
 import org.jdom.Element
 import org.jetbrains.annotations.ApiStatus
 import org.jetbrains.annotations.VisibleForTesting
 
 @Service(Service.Level.PROJECT)
 @State(name = "editorHistoryManager", storages = [Storage(StoragePathMacros.PRODUCT_WORKSPACE_FILE)], getStateRequiresEdt = true)
-class EditorHistoryManager internal constructor(
-  private val project: Project,
-  private val coroutineScope: CoroutineScope,
-) : PersistentStateComponent<Element?>, Disposable {
+class EditorHistoryManager internal constructor(private val project: Project) : PersistentStateComponent<Element?>, Disposable {
   /**
    * State corresponding to the most recent file is the last
    */
   private val entries = ArrayList<HistoryEntry>()
 
-  /** The order of the workspace while this project is registered in it. */
-  @Volatile
+  /** The order of the workspace, or `null` in an environment with no workspace. Guarded by this manager. */
   private var workspaceOrder: WorkspaceEditorHistory? = null
+
+  /** `true` after the first call of [workspaceOrder]. Guarded by this manager. */
+  private var isWorkspaceOrderResolved = false
 
   init {
     val connection = project.messageBus.simpleConnect()
@@ -106,38 +102,21 @@ class EditorHistoryManager internal constructor(
     }
   }
 
-  /** Starts the registration in the workspace order after the store loaded the entries, so that a saved record keeps its position. */
-  override fun initializeComponent() {
-    coroutineScope.launch { registerInWorkspace() }
-  }
-
-  /** Registers in the workspace order, and unregisters when the scope of this manager ends. */
-  private suspend fun registerInWorkspace() {
-    val workspace = try {
-      project.workspace
+  /**
+   * The order of the workspace. The first call gives the local order to it, so a file with no saved record gets a record.
+   * [WorkspaceEditorHistory] registers and unregisters the project itself.
+   */
+  @Synchronized
+  private fun workspaceOrder(): WorkspaceEditorHistory? {
+    if (!isWorkspaceOrderResolved) {
+      // with no workspace in this environment, the manager keeps its own order
+      val workspace = project.workspaceOrNull
+      val order = workspace?.service<WorkspaceEditorHistory>()
+      order?.register(project, localOrder())
+      workspaceOrder = order
+      isWorkspaceOrderResolved = true
     }
-    catch (_: IllegalStateException) {
-      return // no workspace in this environment, the manager keeps its own order
-    }
-    var order: WorkspaceEditorHistory? = null
-    try {
-      order = workspace.serviceAsync<WorkspaceEditorHistory>()
-      registerIn(order)
-      awaitCancellation()
-    }
-    finally {
-      synchronized(this) {
-        workspaceOrder = null
-      }
-      if (!workspace.isDisposed) {
-        (order ?: workspace.serviceIfCreated<WorkspaceEditorHistory>())?.unregister(project)
-      }
-    }
-  }
-
-  private fun registerIn(order: WorkspaceEditorHistory): Unit = synchronized(this) {
-    order.register(project, localOrder())
-    workspaceOrder = order
+    return workspaceOrder
   }
 
   /** The files of the local entries, oldest first. */
@@ -218,7 +197,7 @@ class EditorHistoryManager internal constructor(
     getEntry(file)?.let {
       synchronized(this) {
         moveOnTop(it)
-        workspaceOrder?.moveToTop(project, file)
+        workspaceOrder()?.moveToTop(project, file)
       }
       return
     }
@@ -243,7 +222,7 @@ class EditorHistoryManager internal constructor(
     )
     synchronized(this) {
       entries.add(entry)
-      workspaceOrder?.moveToTop(project, file)
+      workspaceOrder()?.moveToTop(project, file)
       trimToSize()
     }
   }
@@ -321,7 +300,7 @@ class EditorHistoryManager internal constructor(
       if (changeEntryOrderOnly) {
         synchronized(this) {
           moveOnTop(entry)
-          workspaceOrder?.moveToTop(project, file)
+          workspaceOrder()?.moveToTop(project, file)
         }
       }
     }
@@ -344,7 +323,7 @@ class EditorHistoryManager internal constructor(
   @Synchronized
   fun removeAllFiles() {
     clearEntries()
-    workspaceOrder?.removeAll(project)
+    workspaceOrder()?.removeAll(project)
   }
 
   /** Destroys the local entries. The workspace order does not change. */
@@ -362,10 +341,10 @@ class EditorHistoryManager internal constructor(
    */
   @get:Synchronized
   val fileList: List<VirtualFile>
-    get() = workspaceOrder?.fileList(project) ?: localOrder()
+    get() = workspaceOrder()?.fileList(project) ?: localOrder()
 
   @Synchronized
-  fun hasBeenOpen(f: VirtualFile): Boolean = workspaceOrder?.hasBeenOpen(project, f) ?: entries.any { f == it.file }
+  fun hasBeenOpen(f: VirtualFile): Boolean = workspaceOrder()?.hasBeenOpen(project, f) ?: entries.any { f == it.file }
 
   /**
    * Removes specified `file` from history. The method does
@@ -377,7 +356,7 @@ class EditorHistoryManager internal constructor(
   @Synchronized
   fun removeFile(file: VirtualFile) {
     getEntry(file)?.let { removeEntry(it) }
-    workspaceOrder?.remove(project, file)
+    workspaceOrder()?.remove(project, file)
   }
 
   fun getState(file: VirtualFile, provider: FileEditorProvider): FileEditorState? = getEntry(file)?.getState(provider)
@@ -415,7 +394,7 @@ class EditorHistoryManager internal constructor(
 
   override fun loadState(state: Element) {
     // each HistoryEntry contains disposable that must be disposed to dispose a corresponding virtual file pointer
-    // the load keeps the workspace order, the registration below gives it the loaded order
+    // the load keeps the workspace order, and the order gets the loaded files below or at its first use
     clearEntries()
 
     // backward compatibility - previous entry maybe duplicated
@@ -478,7 +457,7 @@ class EditorHistoryManager internal constructor(
 
   @Synchronized
   override fun dispose() {
-    // the records of this project stay in the workspace order for the next registration
+    // the workspace order unregisters the project itself
     clearEntries()
   }
 

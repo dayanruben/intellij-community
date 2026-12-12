@@ -7,7 +7,8 @@ import com.intellij.openapi.fileEditor.FileEditor;
 import com.intellij.openapi.fileEditor.ex.FileEditorManagerEx;
 import com.intellij.openapi.fileEditor.impl.EditorWindow;
 import com.intellij.openapi.fileEditor.impl.FileEditorManagerImpl;
-import com.intellij.openapi.fileEditor.impl.FileEditorOpenOptions;
+import com.intellij.openapi.fileEditor.workspace.EditorOpenRequests;
+import com.intellij.openapi.fileEditor.workspace.EditorTabActivation;
 import com.intellij.openapi.project.DumbUnawareHider;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vfs.VirtualFile;
@@ -44,7 +45,7 @@ public class FormOpeningTest {
   private static final TestFixture<Project> projectFixture = projectFixture(tempPathFixture(), OpenProjectTask.build(), true);
 
   private final TestFixture<CodeInsightTestFixture> codeInsightFixture = codeInsightModuleFixture(projectFixture);
-  private final TestFixture<FileEditorManagerImpl> managerFixture = fileEditorManagerFixture(projectFixture, false);
+  private final TestFixture<FileEditorManagerImpl> managerFixture = fileEditorManagerFixture(projectFixture);
 
   @BeforeEach
   void setUp() {
@@ -58,7 +59,11 @@ public class FormOpeningTest {
     FileEditorManagerEx editorManager = managerFixture.get();
     VirtualFile file = myFixture.copyFileToProject("TestBorder.form");
     GuiEditor editorComponent = DumbModeTestUtils.computeInDumbModeSynchronously(project, () -> EdtTestUtil.runInEdtAndGet(() -> {
-      List<FileEditor> editors = editorManager.openFile(file, null, new FileEditorOpenOptions().withRequestFocus()).getAllEditors();
+      List<FileEditor> editors = editorManager.openBlocking(
+        EditorOpenRequests.of(
+          file, EditorTabActivation.FOCUS
+        )
+      ).getAllEditors();
       assertEquals(1, editors.size());
       assertInstanceOf(UIFormEditor.class, editors.get(0));
       JComponent component = getEditorComponent(editorManager);

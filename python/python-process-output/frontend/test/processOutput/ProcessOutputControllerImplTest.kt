@@ -1,5 +1,6 @@
 package com.intellij.python.processOutput
 
+import com.intellij.platform.project.ProjectId
 import com.intellij.python.junit5Tests.framework.applicationScope
 import com.intellij.python.processOutput.common.ExecErrorDto
 import com.intellij.python.processOutput.common.ExecErrorReasonDto
@@ -396,8 +397,47 @@ private class ProcessOutputControllerImplTest {
       assertNull(noProcessIdResult.associatedProcess)
     }
 
+  /** Each open project has a controller, and an error shows only in the controller whose rule accepts it (PY-94878). */
+  @Test
+  fun `ExecError event that the controller does not show reports nothing`() =
+    runOutputControllerImplTest(30.seconds, showsExecError = { it.command == "shown" }) {
+      fun error(command: String) = ExecErrorDto(
+        message = "could not start",
+        command = command,
+        reason = ExecErrorReasonDto.CantStart(cantExecProcessError = "no such file"),
+      )
+
+      val displayed = awaitDisplayExecError {
+        sendExecError(error("hidden"))
+        sendExecError(error("shown"))
+      }
+
+      // The controller handles the events in order, so a shown "hidden" error would come first.
+      assertEquals("shown", displayed.execErrorDto.command)
+    }
+
+  /** Each open project has a controller, and a request to open the tool window acts only in its own project (PY-93151). */
+  @Test
+  fun `request to open the tool window of another project does nothing`() =
+    runOutputControllerImplTest(30.seconds, isOwnProject = { it == OWN_PROJECT }) {
+      val otherTrace = traceContextDto("other")
+      val ownTrace = traceContextDto("own")
+      addProcessAndAwait(0, traceContext = otherTrace)
+      val ownProcess = addProcessAndAwait(1, traceContext = ownTrace)
+
+      val displayed = awaitDisplayToolWindow {
+        openToolWindow(otherTrace.uuid, OTHER_PROJECT)
+        openToolWindow(ownTrace.uuid, OWN_PROJECT)
+      }
+
+      // Only the request of the own project emits, so the first event selects its process.
+      assertEquals(ownProcess.data.id, displayed.processToSelect?.data?.id)
+    }
+
   companion object {
     val testScope = applicationScope("ProcessOutputControllerImplTestScope")
+    val OWN_PROJECT: ProjectId = ProjectId.deserializeFromString("own")
+    val OTHER_PROJECT: ProjectId = ProjectId.deserializeFromString("other")
 
     fun createProcessDto(
       id: Int,
@@ -511,20 +551,29 @@ private class ProcessOutputControllerImplTest {
        * `uiEvents` is `MutableSharedFlow()` with no replay: an emit with no subscriber is dropped, not held, so the
        * subscription is awaited through `onSubscription` before anything is sent.
        */
-      suspend fun awaitDisplayExecError(sendError: suspend () -> Unit): UiEvent.DisplayExecError {
+      suspend fun awaitDisplayExecError(sendError: suspend () -> Unit): UiEvent.DisplayExecError = awaitUiEvent(sendError)
+
+      /** [awaitDisplayExecError] for the request to open the tool window. */
+      suspend fun awaitDisplayToolWindow(send: suspend () -> Unit): UiEvent.DisplayToolWindow = awaitUiEvent(send)
+
+      suspend inline fun <reified T : UiEvent> awaitUiEvent(noinline send: suspend () -> Unit): T {
         val subscribed = CompletableDeferred<Unit>()
         val received = testScope.get().async {
           // Declared as Flow<UiEvent>; onSubscription exists only on SharedFlow, which the backing field is.
           @Suppress("UNCHECKED_CAST")
           (controller.uiEvents as SharedFlow<UiEvent>)
             .onSubscription { subscribed.complete(Unit) }
-            .filterIsInstance<UiEvent.DisplayExecError>()
+            .filterIsInstance<T>()
             .first()
         }
 
         withTimeout(10.seconds) { subscribed.await() }
-        sendError()
+        send()
         return withTimeout(10.seconds) { received.await() }
+      }
+
+      suspend fun openToolWindow(uuid: TraceContextUuid, projectId: ProjectId) {
+        emitFeEvent(ProcessOutputEventDto.OpenToolWindowByTraceUuid(uuid, projectId, openIfNotFound = false))
       }
 
       private fun List<ProcessTreeNode>.recurse(callback: (ProcessTreeNode) -> Unit) {
@@ -558,6 +607,8 @@ private class ProcessOutputControllerImplTest {
 
     private fun runOutputControllerImplTest(
       timeout: Duration = 10.seconds,
+      showsExecError: (ExecErrorDto) -> Boolean = { true },
+      isOwnProject: (ProjectId) -> Boolean = { true },
       testBody: suspend TestContext.() -> Unit,
     ) {
       timeoutRunBlocking(timeout) {
@@ -575,7 +626,9 @@ private class ProcessOutputControllerImplTest {
               override val matchers: List<ProcessMatcher> = emptyList()
             },
           usageCollector = {},
-          clipboardCopier = { copiedStrings += it }
+          clipboardCopier = { copiedStrings += it },
+          showsExecError = showsExecError,
+          isOwnProject = isOwnProject,
         )
 
         TestContext(controller, eventsFlow, copiedStrings).testBody()

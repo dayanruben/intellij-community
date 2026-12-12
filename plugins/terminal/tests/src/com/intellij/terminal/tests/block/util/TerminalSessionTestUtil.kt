@@ -2,7 +2,6 @@
 package com.intellij.terminal.tests.block.util
 
 import com.intellij.execution.Platform
-import com.intellij.execution.configurations.PathEnvironmentVariableUtil
 import com.intellij.execution.process.LocalProcessService
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.PathManager
@@ -36,13 +35,11 @@ import org.jetbrains.plugins.terminal.util.ShellType
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.fail
-import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicReference
-import kotlin.io.path.isRegularFile
 
 internal object TerminalSessionTestUtil {
   fun startBlockTerminalSession(
@@ -51,16 +48,20 @@ internal object TerminalSessionTestUtil {
     parentDisposable: Disposable,
     initialTermSize: TermSize = TermSize(200, 20),
     disableSavingHistory: Boolean = true,
+    envVariables: Map<String, String> = emptyMap(),
     terminalCustomCommandListener: TerminalCustomCommandListener = TerminalCustomCommandListener {}
   ): BlockTerminalSession {
     TerminalTestUtil.setTerminalEngineForTest(TerminalEngine.NEW_TERMINAL, parentDisposable)
     Registry.get(LocalBlockTerminalRunner.BLOCK_TERMINAL_FISH_REGISTRY).setValue(true, parentDisposable)
     val runner = LocalBlockTerminalRunner(project)
     val baseOptions = ShellStartupOptions.Builder().shellCommand(listOf(shellPath)).initialTermSize(initialTermSize)
-      .envVariables(listOfNotNull(
-        "DISABLE_AUTO_UPDATE" to "true",
-        ("HISTFILE" to "/dev/null").takeIf { disableSavingHistory }
-      ).toMap())
+      .envVariables(buildMap {
+        put("DISABLE_AUTO_UPDATE", "true")
+        if (disableSavingHistory) {
+          put("HISTFILE", "/dev/null")
+        }
+        putAll(envVariables)
+      })
       .build()
     val configuredOptions = runner.configureStartupOptions(baseOptions)
     assumeBlockShellIntegration(configuredOptions)
@@ -104,7 +105,7 @@ internal object TerminalSessionTestUtil {
         ", size: ${model.width}x${model.height}" +
         ", process: ${process::class.java.name}" +
         ", bundled-ConPTY: ${process.asSafely<WinConPtyProcess>()?.isBundledConPtyLibrary}" +
-        ", command: ${LocalProcessService.getInstance().getCommand(process)}" +
+        ", command: ${runCatching { LocalProcessService.getInstance().getCommand(process) }.getOrNull()}" +
         ", text buffer:\n${model.withContentLock { model.getAllText() }}" +
         ", envs: ${configuredOptions.envVariables}")
     }
@@ -238,37 +239,6 @@ internal object TerminalSessionTestUtil {
   }
 
   private fun toPosixShellCommandLine(command: List<String>): String = ParametersListUtil.join(command)
-
-  fun getShellPaths(): List<Path> {
-    return listOf(
-      "/bin/zsh",
-      "/urs/bin/zsh",
-      "/urs/local/bin/zsh",
-      "/opt/homebrew/bin/zsh",
-      "/bin/bash",
-      "/usr/bin/bash",
-      "/usr/local/bin/bash",
-      "/opt/homebrew/bin/bash",
-      // Disable fish because it fails tests on merge requests
-      //"/bin/fish",
-      //"/usr/bin/fish",
-      //"/usr/local/bin/fish",
-      //"/opt/homebrew/bin/fish",
-      "/bin/pwsh",
-      "/usr/bin/pwsh",
-      "/usr/local/bin/pwsh",
-      "/opt/homebrew/bin/pwsh",
-      "powershell.exe",
-      "pwsh.exe",
-    ).mapNotNull {
-      val path = Path.of(it)
-      when {
-        Files.isRegularFile(path) -> path
-        '/' !in it -> PathEnvironmentVariableUtil.findFirst(it)
-        else -> null
-      }
-    }
-  }
 }
 
 data class CommandResult(val exitCode: Int, val output: String)

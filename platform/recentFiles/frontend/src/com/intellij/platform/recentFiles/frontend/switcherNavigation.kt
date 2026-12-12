@@ -9,7 +9,13 @@ import com.intellij.ide.ui.UISettings
 import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.impl.FileEditorManagerImpl
-import com.intellij.openapi.fileEditor.impl.FileEditorOpenOptions
+import com.intellij.openapi.fileEditor.workspace.EditorClosePurpose
+import com.intellij.openapi.fileEditor.workspace.EditorCloseRequest
+import com.intellij.openapi.fileEditor.workspace.EditorOpenRequest
+import com.intellij.openapi.fileEditor.workspace.EditorTabActivation
+import com.intellij.openapi.fileEditor.workspace.EditorTabPlace
+import com.intellij.openapi.fileEditor.workspace.WorkspaceFileEditorManager
+import com.intellij.openapi.fileEditor.workspace.inputEventTabPlace
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.wm.IdeFocusManager
 import com.intellij.openapi.wm.ToolWindowManager
@@ -67,23 +73,20 @@ internal fun openEditorForFile(
           }
         }
         else if (mode == FileEditorManagerImpl.OpenMode.NEW_WINDOW) {
-          manager.openFileInNewWindow(file, reuseOpen = true)
+          val place = EditorTabPlace.NewWindow(singleEditor = false)
+          manager.openBlocking(EditorOpenRequest(file, EditorTabActivation.FOCUS, place, reuseOpen = true))
         }
         else if (value.editorWindow != null) {
           val editorWindow = findAppropriateWindow(value.editorWindow)
           if (editorWindow != null) {
-            manager.openFileImpl2(window = editorWindow, file = file, options = FileEditorOpenOptions(requestFocus = true, waitForCompositeOpen = false))
+            manager.openBlocking(EditorOpenRequest(file, EditorTabActivation.FOCUS, editorWindow.tabPlace(), waitForAvailability = false))
           }
         }
         else {
           val settings = UISettings.getInstance().state
           val oldValue = settings.reuseNotModifiedTabs
           settings.reuseNotModifiedTabs = false
-          manager.openFile(
-            file = file,
-            window = null,
-            options = FileEditorOpenOptions(requestFocus = true, reuseOpen = true, waitForCompositeOpen = false),
-          )
+          manager.openBlocking(EditorOpenRequest(file, EditorTabActivation.FOCUS, inputEventTabPlace(), reuseOpen = true, waitForAvailability = false))
           if (LightEdit.owns(project)) {
             LightEditFeatureUsagesUtil.logFileOpen(project, file, OpenPlace.RecentFiles)
           }
@@ -104,10 +107,12 @@ internal fun closeEditorForFile(selectedFile: SwitcherVirtualFile, project: Proj
   val maybePreservedItemWindow = selectedFile.editorWindow
   val window = findAppropriateWindow(maybePreservedItemWindow)
   if (window == null) {
-    fileEditorManager.closeFile(virtualFile, false, false)
+    // the tabs of the file in the splitters of the current window
+    val composites = WorkspaceFileEditorManager.getInstance(project).currentWindow?.owner?.getAllComposites(virtualFile).orEmpty()
+    fileEditorManager.closeBlocking(EditorCloseRequest.Composites(composites, EditorClosePurpose.PROGRAM, moveFocus = false))
   }
   else {
-    fileEditorManager.closeFile(virtualFile, window)
+    window.closeTabs(listOfNotNull(window.getComposite(project, virtualFile)), EditorClosePurpose.PROGRAM)
   }
 
   return fileEditorManager.getAllEditors(virtualFile).isEmpty()

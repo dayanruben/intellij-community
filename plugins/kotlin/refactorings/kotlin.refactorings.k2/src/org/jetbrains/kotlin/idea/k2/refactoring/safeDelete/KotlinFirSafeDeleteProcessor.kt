@@ -263,25 +263,18 @@ private fun findOverrideModifiersToDelete(
     if (parameter.getCopyableUserData(REMOVE_OVERRIDES) == null) return
     parameter.putCopyableUserData(REMOVE_OVERRIDES, null)
 
-    val changedDeclarations = allElementsToDelete.mapNotNullTo(HashSet<PsiElement>()) { element ->
-        when (element) {
-            is KtParameter -> element.ownerDeclaration
-            is PsiParameter -> element.declarationScope as? PsiMethod
-            else -> null
-        }
-    }
+    val changedDeclarations = allElementsToDelete.mapNotNullTo(HashSet(), ::parameterOwner)
+    val hierarchy = collectParameterHierarchy(parameter)
 
-    collectParameterHierarchy(parameter).forEach { hierarchyParameter ->
+    hierarchy.forEach { hierarchyParameter ->
         //the declaration the parameter belongs to loses it, the rest of the hierarchy keeps it
         if (hierarchyParameter != parameter && hierarchyParameter in allElementsToDelete) return@forEach
-        val declaration = (hierarchyParameter as? KtParameter)?.ownerDeclaration as? KtCallableDeclaration
-            ?: (hierarchyParameter as? PsiParameter)?.declarationScope as? PsiMethod ?: return@forEach
+        val declaration = parameterOwner(hierarchyParameter) ?: return@forEach
         //`override` survives as long as one overridden declaration is changed the same way as `declaration` itself
         val keepsParameter = declaration !in changedDeclarations
         val losesOverride = analyze(hierarchyParameter) {
-            val overridden = ((declaration as? KtCallableDeclaration)?.symbol as? KaCallableSymbol
-                ?: (declaration as? PsiMethod)?.callableSymbol)?.directlyOverriddenSymbols?.toList().orEmpty()
-            overridden.isNotEmpty() && overridden.all { ((it.psi?.unwrapped ?: it.psi) !in changedDeclarations) != keepsParameter }
+            val overridden = overriddenSymbols(declaration)
+            overridden.firstOrNull() != null && overridden.all { ((it.psi?.unwrapped ?: it.psi) !in changedDeclarations) != keepsParameter }
         }
         if (losesOverride) {
             JavaSafeDeleteDelegate.EP.forLanguage(declaration.language)
@@ -289,6 +282,17 @@ private fun findOverrideModifiersToDelete(
         }
     }
 }
+
+internal fun parameterOwner(element: PsiElement): PsiElement? = when (element) {
+    is KtParameter -> element.ownerDeclaration
+    is PsiParameter -> element.declarationScope as? PsiMethod
+    else -> null
+}
+
+context(_: KaSession)
+private fun overriddenSymbols(declaration: PsiElement): Sequence<KaCallableSymbol> =
+    ((declaration as? KtCallableDeclaration)?.symbol as? KaCallableSymbol
+        ?: (declaration as? PsiMethod)?.callableSymbol)?.allOverriddenSymbols.orEmpty()
 
 private fun findCallsWithContextParameters(
     result: MutableList<in UsageInfo>,
@@ -634,17 +638,45 @@ internal fun collectKotlinConflicts(
 }
 
 context(_: KaSession)
-private fun collectImplementsConflicts(element: KtDeclaration, conflicts: MultiMap<PsiElement, @NlsContexts.DialogMessage String>) {
-    (element.symbol as? KaCallableSymbol)?.allOverriddenSymbols
-        ?.filter { it.modality == KaSymbolModality.ABSTRACT }
-        ?.mapNotNull { it.psi }
-        ?.forEach {
-            val message = KotlinK2RefactoringsBundle.message("safe.delete.implements.conflict.message",
-                ElementDescriptionUtil.getElementDescription(element, RefactoringDescriptionLocation.WITH_PARENT),
-                ElementDescriptionUtil.getElementDescription(it, RefactoringDescriptionLocation.WITH_PARENT)
-            )
-            conflicts.putValue(it, StringUtil.capitalize(message))
+internal fun collectImplementsConflicts(
+    element: KtDeclaration,
+    conflicts: MultiMap<PsiElement, @NlsContexts.DialogMessage String>,
+    changedDeclarations: Set<PsiElement> = emptySet(),
+) {
+    fun inheritsImplementation(symbol: KaCallableSymbol): Boolean {
+        return symbol.directlyOverriddenSymbols.all { overridden ->
+            if ((overridden.psi?.unwrapped ?: overridden.psi) in changedDeclarations) {
+                inheritsImplementation(overridden)
+            } else {
+                when (overridden.modality) {
+                    KaSymbolModality.ABSTRACT -> false
+                    KaSymbolModality.FINAL, KaSymbolModality.OPEN, KaSymbolModality.SEALED -> true
+                }
+            }
         }
+    }
+    val symbol = element.symbol as? KaCallableSymbol ?: return
+    if (!element.hasModifier(KtTokens.OVERRIDE_KEYWORD)) return
+    val classSymbol = symbol.containingDeclaration as? KaClassSymbol ?: return
+    val modality = classSymbol.modality
+    if (modality == KaSymbolModality.ABSTRACT || modality == KaSymbolModality.SEALED) return
+    if (!inheritsImplementation(symbol)) {
+        symbol.allOverriddenSymbols
+            .filter {
+                when (it.modality) {
+                    KaSymbolModality.ABSTRACT -> (it.psi?.unwrapped ?: it.psi) !in changedDeclarations
+                    KaSymbolModality.FINAL, KaSymbolModality.OPEN, KaSymbolModality.SEALED -> false
+                }
+            }
+            .mapNotNull { it.psi }
+            .forEach {
+                val message = KotlinK2RefactoringsBundle.message("safe.delete.implements.conflict.message",
+                    ElementDescriptionUtil.getElementDescription(element, RefactoringDescriptionLocation.WITH_PARENT),
+                    ElementDescriptionUtil.getElementDescription(it, RefactoringDescriptionLocation.WITH_PARENT)
+                )
+                conflicts.putValue(it, StringUtil.capitalize(message))
+            }
+    }
 }
 
 /** Drops `actual` as [prepareKotlinForDeletion] does after the user refused to delete the parameter in the expected declaration. */

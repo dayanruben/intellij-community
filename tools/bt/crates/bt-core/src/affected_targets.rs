@@ -99,12 +99,11 @@ impl Change {
     }
 }
 
-/// Reads the change against `base`, or against [`DEFAULT_BASE`]. `local` holds the paths with local changes when the
-/// caller read them already, as the tree of the check record does.
+/// Reads the change against `base`, or against [`DEFAULT_BASE`].
 ///
 /// A host slot of `brd-host` has another `master` than the client, so a run there without `base` is refused: the
 /// `bt --host` client names the merge base of its own checkout.
-pub fn read_change(runtime: &dyn Runtime, base: Option<&str>, local: Option<&[String]>) -> Result<Change, Refusal> {
+pub fn read_change(runtime: &dyn Runtime, base: Option<&str>) -> Result<Change, Refusal> {
     if base.is_none() && runtime.host_slot() {
         return Err(fail_usage(
             "--affected in a host slot of brd-host needs --base <rev>: the master of the slot is not the master of the client. \
@@ -118,7 +117,7 @@ pub fn read_change(runtime: &dyn Runtime, base: Option<&str>, local: Option<&[St
         ))
     })?;
     let paths = runtime
-        .changed_paths(&merge_base, local)
+        .changed_paths(&merge_base)
         .map_err(|error| fail_infra(format!("--affected cannot list the paths changed since {merge_base}: {error}")))?;
     Ok(Change {
         base: base.to_owned(),
@@ -159,11 +158,7 @@ pub enum Scope {
     /// reported an error of the graph.
     WholeLane { path: String, reason: String },
     /// The selected targets, sorted by label. Empty when no target of the lane reads a changed path.
-    Targets {
-        targets: Vec<SelectedTarget>,
-        /// Every rule label of the query result: the selection and the rules between it and the changed files.
-        reached: BTreeSet<String>,
-    },
+    Targets { targets: Vec<SelectedTarget> },
 }
 
 /// The selection of one lane run.
@@ -183,14 +178,6 @@ impl Selection {
         match &self.scope {
             Scope::WholeLane { .. } => None,
             Scope::Targets { targets, .. } => Some(targets.iter().map(|target| target.label.clone()).collect()),
-        }
-    }
-
-    /// The labels of `build_only` that the change reaches, or all of them for the whole lane.
-    pub fn reached_build_only(&self, build_only: Vec<String>) -> Vec<String> {
-        match &self.scope {
-            Scope::WholeLane { .. } => build_only,
-            Scope::Targets { reached, .. } => build_only.into_iter().filter(|label| reached.contains(label)).collect(),
         }
     }
 }
@@ -241,10 +228,7 @@ pub fn select(
         return Ok(Selection {
             change,
             paths: Vec::new(),
-            scope: Scope::Targets {
-                targets: Vec::new(),
-                reached: BTreeSet::new(),
-            },
+            scope: Scope::Targets { targets: Vec::new() },
             query: None,
         });
     }
@@ -330,11 +314,10 @@ pub fn select(
         .into_iter()
         .map(|(label, reasons)| SelectedTarget { label, reasons })
         .collect();
-    let reached = graph.rules().map(str::to_owned).collect();
     Ok(Selection {
         change,
         paths,
-        scope: Scope::Targets { targets, reached },
+        scope: Scope::Targets { targets },
         query: Some(query.command),
     })
 }

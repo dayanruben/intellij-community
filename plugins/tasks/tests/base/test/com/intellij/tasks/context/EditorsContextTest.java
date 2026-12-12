@@ -5,6 +5,9 @@ import com.intellij.ide.impl.OpenProjectTask;
 import com.intellij.idea.IJIgnore;
 import com.intellij.openapi.editor.EditorFactory;
 import com.intellij.openapi.fileEditor.impl.FileEditorManagerImpl;
+import com.intellij.openapi.fileEditor.workspace.EditorOpenRequests;
+import com.intellij.openapi.fileEditor.workspace.EditorTabActivation;
+import com.intellij.openapi.fileEditor.workspace.EditorTabPlace;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.testFramework.EdtTestUtil;
@@ -29,7 +32,7 @@ public class EditorsContextTest {
   @SuppressWarnings("deprecation")
   private static final TestFixture<Project> projectFixture = projectFixture(tempPathFixture(), OpenProjectTask.build(), true);
 
-  private final TestFixture<FileEditorManagerImpl> managerFixture = fileEditorManagerFixture(projectFixture, false);
+  private final TestFixture<FileEditorManagerImpl> managerFixture = fileEditorManagerFixture(projectFixture);
 
   @Test
   public void testDockableContainer() {
@@ -41,8 +44,7 @@ public class EditorsContextTest {
     assertThat(dockManager.getContainers()).hasSize(1);
 
     EdtTestUtil.runInEdtAndWait(() -> {
-      manager.initDockableContentFactory();
-      manager.openFileInNewWindow(file);
+      manager.openBlocking(EditorOpenRequests.of(file, EditorTabActivation.FOCUS, new EditorTabPlace.NewWindow(false)));
     });
     assertThat(dockManager.getContainers()).hasSize(2);
 

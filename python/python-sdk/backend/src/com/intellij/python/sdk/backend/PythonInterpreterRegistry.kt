@@ -65,10 +65,11 @@ class PythonInterpreterRegistry(project: Project, scope: CoroutineScope) {
    * `PyProject.setPythonInterpreter` calls it. The [PyProject] that sets [interpreter] does not have to be its owner.
    *
    * When the owner already has an interpreter for the ref of [interpreter], the result is that interpreter. In the
-   * legacy flow, a local SDK of the same binary is adopted, when it has the same owner or no owner. When the setup of
-   * the paths fails, the registry removes the interpreter again and the call throws.
+   * legacy flow, a local SDK of the same binary is adopted, when it has the same owner or no owner. When the read of
+   * its facts fails, see [PythonInterpreterFactsReader], the interpreter does not run. The registry then removes the
+   * interpreter again and returns the failure.
    */
-  suspend fun register(interpreter: PythonInterpreter): PythonInterpreter = store.register(interpreter)
+  suspend fun register(interpreter: PythonInterpreter): PyResult<PythonInterpreter> = store.register(interpreter)
 
   /**
    * Removes [interpreter]. Returns when the list no longer holds it. The registry does not check that a module uses
@@ -133,8 +134,11 @@ class PythonInterpreterRegistry(project: Project, scope: CoroutineScope) {
   /**
    * The interpreters of all the [PyProject]s of this project, for All Interpreters. That page shows them as a history.
    * An SDK that names no interpreter is not in the list. For the interpreters of one [PyProject], use [interpreters].
+   *
+   * @param forceRefresh detect the environment of each native interpreter again. The detection reads only files, so
+   * it finds a deleted environment and a new version of a virtualenv or a conda environment. A target keeps its state.
    */
-  suspend fun allInterpreters(): List<PythonInterpreter> = store.allInterpreters()
+  suspend fun allInterpreters(forceRefresh: Boolean = false): List<PythonInterpreter> = store.allInterpreters(forceRefresh)
 
   companion object {
     @JvmStatic

@@ -23,7 +23,7 @@ import com.jetbrains.python.testing.isTestFunction
 import com.jetbrains.python.testing.isUnitTestCaseClass
 import com.jetbrains.python.testing.pyTestFixtures.isFixture
 
-private const val MOCK_PATCH_FQN = "unittest.mock.patch"
+internal const val MOCK_PATCH_FQN = "unittest.mock.patch"
 private const val MOCK_FQN = "unittest.mock.Mock"
 private const val MAGIC_MOCK_FQN = "unittest.mock.MagicMock"
 private const val ASYNC_MOCK_FQN = "unittest.mock.AsyncMock"
@@ -219,11 +219,14 @@ internal enum class PyPatchedFunctionCaller {
  * A decorator with a `new` argument injects no mock.
  * A test runner gives no positional arguments, so the mocks go to the first positional parameters after `self` or `cls`.
  * Other callers give their positional arguments first, so the mocks go to the last positional parameters without a default value.
+ * If only the class injects mocks, they wrap the caller and go to the first positional parameters.
  * If there are not sufficient such parameters, the mocks go to the first positional parameters.
  */
 internal class PyPatchInjection private constructor(
   /** The decorators that inject a mock, innermost first. */
   private val decorators: List<PyDecorator>,
+  /** All [decorators] are of the class. */
+  classOnly: Boolean,
   private val caller: PyPatchedFunctionCaller,
   function: PyFunction,
 ) {
@@ -242,7 +245,8 @@ internal class PyPatchInjection private constructor(
       PyPatchedFunctionCaller.UNITTEST, PyPatchedFunctionCaller.PYTEST -> positional.take(count).zip(decorators)
       PyPatchedFunctionCaller.OTHER -> {
         val required = positional.takeWhile { !it.hasDefaultValue() }
-        if (required.size >= decorators.size) required.takeLast(decorators.size).zip(decorators)
+        // `functools.wraps` copies the `patchings` of a patched function, so the class mocks join its mocks.
+        if (required.size >= decorators.size && !classOnly) required.takeLast(decorators.size).zip(decorators)
         else positional.take(count).zip(decorators)
       }
     }.toMap()
@@ -269,15 +273,27 @@ internal class PyPatchInjection private constructor(
   companion object {
     /** Returns the injection for [function], or `null` if no decorator of [function] or of its class injects a mock. */
     fun of(function: PyFunction, context: TypeEvalContext): PyPatchInjection? {
-      val containingClass = function.containingClass
-      val classDecorators = if (containingClass != null && function.name?.startsWith(TEST_PREFIX) == true) {
-        getInjectingDecorators(containingClass.decoratorList, context)
-      }
-      else emptyList()
-      val decorators = getInjectingDecorators(function.decoratorList, context) + classDecorators
+      val decorators = getInjectingDecorators(function, context)
       if (decorators.isEmpty()) return null
-      return PyPatchInjection(decorators, getCaller(function, containingClass, context), function)
+      val classOnly = getInjectingDecorators(function.decoratorList, context).isEmpty()
+      return PyPatchInjection(decorators, classOnly, getCaller(function, function.containingClass, context), function)
     }
+
+    /** Returns `true` if a decorator of [function] or of its class injects a mock, without mapping the mocks to the parameters. */
+    fun hasInjectingDecorators(function: PyFunction, context: TypeEvalContext): Boolean =
+      getInjectingDecorators(function, context).isNotEmpty()
+
+    /** Returns the decorators of [function] and of its class that can inject a mock, before checking that they are patches. */
+    fun getCandidateDecorators(function: PyFunction): List<PyDecorator> =
+      listOfNotNull(function.decoratorList, getPatchingClassDecoratorList(function)).flatMap { it.decorators.asList() }
+
+    /** Returns the decorators of [function] and then of its class that inject a mock, innermost first. */
+    private fun getInjectingDecorators(function: PyFunction, context: TypeEvalContext): List<PyDecorator> =
+      getInjectingDecorators(function.decoratorList, context) + getInjectingDecorators(getPatchingClassDecoratorList(function), context)
+
+    /** A class decorator patches only the test methods of the class. */
+    private fun getPatchingClassDecoratorList(function: PyFunction): PyDecoratorList? =
+      if (function.name?.startsWith(TEST_PREFIX) == true) function.containingClass?.decoratorList else null
 
     /** Returns the decorators that inject a mock, innermost first. */
     private fun getInjectingDecorators(decoratorList: PyDecoratorList?, context: TypeEvalContext): List<PyDecorator> {
@@ -290,12 +306,25 @@ internal class PyPatchInjection private constructor(
       if (containingClass != null && isUnitTestCaseClass(containingClass, context)) {
         return when {
           function.isFixture() -> PyPatchedFunctionCaller.PYTEST
+          hasCallingDecorator(function, context) -> PyPatchedFunctionCaller.OTHER
           isTestFunction(function) || function.name in UNITTEST_LIFECYCLE_METHODS -> PyPatchedFunctionCaller.UNITTEST
           else -> PyPatchedFunctionCaller.OTHER
         }
       }
       return if (isTestFunction(function) || function.isFixture()) PyPatchedFunctionCaller.PYTEST else PyPatchedFunctionCaller.OTHER
     }
+
+    /**
+     * Returns `true` if a decorator of [function] that is neither a patch nor known can call it with arguments of its own,
+     * as `ddt.data` and `parameterized.expand` do. Such a caller gives its arguments positionally before the mocks.
+     */
+    private fun hasCallingDecorator(function: PyFunction, context: TypeEvalContext): Boolean =
+      function.decoratorList?.decorators.orEmpty().any { decorator ->
+        !isPatchOrPatchObjectCall(decorator, context) &&
+        !isPatchDictCall(decorator, context) &&
+        !isPatchMultipleCall(decorator, context) &&
+        !PyKnownDecoratorUtil.knownDecoratorsOf(decorator, context).isKnown()
+      }
   }
 }
 

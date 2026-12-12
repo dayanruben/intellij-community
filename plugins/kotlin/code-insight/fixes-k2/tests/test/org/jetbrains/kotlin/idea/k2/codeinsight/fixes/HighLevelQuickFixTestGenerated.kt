@@ -580,8 +580,6 @@ abstract class HighLevelQuickFixTestGenerated {
         }
     }
 
-
-
     @TestApplication
     @TestDataPath("\$PROJECT_ROOT/community/plugins/kotlin/code-insight/fixes-k2/tests")
     @TestMetadata("../../../idea/tests/testData/quickfix/addAnnotationUseSiteTarget")
@@ -687,8 +685,6 @@ abstract class HighLevelQuickFixTestGenerated {
             runTest("../../../idea/tests/testData/quickfix/addAnnotationUseSiteTargetForConstructorParameter/threeTargetsKeep.kt")
         }
     }
-
-
 
     @TestApplication
     @TestDataPath("\$PROJECT_ROOT/community/plugins/kotlin/code-insight/fixes-k2/tests")
@@ -1961,6 +1957,12 @@ abstract class HighLevelQuickFixTestGenerated {
     @TestMetadata("../../../idea/tests/testData/quickfix/addInlineToValueClass")
     class AddInlineToValueClass : AbstractHighLevelQuickFixTest() {
         @Test
+        @TestMetadata("annotationAfterValue.kt")
+        fun testAnnotationAfterValue() {
+            runTest("../../../idea/tests/testData/quickfix/addInlineToValueClass/annotationAfterValue.kt")
+        }
+
+        @Test
         @TestMetadata("backticks.kt")
         fun testBackticks() {
             runTest("../../../idea/tests/testData/quickfix/addInlineToValueClass/backticks.kt")
@@ -2362,8 +2364,6 @@ abstract class HighLevelQuickFixTestGenerated {
             runTest("../../../idea/tests/testData/quickfix/addSemicolonBeforeLambdaExpression/withComments.kt")
         }
     }
-
-
 
     @TestDataPath("\$PROJECT_ROOT/community/plugins/kotlin/code-insight/fixes-k2/tests")
     @TestMetadata("../../../idea/tests/testData/quickfix/addStarProjections")
@@ -2896,8 +2896,6 @@ abstract class HighLevelQuickFixTestGenerated {
         }
     }
 
-
-
     @TestApplication
     @TestDataPath("\$PROJECT_ROOT/community/plugins/kotlin/code-insight/fixes-k2/tests")
     @TestMetadata("../../../idea/tests/testData/quickfix/assignToProperty")
@@ -3159,8 +3157,6 @@ abstract class HighLevelQuickFixTestGenerated {
             runTest("../../../idea/tests/testData/quickfix/canBePrimaryConstructorProperty/vararg.kt")
         }
     }
-
-
 
     @TestApplication
     @TestDataPath("\$PROJECT_ROOT/community/plugins/kotlin/code-insight/fixes-k2/tests")
@@ -3739,8 +3735,6 @@ abstract class HighLevelQuickFixTestGenerated {
         }
     }
 
-
-
     @TestApplication
     @TestDataPath("\$PROJECT_ROOT/community/plugins/kotlin/code-insight/fixes-k2/tests")
     @TestMetadata("../../../idea/tests/testData/quickfix/convertCollectionLiteralToIntArrayOf")
@@ -3792,8 +3786,6 @@ abstract class HighLevelQuickFixTestGenerated {
             runTest("../../../idea/tests/testData/quickfix/convertIllegalEscapeToUnicodeEscape/formFeedInStringTemplate.kt")
         }
     }
-
-
 
     @TestApplication
     @TestDataPath("\$PROJECT_ROOT/community/plugins/kotlin/code-insight/fixes-k2/tests")
@@ -8225,8 +8217,6 @@ abstract class HighLevelQuickFixTestGenerated {
         }
     }
 
-
-
     @TestApplication
     @TestDataPath("\$PROJECT_ROOT/community/plugins/kotlin/code-insight/fixes-k2/tests")
     @TestMetadata("../../../idea/tests/testData/quickfix/decreaseVisibility")
@@ -8339,8 +8329,6 @@ abstract class HighLevelQuickFixTestGenerated {
             runTest("../../../idea/tests/testData/quickfix/decreaseVisibility/exposedTypeParameterBoundNested.kt")
         }
     }
-
-
 
     @TestDataPath("\$PROJECT_ROOT/community/plugins/kotlin/code-insight/fixes-k2/tests")
     @TestMetadata("../../../idea/tests/testData/quickfix/deprecatedSymbolUsage")
@@ -11605,8 +11593,6 @@ abstract class HighLevelQuickFixTestGenerated {
         }
     }
 
-
-
     @TestDataPath("\$PROJECT_ROOT/community/plugins/kotlin/code-insight/fixes-k2/tests")
     @TestMetadata("../../../idea/tests/testData/quickfix/increaseVisibility")
     abstract class IncreaseVisibility {
@@ -12161,6 +12147,18 @@ abstract class HighLevelQuickFixTestGenerated {
             }
 
             @Test
+            @TestMetadata("inlineValueRemovesJvmInlineGroup.kt")
+            fun testInlineValueRemovesJvmInlineGroup() {
+                runTest("../../../idea/tests/testData/quickfix/inlineClass/inlineValueRemovesJvmInlineGroup.kt")
+            }
+
+            @Test
+            @TestMetadata("inlineValueRemovesJvmInlineImport.kt")
+            fun testInlineValueRemovesJvmInlineImport() {
+                runTest("../../../idea/tests/testData/quickfix/inlineClass/inlineValueRemovesJvmInlineImport.kt")
+            }
+
+            @Test
             @TestMetadata("publicInlineClass.kt")
             fun testPublicInlineClass() {
                 runTest("../../../idea/tests/testData/quickfix/inlineClass/publicInlineClass.kt")
@@ -12281,9 +12279,21 @@ abstract class HighLevelQuickFixTestGenerated {
             }
 
             @Test
+            @TestMetadata("typedEqualsSafeCallChainPlatformType.kt")
+            fun testTypedEqualsSafeCallChainPlatformType() {
+                runTest("../../../idea/tests/testData/quickfix/inlineClass/typedEqualsSafeCallChainPlatformType.kt")
+            }
+
+            @Test
             @TestMetadata("typedEqualsSafeCallElvis.kt")
             fun testTypedEqualsSafeCallElvis() {
                 runTest("../../../idea/tests/testData/quickfix/inlineClass/typedEqualsSafeCallElvis.kt")
+            }
+
+            @Test
+            @TestMetadata("typedEqualsSafeCallElvisComment.kt")
+            fun testTypedEqualsSafeCallElvisComment() {
+                runTest("../../../idea/tests/testData/quickfix/inlineClass/typedEqualsSafeCallElvisComment.kt")
             }
 
             @Test
@@ -12299,9 +12309,27 @@ abstract class HighLevelQuickFixTestGenerated {
             }
 
             @Test
+            @TestMetadata("typedEqualsSafeCastComment.kt")
+            fun testTypedEqualsSafeCastComment() {
+                runTest("../../../idea/tests/testData/quickfix/inlineClass/typedEqualsSafeCastComment.kt")
+            }
+
+            @Test
             @TestMetadata("typedEqualsWhen.kt")
             fun testTypedEqualsWhen() {
                 runTest("../../../idea/tests/testData/quickfix/inlineClass/typedEqualsWhen.kt")
+            }
+
+            @Test
+            @TestMetadata("typedEqualsWhenNullBranch.kt")
+            fun testTypedEqualsWhenNullBranch() {
+                runTest("../../../idea/tests/testData/quickfix/inlineClass/typedEqualsWhenNullBranch.kt")
+            }
+
+            @Test
+            @TestMetadata("typedEqualsWhenNullCondition.kt")
+            fun testTypedEqualsWhenNullCondition() {
+                runTest("../../../idea/tests/testData/quickfix/inlineClass/typedEqualsWhenNullCondition.kt")
             }
 
             @Test
@@ -12805,8 +12833,6 @@ abstract class HighLevelQuickFixTestGenerated {
         }
     }
 
-
-
     @TestApplication
     @TestDataPath("\$PROJECT_ROOT/community/plugins/kotlin/code-insight/fixes-k2/tests")
     @TestMetadata("../../../idea/tests/testData/quickfix/libraries")
@@ -12881,8 +12907,6 @@ abstract class HighLevelQuickFixTestGenerated {
             runTest("../../../idea/tests/testData/quickfix/makeConstructorParameterProperty/vararg.kt")
         }
     }
-
-
 
     @TestApplication
     @TestDataPath("\$PROJECT_ROOT/community/plugins/kotlin/code-insight/fixes-k2/tests")
@@ -13329,6 +13353,12 @@ abstract class HighLevelQuickFixTestGenerated {
             @TestMetadata("jvmInline.kt")
             fun testJvmInline() {
                 runTest("../../../idea/tests/testData/quickfix/modifiers/makeNotValue/jvmInline.kt")
+            }
+
+            @Test
+            @TestMetadata("jvmInlineGroup.kt")
+            fun testJvmInlineGroup() {
+                runTest("../../../idea/tests/testData/quickfix/modifiers/makeNotValue/jvmInlineGroup.kt")
             }
 
             @Test
@@ -14508,10 +14538,6 @@ abstract class HighLevelQuickFixTestGenerated {
         }
     }
 
-
-
-
-
     @TestDataPath("\$PROJECT_ROOT/community/plugins/kotlin/code-insight/fixes-k2/tests")
     @TestMetadata("../../../idea/tests/testData/quickfix/override")
     abstract class Override {
@@ -15243,8 +15269,6 @@ abstract class HighLevelQuickFixTestGenerated {
         }
     }
 
-
-
     @TestApplication
     @TestDataPath("\$PROJECT_ROOT/community/plugins/kotlin/code-insight/fixes-k2/tests")
     @TestMetadata("../../../idea/tests/testData/quickfix/primitiveCastToConversion")
@@ -15803,8 +15827,6 @@ abstract class HighLevelQuickFixTestGenerated {
         }
     }
 
-
-
     @TestApplication
     @TestDataPath("\$PROJECT_ROOT/community/plugins/kotlin/code-insight/fixes-k2/tests")
     @TestMetadata("../../../idea/tests/testData/quickfix/redundantVisibilityModifier")
@@ -15969,8 +15991,6 @@ abstract class HighLevelQuickFixTestGenerated {
             runTest("../../../idea/tests/testData/quickfix/removeRedundantReturn/simple.kt")
         }
     }
-
-
 
     @TestApplication
     @TestDataPath("\$PROJECT_ROOT/community/plugins/kotlin/code-insight/fixes-k2/tests")
@@ -16268,6 +16288,12 @@ abstract class HighLevelQuickFixTestGenerated {
     @TestDataPath("\$PROJECT_ROOT/community/plugins/kotlin/code-insight/fixes-k2/tests")
     @TestMetadata("../../../idea/tests/testData/quickfix/removeRedundantJvmInline")
     class RemoveRedundantJvmInline : AbstractHighLevelQuickFixTest() {
+        @Test
+        @TestMetadata("annotationGroup.kt")
+        fun testAnnotationGroup() {
+            runTest("../../../idea/tests/testData/quickfix/removeRedundantJvmInline/annotationGroup.kt")
+        }
+
         @Test
         @TestMetadata("fixAll.kt")
         fun testFixAll() {
@@ -16735,8 +16761,6 @@ abstract class HighLevelQuickFixTestGenerated {
             runTest("../../../idea/tests/testData/quickfix/removeUnused/usedVarAsAlias.kt")
         }
     }
-
-
 
     @TestApplication
     @TestDataPath("\$PROJECT_ROOT/community/plugins/kotlin/code-insight/fixes-k2/tests")

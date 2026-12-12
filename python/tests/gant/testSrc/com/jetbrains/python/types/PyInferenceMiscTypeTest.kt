@@ -35,6 +35,81 @@ class PyInferenceMiscTypeTest : PyCodeInsightTestCase() {
 
   @Nested
   inner class ScopeAndConditionFlow {
+    @TestFor(issues = ["PY-94798"])
+    @Test
+    fun `module attribute assigned None is None in another file`() = test("""
+      import drv
+
+      expr = drv.x
+      #└ TYPE None
+      expr = drv.y
+      #└ TYPE None
+      """.trimIndent(), "drv.py" to """
+      x = None
+      y = (None)
+      """.trimIndent())
+
+    @TestFor(issues = ["PY-94798"])
+    @Test
+    fun `module attribute assigned None in another file reads the stubs`() {
+      test("""
+        import drv
+
+        drv.x.mro
+        #     ^^^ WARNING Unresolved attribute reference 'mro' for class 'None'
+        """.trimIndent(), "drv.py" to """
+        x = None
+        """.trimIndent())
+      assertFileNotParsed("drv.py")
+    }
+
+    @TestFor(issues = ["PY-94797"])
+    @Test
+    fun `module attribute of an optional import that does not resolve reads the stubs`() {
+      test("""
+        import drv
+
+        drv.missing_mod.FOO
+        #               ^^^ WEAK_WARNING Member 'None' of 'Unknown | None' does not have attribute 'FOO'
+        """.trimIndent(), "drv.py" to """
+        try:
+            import missing_mod
+        except ImportError:
+            missing_mod = None
+        """.trimIndent())
+      assertFileNotParsed("drv.py")
+    }
+
+    @TestFor(issues = ["PY-94797"])
+    @Test
+    fun `module attribute of an optional import that does not resolve is unknown or None in another file`() = test("""
+      import drv
+
+      expr = drv.missing_mod
+      #└ TYPE Unknown | None
+      drv.missing_mod.FOO
+      #               ^^^ WEAK_WARNING Member 'None' of 'Unknown | None' does not have attribute 'FOO'
+      """.trimIndent(), "drv.py" to """
+      try:
+          import missing_mod
+      except ImportError:
+          missing_mod = None
+      """.trimIndent())
+
+    @TestFor(issues = ["PY-94797"])
+    @Test
+    fun `name of an optional import that does not resolve is unknown or None when imported from its module`() = test("""
+      from drv import missing_mod
+
+      expr = missing_mod
+      #└ TYPE Unknown | None
+      """.trimIndent(), "drv.py" to """
+      try:
+          import missing_mod
+      except ImportError:
+          missing_mod = None
+      """.trimIndent())
+
     @Test
     fun `conditional definition in inner scope`() = test("""
       if something:

@@ -3255,7 +3255,7 @@ c:com.intellij.ide.projectView.impl.nodes.PsiDirectoryNode
 c:com.intellij.ide.projectView.impl.nodes.PsiFileNode
 - com.intellij.ide.projectView.impl.nodes.BasePsiNode
 - com.intellij.ide.util.treeView.PathElementIdProvider
-- com.intellij.pom.Navigatable
+- com.intellij.platform.ide.navigation.AsyncNavigatable
 - com.intellij.pom.NavigatableWithText
 - canNavigate():Z
 - canRepresent(java.lang.Object):Z
@@ -3264,7 +3264,6 @@ c:com.intellij.ide.projectView.impl.nodes.PsiFileNode
 - getChildrenImpl():java.util.Collection
 - getTitle():java.lang.String
 - f:navigate(Z):V
-- navigateAsync(Z,kotlin.coroutines.Continuation):java.lang.Object
 - pf:navigateToFileAsync(Z,kotlin.coroutines.Continuation):java.lang.Object
 - p:updateImpl(com.intellij.ide.projectView.PresentationData):V
 f:com.intellij.ide.projectView.impl.nodes.PsiFileNode$ExtensionSortKey
@@ -3893,7 +3892,6 @@ f:com.intellij.openapi.editor.richcopy.view.RtfTransferableData
 - <init>(com.intellij.openapi.editor.richcopy.model.SyntaxInfo):V
 c:com.intellij.openapi.fileEditor.impl.PsiAwareFileEditorManagerImpl
 - com.intellij.openapi.Disposable
-- com.intellij.openapi.components.PersistentStateComponent
 - com.intellij.openapi.fileEditor.ex.FileEditorManagerEx
 - getFileTooltipText(com.intellij.openapi.vfs.VirtualFile,com.intellij.openapi.fileEditor.impl.EditorComposite):com.intellij.openapi.util.text.HtmlChunk
 c:com.intellij.openapi.fileEditor.impl.text.PsiAwareTextEditorImpl

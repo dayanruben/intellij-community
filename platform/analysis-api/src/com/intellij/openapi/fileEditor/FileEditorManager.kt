@@ -168,7 +168,16 @@ abstract class FileEditorManager {
    *
    * @param file file to be closed.
    */
+  @Deprecated("Use closeEditorTabs(file) in a coroutine. This closes each tab of the file.")
   abstract fun closeFile(file: VirtualFile)
+
+  /** Closes each tab of [file], with no pre-close check. */
+  @ApiStatus.Experimental
+  open suspend fun closeEditorTabs(file: VirtualFile) {
+    withContext(Dispatchers.EDT) {
+      closeFile(file)
+    }
+  }
 
   /**
    * Opens and navigates to a text editor. [FileEditorOpenMode.MANAGED] uses [FileEditorOpenMode.DEFAULT] without reading the current event.
