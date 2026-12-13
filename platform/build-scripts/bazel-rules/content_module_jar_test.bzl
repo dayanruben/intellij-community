@@ -12,13 +12,14 @@ load(
     "content_module_jar_target_name",
     "dist_platform_jar",
 )
+load(":test_fixtures.bzl", "EMPTY_JAR", "fixture_file")
 
 _TRACE_SPANS = str(Label("//platform/build-scripts/bazel-rules:trace_spans"))
-_EMPTY_JAR = "PK\005\006" + ("\000" * 18)
+_MERGE_KOTLIN_CLASSES = str(Label("//platform/build-scripts/bazel-rules:merge_kotlin_classes"))
 
 def _fixture_module_impl(ctx):
     jar = ctx.outputs.jar
-    ctx.actions.write(jar, _EMPTY_JAR)
+    ctx.actions.write(jar, EMPTY_JAR)
     return [
         DefaultInfo(files = depset([jar])),
         _KtJvmInfo(all_output_jars = [jar], module_name = ctx.attr.module_name),
@@ -116,8 +117,10 @@ def _natives_test_impl(ctx):
     asserts.true(env, "native-lib=" + ctx.attr.native_lib in jar_argv, str(jar_argv))
     asserts.false(env, [line for line in jar_argv if line.startswith("native-tree=") or line.startswith("native-variant=")], str(jar_argv))
 
-    # A tree action packs the libraries alone into a scratch jar and writes the tree of its platform beside it. The
-    # scratch jar states no distribution name.
+    # A tree action runs the native files tool on the jar of the native library alone. It keeps the mnemonic of the
+    # packer, so the cache policy of the packer reaches it.
+    native_jars = [jar for jar in library_jars if jar.basename == ctx.attr.native_jar]
+    asserts.equals(env, 1, len(native_jars))
     for platform in HOST_PLATFORMS:
         native = info.native_trees[platform]
         asserts.true(env, native.tree.is_directory)
@@ -126,20 +129,18 @@ def _natives_test_impl(ctx):
         asserts.equals(env, [native.tree, native.metadata], getattr(groups, "native_tree_" + platform).to_list())
         tree_action = [action for action in actions if native.tree in action.outputs.to_list()]
         asserts.equals(env, 1, len(tree_action))
-        outputs = tree_action[0].outputs.to_list()
-        scratch = [file for file in outputs if file.basename == "scratch.jar"]
-        asserts.equals(env, 1, len(scratch))
-        expected = ["output=" + scratch[0].path, "metadata-file=" + native.metadata.path]
-        if len(library_jars) == 1:
-            expected.append("keep-manifest=true")
-        expected += [
-            "native-tree=" + native.tree.path,
-            "native-variant=" + platform,
-            "native-lib=" + ctx.attr.native_lib,
+        expected = [
+            "--library=" + native_jars[0].path,
+            "--native-lib=" + ctx.attr.native_lib,
+            "--platform=" + platform,
+            "--tree=" + native.tree.path,
+            "--metadata-file=" + native.metadata.path,
         ]
-        expected += ["library=" + jar.path for jar in library_jars]
         asserts.equals(env, expected, tree_action[0].argv[1:])
-        asserts.equals(env, [scratch[0], native.metadata, native.tree], outputs)
+        asserts.true(env, tree_action[0].argv[0].endswith("/native_files/native-files"), tree_action[0].argv[0])
+        asserts.equals(env, [native.tree, native.metadata], tree_action[0].outputs.to_list())
+        asserts.true(env, native_jars[0] in tree_action[0].inputs.to_list())
+        asserts.equals(env, [], [file for file in tree_action[0].inputs.to_list() if file in library_jars and file != native_jars[0]])
     return analysistest.end(env)
 
 _natives_test = analysistest.make(
@@ -147,6 +148,7 @@ _natives_test = analysistest.make(
     attrs = {
         "native_lib": attr.string(mandatory = True),
         "native_lib_dir": attr.string(mandatory = True),
+        "native_jar": attr.string(mandatory = True),
     },
     config_settings = {_TRACE_SPANS: False},
 )
@@ -163,7 +165,7 @@ def _platform_jar_test_impl(ctx):
     asserts.equals(env, ctx.attr.member_modules, list(info.member_modules))
 
     # The flag file in grammar order. A fixture of one library keeps its manifest. A jar with a module member
-    # rejects a native entry, because a presigned library packs as a `content_module_jar`. A library-only jar keeps them.
+    # rejects a native entry, because a native library packs as a `content_module_jar`. A library-only jar keeps them.
     expected = ["output=" + info.jar.path, "metadata-file=" + info.metadata.path]
     expected += ["keep-manifest=true"] if len(ctx.files.library_jars) == 1 and not ctx.attr.member_modules else []
     expected += ["merge-entities=true"] + (["reject-native-entries=true"] if ctx.attr.member_modules else [])
@@ -201,6 +203,44 @@ _natives_failure_test = analysistest.make(
     _natives_failure_test_impl,
     expect_failure = True,
     attrs = {"expected_message": attr.string(mandatory = True)},
+)
+
+def _merge_kotlin_classes_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    info = target[ContentModuleJarInfo]
+    merge_actions = [a for a in analysistest.target_actions(env) if a.mnemonic == "MergeKotlinClasses"]
+    pack_actions = [a for a in analysistest.target_actions(env) if a.mnemonic == "PackContentModuleJar"]
+    asserts.equals(env, 1, len(pack_actions))
+    pack_inputs = pack_actions[0].inputs.to_list()
+    if ctx.attr.expect_merge:
+        asserts.equals(env, ctx.attr.expected_merge_count, len(merge_actions))
+        for merge_action in merge_actions:
+            merged_jar = merge_action.outputs.to_list()[0]
+            asserts.true(env, merged_jar in pack_inputs, "PackContentModuleJar must consume the merged jar")
+        for orig_jar in info.member_jars:
+            asserts.false(env, orig_jar in pack_inputs, "PackContentModuleJar must not consume unmerged jar when merge is on")
+    else:
+        asserts.equals(env, 0, len(merge_actions))
+        for orig_jar in info.member_jars:
+            asserts.true(env, orig_jar in pack_inputs, "PackContentModuleJar must keep original jar when merge is off")
+    return analysistest.end(env)
+
+_merge_kotlin_classes_off_test = analysistest.make(
+    _merge_kotlin_classes_test_impl,
+    attrs = {
+        "expect_merge": attr.bool(default = False),
+        "expected_merge_count": attr.int(default = 0),
+    },
+)
+
+_merge_kotlin_classes_on_test = analysistest.make(
+    _merge_kotlin_classes_test_impl,
+    attrs = {
+        "expect_merge": attr.bool(default = True),
+        "expected_merge_count": attr.int(default = 1),
+    },
+    config_settings = {_MERGE_KOTLIN_CLASSES: True},
 )
 
 def content_module_jar_test_suite(name):
@@ -268,7 +308,7 @@ def content_module_jar_test_suite(name):
     patch_files = [name + "_patched_descriptor.xml", name + "_patched_application_info.xml"]
     patch_paths = ["META-INF/plugin.xml", "idea/ApplicationInfo.xml"]
     for file in patch_files:
-        native.genrule(name = file + "_file", outs = [file], cmd = "echo '<idea-plugin/>' > $@", tags = ["manual"])
+        fixture_file(name = file + "_file", out = file, content = "<idea-plugin/>\n", tags = ["manual"])
     dist_platform_jar(
         name = patched_jar,
         relative_output_file = "platform-patched.jar",
@@ -336,23 +376,58 @@ def content_module_jar_test_suite(name):
     )
     tests.append(refused + "_test")
 
-    # A content module jar with a presigned library reserves its natives, and one action per platform writes the tree.
+    # A content module jar with a native library reserves its natives, and one action per platform writes the tree.
+    # The tool finds the jar of the native library by the Maven artifact name of its file name.
     natives_owner = name + "_natives"
+    fixture_file(name = name + "_jna_jar", out = name + "_jna/jna-5.14.0.jar", content = EMPTY_JAR, tags = ["manual"])
+    _fixture_library(name = name + "_jna_library", jars = [":" + name + "_jna/jna-5.14.0.jar", ":" + first])
     _fixture_module(name = natives_owner, module_name = "intellij.libraries.natives")
-    content_module_jar(module = ":" + natives_owner, libraries = [":" + name + "_single_library"], native_lib = "jna", native_lib_dir = "jna")
+    content_module_jar(module = ":" + natives_owner, libraries = [":" + name + "_jna_library"], native_lib = "jna", native_lib_dir = "jna")
     _natives_test(
         name = natives_owner + "_test",
         target_under_test = content_module_jar_target_name(natives_owner),
         native_lib = "jna",
         native_lib_dir = "jna",
+        native_jar = "jna-5.14.0.jar",
     )
     tests.append(natives_owner + "_test")
+
+    merge_owner = name + "_merge_kotlin"
+    merge_before = name + "_merge_kotlin_before"
+    merge_after = name + "_merge_kotlin_after"
+    _fixture_module(name = merge_owner, module_name = "intellij.air.merge.sample")
+    _fixture_module(name = merge_before, module_name = "intellij.air.merge.before")
+    _fixture_module(name = merge_after, module_name = "intellij.air.merge.after")
+    content_module_jar(module = ":" + merge_owner)
+    content_module_jar(
+        name = merge_owner + "_multi_jar",
+        module = ":" + merge_owner,
+        modules_before = [":" + merge_before],
+        modules_after = [":" + merge_after],
+    )
+    _merge_kotlin_classes_off_test(
+        name = merge_owner + "_off_test",
+        target_under_test = content_module_jar_target_name(merge_owner),
+    )
+    _merge_kotlin_classes_on_test(
+        name = merge_owner + "_on_test",
+        target_under_test = content_module_jar_target_name(merge_owner),
+    )
+    _merge_kotlin_classes_on_test(
+        name = merge_owner + "_multi_on_test",
+        target_under_test = ":" + merge_owner + "_multi_jar",
+        expected_merge_count = 3,
+    )
+    tests.append(merge_owner + "_off_test")
+    tests.append(merge_owner + "_on_test")
+    tests.append(merge_owner + "_multi_on_test")
 
     # The natives mode is both attributes or none, and the directory is one name under `lib/`. Each is refused at
     # analysis, where the jar is still named, rather than in a distribution.
     for case, native_lib, native_lib_dir, expected_message in [
         ("partial", "jna", "", "needs both native_lib and native_lib_dir"),
         ("bad_dir", "jna", "jna/x64", "is not one directory name"),
+        ("no_jar", "jna", "jna", "the native library 'jna' needs one library jar"),
     ]:
         owner = name + "_natives_" + case
         _fixture_module(name = owner, module_name = "intellij.libraries.natives." + case)

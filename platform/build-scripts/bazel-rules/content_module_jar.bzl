@@ -38,6 +38,7 @@ load("@rules_java//java:defs.bzl", "JavaInfo")
 load("@rules_kotlin//kotlin/internal:defs.bzl", _KtJvmInfo = "KtJvmInfo")
 load("//build:host_platforms.bzl", "HOST_PLATFORMS")
 load(":dist_tool_info.bzl", "dist_tool_inputs")
+load(":native_files_signing.bzl", "NATIVE_FILES_SIGNING_ATTRS", "SIGN_NATIVE_FILES_EXECUTION_REQUIREMENTS", "add_signing_arguments", "check_native_files_signatures", "native_files_signing_for")
 
 ContentModuleJarInfo = provider(
     doc = """A packed `lib/<module>.jar` of the platform distribution, and what went into it.
@@ -71,7 +72,7 @@ ContentModuleJarInfo = provider(
         target's label, which is not derivable from the files. Deduplication is therefore within a container here, where
         the action's flat list dedups across them as well - the packer needs one copy of a jar, a manifest needs the
         container that offered it.""",
-        # The jar leaves the presigned library's native entries out, as `JarPackager` does. The tree of each platform is
+        # The jar leaves the native entries of its native library out, as `JarPackager` does. The tree of each platform is
         # an action of its own, so the jar does not depend on the platform and a consumer builds one tree only.
         "native_lib_dir": "string: the `lib/` subdirectory that receives the native tree, empty without natives.",
         "native_trees": """dict of string to struct(tree, metadata): the native tree of each `HOST_PLATFORMS` token, with
@@ -196,7 +197,7 @@ def _packer_resources(os, _inputs_size):
     """One single-threaded packer process."""
     return {"cpu": 1, "memory": 192 if os == "windows" else 96}
 
-def pack_jar(ctx, output, spans, module_jars, library_jars, merged_module_names, mnemonic, progress_message, extra_flags = [], extra_outputs = [], descriptor = None, descriptor_module = None, descriptor_path = "META-INF/plugin.xml", patches = [], metadata = None, library_rules = {}, main_jar_merge = None):
+def pack_jar(ctx, output, spans, module_jars, library_jars, merged_module_names, mnemonic, progress_message, extra_flags = [], descriptor = None, descriptor_module = None, descriptor_path = "META-INF/plugin.xml", patches = [], metadata = None, library_rules = {}, main_jar_merge = None):
     """Runs the packer over one jar, for either of this file's two rules and for `dev_plugin.bzl`.
 
     The rules differ in the jar's identity - its path, its mnemonic and its provider - and in nothing the packer
@@ -208,9 +209,7 @@ def pack_jar(ctx, output, spans, module_jars, library_jars, merged_module_names,
     the output, the trace file, the flags of the jar, then the libraries and then the module outputs. Libraries lead
     because that is `buildAsset`'s order, and the packer resolves an entry two sources both offer to the first one.
 
-    An `extra_flags` entry is a string, or a `struct(file, format)` for a line that names a `File`, such as the
-    natives-mode tree. The `File` form, not its path, so that path mapping can rewrite the line with the rest of the
-    flag file. A `File` the packer writes besides the jar and its metadata goes into `extra_outputs`.
+    An `extra_flags` entry is one line of the flag file, such as `native-lib=jna`.
 
     The packer keeps the manifest of a module output. A library manifest survives only with `keep-manifest=true`,
     which the caller writes when the library is the one meaningful source of the jar. The packer checks a
@@ -248,7 +247,6 @@ def pack_jar(ctx, output, spans, module_jars, library_jars, merged_module_names,
         # Appended, never prepended: the jar stays this action's primary output, which is both its identity in a Bazel
         # profile and the key `dist trace` joins this file by.
         outputs.append(spans)
-    outputs.extend(extra_outputs)
     merge_inputs = []
     if main_jar_merge != None:
         args.add(main_jar_merge.layout, format = "main-jar-layout=%s")
@@ -260,13 +258,7 @@ def pack_jar(ctx, output, spans, module_jars, library_jars, merged_module_names,
 
     if descriptor == None and _keep_manifest(library_jars, merged_module_names):
         args.add("keep-manifest=true")
-    for flag in extra_flags:
-        if type(flag) == "string":
-            args.add(flag)
-        else:
-            # `add_all` without directory expansion, because `add` refuses a directory: the line names the tree itself,
-            # not its members, and the packer writes them.
-            args.add_all([flag.file], format_each = flag.format, expand_directories = False)
+    args.add_all(extra_flags)
 
     # Files, not `.path` strings, so path mapping can rewrite them. The module outputs come first and the libraries
     # after them, as `JarPackager` orders the same jar, so the module descriptor is the first entry.
@@ -287,8 +279,8 @@ def pack_jar(ctx, output, spans, module_jars, library_jars, merged_module_names,
 
     ctx.actions.run(
         # The mnemonic selects a strategy or an execution-info override for every pack action that carries it. Three
-        # producers share `PackContentModuleJar`: the content-module jar, the platform jar and the native tree. So one
-        # override reaches all three. `common.bazelrc` adds `no-remote-cache` to `PackContentModuleJar` and to
+        # producers share `PackContentModuleJar`: the content-module jar, the platform jar and the unsigned native tree of
+        # the native files tool. So one override reaches all three. `common.bazelrc` adds `no-remote-cache` to `PackContentModuleJar` and to
         # `PackDevPluginJar`, so their outputs stay in the disk cache only. `build/openspec/specs/cache/spec.md` states the policy.
         mnemonic = mnemonic,
         inputs = depset(library_jars + module_jars + [patch.file for patch in patch_files] + merge_inputs),
@@ -333,38 +325,114 @@ def _natives(ctx):
         fail("'%s' is not one directory name under `lib/`" % lib_dir, attr = "native_lib_dir")
     return struct(lib = lib, lib_dir = lib_dir)
 
+def _lib_name_from_file(file_name):
+    """`nativelib::lib_name_from_file`: the Maven artifact name before the first dash-separated part that has a dot."""
+    parts = []
+    for part in file_name.split("-"):
+        if "." in part:
+            break
+        parts.append(part)
+    return "-".join(parts)
+
+def _native_library(natives, library_jars):
+    """The one library jar of the native library, by the Maven artifact name of its file name.
+
+    Zero or two are refused: with zero, the tree has no source, and with two, the natives of one library would come from
+    two jars.
+    """
+    jars = [jar for jar in library_jars if _lib_name_from_file(jar.basename) == natives.lib]
+    if len(jars) != 1:
+        fail("the native library '%s' needs one library jar, and the libraries give %s" % (natives.lib, [jar.basename for jar in jars]), attr = "native_lib")
+    return jars[0]
+
 def _native_trees(ctx, natives, library_jars):
     """Declares the native tree of each `HOST_PLATFORMS` token, one action per platform.
 
-    One action per platform, not one for all: a consumer builds the tree of its own platform only. The action packs the
-    libraries into a scratch jar, because the packer writes a tree beside a jar. The module outputs stay out, so a module
-    edit does not rebuild the trees.
+    One action per platform, not one for all: a consumer builds the tree of its own platform only. The native files tool
+    reads the jar of the native library alone, so neither a module edit nor another library rebuilds the trees.
+
+    With the signing of `native_files_signing.bzl` on, the tool signs the files of a macOS and a Windows tree in the
+    action `SignNativeFiles`, and a validation action checks the signatures of each signed tree.
+
+    Returns:
+        `struct(trees, checks)`: the tree of each platform, and the stamps of the checks.
     """
+    library = _native_library(natives, library_jars)
     trees = {}
+    checks = []
     for platform in HOST_PLATFORMS:
         prefix = ctx.label.name + ".native_" + platform
         tree = ctx.actions.declare_directory(prefix + "/" + _NATIVE_TREE_NAME)
-        metadata = _pack(
-            ctx,
-            output = ctx.actions.declare_file(prefix + "/scratch.jar"),
-            spans = None,
-            metadata = ctx.actions.declare_file(prefix + ".metadata.json"),
-            module_jars = [],
-            library_jars = library_jars,
-            merged_module_names = [],
-            mnemonic = "PackContentModuleJar",
-            progress_message = "Selecting the %s natives of %%{label}" % platform,
-            extra_flags = [
-                struct(file = tree, format = "native-tree=%s"),
-                "native-variant=" + platform,
-                "native-lib=" + natives.lib,
-            ],
-            extra_outputs = [tree],
+        metadata = ctx.actions.declare_file(prefix + ".metadata.json")
+        args = ctx.actions.args()
+        args.add(library, format = "--library=%s")
+        args.add(natives.lib, format = "--native-lib=%s")
+        args.add(platform, format = "--platform=%s")
+
+        # `add_all` without directory expansion, because `add` refuses a directory: the option names the tree itself,
+        # not its members, and the tool writes them.
+        args.add_all([tree], format_each = "--tree=%s", expand_directories = False)
+        args.add(metadata, format = "--metadata-file=%s")
+        signing = native_files_signing_for(ctx, platform)
+        if signing:
+            add_signing_arguments(args, signing)
+        tools = dist_tool_inputs(ctx.attr._native_files)
+        ctx.actions.run(
+            # Unsigned, the mnemonic of the packer, so the strategy and the cache policy of `PackContentModuleJar` reach
+            # the tree too. Signed, a mnemonic of its own, whose output the remote cache keeps.
+            # `build/openspec/specs/cache/spec.md` states the policy.
+            mnemonic = "SignNativeFiles" if signing else "PackContentModuleJar",
+            inputs = depset([library], transitive = [signing.inputs] if signing else []),
+            outputs = [tree, metadata],
+            executable = ctx.executable._native_files,
+            tools = tools,
+            # The action reads only its declared input and writes only its declared outputs, as a packing action does.
+            # A signing action also reads the credentials file and the network.
+            execution_requirements = SIGN_NATIVE_FILES_EXECUTION_REQUIREMENTS if signing else {"no-sandbox": "1"},
+            arguments = [args],
+            progress_message = ("Selecting and signing the %s natives of %%{label}" if signing else "Selecting the %s natives of %%{label}") % platform,
         )
         trees[platform] = struct(tree = tree, metadata = metadata)
-    return trees
+        if signing:
+            checks.append(check_native_files_signatures(ctx, signing, prefix + ".signatures", [tree], ctx.executable._native_files, tools))
+    return struct(trees = trees, checks = checks)
+
+def _maybe_merge_kotlin_classes(ctx, merged_targets, merged):
+    """Runs the deterministic per-outer-class Kotlin horizontal class merger when `merge_kotlin_classes` is enabled."""
+    if not ctx.attr._merge_kotlin_classes[BuildSettingInfo].value:
+        return [module.jar for module in merged]
+    if len(merged_targets) != len(merged):
+        fail("merged_targets and merged lengths differ: %d != %d" % (len(merged_targets), len(merged)))
+    result = []
+    for target, module in zip(merged_targets, merged):
+        merged_jar = ctx.actions.declare_file(ctx.label.name + ".merged/" + module.name + ".jar")
+        base_args = ctx.actions.args()
+        base_args.add(module.jar)
+        base_args.add(merged_jar)
+        arguments = [base_args]
+        if JavaInfo in target:
+            cp_jars = target[JavaInfo].transitive_compile_time_jars
+            cp_args = ctx.actions.args()
+            cp_args.use_param_file("--classpath-file=%s", use_always = True)
+            cp_args.set_param_file_format("multiline")
+            cp_args.add_all(cp_jars)
+            arguments.append(cp_args)
+            inputs = depset([module.jar], transitive = [cp_jars])
+        else:
+            inputs = depset([module.jar])
+        ctx.actions.run(
+            mnemonic = "MergeKotlinClasses",
+            inputs = inputs,
+            outputs = [merged_jar],
+            executable = ctx.executable._kotlin_class_merger,
+            arguments = arguments,
+            progress_message = "Merging Kotlin synthetic classes in %{input}",
+        )
+        result.append(merged_jar)
+    return result
 
 def _content_module_jar_impl(ctx):
+    merged_targets = list(ctx.attr.modules_before) + [ctx.attr.module] + list(ctx.attr.modules_after)
     before = [_module(target, "modules_before") for target in ctx.attr.modules_before]
     owner = _module(ctx.attr.module, "module")
     after = [_module(target, "modules_after") for target in ctx.attr.modules_after]
@@ -372,6 +440,7 @@ def _content_module_jar_impl(ctx):
 
     module_name = owner.name
     module_jars = [module.jar for module in merged]
+    packed_module_jars = _maybe_merge_kotlin_classes(ctx, merged_targets, merged)
     merged_module_names = [module.name for module in merged]
 
     library_entries = _library_entries(ctx)
@@ -387,7 +456,7 @@ def _content_module_jar_impl(ctx):
         output = output,
         spans = spans,
         metadata = ctx.actions.declare_file(ctx.label.name + "/" + module_name + ".metadata.json"),
-        module_jars = module_jars,
+        module_jars = packed_module_jars,
         library_jars = library_jars,
         merged_module_names = merged_module_names,
         mnemonic = "PackContentModuleJar",
@@ -397,7 +466,8 @@ def _content_module_jar_impl(ctx):
         descriptor_module = module_name,
         descriptor_path = ctx.attr.descriptor_path,
     )
-    native_trees = _native_trees(ctx, natives, library_jars) if natives else {}
+    natives_result = _native_trees(ctx, natives, library_jars) if natives else struct(trees = {}, checks = [])
+    native_trees = natives_result.trees
     return [
         DefaultInfo(files = depset([output])),
         # Deliberately not a field of `ContentModuleJarInfo`: everything in that provider is read to *declare* something,
@@ -406,6 +476,7 @@ def _content_module_jar_impl(ctx):
         OutputGroupInfo(
             trace_spans = depset([spans] if spans else []),
             file_metadata = depset([metadata]),
+            _validation = depset(natives_result.checks),
             **{
                 "native_tree_" + platform: depset([native.tree, native.metadata])
                 for platform, native in native_trees.items()
@@ -432,7 +503,7 @@ One `PackContentModuleJar` action writes `<target>/<module>.jar` and `<target>/<
 in `ContentModuleJarInfo.relative_path`, and the file carries the same name. The action merges the entity lists of its
 sources.
 
-With `native_lib` and `native_lib_dir` set, the jar leaves the native entries of that presigned library out, and one
+With `native_lib` and `native_lib_dir` set, the jar leaves the native entries of that native library out, and one
 action per `HOST_PLATFORMS` token writes the platform's native files into `<target>.native_<platform>/native`. A consumer
 places the tree of its platform under `lib/<native_lib_dir>/`, the way `JarPackager` extracts the natives.""",
     implementation = _content_module_jar_impl,
@@ -474,7 +545,7 @@ ends up in the jar.""",
             default = "META-INF/plugin.xml",
         ),
         "native_lib": attr.string(
-            doc = "The Maven artifact name of the presigned library whose native files the jar leaves out, such as `jna`. Empty means no natives mode.",
+            doc = "The Maven artifact name of the native library whose native files the jar leaves out, such as `jna`. Empty means no natives mode.",
         ),
         "native_lib_dir": attr.string(
             doc = "The `lib/` subdirectory that receives the native tree, `presignedNativeLibs[native_lib]`. One directory name, no `/`.",
@@ -484,13 +555,27 @@ ends up in the jar.""",
             executable = True,
             cfg = "exec",
         ),
+        "_native_files": attr.label(
+            default = "//platform/build-scripts/bazel-rules:native_files",
+            executable = True,
+            cfg = "exec",
+        ),
         # Whether to declare a span output per packed jar. Off by default and off means absent - see the flag's own
         # comment in this package's `BUILD.bazel`.
         "_trace_spans": attr.label(
             default = "//platform/build-scripts/bazel-rules:trace_spans",
             providers = [BuildSettingInfo],
         ),
-    },
+        "_merge_kotlin_classes": attr.label(
+            default = "//platform/build-scripts/bazel-rules:merge_kotlin_classes",
+            providers = [BuildSettingInfo],
+        ),
+        "_kotlin_class_merger": attr.label(
+            default = "//platform/build-scripts/bazel-rules/kotlin-class-merger:kotlin_class_merger",
+            executable = True,
+            cfg = "exec",
+        ),
+    } | NATIVE_FILES_SIGNING_ATTRS,
 )
 
 def _relative_output_file(ctx):
@@ -559,7 +644,7 @@ def _dist_platform_jar_impl(ctx):
         merged_module_names = [member.name for member in members],
         mnemonic = "PackContentModuleJar",
         progress_message = "Packing the platform jar of %{label}",
-        # A residual jar with a module member carries no native file: a module with a presigned library packs as a
+        # A residual jar with a module member carries no native file: a module with a native library packs as a
         # `content_module_jar`. A library-only jar keeps the native files of its libraries, as `JarPackager` does for a
         # library that the layout places.
         extra_flags = ["merge-entities=true"] + (["reject-native-entries=true"] if members else []),

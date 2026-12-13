@@ -25,7 +25,7 @@ import org.jetbrains.kotlin.idea.codeinsight.utils.getDestructuredClassType
 import org.jetbrains.kotlin.idea.codeinsight.utils.isFullValueClassDestructuring
 import org.jetbrains.kotlin.idea.codeinsights.impl.base.applicators.ApplicabilityRanges
 import org.jetbrains.kotlin.idea.k2.refactoring.introduce.extractionEngine.KotlinNameSuggester
-import org.jetbrains.kotlin.idea.util.withShortDenotableSubtypes
+import org.jetbrains.kotlin.idea.util.withShortDenotableSupertypes
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.name.Name
 import org.jetbrains.kotlin.name.render
@@ -74,8 +74,8 @@ internal class IncompleteDestructuringInspection :
             if (missingParameters.any { !nameValidator.validate(it.name.asString()) }) return null
             missingParameters.map { it.name.render() } to generateTypesIfNeeded(element, missingParameters)
         } else {
-            generateNames(element, primaryParameters).drop(currentEntries.size) to
-                    generateTypesIfNeeded(element, primaryParameters).drop(currentEntries.size)
+            val missingParameters = primaryParameters.drop(currentEntries.size)
+            generateNames(element, missingParameters) to generateTypesIfNeeded(element, missingParameters)
         }
 
         val psiFactory = KtPsiFactory(element.project)
@@ -108,13 +108,11 @@ internal class IncompleteDestructuringInspection :
         if (missingParameters.isEmpty()) return null
 
         val keyword = if (currentEntries.any { it.ownValOrVarKeyword?.node?.elementType == KtTokens.VAR_KEYWORD }) "var" else "val"
-        val nameValidator = createNameValidator(element)
         val types = generateTypesIfNeeded(element, missingParameters)
+        val names = generateNames(element, missingParameters)
         val entryTexts = missingParameters.mapIndexed { index, parameter ->
             val propertyName = parameter.name.asString()
-            val name = if (nameValidator.validate(propertyName)) propertyName else {
-                KotlinNameSuggester.suggestNameByName(propertyName) { candidate -> nameValidator.validate(candidate) }
-            }
+            val name = names[index]
             buildString {
                 append(keyword).append(' ').append(Name.identifier(name).render())
                 types.getOrNull(index)?.let { append(": ").append(it) }
@@ -180,18 +178,26 @@ private fun createNameValidator(element: KtDestructuringDeclaration): KotlinDecl
         target = KotlinNameSuggestionProvider.ValidatorTarget.VARIABLE
     )
 
-context(session: KaSession)
+/**
+ * Gives a name for each of [parameters] that no visible declaration and no other given name has.
+ * A parameter keeps its own name when that name is available, so another parameter cannot take it.
+ */
+context(_: KaSession)
 private fun generateNames(
     element: KtDestructuringDeclaration,
-    primaryParameters: List<KaValueParameterSymbol>,
+    parameters: List<KaValueParameterSymbol>,
 ): List<String> {
     val nameValidator = createNameValidator(element)
+    val usedNames = parameters.mapNotNullTo(HashSet()) { parameter ->
+        parameter.name.asString().takeIf { nameValidator.validate(it) }
+    }
 
-    return primaryParameters.map { parameter ->
+    return parameters.map { parameter ->
         val baseName = parameter.name.asString()
+        if (baseName in usedNames) return@map baseName
         KotlinNameSuggester.suggestNameByName(baseName) { candidate ->
-            nameValidator.validate(candidate)
-        }
+            candidate !in usedNames && nameValidator.validate(candidate)
+        }.also { usedNames += it }
     }
 }
 
@@ -207,6 +213,6 @@ private fun generateTypesIfNeeded(
         val propertyType = typeScope
             ?.getCallableSignatures { it == parameter.name }
             ?.firstNotNullOfOrNull { (it as? KaVariableSignature<*>)?.returnType }
-        KaRenderer.withShortDenotableSubtypes.renderToString(propertyType ?: parameter.returnType)
+        KaRenderer.withShortDenotableSupertypes.renderToString(propertyType ?: parameter.returnType)
     }
 }

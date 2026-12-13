@@ -1854,6 +1854,12 @@ abstract class K2JavaToKotlinConverterSingleFileTestGenerated {
         }
 
         @Test
+        @TestMetadata("accessorUsagesInInnerAndAnonymousClasses.java")
+        fun testAccessorUsagesInInnerAndAnonymousClasses() {
+            runTest("../../shared/tests/testData/newJ2k/detectProperties/accessorUsagesInInnerAndAnonymousClasses.java")
+        }
+
+        @Test
         @TestMetadata("AccessorsImplementInterface.java")
         fun testAccessorsImplementInterface() {
             runTest("../../shared/tests/testData/newJ2k/detectProperties/AccessorsImplementInterface.java")
@@ -4701,6 +4707,12 @@ abstract class K2JavaToKotlinConverterSingleFileTestGenerated {
         fun testParameterReassignment() {
             runTest("../../shared/tests/testData/newJ2k/lambda/parameterReassignment.java")
         }
+
+        @Test
+        @TestMetadata("samConstructorForNullableField.java")
+        fun testSamConstructorForNullableField() {
+            runTest("../../shared/tests/testData/newJ2k/lambda/samConstructorForNullableField.java")
+        }
     }
 
     @TestApplication
@@ -5081,6 +5093,12 @@ abstract class K2JavaToKotlinConverterSingleFileTestGenerated {
         }
 
         @Test
+        @TestMetadata("listGetFirstGetLast.java")
+        fun testListGetFirstGetLast() {
+            runTest("../../shared/tests/testData/newJ2k/methodCallExpression/listGetFirstGetLast.java")
+        }
+
+        @Test
         @TestMetadata("parameterToReceiver.java")
         fun testParameterToReceiver() {
             runTest("../../shared/tests/testData/newJ2k/methodCallExpression/parameterToReceiver.java")
@@ -5102,6 +5120,12 @@ abstract class K2JavaToKotlinConverterSingleFileTestGenerated {
         @TestMetadata("stringConcatFormatting.java")
         fun testStringConcatFormatting() {
             runTest("../../shared/tests/testData/newJ2k/methodCallExpression/stringConcatFormatting.java")
+        }
+
+        @Test
+        @TestMetadata("stringFormatted.java")
+        fun testStringFormatted() {
+            runTest("../../shared/tests/testData/newJ2k/methodCallExpression/stringFormatted.java")
         }
 
         @Test
@@ -5453,6 +5477,12 @@ abstract class K2JavaToKotlinConverterSingleFileTestGenerated {
         @TestMetadata("genericClassInvocation.java")
         fun testGenericClassInvocation() {
             runTest("../../shared/tests/testData/newJ2k/newClassExpression/genericClassInvocation.java")
+        }
+
+        @Test
+        @TestMetadata("innerClassWithNonUniqueName.java")
+        fun testInnerClassWithNonUniqueName() {
+            runTest("../../shared/tests/testData/newJ2k/newClassExpression/innerClassWithNonUniqueName.java")
         }
 
         @Test

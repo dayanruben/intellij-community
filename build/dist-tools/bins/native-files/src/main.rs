@@ -1,0 +1,216 @@
+// Copyright 2000-2026 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
+
+//! `native-files` writes the native files of one library jar for one platform. The selection and the layout are
+//! [`jarpack::plan`], the rules of `nativeLib.kt`.
+//!
+//! Two rules run it. `content_module_jar` writes a tree and its inventory for each platform, and the collector places
+//! the tree from the inventory. The `ij_plugin` rule takes an uncompressed ustar archive, which
+//! `ij_plugin_archive_data` extracts into the plugin.
+//!
+//! ```text
+//! native-files --library=<jar> --native-lib=<name> --platform=<HOST_PLATFORMS token>|all
+//!              [--tree=<dir> --metadata-file=<json>] [--archive=<tar>] [--skipped-file=<path>]
+//!              [--sign-client=<exe> --sign-options=<file> --sign-credentials=<file>]
+//! native-files --check-signatures=<stamp> --sign-options=<file> --signed=<tree or tar>...
+//! ```
+//!
+//! With the three signing options, the tool signs the macOS and the Windows files of the selection with the signing
+//! client before it writes the outputs, so the tree, the inventory and the archive hold the signed bytes, see
+//! [`signing`]. The second form checks that each signable file of signed outputs carries a signature of the pinned
+//! certificate, see [`check`].
+//!
+//! A run that succeeds writes nothing to stdout or stderr.
+
+mod archive;
+mod check;
+mod options;
+mod signature;
+mod signing;
+mod skipped;
+mod tree;
+
+use std::borrow::Cow;
+use std::collections::HashMap;
+use std::ffi::OsString;
+use std::io::Write;
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use anyhow::{Context as _, bail};
+use jarpack::nativelib;
+use jarpack::{Entry, Jar, NativeFile, Target};
+use platform::Platform;
+
+use crate::signing::Signing;
+
+fn main() -> ExitCode {
+    cli::main(run)
+}
+
+/// One run of the tool, as the command line states it.
+#[derive(Debug)]
+struct Request {
+    library: PathBuf,
+    native_lib: String,
+    target: Target,
+    /// The tree directory and its inventory.
+    tree: Option<(PathBuf, PathBuf)>,
+    archive: Option<PathBuf>,
+    skipped_file: Option<PathBuf>,
+    signing: Option<Signing>,
+}
+
+/// The check of signed outputs.
+#[derive(Debug)]
+struct CheckRequest {
+    stamp: PathBuf,
+    options: PathBuf,
+    signed: Vec<PathBuf>,
+}
+
+/// The two forms of the command line.
+#[derive(Debug)]
+enum Mode {
+    Write(Request),
+    Check(CheckRequest),
+}
+
+/// Runs the tool and returns the exit code: 0, or 1 for any error.
+fn run(args: impl IntoIterator<Item = OsString>, errors: &mut dyn Write) -> u8 {
+    let result = parse_options(args).and_then(|mode| match mode {
+        Mode::Write(request) => execute(&request),
+        Mode::Check(request) => check::check(&request.options, &request.signed, &request.stamp),
+    });
+    cli::exit_code(errors, result, 1)
+}
+
+fn parse_options(args: impl IntoIterator<Item = OsString>) -> anyhow::Result<Mode> {
+    let mut options = cli::parse(args)?;
+    if let Some(stamp) = options.take("--check-signatures")? {
+        let request = CheckRequest {
+            stamp: PathBuf::from(stamp),
+            options: PathBuf::from(options.require("--sign-options")?),
+            signed: options.take_all("--signed")?.into_iter().map(PathBuf::from).collect(),
+        };
+        options.finish()?;
+        if request.signed.is_empty() {
+            bail!("--check-signatures needs at least one --signed output");
+        }
+        return Ok(Mode::Check(request));
+    }
+    let library = PathBuf::from(options.require("--library")?);
+    let native_lib = options.require("--native-lib")?;
+    let platform = options.require("--platform")?;
+    let tree = options.take("--tree")?.map(PathBuf::from);
+    let metadata_file = options.take("--metadata-file")?.map(PathBuf::from);
+    let archive = options.take("--archive")?.map(PathBuf::from);
+    let skipped_file = options.take("--skipped-file")?.map(PathBuf::from);
+    let signing = match (
+        options.take("--sign-client")?,
+        options.take("--sign-options")?,
+        options.take("--sign-credentials")?,
+    ) {
+        (Some(client), Some(options), Some(credentials)) => Some(Signing {
+            client: PathBuf::from(client),
+            options: PathBuf::from(options),
+            credentials: PathBuf::from(credentials),
+        }),
+        (None, None, None) => None,
+        _ => bail!("--sign-client, --sign-options and --sign-credentials are required together"),
+    };
+    options.finish()?;
+    let target = if platform == "all" {
+        Target::All
+    } else {
+        Target::Platform(Platform::parse(&platform).context("--platform")?)
+    };
+    let tree = match (tree, metadata_file) {
+        (Some(tree), Some(metadata_file)) => Some((tree, metadata_file)),
+        (None, None) => None,
+        _ => bail!("--tree and --metadata-file are required together"),
+    };
+    if tree.is_none() && archive.is_none() {
+        bail!("at least one output is required: --tree with --metadata-file, or --archive");
+    }
+    let outputs = [
+        tree.as_ref().map(|(dir, _)| dir.as_path()),
+        tree.as_ref().map(|(_, metadata)| metadata.as_path()),
+        archive.as_deref(),
+    ];
+    let mut inputs = vec![library.as_path()];
+    inputs.extend(skipped_file.as_deref());
+    if let Some(signing) = &signing {
+        inputs.extend([signing.client.as_path(), signing.options.as_path(), signing.credentials.as_path()]);
+    }
+    for (index, output) in outputs.iter().enumerate() {
+        let Some(output) = output else { continue };
+        if inputs.contains(output) {
+            bail!("the output {} is an input", output.display());
+        }
+        if outputs[..index].contains(&Some(*output)) {
+            bail!("the output {} is named twice", output.display());
+        }
+    }
+    Ok(Mode::Write(Request {
+        library,
+        native_lib,
+        target,
+        tree,
+        archive,
+        skipped_file,
+        signing,
+    }))
+}
+
+/// One file of the plan with its bytes: the bytes of the jar entry, or the signed bytes.
+struct PlannedFile<'a> {
+    file: NativeFile,
+    data: Cow<'a, [u8]>,
+}
+
+fn execute(request: &Request) -> anyhow::Result<()> {
+    let library = &request.library;
+    let file_name = library
+        .file_name()
+        .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+    let lib_name = nativelib::lib_name_from_file(&file_name);
+    if lib_name != request.native_lib {
+        bail!(
+            "{}: the jar is of the library {lib_name:?}, not of the native library {:?}",
+            library.display(),
+            request.native_lib
+        );
+    }
+    let jar = Jar::open(library)?;
+    if let Some(rules) = &request.skipped_file {
+        skipped::check(&jar, library, rules)?;
+    }
+    let entries = jarpack::native_entries(&jar);
+    if entries.is_empty() {
+        bail!("{} holds no native entry", library.display());
+    }
+    let names: Vec<&str> = entries.iter().map(|entry| entry.name).collect();
+    let by_name: HashMap<&str, Entry<'_>> = entries.iter().map(|entry| (entry.name, *entry)).collect();
+    let files = jarpack::plan(&request.native_lib, &names, request.target).with_context(|| library.display().to_string())?;
+    let mut planned = Vec::with_capacity(files.len());
+    for file in files {
+        let entry: &Entry<'_> = &by_name[file.entry_name.as_str()];
+        let data = jar.data(entry).with_context(|| library.display().to_string())?;
+        planned.push(PlannedFile { file, data });
+    }
+    if let Some(signing) = &request.signing {
+        signing::sign(&mut planned, signing)?;
+    }
+    if let Some((dir, metadata_file)) = &request.tree {
+        tree::write(&planned, dir, metadata_file)?;
+    }
+    if let Some(archive) = &request.archive {
+        archive::write(&planned, archive)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod test_support;
+#[cfg(test)]
+mod tests;

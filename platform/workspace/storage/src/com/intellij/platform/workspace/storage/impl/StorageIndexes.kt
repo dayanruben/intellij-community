@@ -16,7 +16,6 @@ import com.intellij.platform.workspace.storage.impl.indices.ImmutableMultimapSto
 import com.intellij.platform.workspace.storage.impl.indices.MutableMultimapStorageIndex
 import com.intellij.platform.workspace.storage.impl.indices.SymbolicIdInternalIndex
 import com.intellij.platform.workspace.storage.impl.indices.VirtualFileIndex
-import com.intellij.platform.workspace.storage.impl.indices.VirtualFileIndex.MutableVirtualFileIndex.Companion.VIRTUAL_FILE_INDEX_ENTITY_SOURCE_PROPERTY
 
 internal sealed class AbstractStorageIndexes() {
   // List of IDs of entities that use this particular persistent id
@@ -157,8 +156,6 @@ internal class MutableStorageIndexes(
     if (symbolicId != null) {
       symbolicIdIndex.index(pid, symbolicId)
     }
-
-    entitySource.virtualFileUrl?.let { virtualFileIndex.index(pid, VIRTUAL_FILE_INDEX_ENTITY_SOURCE_PROPERTY, it) }
   }
 
   fun entityRemoved(entityId: EntityId) {

@@ -35517,6 +35517,30 @@ abstract class K2LocalInspectionTestGenerated {
         }
 
         @Test
+        @TestMetadata("dataClassNameConflictWithAddedEntry.kt")
+        fun testDataClassNameConflictWithAddedEntry() {
+            runTest("../../../idea/tests/testData/inspectionsLocal/incompleteDestructuringInspection/dataClassNameConflictWithAddedEntry.kt")
+        }
+
+        @Test
+        @TestMetadata("dataClassNameConflictWithEntry.kt")
+        fun testDataClassNameConflictWithEntry() {
+            runTest("../../../idea/tests/testData/inspectionsLocal/incompleteDestructuringInspection/dataClassNameConflictWithEntry.kt")
+        }
+
+        @Test
+        @TestMetadata("dataClassOutProjection.kt")
+        fun testDataClassOutProjection() {
+            runTest("../../../idea/tests/testData/inspectionsLocal/incompleteDestructuringInspection/dataClassOutProjection.kt")
+        }
+
+        @Test
+        @TestMetadata("dataClassStarProjection.kt")
+        fun testDataClassStarProjection() {
+            runTest("../../../idea/tests/testData/inspectionsLocal/incompleteDestructuringInspection/dataClassStarProjection.kt")
+        }
+
+        @Test
         @TestMetadata("empty.kt")
         fun testEmpty() {
             runTest("../../../idea/tests/testData/inspectionsLocal/incompleteDestructuringInspection/empty.kt")
@@ -35553,6 +35577,18 @@ abstract class K2LocalInspectionTestGenerated {
         }
 
         @Test
+        @TestMetadata("fullFormNameConflictWithAddedEntry.kt")
+        fun testFullFormNameConflictWithAddedEntry() {
+            runTest("../../../idea/tests/testData/inspectionsLocal/incompleteDestructuringInspection/fullFormNameConflictWithAddedEntry.kt")
+        }
+
+        @Test
+        @TestMetadata("fullFormNameConflictWithEntry.kt")
+        fun testFullFormNameConflictWithEntry() {
+            runTest("../../../idea/tests/testData/inspectionsLocal/incompleteDestructuringInspection/fullFormNameConflictWithEntry.kt")
+        }
+
+        @Test
         @TestMetadata("fullFormNullableTypeArgument.kt")
         fun testFullFormNullableTypeArgument() {
             runTest("../../../idea/tests/testData/inspectionsLocal/incompleteDestructuringInspection/fullFormNullableTypeArgument.kt")
@@ -35562,6 +35598,12 @@ abstract class K2LocalInspectionTestGenerated {
         @TestMetadata("fullFormRenamedEntry.kt")
         fun testFullFormRenamedEntry() {
             runTest("../../../idea/tests/testData/inspectionsLocal/incompleteDestructuringInspection/fullFormRenamedEntry.kt")
+        }
+
+        @Test
+        @TestMetadata("fullFormStarProjection.kt")
+        fun testFullFormStarProjection() {
+            runTest("../../../idea/tests/testData/inspectionsLocal/incompleteDestructuringInspection/fullFormStarProjection.kt")
         }
 
         @Test
@@ -35646,6 +35688,12 @@ abstract class K2LocalInspectionTestGenerated {
         @TestMetadata("valueClassNameBasedGenericHasType.kt")
         fun testValueClassNameBasedGenericHasType() {
             runTest("../../../idea/tests/testData/inspectionsLocal/incompleteDestructuringInspection/valueClassNameBasedGenericHasType.kt")
+        }
+
+        @Test
+        @TestMetadata("valueClassNameBasedStarProjection.kt")
+        fun testValueClassNameBasedStarProjection() {
+            runTest("../../../idea/tests/testData/inspectionsLocal/incompleteDestructuringInspection/valueClassNameBasedStarProjection.kt")
         }
     }
 

@@ -5,6 +5,7 @@ import com.intellij.openapi.util.io.FileUtil
 import com.intellij.platform.workspace.storage.MutableEntityStorage
 import com.intellij.platform.workspace.storage.WorkspaceEntity
 import com.intellij.platform.workspace.storage.impl.MutableEntityStorageImpl
+import com.intellij.platform.workspace.storage.impl.WorkspaceEntityBase
 import com.intellij.platform.workspace.storage.impl.indices.VirtualFileIndex
 import com.intellij.platform.workspace.storage.impl.url.VirtualFileUrlManagerImpl
 import com.intellij.platform.workspace.storage.testEntities.entities.AnotherSource
@@ -63,7 +64,10 @@ class StorageIndexesTest {
     val builder = MutableEntityStorage.create()
     val entity = builder addEntity VFUEntity2("VFUEntityData", directory, listOf(firstRoot, secondRoot), VFUEntitySource(sourceUrl))
 
-    compareEntityByProperty(builder, entity, "entitySource", sourceUrl) { it.entitySource.virtualFileUrl!! }
+    val vfuInfo = (builder.getVirtualFileUrlIndex() as VirtualFileIndex).getVirtualFileUrlInfoByEntityId((entity as WorkspaceEntityBase).id)
+    assertEquals(2, vfuInfo.size)
+    assertEquals(2, vfuInfo[VFUEntity2::notNullRoots.name]?.size)
+    assertEquals(1, vfuInfo[VFUEntity2::directoryPath.name]?.size)
     compareEntityByProperty(builder, entity, "directoryPath", directory) { it.directoryPath }
     compareEntityByProperty(builder, entity, "notNullRoots", firstRoot) { it.notNullRoots[0] }
     compareEntityByProperty(builder, entity, "notNullRoots", secondRoot) { it.notNullRoots[1] }

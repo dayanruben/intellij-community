@@ -512,6 +512,10 @@ private class ConversionsHolder(private val symbolProvider: JKSymbolProvider, pr
             "kotlin.collections.MutableCollection.replaceAll",
             canMoveLambdaOutsideParentheses = true
         ),
+        Method("java.util.SequencedCollection.getFirst") convertTo Method("kotlin.collections.first")
+                withFilter { (it as? JKCallExpression)?.identifier?.fqName == "java.util.List.getFirst" },
+        Method("java.util.SequencedCollection.getLast") convertTo Method("kotlin.collections.last")
+                withFilter { (it as? JKCallExpression)?.identifier?.fqName == "java.util.List.getLast" },
         Method("java.util.Map.Entry.getKey") convertTo Field("kotlin.collections.Map.Entry.key"),
         Method("java.util.Map.Entry.getValue") convertTo Field("kotlin.collections.Map.Entry.value"),
 
@@ -659,6 +663,7 @@ private class ConversionsHolder(private val symbolProvider: JKSymbolProvider, pr
         Method("java.lang.String.strip") convertTo Method("kotlin.text.trim") withByArgumentsFilter { it.isEmpty() },
         Method("java.lang.String.stripLeading") convertTo Method("kotlin.text.trimStart") withByArgumentsFilter { it.isEmpty() },
         Method("java.lang.String.stripTrailing") convertTo Method("kotlin.text.trimEnd") withByArgumentsFilter { it.isEmpty() },
+        Method("java.lang.String.formatted") convertTo Method("kotlin.text.format"),
 
         Method("java.lang.String.indexOf")
                 convertTo Method("kotlin.text.indexOf", parameterTypesFqNames = listOf("kotlin.String", "kotlin.Int", "kotlin.Boolean"))

@@ -256,6 +256,7 @@ dependencies = [
  "filemeta",
  "javaglob",
  "planfile",
+ "platform",
  "pluginlayout",
  "serde",
  "serde_json",
@@ -588,6 +589,7 @@ dependencies = [
  "distpath",
  "flate2",
  "memmap2",
+ "platform",
  "sha2",
  "tempfile",
  "testkit",
@@ -674,6 +676,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "native-files"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "cli",
+ "filemeta",
+ "flate2",
+ "fscopy",
+ "jarpack",
+ "platform",
+ "sha2",
+ "tar",
+ "tempfile",
+ "testkit",
+ "zip",
+]
+
+[[package]]
 name = "npm-extract"
 version = "0.1.0"
 dependencies = [
@@ -710,6 +730,13 @@ dependencies = [
  "serde_json",
  "tempfile",
  "testkit",
+]
+
+[[package]]
+name = "platform"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
 ]
 
 [[package]]
@@ -810,6 +837,7 @@ dependencies = [
  "appinfo",
  "cli",
  "fscopy",
+ "platform",
  "serde",
  "serde_json",
  "tempfile",

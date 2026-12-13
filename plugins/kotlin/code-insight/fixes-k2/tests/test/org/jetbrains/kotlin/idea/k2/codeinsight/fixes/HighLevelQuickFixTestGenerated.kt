@@ -2794,9 +2794,21 @@ abstract class HighLevelQuickFixTestGenerated {
         }
 
         @Test
+        @TestMetadata("outProjection.kt")
+        fun testOutProjection() {
+            runTest("../../../idea/tests/testData/quickfix/addTypeAnnotationToValueParameter/outProjection.kt")
+        }
+
+        @Test
         @TestMetadata("simple.kt")
         fun testSimple() {
             runTest("../../../idea/tests/testData/quickfix/addTypeAnnotationToValueParameter/simple.kt")
+        }
+
+        @Test
+        @TestMetadata("starProjection.kt")
+        fun testStarProjection() {
+            runTest("../../../idea/tests/testData/quickfix/addTypeAnnotationToValueParameter/starProjection.kt")
         }
     }
 
@@ -21561,6 +21573,12 @@ abstract class HighLevelQuickFixTestGenerated {
             }
 
             @Test
+            @TestMetadata("collectionLiteralUnresolvedExpressionBodyTypeParameter.kt")
+            fun testCollectionLiteralUnresolvedExpressionBodyTypeParameter() {
+                runTest("../../../idea/tests/testData/quickfix/typeMismatch/collectionLiteralUnresolvedExpressionBodyTypeParameter.kt")
+            }
+
+            @Test
             @TestMetadata("collectionLiteralUnresolvedGetterExpressionBody.kt")
             fun testCollectionLiteralUnresolvedGetterExpressionBody() {
                 runTest("../../../idea/tests/testData/quickfix/typeMismatch/collectionLiteralUnresolvedGetterExpressionBody.kt")
@@ -21576,6 +21594,12 @@ abstract class HighLevelQuickFixTestGenerated {
             @TestMetadata("collectionLiteralUnresolvedReturnValue.kt")
             fun testCollectionLiteralUnresolvedReturnValue() {
                 runTest("../../../idea/tests/testData/quickfix/typeMismatch/collectionLiteralUnresolvedReturnValue.kt")
+            }
+
+            @Test
+            @TestMetadata("collectionLiteralUnresolvedReturnValueTypeParameter.kt")
+            fun testCollectionLiteralUnresolvedReturnValueTypeParameter() {
+                runTest("../../../idea/tests/testData/quickfix/typeMismatch/collectionLiteralUnresolvedReturnValueTypeParameter.kt")
             }
 
             @Test

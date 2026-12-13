@@ -184,6 +184,7 @@ intellij.javascript.tests.exploratory
 intellij.json.networknt.wrapper.tests
 intellij.json.tests
 intellij.jsonpath.tests
+intellij.junit.groovy.tests
 intellij.junit.java.tests
 intellij.junit.v5.rt.tests
 intellij.jvm.analysis.java.tests
@@ -407,6 +408,7 @@ intellij.searchEverywhereMl.typos.tests
 intellij.settingsRepository.tests
 intellij.settingsSync.core.tests
 intellij.settingsSync.tests
+intellij.sh.copyright.tests
 intellij.sh.terminal.frontend.tests
 intellij.sh.tests
 intellij.spring.boot.configYaml.tests.exploratory
@@ -453,8 +455,10 @@ kotlin.jps.graphImplementationTests
 intellij.kotlin.j2k.tests
 intellij.kotlin.i18n.tests
 intellij.kotlin.base.facet.tests
+intellij.kotlin.base.util.tests
 intellij.kotlin.uast.tests
 intellij.kotlin.projectWizard.core.tests
+intellij.kotlin.projectWizard.compose.tests
 intellij.kotlin.base.plugin.tests
 intellij.kotlin.coverage.tests
 intellij.kotlin.injection.tests
@@ -463,6 +467,7 @@ intellij.kotlin.base.codeInsight.tests
 intellij.kotlin.uast.idea.tests
 intellij.kotlin.completion.ml.tests
 intellij.kotlin.codeInsight.tests
+intellij.kotlin.featuresTrainer.tests
 kotlin.project-wizard.tests
 intellij.kotlin.navigation.tests
 kotlin.util.test-generator-fir
@@ -470,6 +475,7 @@ intellij.kotlin.highlighting.tests
 intellij.kotlin.compilerReferenceIndex.tests
 intellij.kotlin.refactorings.rename.tests
 kotlin.fir.tests
+intellij.kotlin.base.projectStructure.tests
 intellij.kotlin.base.scripting.tests
 intellij.kotlin.codeInsight.inspections.tests
 intellij.kotlin.base.indices.tests
@@ -490,6 +496,9 @@ intellij.kotlin.analysis.platform.tests
 intellij.kotlin.base.scripting.main.kts.tests
 intellij.kotlin.codeInsight.structuralSearch.tests
 intellij.kotlin.gradle.codeInsight.groovy.tests
+intellij.kotlin.ide.kotlinc.tests
+intellij.kotlin.mcp.tests
+intellij.kotlin.native.tests
 intellij.tasks.tests.integration
 intellij.junit.rt.tests
 intellij.junit.rt.tests.integration
