@@ -25,19 +25,19 @@
     <orderEntry type="sourceFolder" forTests="false" />
     <orderEntry type="module-library" exported="">
       <library name="kotlinc.kotlin-scripting-common" type="repository">
-        <properties include-transitive-deps="false" maven-id="org.jetbrains.kotlin:kotlin-scripting-common:2.5.20-dev-7429">
+        <properties include-transitive-deps="false" maven-id="org.jetbrains.kotlin:kotlin-scripting-common:2.5.20-dev-8123">
           <verification>
-            <artifact url="file://$MAVEN_REPOSITORY$/org/jetbrains/kotlin/kotlin-scripting-common/2.5.20-dev-7429/kotlin-scripting-common-2.5.20-dev-7429.jar">
-              <sha256sum>e5b230f0549b3994bd9bb5b60deebc06037ff74a3167abfba764216849a8e150</sha256sum>
+            <artifact url="file://$MAVEN_REPOSITORY$/org/jetbrains/kotlin/kotlin-scripting-common/2.5.20-dev-8123/kotlin-scripting-common-2.5.20-dev-8123.jar">
+              <sha256sum>00c59819e576150efdb94d52572763350aecff55107ff1854af9afe59dc613a5</sha256sum>
             </artifact>
           </verification>
         </properties>
         <CLASSES>
-          <root url="jar://$MAVEN_REPOSITORY$/org/jetbrains/kotlin/kotlin-scripting-common/2.5.20-dev-7429/kotlin-scripting-common-2.5.20-dev-7429.jar!/" />
+          <root url="jar://$MAVEN_REPOSITORY$/org/jetbrains/kotlin/kotlin-scripting-common/2.5.20-dev-8123/kotlin-scripting-common-2.5.20-dev-8123.jar!/" />
         </CLASSES>
         <JAVADOC />
         <SOURCES>
-          <root url="jar://$MAVEN_REPOSITORY$/org/jetbrains/kotlin/kotlin-scripting-common/2.5.20-dev-7429/kotlin-scripting-common-2.5.20-dev-7429-sources.jar!/" />
+          <root url="jar://$MAVEN_REPOSITORY$/org/jetbrains/kotlin/kotlin-scripting-common/2.5.20-dev-8123/kotlin-scripting-common-2.5.20-dev-8123-sources.jar!/" />
         </SOURCES>
       </library>
     </orderEntry>

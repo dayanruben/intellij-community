@@ -9,19 +9,19 @@
     <orderEntry type="sourceFolder" forTests="false" />
     <orderEntry type="module-library" exported="">
       <library name="kotlinc.kotlin-scripting-dependencies" type="repository">
-        <properties include-transitive-deps="false" maven-id="org.jetbrains.kotlin:kotlin-scripting-dependencies:2.5.20-dev-7429">
+        <properties include-transitive-deps="false" maven-id="org.jetbrains.kotlin:kotlin-scripting-dependencies:2.5.20-dev-8123">
           <verification>
-            <artifact url="file://$MAVEN_REPOSITORY$/org/jetbrains/kotlin/kotlin-scripting-dependencies/2.5.20-dev-7429/kotlin-scripting-dependencies-2.5.20-dev-7429.jar">
-              <sha256sum>7d2e5610fcfbb0c1a75c6d28341f8e056497e77b9e7bcf786f01d3584076035a</sha256sum>
+            <artifact url="file://$MAVEN_REPOSITORY$/org/jetbrains/kotlin/kotlin-scripting-dependencies/2.5.20-dev-8123/kotlin-scripting-dependencies-2.5.20-dev-8123.jar">
+              <sha256sum>b2e989e33d91b5e43decc252638848c6c855e8c43a5284e29d879a58dfed83a2</sha256sum>
             </artifact>
           </verification>
         </properties>
         <CLASSES>
-          <root url="jar://$MAVEN_REPOSITORY$/org/jetbrains/kotlin/kotlin-scripting-dependencies/2.5.20-dev-7429/kotlin-scripting-dependencies-2.5.20-dev-7429.jar!/" />
+          <root url="jar://$MAVEN_REPOSITORY$/org/jetbrains/kotlin/kotlin-scripting-dependencies/2.5.20-dev-8123/kotlin-scripting-dependencies-2.5.20-dev-8123.jar!/" />
         </CLASSES>
         <JAVADOC />
         <SOURCES>
-          <root url="jar://$MAVEN_REPOSITORY$/org/jetbrains/kotlin/kotlin-scripting-dependencies/2.5.20-dev-7429/kotlin-scripting-dependencies-2.5.20-dev-7429-sources.jar!/" />
+          <root url="jar://$MAVEN_REPOSITORY$/org/jetbrains/kotlin/kotlin-scripting-dependencies/2.5.20-dev-8123/kotlin-scripting-dependencies-2.5.20-dev-8123-sources.jar!/" />
         </SOURCES>
       </library>
     </orderEntry>

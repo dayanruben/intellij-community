@@ -1498,6 +1498,7 @@ public final class GroovyAnnotator extends GroovyElementVisitor {
 
   @Override
   public void visitGStringInjection(@NotNull GrStringInjection injection) {
+    if (GroovyConfigUtils.getInstance().isVersionAtLeast(injection, GroovyConfigUtils.GROOVY3_0)) return;
     if (((GrString)injection.getParent()).isPlainString()) {
       PsiElement lineFeed = getLineFeed(injection);
       if (lineFeed != null) {
@@ -2125,7 +2126,8 @@ public final class GroovyAnnotator extends GroovyElementVisitor {
         holder.newAnnotation(HighlightSeverity.ERROR, message).range(typeDefinition.getNameIdentifierGroovy()).create();
       }
     }
-    if (typeDefinition.isAnnotationType() && typeDefinition.getContainingClass() != null) {
+    if (typeDefinition.isAnnotationType() && typeDefinition.getContainingClass() != null
+        && !GroovyConfigUtils.getInstance().isVersionAtLeast(typeDefinition, GroovyConfigUtils.GROOVY3_0)) {
       String message = GroovyBundle.message("annotation.type.cannot.be.inner");
       holder.newAnnotation(HighlightSeverity.ERROR, message).range(typeDefinition.getNameIdentifierGroovy()).create();
     }

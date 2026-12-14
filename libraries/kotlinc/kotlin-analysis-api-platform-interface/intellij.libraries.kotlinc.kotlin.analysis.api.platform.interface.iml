@@ -25,19 +25,19 @@
     <orderEntry type="sourceFolder" forTests="false" />
     <orderEntry type="module-library" exported="">
       <library name="kotlinc.kotlin-analysis-api-platform-interface" type="repository">
-        <properties include-transitive-deps="false" maven-id="org.jetbrains.kotlin:kotlin-analysis-api-platform-interface:2.5.20-dev-7429">
+        <properties include-transitive-deps="false" maven-id="org.jetbrains.kotlin:kotlin-analysis-api-platform-interface:2.5.20-dev-8123">
           <verification>
-            <artifact url="file://$MAVEN_REPOSITORY$/org/jetbrains/kotlin/kotlin-analysis-api-platform-interface/2.5.20-dev-7429/kotlin-analysis-api-platform-interface-2.5.20-dev-7429.jar">
-              <sha256sum>a3f835ed1dddce6df8bde8fdb86f34d001c80d98bc5532789cadc351b9882965</sha256sum>
+            <artifact url="file://$MAVEN_REPOSITORY$/org/jetbrains/kotlin/kotlin-analysis-api-platform-interface/2.5.20-dev-8123/kotlin-analysis-api-platform-interface-2.5.20-dev-8123.jar">
+              <sha256sum>aed4a938414865c22567abe03d0949b269f4a8d908e00575294a8f8c1bfbfce8</sha256sum>
             </artifact>
           </verification>
         </properties>
         <CLASSES>
-          <root url="jar://$MAVEN_REPOSITORY$/org/jetbrains/kotlin/kotlin-analysis-api-platform-interface/2.5.20-dev-7429/kotlin-analysis-api-platform-interface-2.5.20-dev-7429.jar!/" />
+          <root url="jar://$MAVEN_REPOSITORY$/org/jetbrains/kotlin/kotlin-analysis-api-platform-interface/2.5.20-dev-8123/kotlin-analysis-api-platform-interface-2.5.20-dev-8123.jar!/" />
         </CLASSES>
         <JAVADOC />
         <SOURCES>
-          <root url="jar://$MAVEN_REPOSITORY$/org/jetbrains/kotlin/kotlin-analysis-api-platform-interface/2.5.20-dev-7429/kotlin-analysis-api-platform-interface-2.5.20-dev-7429-sources.jar!/" />
+          <root url="jar://$MAVEN_REPOSITORY$/org/jetbrains/kotlin/kotlin-analysis-api-platform-interface/2.5.20-dev-8123/kotlin-analysis-api-platform-interface-2.5.20-dev-8123-sources.jar!/" />
         </SOURCES>
       </library>
     </orderEntry>

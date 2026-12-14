@@ -7,12 +7,11 @@ GOTO :CMDSCRIPT
 # with no lock of Bazel: the copy-paste check by default, the copy-paste check of the change of the checkout with
 # `--changed`, the unused check with `--unused`, and the accio check of `.accio/rules.toml` with `--check`. `--index`
 # builds the accio index that CI gives to the accio tests, in the `ACCIO_HOME` of the build.
-# `<system>` is the directory of a `.jscpd.json`, relative to the checkout root, such as `plugins/air`.
+# `<system>` is the directory of a `code-gates.json`, relative to the checkout root, such as `plugins/air`.
 #
-# It starts the runner of the Bazel tests of `code_gates` (`community/tools/jscpd-test`) on its command line, so the
+# It starts the runner of the Bazel tests of `code_gates` (`community/tools/code-gates`) on its command line, so the
 # cases and their failures are those of the tests on CI. The module documentation of `src/cli.rs` describes the run.
-# The runner starts jscpd through `jscpd.cmd` and accio through `accio.cmd`, and each needs no Bazel when its path is
-# in the cache of the user.
+# The runner starts accio through `accio.cmd`, which needs no Bazel when its path is in the cache of the user.
 #
 # The runner comes from the `polyglot_cached_build` step of `polyglot-wrapper.sh`: the key is the content of every
 # source of the runner, and a hit starts the copy in the cache of the user with no Bazel. A Bazel test holds the lock
@@ -42,8 +41,8 @@ unset JAVA_RUNFILES RUNFILES_DIR RUNFILES_MANIFEST_FILE RUNFILES_MANIFEST_ONLY T
   ACCIO_UNUSED_TEST_ACCIO ACCIO_CHECK_TEST_ACCIO
 
 polyglot_exec_override code-gates CODE_GATES_BIN 78 "$@"
-polyglot_cached_build code-gates "${label_prefix}tools/jscpd-test:runner" 78 runner \
-  tools/jscpd-test build/dist-tools/crates/checkout-files build/dist-tools/crates/fscopy \
+polyglot_cached_build code-gates "${label_prefix}tools/code-gates:runner" 78 runner \
+  tools/code-gates build/dist-tools/crates/checkout-files build/dist-tools/crates/fscopy \
   build/dist-tools/Cargo.lock build/rust-tools
 exec "$resolved" "$@"
 
@@ -56,7 +55,7 @@ REM so this half builds on each run through the `build` step of polyglot-wrapper
 REM Bazel lasts for the build only, not for the check.
 
 call "%~dp0polyglot-wrapper.cmd"
-set "TARGET=%LABEL_PREFIX%tools/jscpd-test:runner"
+set "TARGET=%LABEL_PREFIX%tools/code-gates:runner"
 
 set "BUILD_WORKSPACE_DIRECTORY=%ROOT%"
 set "JAVA_RUNFILES="

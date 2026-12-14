@@ -2,7 +2,7 @@
 
 // The bash half of the polyglot wrappers, without Bazel: the Git Bash hand-off, the roots in both checkout layouts,
 // the override, the user cache, the build step and the cached build steps of bt and code-gates against a stand-in
-// `bazel.cmd`, and the jscpd paths that need no Bazel.
+// `bazel.cmd`.
 // The event file reader of the CMD half runs when a PowerShell is on PATH.
 // Run with `node --test community/tools/polyglot-wrapper.test.mjs`.
 
@@ -65,7 +65,7 @@ after(async () => {
 })
 
 describe("the Git Bash hand-off", () => {
-  for (const wrapper of ["jscpd.cmd", "bt.cmd"]) {
+  for (const wrapper of ["code-gates.cmd", "bt.cmd"]) {
     it(`${wrapper} hands its arguments to the CMD half through cmd.exe`, () => {
       const script = join(toolsDir, wrapper)
       const result = bash([script, "a", "b c"], {env: {PATH: `${gitBashStubs}:${process.env.PATH}`}})
@@ -115,17 +115,17 @@ describe("the roots", () => {
 })
 
 describe("the override", () => {
-  it("jscpd runs JSCPD_BIN with the arguments and nothing else", async () => {
-    const binary = await writeExecutable(scratch, "fake-jscpd", 'for a in "$@"; do printf "%s\\n" "$a"; done')
-    const result = bash([join(toolsDir, "jscpd.cmd"), "x", "y z"], {env: {JSCPD_BIN: binary}})
+  it("code-gates runs CODE_GATES_BIN with the arguments and nothing else", async () => {
+    const binary = await writeExecutable(scratch, "fake-code-gates", 'for a in "$@"; do printf "%s\\n" "$a"; done')
+    const result = bash([join(toolsDir, "code-gates.cmd"), "x", "y z"], {env: {CODE_GATES_BIN: binary}})
     equal(result.status, 0, result.stderr)
     deepEqual(result.stdout.split("\n").filter(Boolean), ["x", "y z"])
   })
 
-  it("jscpd exits 78 for a JSCPD_BIN that is not an executable file", () => {
-    const result = bash([join(toolsDir, "jscpd.cmd")], {env: {JSCPD_BIN: join(scratch, "missing")}})
+  it("code-gates exits 78 for a CODE_GATES_BIN that is not an executable file", () => {
+    const result = bash([join(toolsDir, "code-gates.cmd")], {env: {CODE_GATES_BIN: join(scratch, "missing")}})
     equal(result.status, 78)
-    match(result.stderr, /^jscpd: JSCPD_BIN is not an executable file: /)
+    match(result.stderr, /^code-gates: CODE_GATES_BIN is not an executable file: /)
   })
 
   it("bt keeps its own exit code, 6", () => {
@@ -223,44 +223,6 @@ describe("the user cache", () => {
       status: 0,
       value: "/home/u/.cache/JetBrains/monorepo-tools/openspec",
     })
-  })
-})
-
-describe("jscpd without Bazel", () => {
-  it("exits 78 when the pin file has no version line", async () => {
-    const checkout = join(scratch, "no-version")
-    await mkdir(join(checkout, "tools"), {recursive: true})
-    for (const name of ["jscpd.cmd", "polyglot-wrapper.sh"]) {
-      await copyFile(join(toolsDir, name), join(checkout, "tools", name))
-    }
-    await writeFile(join(checkout, "tools", "jscpd.MODULE.bazel"), "# no pin here\n")
-    const result = bash([join(checkout, "tools", "jscpd.cmd"), "--version"], {cwd: checkout})
-    equal(result.status, 78)
-    match(result.stderr, /^jscpd: found no JSCPD_VERSION line in /)
-  })
-
-  it("runs the path that another checkout wrote to the user cache, with no Bazel", async () => {
-    const checkout = join(scratch, "user-cache-hit")
-    await mkdir(join(checkout, "tools"), {recursive: true})
-    for (const name of ["jscpd.cmd", "polyglot-wrapper.sh"]) {
-      await copyFile(join(toolsDir, name), join(checkout, "tools", name))
-    }
-    await writeFile(join(checkout, "tools", "jscpd.MODULE.bazel"), 'JSCPD_VERSION = "9.9.9"\n')
-    // The checkout has no `bazel.cmd`, so a run that asks Bazel fails.
-    const home = join(scratch, "user-cache-home")
-    const env = {HOME: home}
-    const locate = `. "${toolsDir}/polyglot-wrapper.sh"; root=/unused; polyglot_user_cache jscpd;` +
-      ` printf "%s/jscpd-9.9.9-%s-%s" "$user_cache" "$OSTYPE" "$HOSTTYPE"`
-    const located = bash(["-c", locate], {env})
-    equal(located.status, 0, located.stderr)
-    const binary = await writeExecutable(scratch, "cached-jscpd", 'for a in "$@"; do printf "%s\\n" "$a"; done')
-    await mkdir(dirname(located.stdout), {recursive: true})
-    await writeFile(located.stdout, `${binary}\n`)
-    const result = bash([join(checkout, "tools", "jscpd.cmd"), "x", "y z"], {cwd: checkout, env})
-    equal(result.status, 0, result.stderr)
-    deepEqual(result.stdout.split("\n").filter(Boolean), ["x", "y z"])
-    equal(result.stderr, "")
-    equal(existsSync(join(checkout, "out")), false)
   })
 })
 
@@ -390,10 +352,10 @@ describe("the build step", () => {
   async function codeGatesCheckout(name) {
     const {root, tools} = await checkout(name, ["code-gates.cmd"])
     const community = join(root, "community")
-    for (const dir of ["tools/jscpd-test/src", "build/dist-tools/crates/checkout-files", "build/dist-tools/crates/fscopy", "build/rust-tools"]) {
+    for (const dir of ["tools/code-gates/src", "build/dist-tools/crates/checkout-files", "build/dist-tools/crates/fscopy", "build/rust-tools"]) {
       await mkdir(join(community, dir), {recursive: true})
     }
-    await writeFile(join(community, "tools/jscpd-test/src/main.rs"), "fn main() {}\n")
+    await writeFile(join(community, "tools/code-gates/src/main.rs"), "fn main() {}\n")
     await writeFile(join(community, "build/dist-tools/Cargo.lock"), "version = 4\n")
     const binary = await fakeBinary(name, "runner", 'echo "$BUILD_WORKSPACE_DIRECTORY"; for a in "$@"; do printf "%s\\n" "$a"; done')
     const env = {HOME: join(scratch, name, "home"), STUB_BAZEL_EVENTS: namedSetOfFiles([binary])}
@@ -415,7 +377,7 @@ describe("the build step", () => {
     const {tools, community, env} = await codeGatesCheckout("gates-miss")
     equal(bash([join(tools, "code-gates.cmd"), "a"], {env}).status, 0)
     const changes = [
-      () => writeFile(join(community, "tools/jscpd-test/src/main.rs"), "fn main() { }\n"),
+      () => writeFile(join(community, "tools/code-gates/src/main.rs"), "fn main() { }\n"),
       () => writeFile(join(community, "build/rust-tools/new.bzl"), ""),
       () => rm(join(community, "build/dist-tools/Cargo.lock")),
     ]
@@ -423,14 +385,14 @@ describe("the build step", () => {
       await change()
       const missed = bash([join(tools, "code-gates.cmd"), "a"], {env: {...env, STUB_BAZEL_FAIL: "1"}})
       equal(missed.status, 78, `${change}`)
-      match(missed.stderr, /code-gates: could not build @community\/\/tools\/jscpd-test:runner/)
+      match(missed.stderr, /code-gates: could not build @community\/\/tools\/code-gates:runner/)
       equal(bash([join(tools, "code-gates.cmd"), "a"], {env}).status, 0)
     }
   })
 
   it("code-gates keeps no copy of a build during which a source changed", async () => {
     const {tools, community, env} = await codeGatesCheckout("gates-race")
-    const source = join(community, "tools/jscpd-test/src/main.rs")
+    const source = join(community, "tools/code-gates/src/main.rs")
     equal(bash([join(tools, "code-gates.cmd"), "a"], {env: {...env, STUB_BAZEL_TOUCH: source}}).status, 0)
     const missed = bash([join(tools, "code-gates.cmd"), "a"], {env: {...env, STUB_BAZEL_FAIL: "1"}})
     equal(missed.status, 78)

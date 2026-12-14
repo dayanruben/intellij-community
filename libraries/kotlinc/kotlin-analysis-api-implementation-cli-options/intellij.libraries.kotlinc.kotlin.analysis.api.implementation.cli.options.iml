@@ -25,19 +25,19 @@
     <orderEntry type="sourceFolder" forTests="false" />
     <orderEntry type="module-library" exported="">
       <library name="kotlinc.kotlin-analysis-api-implementation-cli-options" type="repository">
-        <properties include-transitive-deps="false" maven-id="org.jetbrains.kotlin:kotlin-analysis-api-implementation-cli-options:2.5.20-dev-7429">
+        <properties include-transitive-deps="false" maven-id="org.jetbrains.kotlin:kotlin-analysis-api-implementation-cli-options:2.5.20-dev-8123">
           <verification>
-            <artifact url="file://$MAVEN_REPOSITORY$/org/jetbrains/kotlin/kotlin-analysis-api-implementation-cli-options/2.5.20-dev-7429/kotlin-analysis-api-implementation-cli-options-2.5.20-dev-7429.jar">
-              <sha256sum>f91c67e10f10da56aadc59db79df5718d32da74719a69918e70eebb24a461e84</sha256sum>
+            <artifact url="file://$MAVEN_REPOSITORY$/org/jetbrains/kotlin/kotlin-analysis-api-implementation-cli-options/2.5.20-dev-8123/kotlin-analysis-api-implementation-cli-options-2.5.20-dev-8123.jar">
+              <sha256sum>62b55597f063f499afc8338ff2f6d2ff930b4104bd523ad7451c9407aff7ccdb</sha256sum>
             </artifact>
           </verification>
         </properties>
         <CLASSES>
-          <root url="jar://$MAVEN_REPOSITORY$/org/jetbrains/kotlin/kotlin-analysis-api-implementation-cli-options/2.5.20-dev-7429/kotlin-analysis-api-implementation-cli-options-2.5.20-dev-7429.jar!/" />
+          <root url="jar://$MAVEN_REPOSITORY$/org/jetbrains/kotlin/kotlin-analysis-api-implementation-cli-options/2.5.20-dev-8123/kotlin-analysis-api-implementation-cli-options-2.5.20-dev-8123.jar!/" />
         </CLASSES>
         <JAVADOC />
         <SOURCES>
-          <root url="jar://$MAVEN_REPOSITORY$/org/jetbrains/kotlin/kotlin-analysis-api-implementation-cli-options/2.5.20-dev-7429/kotlin-analysis-api-implementation-cli-options-2.5.20-dev-7429-sources.jar!/" />
+          <root url="jar://$MAVEN_REPOSITORY$/org/jetbrains/kotlin/kotlin-analysis-api-implementation-cli-options/2.5.20-dev-8123/kotlin-analysis-api-implementation-cli-options-2.5.20-dev-8123-sources.jar!/" />
         </SOURCES>
       </library>
     </orderEntry>

@@ -1,18 +1,18 @@
 <component name="libraryTable">
   <library name="kotlinc.kotlin-build-tools-impl" type="repository">
-    <properties include-transitive-deps="false" maven-id="org.jetbrains.kotlin:kotlin-build-tools-impl:2.5.20-dev-7429">
+    <properties include-transitive-deps="false" maven-id="org.jetbrains.kotlin:kotlin-build-tools-impl:2.5.20-dev-8123">
       <verification>
-        <artifact url="file://$MAVEN_REPOSITORY$/org/jetbrains/kotlin/kotlin-build-tools-impl/2.5.20-dev-7429/kotlin-build-tools-impl-2.5.20-dev-7429.jar">
-          <sha256sum>31834759143a2cab9e56f5712b0db299f7e218175d3fc8fe249d3f1bbe7b5b80</sha256sum>
+        <artifact url="file://$MAVEN_REPOSITORY$/org/jetbrains/kotlin/kotlin-build-tools-impl/2.5.20-dev-8123/kotlin-build-tools-impl-2.5.20-dev-8123.jar">
+          <sha256sum>bb56bba990c7606a923c891e7ae30e27f658649dfe55c3f2206fb2c023138a8e</sha256sum>
         </artifact>
       </verification>
     </properties>
     <CLASSES>
-      <root url="jar://$MAVEN_REPOSITORY$/org/jetbrains/kotlin/kotlin-build-tools-impl/2.5.20-dev-7429/kotlin-build-tools-impl-2.5.20-dev-7429.jar!/" />
+      <root url="jar://$MAVEN_REPOSITORY$/org/jetbrains/kotlin/kotlin-build-tools-impl/2.5.20-dev-8123/kotlin-build-tools-impl-2.5.20-dev-8123.jar!/" />
     </CLASSES>
     <JAVADOC />
     <SOURCES>
-      <root url="jar://$MAVEN_REPOSITORY$/org/jetbrains/kotlin/kotlin-build-tools-impl/2.5.20-dev-7429/kotlin-build-tools-impl-2.5.20-dev-7429-sources.jar!/" />
+      <root url="jar://$MAVEN_REPOSITORY$/org/jetbrains/kotlin/kotlin-build-tools-impl/2.5.20-dev-8123/kotlin-build-tools-impl-2.5.20-dev-8123-sources.jar!/" />
     </SOURCES>
   </library>
 </component>

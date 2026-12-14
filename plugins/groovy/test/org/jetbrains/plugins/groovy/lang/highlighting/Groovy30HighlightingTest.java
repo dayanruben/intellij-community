@@ -1,4 +1,4 @@
-// Copyright 2000-2025 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
+// Copyright 2000-2026 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package org.jetbrains.plugins.groovy.lang.highlighting;
 
 import com.intellij.testFramework.fixtures.LightJavaProject;
@@ -45,17 +45,35 @@ public class Groovy30HighlightingTest extends GroovyVersionBasedTest {
   }
 
   @Test
+  public void testGStringInjectionLineFeed() {
+    highlightingTest("""
+                       print "${
+                         1 + 2
+                       }"
+                       """);
+  }
+
+  @Test
+  public void testInnerAnnotationType() {
+    highlightingTest("""
+                       class A {
+                         @interface X {}
+                       }
+                       """);
+  }
+
+  @Test
   public void testDefaultModifier() {
     highlightingTest("""
                        default interface I {
                        }
-
+                       
                        trait T {
                            <warning descr="Modifier 'default' makes sense only in interface's methods">default</warning> int bar() {
                                2
                            }
                        }
-
+                       
                        class C {
                            <warning descr="Modifier 'default' makes sense only in interface's methods">default</warning> int bar() {
                                2
@@ -73,7 +91,7 @@ public class Groovy30HighlightingTest extends GroovyVersionBasedTest {
                                2
                            }
                        }
-
+                       
                        I i = {3}
                        """);
   }
@@ -83,11 +101,11 @@ public class Groovy30HighlightingTest extends GroovyVersionBasedTest {
     highlightingTest("""
                        class A {
                          def String m(){
-
+                       
                          }
                        }
                        List<A> list = []
-
+                       
                        list.sort(Comparator.comparing(A::m))
                        """, GroovyAssignabilityCheckInspection.class);
   }
@@ -97,7 +115,7 @@ public class Groovy30HighlightingTest extends GroovyVersionBasedTest {
     highlightingTest("""
                        class A {
                          def String m(){
-
+                       
                          }
                        }
                        List<A> list = []
@@ -118,14 +136,14 @@ public class Groovy30HighlightingTest extends GroovyVersionBasedTest {
                            return null
                          }
                        }
-
+                       
                        interface SAM<T> {
                          T m(Integer a);
                        }
-
+                       
                        def <T> T foo(SAM<T> sam) {
                        }
-
+                       
                        def a = new A()
                        foo(a::m).toUpperCase()
                        """, GrUnresolvedAccessInspection.class);
@@ -190,7 +208,7 @@ public class Groovy30HighlightingTest extends GroovyVersionBasedTest {
   public void testSealed() {
     highlightingTest("""
                        <error>sealed</error> class Foo {}
-
+                       
                        <error>non-sealed</error> trait Bar {}
                        """);
   }
@@ -199,7 +217,7 @@ public class Groovy30HighlightingTest extends GroovyVersionBasedTest {
   public void testPermits() {
     highlightingTest("""
                        <error>sealed</error> class Foo <error>permits</error> Bar {}
-
+                       
                        class Bar extends Foo {}
                        """);
   }
@@ -246,10 +264,10 @@ public class Groovy30HighlightingTest extends GroovyVersionBasedTest {
     highlightingTest("""
                        <error>class MyClass implements MyInterface</error> {
                        }
-
+                       
                        interface MyInterface {
                            void myAbstractMethod()
-
+                       
                            default void myDefaultMethod() {}
                        }""");
   }
@@ -259,12 +277,12 @@ public class Groovy30HighlightingTest extends GroovyVersionBasedTest {
     highlightingTest("""
                        import groovy.transform.CompileStatic
                        import static java.lang.String.valueOf
-
+                       
                        @CompileStatic
                        class Main {
-
+                       
                          static void func(@DelegatesTo(value = Main, strategy = Closure.DELEGATE_ONLY) Closure<String> cl) {}
-
+                       
                          static void main(String[] args) {
                            func {
                              valueOf(3)\s
