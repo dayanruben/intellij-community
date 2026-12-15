@@ -1,6 +1,7 @@
 // Copyright 2000-2026 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package com.intellij.platform.debugger.impl.backend
 
+import com.intellij.diagnostic.rethrowControlFlowException
 import com.intellij.ide.rpc.DocumentPatchVersion
 import com.intellij.ide.rpc.util.toRpc
 import com.intellij.ide.ui.icons.rpcId
@@ -72,19 +73,26 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ClosedReceiveChannelException
 import kotlinx.coroutines.channels.awaitClose
-import kotlinx.coroutines.flow.buffer
-import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
 import org.jetbrains.concurrency.asDeferred
 import org.jetbrains.concurrency.await
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.Duration.Companion.milliseconds
 
 private val LOG = logger<BackendXBreakpointTypeApi>()
+
+private const val CANCELLED_TYPE_READ_RETRIES = 3
+private val CANCELLED_TYPE_READ_RETRY_DELAY = 100.milliseconds
 
 internal class BackendXBreakpointTypeApi : XBreakpointTypeApi {
   private val requestCounter = AtomicInteger()
@@ -92,17 +100,16 @@ internal class BackendXBreakpointTypeApi : XBreakpointTypeApi {
   override suspend fun getBreakpointTypeList(project: ProjectId): XBreakpointTypeList {
     val project = project.findProjectOrNull()
                   ?: return XBreakpointTypeList(emptyList(), emptyFlow<List<XBreakpointTypeDto>>().toRpc())
-    val initialTypes = getCurrentBreakpointTypeDtos(project)
-    val typesFlow = channelFlow {
-      val channelCs = this@channelFlow
-      XBreakpointType.EXTENSION_POINT_NAME.addExtensionPointListener(channelCs, object : ExtensionPointAdapter<XBreakpointType<*, *>>() {
+    val initialTypes = readBreakpointTypesWithRetry(project).orEmpty()
+    val typesFlow = callbackFlow {
+      XBreakpointType.EXTENSION_POINT_NAME.addExtensionPointListener(this, object : ExtensionPointAdapter<XBreakpointType<*, *>>() {
         override fun extensionListChanged() {
-          trySend(getCurrentBreakpointTypeDtos(project))
+          trySend(Unit)
         }
       })
-      send(getCurrentBreakpointTypeDtos(project))
+      send(Unit)
       awaitClose()
-    }.buffer(1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    }.conflate().mapNotNull { readBreakpointTypeUpdate(project) }.conflate()
 
     return XBreakpointTypeList(
       initialTypes,
@@ -340,8 +347,33 @@ internal class BackendXBreakpointTypeApi : XBreakpointTypeApi {
     session.checkActiveNonLineBreakpointOnRemoval(breakpoint)
   }
 
-  private fun getCurrentBreakpointTypeDtos(project: Project): List<XBreakpointTypeDto> {
-    return XBreakpointType.EXTENSION_POINT_NAME.extensionList.map { it.toRpc(project) }
+  private suspend fun readBreakpointTypeUpdate(project: Project): List<XBreakpointTypeDto>? {
+    try {
+      return readBreakpointTypesWithRetry(project)
+    }
+    catch (e: Throwable) {
+      rethrowControlFlowException(e)
+      LOG.error("Failed to read the breakpoint types; dropping the update", e)
+      return null
+    }
+  }
+
+  private suspend fun readBreakpointTypesWithRetry(project: Project): List<XBreakpointTypeDto>? {
+    var retries = 0
+    while (true) {
+      try {
+        return XBreakpointType.EXTENSION_POINT_NAME.extensionList.map { it.toRpc(project) }
+      }
+      catch (e: CancellationException) {
+        currentCoroutineContext().ensureActive()
+        if (retries == CANCELLED_TYPE_READ_RETRIES) {
+          LOG.warn("The breakpoint type read was cancelled ${retries + 1} times", IllegalStateException(e))
+          return null
+        }
+        retries++
+        delay(CANCELLED_TYPE_READ_RETRY_DELAY)
+      }
+    }
   }
 
   private fun XBreakpointType<*, *>.toRpc(project: Project): XBreakpointTypeDto {
@@ -352,7 +384,7 @@ internal class BackendXBreakpointTypeApi : XBreakpointTypeApi {
       null
     }
     val index = XBreakpointType.EXTENSION_POINT_NAME.extensionList.indexOf(this)
-    val defaultState = getBreakpointManager(project).getBreakpointDefaults(this)
+    val defaultSuspendPolicy = getBreakpointManager(project).getDefaultSuspendPolicy(this)
     val icons = XBreakpointTypeIcons(
       enabledIcon = enabledIcon.rpcId(),
       disabledIcon = disabledIcon.rpcId(),
@@ -364,9 +396,9 @@ internal class BackendXBreakpointTypeApi : XBreakpointTypeApi {
       inactiveDependentIcon = inactiveDependentIcon.rpcId(),
       temporaryIcon = (this as? XLineBreakpointType<*>)?.temporaryIcon?.rpcId(),
     )
-    // TODO: do we need to subscribe on [defaultState] changes?
+    // TODO: do we need to subscribe on [defaultSuspendPolicy] changes?
     return XBreakpointTypeDto(
-      XBreakpointTypeId(id), index, title, isSuspendThreadSupported, isTemporaryBreakpointSupported, lineTypeInfo, defaultState.suspendPolicy,
+      XBreakpointTypeId(id), index, title, isSuspendThreadSupported, isTemporaryBreakpointSupported, lineTypeInfo, defaultSuspendPolicy,
       standardPanels = visibleStandardPanels.mapTo(mutableSetOf()) { it.toDto() },
       isAddBreakpointButtonVisible,
       isNewBadgeVisible,

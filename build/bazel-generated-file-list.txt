@@ -1051,6 +1051,7 @@ platform/platform-tests/eel-helper intellij.platform.eelHelper
 platform/platform-tests/eelLocalApi intellij.platform.tests.eelLocalApi
 platform/platform-tests/jcef intellij.platform.tests.jcef
 platform/platform-tests/lowLevelPerformance intellij.platform.tests.lowLevelPerformance
+platform/platform-tests/standaloneUi intellij.platform.tests.standaloneUi
 platform/platform-tests/testFramework intellij.platform.editor.testFramework
 platform/platform-tests/wsl intellij.platform.tests.wsl
 platform/platform-tests/wslPyEnv intellij.platform.tests.wslPyEnv
@@ -1363,6 +1364,7 @@ plugins/dev intellij.dev.noJava.plugin.main intellij.dev.plugin.main
 plugins/dev/intellij.dev intellij.dev
 plugins/dev/intellij.dev.codeInsight intellij.dev.codeInsight
 plugins/dev/intellij.dev.core intellij.dev.core
+plugins/dev/intellij.dev.frontend intellij.dev.frontend intellij.dev.frontend.tests
 plugins/dev/intellij.dev.leakDetection intellij.dev.leakDetection intellij.dev.leakDetection.tests
 plugins/dev/intellij.dev.pluginLoading intellij.dev.pluginLoading intellij.dev.pluginLoading.tests
 plugins/dev/intellij.dev.psiViewer intellij.dev.psiViewer
@@ -1565,6 +1567,7 @@ plugins/groovy/structuralsearch-groovy intellij.groovy.structuralSearch intellij
 plugins/groovy/testFramework intellij.groovy.testFramework
 plugins/hg4idea intellij.vcs.hg intellij.vcs.hg.tests
 plugins/htmltools intellij.html.tools intellij.html.tools.tests
+plugins/htmltools/backend intellij.html.tools.backend
 plugins/htmltools/tests/refactoring intellij.html.tools.tests.refactoring
 plugins/ide-features-trainer intellij.featuresTrainer intellij.featuresTrainer.tests
 plugins/ide-features-trainer/onboarding intellij.featuresTrainer.onboarding
@@ -2029,6 +2032,8 @@ plugins/tasks/tests/live intellij.tasks.tests.live
 plugins/tasks/tests/vcs intellij.tasks.tests.vcs
 plugins/terminal intellij.terminal
 plugins/terminal/backend intellij.terminal.backend
+plugins/terminal/backend/vcs intellij.terminal.backend.vcs
+plugins/terminal/backend/vcs/tests intellij.terminal.backend.vcs.tests
 plugins/terminal/cloud intellij.terminal.cloud
 plugins/terminal/completion intellij.terminal.completion intellij.terminal.completion.tests
 plugins/terminal/completion-ml intellij.terminal.completion.ml
@@ -2348,6 +2353,7 @@ xml/vcs intellij.xml.vcs
 xml/xml-analysis-api intellij.xml.analysis
 xml/xml-analysis-impl intellij.xml.analysis.impl
 xml/xml-analysis-inspections intellij.xml.analysis.inspections
+xml/xml-common intellij.xml.common
 xml/xml-parser intellij.xml.parser
 xml/xml-psi-api intellij.xml.psi
 xml/xml-psi-impl intellij.xml.psi.impl
@@ -2355,5 +2361,4 @@ xml/xml-psi-impl/regexp intellij.xml.psi.impl.regexp
 xml/xml-structure-view-api intellij.xml.structureView
 xml/xml-structure-view-impl intellij.xml.structureView.impl
 xml/xml-syntax intellij.xml.syntax
-xml/xml-ui-common intellij.xml.ui.common
 xml/xmlbeans intellij.xml.xmlbeans intellij.xml.xmlbeans.tests

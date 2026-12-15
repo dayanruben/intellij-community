@@ -1866,6 +1866,18 @@ abstract class K2LocalInspectionTestGenerated {
         }
 
         @Test
+        @TestMetadata("DataClassNameBasedAnnotationExplicitType.kt")
+        fun testDataClassNameBasedAnnotationExplicitType() {
+            runTest("../../../idea/tests/testData/intentions/iterationOverMap/DataClassNameBasedAnnotationExplicitType.kt")
+        }
+
+        @Test
+        @TestMetadata("DataClassNameBasedExplicitType.kt")
+        fun testDataClassNameBasedExplicitType() {
+            runTest("../../../idea/tests/testData/intentions/iterationOverMap/DataClassNameBasedExplicitType.kt")
+        }
+
+        @Test
         @TestMetadata("DataClassNameConflict.kt")
         fun testDataClassNameConflict() {
             runTest("../../../idea/tests/testData/intentions/iterationOverMap/DataClassNameConflict.kt")
@@ -1905,6 +1917,12 @@ abstract class K2LocalInspectionTestGenerated {
         @TestMetadata("DataClassPositionalAnnotation.kt")
         fun testDataClassPositionalAnnotation() {
             runTest("../../../idea/tests/testData/intentions/iterationOverMap/DataClassPositionalAnnotation.kt")
+        }
+
+        @Test
+        @TestMetadata("DataClassPositionalExplicitType.kt")
+        fun testDataClassPositionalExplicitType() {
+            runTest("../../../idea/tests/testData/intentions/iterationOverMap/DataClassPositionalExplicitType.kt")
         }
 
         @Test
@@ -2025,6 +2043,12 @@ abstract class K2LocalInspectionTestGenerated {
         @TestMetadata("KeyValueWithDestructuring.kt")
         fun testKeyValueWithDestructuring() {
             runTest("../../../idea/tests/testData/intentions/iterationOverMap/KeyValueWithDestructuring.kt")
+        }
+
+        @Test
+        @TestMetadata("MapEntryExplicitType.kt")
+        fun testMapEntryExplicitType() {
+            runTest("../../../idea/tests/testData/intentions/iterationOverMap/MapEntryExplicitType.kt")
         }
 
         @Test
@@ -20157,6 +20181,12 @@ abstract class K2LocalInspectionTestGenerated {
             }
 
             @Test
+            @TestMetadata("notApplicable_noNameBasedDestructuring.kt")
+            fun testNotApplicable_noNameBasedDestructuring() {
+                runTest("testData/inspectionsLocal/convertToValueClass/notApplicable_noNameBasedDestructuring.kt")
+            }
+
+            @Test
             @TestMetadata("notApplicable_notDataClass.kt")
             fun testNotApplicable_notDataClass() {
                 runTest("testData/inspectionsLocal/convertToValueClass/notApplicable_notDataClass.kt")
@@ -24782,6 +24812,18 @@ abstract class K2LocalInspectionTestGenerated {
             }
 
             @Test
+            @TestMetadata("classWithCommentBeforeCompanionBlock.kt")
+            fun testClassWithCommentBeforeCompanionBlock() {
+                runTest("testData/inspectionsLocal/redundantSemicolon/classWithCommentBeforeCompanionBlock.kt")
+            }
+
+            @Test
+            @TestMetadata("classWithParametersAndCommentBeforeCompanionBlock.kt")
+            fun testClassWithParametersAndCommentBeforeCompanionBlock() {
+                runTest("testData/inspectionsLocal/redundantSemicolon/classWithParametersAndCommentBeforeCompanionBlock.kt")
+            }
+
+            @Test
             @TestMetadata("classWithParametersBeforeCompanionBlock.kt")
             fun testClassWithParametersBeforeCompanionBlock() {
                 runTest("testData/inspectionsLocal/redundantSemicolon/classWithParametersBeforeCompanionBlock.kt")
@@ -24839,6 +24881,12 @@ abstract class K2LocalInspectionTestGenerated {
             @TestMetadata("genericClassBeforeCompanionBlock.kt")
             fun testGenericClassBeforeCompanionBlock() {
                 runTest("testData/inspectionsLocal/redundantSemicolon/genericClassBeforeCompanionBlock.kt")
+            }
+
+            @Test
+            @TestMetadata("genericClassWithCommentBeforeCompanionBlock.kt")
+            fun testGenericClassWithCommentBeforeCompanionBlock() {
+                runTest("testData/inspectionsLocal/redundantSemicolon/genericClassWithCommentBeforeCompanionBlock.kt")
             }
 
             @Test

@@ -9,7 +9,6 @@ import com.intellij.codeInsight.daemon.impl.indentGuide.IndentGuideRenderer;
 import com.intellij.lang.annotation.HighlightSeverity;
 import com.intellij.lexer.Lexer;
 import com.intellij.openapi.actionSystem.IdeActions;
-import com.intellij.openapi.actionSystem.ex.ActionUtil;
 import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.command.WriteCommandAction;
 import com.intellij.openapi.editor.colors.CodeInsightColors;
@@ -28,6 +27,7 @@ import com.intellij.openapi.editor.impl.FoldingKeys;
 import com.intellij.openapi.editor.impl.view.IndentGuideHighlighterRenderer;
 import com.intellij.openapi.editor.markup.DefaultLineMarkerRenderer;
 import com.intellij.openapi.editor.markup.EffectType;
+import com.intellij.openapi.editor.markup.FontSizeEm;
 import com.intellij.openapi.editor.markup.GutterIconRenderer;
 import com.intellij.openapi.editor.markup.HighlighterLayer;
 import com.intellij.openapi.editor.markup.HighlighterTargetArea;
@@ -44,6 +44,7 @@ import com.intellij.psi.CustomHighlighterTokenType;
 import com.intellij.psi.tree.IElementType;
 import com.intellij.testFramework.EdtTestUtil;
 import com.intellij.testFramework.EditorTestUtil;
+import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.TestDataPath;
 import com.intellij.testFramework.junit5.TestApplication;
 import com.intellij.ui.ExperimentalUI;
@@ -160,6 +161,52 @@ public class EditorPaintingTest extends EditorPaintingTestCase {
   }
 
   @Test
+  public void testTallLineOfLargerTextFillsItsLineBox() {
+    myFixture.runTest(() -> {
+      myFixture.initText("foo\nbig text\nbar");
+      myFixture.getEditor().getCaretModel().moveToOffset(5);
+      TextAttributes resized = new TextAttributes();
+      resized.setFontSizeEm(FontSizeEm.of(2f));
+      addRangeHighlighter(4, 12, HighlighterLayer.ADDITIONAL_SYNTAX, resized);
+      addRangeHighlighter(4, 7, HighlighterLayer.WARNING, null, Color.red);
+      PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+      checkResult();
+    });
+  }
+
+  @Test
+  public void testAdjustedRightMarginFollowsTheLineBoxOfATallLine() {
+    myFixture.runTest(() -> {
+      Registry.get("editor.adjust.right.margin").setValue(true, myFixture.getTestRootDisposable());
+      myFixture.initText("foo\nmmmmmmmm\nbar");
+      EditorEx editor = (EditorEx)myFixture.getEditor();
+      editor.getSettings().setRightMargin(4);
+      TextAttributes resized = new TextAttributes();
+      resized.setFontSizeEm(FontSizeEm.of(2f));
+      addRangeHighlighter(4, 12, HighlighterLayer.ADDITIONAL_SYNTAX, resized);
+      editor.getInlayModel().addInlineElement(5, new MyInlayRenderer());
+      PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+      BufferedImage image = paintEditor(false, null, null);
+      int marginRgb = editor.getColorsScheme().getColor(EditorColors.RIGHT_MARGIN_COLOR).getRGB();
+      int[] tallLine = editor.visualLineToYRange(1);
+      int baseX = firstXOfColor(image, editor.visualLineToY(0) + editor.getLineHeight() / 2, marginRgb);
+      int tallX = firstXOfColor(image, tallLine[0], marginRgb);
+      assertTrue(baseX >= 0, "the right margin is absent on the plain line");
+      assertTrue(tallX > baseX, "the right margin does not follow the inlay of the tall line at the top of its line box");
+      assertEquals(marginRgb, image.getRGB(tallX, tallLine[1] - 2), "the right margin leaves the bottom of the line box");
+    });
+  }
+
+  private static int firstXOfColor(BufferedImage image, int y, int rgb) {
+    for (int x = 0; x < image.getWidth(); x++) {
+      if (image.getRGB(x, y) == rgb) {
+        return x;
+      }
+    }
+    return -1;
+  }
+
+  @Test
   public void testUpperHighlighterCanSetDefaultForegroundColor() {
     myFixture.runTest(() -> {
       myFixture.initText("foo");
@@ -238,7 +285,7 @@ public class EditorPaintingTest extends EditorPaintingTestCase {
         }
 
         @Override
-        public TextAttributesKey @NotNull [] getTokenHighlights(IElementType tokenType) {
+        public TextAttributesKey @NotNull [] getTokenHighlights(@NotNull IElementType tokenType) {
           return tokenType == CustomHighlighterTokenType.L_PARENTH || tokenType == CustomHighlighterTokenType.R_PARENTH
                  ? new TextAttributesKey[]{braceKey}
                  : TextAttributesKey.EMPTY_ARRAY;
@@ -1175,13 +1222,13 @@ public class EditorPaintingTest extends EditorPaintingTestCase {
   }
 
   /**
-   * Gives the color at {@code x} in the middle of visual line 0, with a guarded block from {@code start} to {@code end}
+   * Gives the color at {@code x} in the middle of visual line 0, with a guarded block from offset 1 to {@code end}
    * over the soft wrap after "ab ".
    */
-  private int colorPastSoftWrap(int start, int end, int x) throws IOException {
+  private int colorPastSoftWrap(int end, int x) throws IOException {
     myFixture.initText("ab cdefghij");
     configureSoftWraps(8);
-    myFixture.getEditor().getDocument().createGuardedBlock(start, end);
+    myFixture.getEditor().getDocument().createGuardedBlock(1, end);
     BufferedImage image = paintEditor(false, null, null);
     return image.getRGB(x, myFixture.getEditor().visualLineToYRange(0)[0] + 7);
   }
@@ -1193,7 +1240,7 @@ public class EditorPaintingTest extends EditorPaintingTestCase {
   @Test
   public void testGuardedBlockAcrossSoftWrapHugging() {
     runWithLook(false, true, () -> {
-      int color = colorPastSoftWrap(1, 5, 35);
+      int color = colorPastSoftWrap(5, 35);
       assertEquals(guardRgb(), color, "the stub at the soft wrap");
     });
   }
@@ -1201,7 +1248,7 @@ public class EditorPaintingTest extends EditorPaintingTestCase {
   @Test
   public void testGuardedBlockAcrossSoftWrapFilling() {
     runWithLook(false, false, () -> {
-      int color = colorPastSoftWrap(1, 5, 45);
+      int color = colorPastSoftWrap(5, 45);
       assertEquals(guardRgb(), color, "the fill after the soft wrap");
     });
   }
@@ -1209,7 +1256,7 @@ public class EditorPaintingTest extends EditorPaintingTestCase {
   @Test
   public void testGuardedBlockEndingAtSoftWrapHasNoStub() {
     runWithLook(false, true, () -> {
-      int color = colorPastSoftWrap(1, 3, 35);
+      int color = colorPastSoftWrap(3, 35);
       assertNotEquals(guardRgb(), color, "the stub at the soft wrap");
     });
   }
@@ -1903,6 +1950,38 @@ public class EditorPaintingTest extends EditorPaintingTestCase {
   }
 
   @Test
+  public void testRoundedHighlighterOnTallStickyLineRoundsItsTopCorners() {
+    myFixture.runTest(() -> {
+      var state = setSelectionLook(true, false);
+      try {
+        myFixture.initText("foo\nbig text\nbar");
+        TextAttributes resized = new TextAttributes();
+        resized.setFontSizeEm(FontSizeEm.of(2f));
+        addRangeHighlighter(4, 12, HighlighterLayer.ADDITIONAL_SYNTAX, resized);
+        addRangeHighlighter(4, 7, HighlighterLayer.WARNING, null, Color.red);
+        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        EditorImpl editor = (EditorImpl)myFixture.getEditor();
+        int rowTop = editor.visualLineToY(1);
+        int lineHeight = editor.getLineHeight();
+        int width = editor.getContentComponent().getPreferredSize().width;
+        BufferedImage stickyImage;
+        editor.setStickyLinePainting(true);
+        try {
+          stickyImage = paintEditor(false, null, new Rectangle(0, rowTop, width, lineHeight));
+        } finally {
+          editor.setStickyLinePainting(false);
+        }
+        int boxLeft = firstXOfColor(stickyImage, rowTop + lineHeight / 2, Color.red.getRGB());
+        assertTrue(boxLeft >= 0, "the sticky row shows no highlighter box");
+        assertEquals(Color.red.getRGB(), stickyImage.getRGB(boxLeft + 15, rowTop), "the box does not reach the top of the sticky row");
+        assertNotEquals(Color.red.getRGB(), stickyImage.getRGB(boxLeft, rowTop), "the sticky row does not round the box at its top");
+      } finally {
+        restoreSelectionState(state);
+      }
+    });
+  }
+
+  @Test
   public void testIndentGuideOverBlockInlayWithSoftWraps_Async() {
     EdtTestUtil.runInEdtAndWait(() -> {
       myFixture.initText("  a\n    b c");
@@ -2019,7 +2098,7 @@ public class EditorPaintingTest extends EditorPaintingTestCase {
         }
       });
       ((EditorEx)myFixture.getEditor()).registerLineExtensionPainter(
-        line -> Collections.singleton(new LineExtensionInfo("ABC", new TextAttributes(Color.black, null, null, null, Font.PLAIN)))
+        _ -> Collections.singleton(new LineExtensionInfo("ABC", new TextAttributes(Color.black, null, null, null, Font.PLAIN)))
       );
       paintEditor(false, null, null); // first paint triggers size update due to line extensions
       checkResult();
@@ -2530,9 +2609,8 @@ public class EditorPaintingTest extends EditorPaintingTestCase {
   }
 
   private void runIndentsPass() {
-    IndentGuidePass indentsPass = EdtTestUtil.runInEdtAndGet(
-      () -> ActionUtil.underModalProgress(myFixture.getProject(), "",
-                                          () -> new IndentGuidePass(myFixture.getProject(), myFixture.getEditor(), myFixture.getFile())));
+    IndentGuidePass indentsPass =
+      ReadAction.computeBlocking(() -> new IndentGuidePass(myFixture.getProject(), myFixture.getEditor(), myFixture.getFile()));
     ReadAction.runBlocking(() -> indentsPass.doCollectInformation(new EmptyProgressIndicator()));
     EdtTestUtil.runInEdtAndWait(() -> indentsPass.doApplyInformationToEditor());
   }
@@ -2591,12 +2669,12 @@ public class EditorPaintingTest extends EditorPaintingTestCase {
     private int paintCount;
 
     @Override
-    public int calcWidthInPixels(Inlay inlay) {
+    public int calcWidthInPixels(@NotNull Inlay inlay) {
       return 10;
     }
 
     @Override
-    public void paint(Inlay inlay, Graphics g, Rectangle targetRegion, TextAttributes textAttributes) {
+    public void paint(@NotNull Inlay inlay, Graphics g, Rectangle targetRegion, @NotNull TextAttributes textAttributes) {
       paintCount++;
       g.setColor(Color.red);
       g.fillRect(targetRegion.x, targetRegion.y, targetRegion.width, targetRegion.height);

@@ -114,7 +114,9 @@ class PluginLayout(val mainModule: String, @Internal @JvmField val auto: Boolean
   var scrambleClasspathPlugins: PersistentList<ScrambleClasspathPluginEntry> = persistentListOf()
     private set
 
-  var scrambleClasspathFilter: (BuildContext, Path) -> Boolean = { _, _ -> true }
+  /** The file names of the jars that the ZKM run of the plugin leaves out of its classpath, see [PluginLayoutSpec.excludeFromScrambleClasspath]. */
+  var scrambleClasspathExclusions: PersistentList<String> = persistentListOf()
+    private set
 
   /**
    * The checkout directories of modules that a distribution target of another layout reads, see
@@ -241,6 +243,11 @@ class PluginLayout(val mainModule: String, @Internal @JvmField val auto: Boolean
   /** The executable files that [PluginLayoutBuilder.withExecutable] declared, in the order of the declarations. */
   @Internal
   var executableDeclarations: PersistentList<ExecutableFileDeclaration> = persistentListOf()
+    private set
+
+  /** The trees that [PluginLayoutBuilder.withProductArchiveTree] declared, in the order of the declarations. */
+  @Internal
+  var productArchiveTrees: PersistentList<ProductArchiveTree> = persistentListOf()
     private set
 
   /** The paths, relative to the plugin directory, that [distribution] ships with the executable bit. A path can be a glob. */
@@ -503,6 +510,14 @@ class PluginLayout(val mainModule: String, @Internal @JvmField val auto: Boolean
     }
 
     /**
+     * Declares files of an unpacked archive that each product that bundles this plugin places in the plugin directory,
+     * see [ProductArchiveTree]. The callback that writes the same files for the build scripts stays a resource generator.
+     */
+    fun withProductArchiveTree(tree: ProductArchiveTree) {
+      layout.productArchiveTrees = layout.productArchiveTrees.adding(tree)
+    }
+
+    /**
      * Enables support for symlinks and files with a posix executable bit set, such as required by macOS.
      */
     fun enableSymlinksAndExecutableResources() {
@@ -679,11 +694,11 @@ class PluginLayout(val mainModule: String, @Internal @JvmField val auto: Boolean
     }
 
     /**
-     * Allows control over classpath entries that will be used by the scrambler to resolve references from jars being scrambled.
-     * By default, all platform jars are added to the 'scramble classpath'
+     * Leaves the jars with the file names [fileNames] out of the classpath that the scrambler uses to resolve the references
+     * of the jars that it scrambles. By default, the classpath has every platform jar.
      */
-    fun filterScrambleClasspath(filter: (BuildContext, Path) -> Boolean) {
-      layout.scrambleClasspathFilter = filter
+    fun excludeFromScrambleClasspath(vararg fileNames: String) {
+      layout.scrambleClasspathExclusions += fileNames.asList()
     }
 
     /**

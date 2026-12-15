@@ -87,6 +87,7 @@ public final class TextAttributesEffectsBuilder {
   /**
    * Applies effects from {@code attributes} if effect slots are not used.
    */
+  @SuppressWarnings("UnusedReturnValue") // a public builder: a caller outside this repository can chain the calls
   public @NotNull TextAttributesEffectsBuilder slipUnder(@NotNull TextAttributes attributes) {
     slipUnder(attributes.getEffectType(), attributes.getEffectColor());
     attributes.forEachAdditionalEffect(this::slipUnder);
@@ -104,6 +105,7 @@ public final class TextAttributesEffectsBuilder {
   /**
    * Applies effect with {@code effectType} and {@code effectColor} to the current state if effect slot is not used.
    */
+  @SuppressWarnings("UnusedReturnValue") // a public builder: a caller outside this repository can chain the calls
   public @NotNull TextAttributesEffectsBuilder slipUnder(@Nullable EffectType effectType, @Nullable Color effectColor) {
     return mutateBuilder(effectType, effectColor, myEffectsMap::putIfAbsent);
   }
@@ -150,7 +152,12 @@ public final class TextAttributesEffectsBuilder {
     if (targetAttributes.getClass() == TextAttributes.class) {
       AttributesFlyweight flyweight = targetAttributes.getFlyweight();
       targetAttributes.setFlyweight(applyTo(
-        flyweight, flyweight.getForeground(), flyweight.getBackground(), flyweight.getFontType(), flyweight.getFontFamilies()
+        flyweight,
+        flyweight.getForeground(),
+        flyweight.getBackground(),
+        flyweight.getFontType(),
+        flyweight.getFontFamilies(),
+        flyweight.getFontSizeEm()
       ));
       return targetAttributes;
     }
@@ -180,16 +187,17 @@ public final class TextAttributesEffectsBuilder {
     @Nullable Color foreground,
     @Nullable Color background,
     @JdkConstants.FontStyle int fontType,
-    @Nullable FontFamilies fontFamilies
+    @Nullable FontFamilies fontFamilies,
+    @Nullable FontSizeEm fontSizeEm
   ) {
     Iterator<EffectDescriptor> effectsIterator = myEffectsMap.values().iterator();
     if (!effectsIterator.hasNext()) {
-      return flyweight.with(foreground, background, fontType, null, BOXED, Collections.emptyMap(), fontFamilies);
+      return flyweight.with(foreground, background, fontType, null, BOXED, Collections.emptyMap(), fontFamilies, fontSizeEm);
     }
     EffectDescriptor mainEffectDescriptor = effectsIterator.next();
     return flyweight.with(
       foreground, background, fontType, mainEffectDescriptor.effectColor, mainEffectDescriptor.effectType,
-      additionalEffects(effectsIterator), fontFamilies
+      additionalEffects(effectsIterator), fontFamilies, fontSizeEm
     );
   }
 

@@ -2968,6 +2968,7 @@ f:com.intellij.openapi.fileChooser.actions.VirtualFileDeleteProvider
 c:com.intellij.openapi.fileChooser.ex.FileChooserDialogImpl
 - com.intellij.openapi.ui.DialogWrapper
 - com.intellij.openapi.fileChooser.FileChooserDialog
+- com.intellij.openapi.fileChooser.NioFileChooserDialog
 - com.intellij.openapi.fileChooser.PathChooserDialog
 - p:getRecentPathsStorageKey():java.lang.String
 com.intellij.openapi.fileChooser.ex.FileDrop$Target
@@ -4042,7 +4043,9 @@ c:com.intellij.openapi.wm.impl.content.BaseLabel
 - s:getLabelFont():java.awt.Font
 c:com.intellij.openapi.wm.impl.content.ContentTabLabel
 - com.intellij.openapi.wm.impl.content.BaseLabel
+- contains(I,I):Z
 - getContent():com.intellij.ui.content.Content
+- paint(java.awt.Graphics):V
 f:com.intellij.openapi.wm.impl.content.ToolWindowContentUi
 - com.intellij.openapi.actionSystem.UiCompatibleDataProvider
 - com.intellij.ui.content.ContentUI

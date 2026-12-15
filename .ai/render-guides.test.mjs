@@ -338,10 +338,9 @@ describe('render-guides skills', () => {
     }
   })
 
-  // NOTE: The committed-skill-output freshness / collision check lives in the Kotlin test
-  // `AgentGuidelinesConsistencyTest.committed skill outputs are up to date and free of source collisions`,
-  // which runs as `//tests/agentGuidelines:agentGuidelines-tests_test` in the smoke suite on CI. Keep it the single
-  // source of truth for that invariant. The tests below still exercise the generator's rendering behavior directly.
+  // NOTE: `//tests/agentGuidelines:skills_test` checks the committed skill outputs in the smoke suite on CI. It runs
+  // `renderSkillsUnder` on a copy of the skill trees, so the renderer is the only implementation of the skill rules.
+  // The tests below exercise the rendering behavior directly.
 
   it('in ULTIMATE, keeps ultimate-only sources and cleans stale generated dirs', async () => {
     const {rootDir, communitySourceDir, agentsDir} = createFixture()
@@ -440,6 +439,45 @@ describe('render-guides skills', () => {
         )
         ok(existsSync(join(targetDir, 'testing', 'SKILL.md')), 'the generated stub must survive the prune')
       }
+    } finally {
+      rmSync(rootDir, {recursive: true, force: true})
+    }
+  })
+
+  it('rewrites the links of a bundled markdown file that leave the skills root', async () => {
+    const {rootDir, communitySourceDir, agentsDir} = createFixture()
+
+    try {
+      const referencesDir = join(communitySourceDir, 'testing', 'references', 'rust')
+      mkdirSync(referencesDir, {recursive: true})
+      writeFileSync(join(referencesDir, 'rust.md'), [
+        '[spec](../../../../../build/README.md)',
+        '[skill](../../SKILL.md)',
+        '[sibling](../../../commits/SKILL.md)',
+        '[site](https://example.com/a.md)',
+        '',
+      ].join('\n'), 'utf8')
+      writeFileSync(join(referencesDir, 'rust.txt'), '[spec](../../../../../build/README.md)\n', 'utf8')
+
+      await renderSkills({
+        communitySourceDir,
+        agentsDir,
+        edition: 'COMMUNITY',
+      })
+
+      const copyDir = join(agentsDir, 'testing', 'references', 'rust')
+      equal(readFileSync(join(copyDir, 'rust.md'), 'utf8'), [
+        '[spec](../../../../../community/build/README.md)',
+        '[skill](../../SKILL.md)',
+        '[sibling](../../../commits/SKILL.md)',
+        '[site](https://example.com/a.md)',
+        '',
+      ].join('\n'))
+      equal(
+        readFileSync(join(copyDir, 'rust.txt'), 'utf8'),
+        '[spec](../../../../../build/README.md)\n',
+        'a file that is not markdown is copied byte for byte',
+      )
     } finally {
       rmSync(rootDir, {recursive: true, force: true})
     }

@@ -129,6 +129,7 @@
     <orderEntry type="module" module-name="intellij.tools.ide.starter.junit5" scope="TEST" />
     <orderEntry type="module" module-name="intellij.platform.buildScripts.productDsl" scope="TEST" />
     <orderEntry type="module" module-name="intellij.terminal.tests" scope="TEST" />
+    <orderEntry type="module" module-name="intellij.terminal.backend.vcs.tests" scope="TEST" />
     <orderEntry type="module" module-name="intellij.vcs.git.terminal" scope="TEST" />
     <orderEntry type="module" module-name="intellij.platform.editorTabGrouping.tests" scope="TEST" />
     <orderEntry type="module" module-name="intellij.platform.instanceContainer.tests" scope="TEST" />
@@ -363,6 +364,7 @@
     <orderEntry type="module" module-name="intellij.platform.discoverability.tests" scope="TEST" />
     <orderEntry type="module" module-name="intellij.dev.leakDetection.tests" scope="TEST" />
     <orderEntry type="module" module-name="intellij.dev.pluginLoading.tests" scope="TEST" />
+    <orderEntry type="module" module-name="intellij.dev.frontend.tests" scope="TEST" />
     <orderEntry type="module" module-name="intellij.mcpserver.tests" scope="TEST" />
     <orderEntry type="module" module-name="intellij.java.mcp.tests" scope="TEST" />
     <orderEntry type="module" module-name="intellij.kotlin.mcp.tests" scope="TEST" />

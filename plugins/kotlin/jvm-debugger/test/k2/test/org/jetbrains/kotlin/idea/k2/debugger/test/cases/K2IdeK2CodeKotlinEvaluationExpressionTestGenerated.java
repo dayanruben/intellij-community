@@ -38,14 +38,39 @@ public class K2IdeK2CodeKotlinEvaluationExpressionTestGenerated extends Abstract
         runTest("../testData/evaluationExpression/anonymousObjectWithoutSupertype.kt");
     }
 
+    @TestMetadata("arrayElementCast.kt")
+    public void testArrayElementCast() throws Exception {
+        runTest("../testData/evaluationExpression/arrayElementCast.kt");
+    }
+
+    @TestMetadata("arrayElementCastNested.kt")
+    public void testArrayElementCastNested() throws Exception {
+        runTest("../testData/evaluationExpression/arrayElementCastNested.kt");
+    }
+
     @TestMetadata("atomicfuPrefill.kt")
     public void testAtomicfuPrefill() throws Exception {
         runTest("../testData/evaluationExpression/atomicfuPrefill.kt");
     }
 
+    @TestMetadata("capturedArrayElementInInlineLambda.kt")
+    public void testCapturedArrayElementInInlineLambda() throws Exception {
+        runTest("../testData/evaluationExpression/capturedArrayElementInInlineLambda.kt");
+    }
+
     @TestMetadata("capturedArrayElementInLambda.kt")
     public void testCapturedArrayElementInLambda() throws Exception {
         runTest("../testData/evaluationExpression/capturedArrayElementInLambda.kt");
+    }
+
+    @TestMetadata("capturedContainerElementCast.kt")
+    public void testCapturedContainerElementCast() throws Exception {
+        runTest("../testData/evaluationExpression/capturedContainerElementCast.kt");
+    }
+
+    @TestMetadata("capturedContainerElementCastInInlineCall.kt")
+    public void testCapturedContainerElementCastInInlineCall() throws Exception {
+        runTest("../testData/evaluationExpression/capturedContainerElementCastInInlineCall.kt");
     }
 
     @TestMetadata("capturedInAnonymousObject.kt")
@@ -103,6 +128,11 @@ public class K2IdeK2CodeKotlinEvaluationExpressionTestGenerated extends Abstract
         runTest("../testData/evaluationExpression/castToInnerClassInPackage.kt");
     }
 
+    @TestMetadata("collectionElementCast.kt")
+    public void testCollectionElementCast() throws Exception {
+        runTest("../testData/evaluationExpression/collectionElementCast.kt");
+    }
+
     @TestMetadata("genericCastBoundedParameters.kt")
     public void testGenericCastBoundedParameters() throws Exception {
         runTest("../testData/evaluationExpression/genericCastBoundedParameters.kt");
@@ -131,6 +161,16 @@ public class K2IdeK2CodeKotlinEvaluationExpressionTestGenerated extends Abstract
     @TestMetadata("genericCastOnCollectionElement.kt")
     public void testGenericCastOnCollectionElement() throws Exception {
         runTest("../testData/evaluationExpression/genericCastOnCollectionElement.kt");
+    }
+
+    @TestMetadata("genericCastOnMapEntry.kt")
+    public void testGenericCastOnMapEntry() throws Exception {
+        runTest("../testData/evaluationExpression/genericCastOnMapEntry.kt");
+    }
+
+    @TestMetadata("genericCastOnMapEntryInJavaFrame.kt")
+    public void testGenericCastOnMapEntryInJavaFrame() throws Exception {
+        runTest("../testData/evaluationExpression/genericCastOnMapEntryInJavaFrame.kt");
     }
 
     @TestMetadata("genericCastToJavaClass.kt")
@@ -171,6 +211,11 @@ public class K2IdeK2CodeKotlinEvaluationExpressionTestGenerated extends Abstract
     @TestMetadata("nestedClassCast.kt")
     public void testNestedClassCast() throws Exception {
         runTest("../testData/evaluationExpression/nestedClassCast.kt");
+    }
+
+    @TestMetadata("objectFieldArrayElementCast.kt")
+    public void testObjectFieldArrayElementCast() throws Exception {
+        runTest("../testData/evaluationExpression/objectFieldArrayElementCast.kt");
     }
 
     @TestMetadata("redundantCastOnCollectionElement.kt")

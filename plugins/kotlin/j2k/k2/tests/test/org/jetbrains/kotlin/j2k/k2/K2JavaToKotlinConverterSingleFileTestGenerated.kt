@@ -63,6 +63,18 @@ abstract class K2JavaToKotlinConverterSingleFileTestGenerated {
         }
 
         @Test
+        @TestMetadata("annotationLongArrayWithIntConstants.java")
+        fun testAnnotationLongArrayWithIntConstants() {
+            runTest("../../shared/tests/testData/newJ2k/annotations/annotationLongArrayWithIntConstants.java")
+        }
+
+        @Test
+        @TestMetadata("annotationLongArrayWithIntConstantsFromLibrary.java")
+        fun testAnnotationLongArrayWithIntConstantsFromLibrary() {
+            runTest("../../shared/tests/testData/newJ2k/annotations/annotationLongArrayWithIntConstantsFromLibrary.java")
+        }
+
+        @Test
         @TestMetadata("annotationUsages.java")
         fun testAnnotationUsages() {
             runTest("../../shared/tests/testData/newJ2k/annotations/annotationUsages.java")
@@ -4713,6 +4725,12 @@ abstract class K2JavaToKotlinConverterSingleFileTestGenerated {
         fun testSamConstructorForNullableField() {
             runTest("../../shared/tests/testData/newJ2k/lambda/samConstructorForNullableField.java")
         }
+
+        @Test
+        @TestMetadata("samConstructorReturnLabelForGenericMethod.java")
+        fun testSamConstructorReturnLabelForGenericMethod() {
+            runTest("../../shared/tests/testData/newJ2k/lambda/samConstructorReturnLabelForGenericMethod.java")
+        }
     }
 
     @TestApplication
@@ -6502,9 +6520,21 @@ abstract class K2JavaToKotlinConverterSingleFileTestGenerated {
         }
 
         @Test
+        @TestMetadata("typeArgumentFromPrimitiveLambdaResult.java")
+        fun testTypeArgumentFromPrimitiveLambdaResult() {
+            runTest("../../shared/tests/testData/newJ2k/nullabilityGenerics/typeArgumentFromPrimitiveLambdaResult.java")
+        }
+
+        @Test
         @TestMetadata("typeArgumentInAbstractMethod.java")
         fun testTypeArgumentInAbstractMethod() {
             runTest("../../shared/tests/testData/newJ2k/nullabilityGenerics/typeArgumentInAbstractMethod.java")
+        }
+
+        @Test
+        @TestMetadata("typeArgumentOfRepeatedCall.java")
+        fun testTypeArgumentOfRepeatedCall() {
+            runTest("../../shared/tests/testData/newJ2k/nullabilityGenerics/typeArgumentOfRepeatedCall.java")
         }
 
         @Test
@@ -6517,6 +6547,12 @@ abstract class K2JavaToKotlinConverterSingleFileTestGenerated {
         @TestMetadata("typeArgumentTodoK2_4.java")
         fun testTypeArgumentTodoK2_4() {
             runTest("../../shared/tests/testData/newJ2k/nullabilityGenerics/typeArgumentTodoK2_4.java")
+        }
+
+        @Test
+        @TestMetadata("typeArgumentWithNotNullBound.java")
+        fun testTypeArgumentWithNotNullBound() {
+            runTest("../../shared/tests/testData/newJ2k/nullabilityGenerics/typeArgumentWithNotNullBound.java")
         }
 
         @Test
@@ -7992,6 +8028,36 @@ abstract class K2JavaToKotlinConverterSingleFileTestGenerated {
         @TestMetadata("overrideEqualsBuiltIn.java")
         fun testOverrideEqualsBuiltIn() {
             runTest("../../shared/tests/testData/newJ2k/visibility/overrideEqualsBuiltIn.java")
+        }
+
+        @Test
+        @TestMetadata("privateConstructorOfNestedClassUsedOutside.java")
+        fun testPrivateConstructorOfNestedClassUsedOutside() {
+            runTest("../../shared/tests/testData/newJ2k/visibility/privateConstructorOfNestedClassUsedOutside.java")
+        }
+
+        @Test
+        @TestMetadata("privateMemberOfLocalClassUsedOutside.java")
+        fun testPrivateMemberOfLocalClassUsedOutside() {
+            runTest("../../shared/tests/testData/newJ2k/visibility/privateMemberOfLocalClassUsedOutside.java")
+        }
+
+        @Test
+        @TestMetadata("privateMemberOfNestedClassUsedInJavadoc.java")
+        fun testPrivateMemberOfNestedClassUsedInJavadoc() {
+            runTest("../../shared/tests/testData/newJ2k/visibility/privateMemberOfNestedClassUsedInJavadoc.java")
+        }
+
+        @Test
+        @TestMetadata("privateMemberOfNestedClassUsedOutside.java")
+        fun testPrivateMemberOfNestedClassUsedOutside() {
+            runTest("../../shared/tests/testData/newJ2k/visibility/privateMemberOfNestedClassUsedOutside.java")
+        }
+
+        @Test
+        @TestMetadata("privateMethodOfNestedInterfaceUsedOutside.java")
+        fun testPrivateMethodOfNestedInterfaceUsedOutside() {
+            runTest("../../shared/tests/testData/newJ2k/visibility/privateMethodOfNestedInterfaceUsedOutside.java")
         }
     }
 

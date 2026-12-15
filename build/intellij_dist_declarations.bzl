@@ -777,6 +777,7 @@ def _platform_set(tables, product, name, target_platform, visibility, installer 
                 runtime_module_repository = installer,
                 third_party_libraries = "%s/dist-launch:%s.third-party-libraries.json" % (tables.build_package, tables.case_safe_names.get(product, product)) if installer else None,
                 library_declarations = plan.third_party_libraries if installer else [],
+                license_entries = getattr(plan, "third_party_license_entries", []) if installer else [],
                 third_party_libraries_html = files + "/third-party-libraries.html" if installer else None,
                 third_party_libraries_json = files + "/third-party-libraries.json" if installer else None,
                 mac_app_files = ["%s/Contents/%s" % (files, path) for path in mac_app_paths],
@@ -898,8 +899,9 @@ def _platform_set(tables, product, name, target_platform, visibility, installer 
             return per_platform(lambda platform: asset_files(platform_files(platform), executable))
 
         # The generated plan states each archive tree as `struct(repository, directory, includes, executables)` per host
-        # platform: the files of an unpacked archive that an `archive-tree` asset of the platform layout selects. A
-        # Windows target reads no executable list, as for the runtime.
+        # platform: the files of an unpacked archive that an `archive-tree` asset of the platform layout selects, or that a
+        # product archive tree of a bundled plugin selects for the product, which states `allow_empty = True`. A Windows
+        # target reads no executable list, as for the runtime.
         archive_trees = {}
         for platform in [target_platform] if target_platform else HOST_PLATFORMS:
             trees = {}
@@ -916,6 +918,7 @@ def _platform_set(tables, product, name, target_platform, visibility, installer 
                     executable_list = repository + EXECUTABLE_LIST_NAME if listed else None,
                     includes = tree.includes,
                     executables = tree.executables,
+                    allow_empty = getattr(tree, "allow_empty", False),
                 )
                 trees[":" + tree_name] = tree.directory
             archive_trees[platform] = trees

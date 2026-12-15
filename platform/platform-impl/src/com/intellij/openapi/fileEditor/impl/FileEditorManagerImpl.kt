@@ -142,7 +142,7 @@ import com.intellij.openapi.vfs.InvalidVirtualFileAccessException
 import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.VirtualFileManager
-import com.intellij.openapi.vfs.newvfs.BulkFileListener
+import com.intellij.openapi.vfs.newvfs.BulkFileListenerBackgroundable
 import com.intellij.openapi.vfs.newvfs.events.VFileDeleteEvent
 import com.intellij.openapi.vfs.newvfs.events.VFileEvent
 import com.intellij.openapi.vfs.newvfs.events.VFileMoveEvent
@@ -490,7 +490,7 @@ open class FileEditorManagerImpl(
     }
 
     // updates tabs names
-    connection.subscribe(VirtualFileManager.VFS_CHANGES, MyVirtualFileListener())
+    connection.subscribe(VirtualFileManager.VFS_CHANGES_BG, MyVirtualFileListener())
 
     // Extends/cuts number of opened tabs. Also updates the location of tabs.
     connection.subscribe(UISettingsListener.TOPIC, workspaceManager.createUiSettingsListener(this))
@@ -632,7 +632,7 @@ open class FileEditorManagerImpl(
     coroutineScope.launch(CoroutineName("FileEditorManagerImpl provider update on rename")) {
       renamedFileChannel.start(receiveFilter = ::isFileOpen)
     }
-    project.messageBus.connect(coroutineScope).subscribe(VirtualFileManager.VFS_CHANGES, object : BulkFileListener {
+    project.messageBus.connect(coroutineScope).subscribe(VirtualFileManager.VFS_CHANGES_BG, object : BulkFileListenerBackgroundable {
       override fun after(events: List<VFileEvent>) {
         for (event in events) {
           if (event is VFilePropertyChangeEvent && event.isRename) {
@@ -695,7 +695,7 @@ open class FileEditorManagerImpl(
     }
 
     if (compositesToClose.isNotEmpty()) {
-      withContext(Dispatchers.EDT) {
+      withContext(Dispatchers.EDT + NonCancellable) {
         for ((composite, expectedEditorTypeIds) in compositesToClose) {
           if (composite.isDisposed()) continue
 
@@ -720,7 +720,7 @@ open class FileEditorManagerImpl(
 
   /** Applies [item] to the editors that the composite has now: a close or an earlier update may have changed them since the computation. */
   private suspend fun updateFileEditorProviders(item: ProviderChange) {
-    withContext(Dispatchers.EDT) {
+    withContext(Dispatchers.EDT + NonCancellable) {
       val composite = item.composite
       if (composite.isDisposed()) {
         return@withContext
@@ -1601,15 +1601,7 @@ open class FileEditorManagerImpl(
 
   @ApiStatus.Internal
   fun getLastFocusedEditor(): FileEditor? {
-    return selectedEditorOf {
-      val lastFocusedSplitters = getLastFocusedSplitters()
-      if (lastFocusedSplitters == null) {
-        selectedCompositeOfWorkspace()
-      }
-      else {
-        lastFocusedSplitters.currentWindow?.selectedComposite
-      }
-    }
+    return selectedEditorOf { currentWorkspaceManager()?.lastFocusedComposite }
   }
 
   private inline fun getSelectedEditor(splitters: () -> EditorsSplitters): FileEditor? {
@@ -1799,10 +1791,7 @@ open class FileEditorManagerImpl(
     closeBlocking(EditorCloseRequest.Composites(listOf(composite), EditorClosePurpose.UNAVAILABLE, moveFocus = false))
   }
 
-  /**
-   * Closes deleted files. Closes file which is in the deleted directories.
-   */
-  private inner class MyVirtualFileListener : BulkFileListener {
+  private inner class MyVirtualFileListener : BulkFileListenerBackgroundable {
     override fun before(events: List<VFileEvent>) {
       for (event in events) {
         if (event is VFileDeleteEvent) {
@@ -1812,29 +1801,39 @@ open class FileEditorManagerImpl(
     }
 
     override fun after(events: List<VFileEvent>) {
-      for (event in events) {
-        if (event is VFilePropertyChangeEvent) {
-          propertyChanged(event)
-        }
-        else if (event is VFileMoveEvent) {
-          fileMoved(event)
-        }
+      val relevantEvents = events.filter { it is VFilePropertyChangeEvent || it is VFileMoveEvent }
+      if (relevantEvents.isEmpty()) {
+        return
       }
+      ApplicationManager.getApplication().invokeLater({
+          for (event in relevantEvents) {
+            if (event is VFilePropertyChangeEvent) {
+              propertyChanged(event)
+            }
+            else if (event is VFileMoveEvent) {
+              fileMoved(event)
+            }
+          }
+        }, project.disposed)
     }
 
-    @RequiresEdt
     private fun beforeFileDeletion(event: VFileDeleteEvent) {
       val file = event.file
-      for (openedFile in openFilesWithRemotes.asReversed()) {
-        if (VfsUtilCore.isAncestor(file, openedFile, false)) {
-          closeAllCopies(file = openedFile, moveFocus = true)
-        }
+      val filesToClose = openFilesWithRemotes.filter { VfsUtilCore.isAncestor(file, it, false) }
+      if (filesToClose.isEmpty()) {
+        return
       }
+      ApplicationManager.getApplication().invokeLater({
+          for (openedFile in filesToClose) {
+            if (isFileOpen(openedFile)) {
+              closeAllCopies(file = openedFile, moveFocus = true)
+            }
+          }
+        }, project.disposed)
     }
 
     private fun propertyChanged(event: VFilePropertyChangeEvent) {
       if (VirtualFile.PROP_NAME == event.propertyName) {
-        EDT.isCurrentThreadEdt()
         val file = event.file
         if (isFileOpen(file)) {
           scheduleUpdateFileName(file)

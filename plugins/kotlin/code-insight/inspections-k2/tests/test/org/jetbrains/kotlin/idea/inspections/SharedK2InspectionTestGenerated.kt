@@ -97,6 +97,21 @@ abstract class SharedK2InspectionTestGenerated {
             }
 
             @TestDataPath("\$PROJECT_ROOT/community/plugins/kotlin/code-insight/inspections-k2/tests")
+            @TestMetadata("testData/inspections/naming/companionBlockObjectProperty")
+            abstract class CompanionBlockObjectProperty {
+                @TestApplication
+                @TestDataPath("\$PROJECT_ROOT/community/plugins/kotlin/code-insight/inspections-k2/tests")
+                @TestMetadata("testData/inspections/naming/companionBlockObjectProperty/inspectionData")
+                class InspectionData : AbstractSharedK2InspectionTest() {
+                    @Test
+                    @TestMetadata("inspections.test")
+                    fun testInspections_test() {
+                        runTest("testData/inspections/naming/companionBlockObjectProperty/inspectionData/inspections.test")
+                    }
+                }
+            }
+
+            @TestDataPath("\$PROJECT_ROOT/community/plugins/kotlin/code-insight/inspections-k2/tests")
             @TestMetadata("testData/inspections/naming/companionBlockPrivateProperty")
             abstract class CompanionBlockPrivateProperty {
                 @TestApplication
@@ -107,6 +122,21 @@ abstract class SharedK2InspectionTestGenerated {
                     @TestMetadata("inspections.test")
                     fun testInspections_test() {
                         runTest("testData/inspections/naming/companionBlockPrivateProperty/inspectionData/inspections.test")
+                    }
+                }
+            }
+
+            @TestDataPath("\$PROJECT_ROOT/community/plugins/kotlin/code-insight/inspections-k2/tests")
+            @TestMetadata("testData/inspections/naming/companionBlockProperty")
+            abstract class CompanionBlockProperty {
+                @TestApplication
+                @TestDataPath("\$PROJECT_ROOT/community/plugins/kotlin/code-insight/inspections-k2/tests")
+                @TestMetadata("testData/inspections/naming/companionBlockProperty/inspectionData")
+                class InspectionData : AbstractSharedK2InspectionTest() {
+                    @Test
+                    @TestMetadata("inspections.test")
+                    fun testInspections_test() {
+                        runTest("testData/inspections/naming/companionBlockProperty/inspectionData/inspections.test")
                     }
                 }
             }
@@ -431,6 +461,21 @@ abstract class SharedK2InspectionTestGenerated {
         @TestMetadata("testData/inspections/unusedImport")
         abstract class UnusedImport {
             @TestDataPath("\$PROJECT_ROOT/community/plugins/kotlin/code-insight/inspections-k2/tests")
+            @TestMetadata("testData/inspections/unusedImport/accessibleCompanionMembers")
+            abstract class AccessibleCompanionMembers {
+                @TestApplication
+                @TestDataPath("\$PROJECT_ROOT/community/plugins/kotlin/code-insight/inspections-k2/tests")
+                @TestMetadata("testData/inspections/unusedImport/accessibleCompanionMembers/inspectionData")
+                class InspectionData : AbstractSharedK2InspectionTest() {
+                    @Test
+                    @TestMetadata("inspections.test")
+                    fun testInspections_test() {
+                        runTest("testData/inspections/unusedImport/accessibleCompanionMembers/inspectionData/inspections.test")
+                    }
+                }
+            }
+
+            @TestDataPath("\$PROJECT_ROOT/community/plugins/kotlin/code-insight/inspections-k2/tests")
             @TestMetadata("testData/inspections/unusedImport/assignmentOperator")
             abstract class AssignmentOperator {
                 @TestApplication
@@ -456,6 +501,21 @@ abstract class SharedK2InspectionTestGenerated {
                     @TestMetadata("inspections.test")
                     fun testInspections_test() {
                         runTest("testData/inspections/unusedImport/basic/inspectionData/inspections.test")
+                    }
+                }
+            }
+
+            @TestDataPath("\$PROJECT_ROOT/community/plugins/kotlin/code-insight/inspections-k2/tests")
+            @TestMetadata("testData/inspections/unusedImport/companionBlockMembers")
+            abstract class CompanionBlockMembers {
+                @TestApplication
+                @TestDataPath("\$PROJECT_ROOT/community/plugins/kotlin/code-insight/inspections-k2/tests")
+                @TestMetadata("testData/inspections/unusedImport/companionBlockMembers/inspectionData")
+                class InspectionData : AbstractSharedK2InspectionTest() {
+                    @Test
+                    @TestMetadata("inspections.test")
+                    fun testInspections_test() {
+                        runTest("testData/inspections/unusedImport/companionBlockMembers/inspectionData/inspections.test")
                     }
                 }
             }

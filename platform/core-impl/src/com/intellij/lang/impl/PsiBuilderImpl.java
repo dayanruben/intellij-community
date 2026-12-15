@@ -1048,7 +1048,7 @@ public class PsiBuilderImpl extends UnprotectedUserDataHolder implements PsiBuil
 
   private @NotNull ASTNode buildTree() {
     StartMarker rootMarker = prepareLightTree();
-    boolean possiblyTooDeep = myPsiFile != null && BlockSupport.isTooDeep(myPsiFile.getOriginalFile());
+    boolean possiblyTooDeep = myPsiFile != null && BlockSupport.isTooDeep(BlockSupportImpl.getDepthMarkFile(myPsiFile));
 
     if (myOriginalTree != null && !possiblyTooDeep) {
       DiffLog diffLog = merge(myOriginalTree, rootMarker, myLastCommittedText);
@@ -1058,7 +1058,8 @@ public class PsiBuilderImpl extends UnprotectedUserDataHolder implements PsiBuil
     TreeElement rootNode = createRootAST(rootMarker);
     bind(rootMarker, (CompositeElement)rootNode);
 
-    if (possiblyTooDeep && !(rootNode instanceof FileElement)) {
+    boolean isReparseOrNotFile = myOriginalTree != null || !(rootNode instanceof FileElement);
+    if (possiblyTooDeep && isReparseOrNotFile) {
       ASTNode childNode = rootNode.getFirstChildNode();
       if (childNode != null) {
         childNode.putUserData(BlockSupport.TREE_DEPTH_LIMIT_EXCEEDED, Boolean.TRUE);
@@ -1337,7 +1338,7 @@ public class PsiBuilderImpl extends UnprotectedUserDataHolder implements PsiBuil
 
   private void checkTreeDepth(int maxDepth, boolean isFileRoot, boolean hasCollapsedChameleons) {
     if (myPsiFile == null) return;
-    PsiFile psiFile = myPsiFile.getOriginalFile();
+    PsiFile psiFile = BlockSupportImpl.getDepthMarkFile(myPsiFile);
     Boolean flag = psiFile.getUserData(BlockSupport.TREE_DEPTH_LIMIT_EXCEEDED);
     if (maxDepth > BlockSupport.INCREMENTAL_REPARSE_DEPTH_LIMIT) {
       if (!Boolean.TRUE.equals(flag)) {

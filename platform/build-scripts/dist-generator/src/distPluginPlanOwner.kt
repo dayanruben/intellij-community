@@ -17,13 +17,27 @@ import org.jetbrains.intellij.build.impl.ModuleItem
 import org.jetbrains.intellij.build.impl.PluginLayout
 import java.util.Collections
 
-/** The identity of a completed graph within one section owner. */
+/**
+ * The identity of a completed graph within one section owner. [published] marks the published variant of the plugin,
+ * see [DistPluginRequest.published].
+ */
 @ApiStatus.Internal
 data class DistPluginPlanKey(
   @JvmField val product: String,
   @JvmField val plugin: String,
   @JvmField val variant: String,
-)
+  @JvmField val published: Boolean = false,
+) {
+  /**
+   * The product of the plan texts and the chain class of this key: [product], or a name of its own for the published
+   * variant. So the published variant never shares a plan file or a call with a per-platform plan of its product.
+   */
+  val planProduct: String
+    get() = if (published) publishedPlanProduct(product) else product
+}
+
+/** The plan product of the published variant of [product], see [DistPluginPlanKey.planProduct]. */
+internal fun publishedPlanProduct(product: String): String = "$product-published"
 
 /** Derived execution data. This record does not select a backend or declare plugin eligibility. */
 internal class DistPluginPlanRecord(
@@ -147,7 +161,7 @@ private fun originalLayoutState(layout: PluginLayout): List<Any?> {
     layout.semanticVersioning, layout.versionEvaluator, layout.versionSuffix, layout.rawPluginXmlPatcher, layout.pluginXmlPatcher,
     layout.descriptorMarkers?.map { it.literal to it.replacement }, layout.pluginCompatibilityExactVersion,
     layout.retainProductDescriptorForBundledPlugin, layout.enableSymlinksAndExecutableResources, layout.pathsToScramble.toList(),
-    layout.scrambleSkipStatements.toList(), layout.scrambleClasspathPlugins.toList(), layout.scrambleClasspathFilter,
+    layout.scrambleSkipStatements.toList(), layout.scrambleClasspathPlugins.toList(), layout.scrambleClasspathExclusions.toList(),
     layout.zkmScriptStub, layout.coScrambleZkmScriptInclude, layout.scrambleWithPlatform,
   )
 }

@@ -5,11 +5,12 @@ import com.intellij.util.lang.PathClassLoader;
 import com.intellij.util.lang.UrlClassLoader;
 import org.jetbrains.annotations.ApiStatus;
 
-import java.io.File;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.AbstractMap.SimpleImmutableEntry;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
@@ -17,6 +18,8 @@ import java.util.List;
 // in java - don't use kotlin to avoid loading non-JDK classes
 @ApiStatus.Internal
 public final class JUnitDevMainKt {
+  private static final String PATH_SEPARATOR = System.getProperty("path.separator");
+
   @SuppressWarnings("UseOfSystemOutOrSystemErr")
   public static void main(String[] rawArgs) throws Throwable {
     long start = System.currentTimeMillis();
@@ -56,7 +59,12 @@ public final class JUnitDevMainKt {
       System.err.println("'idea.dev.build.test.entry.point.class' is not set");
       System.exit(1);
     }
-    if (jUnitStarterModule != null) System.setProperty("idea.dev.build.test.additional.modules", jUnitStarterModule);
+    if (jUnitStarterModule != null) {
+      // the JUnit runner of the IDE calls intellij.java.rt, so the test run takes both from the IDE
+      String ideJavaRuntime = findIdeJavaRuntime();
+      String runnerFiles = ideJavaRuntime == null ? jUnitStarterModule : jUnitStarterModule + PATH_SEPARATOR + ideJavaRuntime;
+      System.setProperty("idea.dev.build.test.additional.modules", runnerFiles);
+    }
 
     // additional.modules should be set
     if (System.getProperty("additional.modules") == null) {
@@ -103,8 +111,47 @@ public final class JUnitDevMainKt {
     return true;
   }
 
-  private static String findJUnitStarter() {
+  /**
+   * Returns the {@code intellij.java.rt} entry that the IDE puts on the classpath of the run.
+   * An older installed IDE names the JAR {@code idea_rt.jar}, and an IDE from sources gives the module output.
+   */
+  private static String findIdeJavaRuntime() {
+    List<Path> testEntryPointClasspath = getTestEntryPointClasspath();
+    if (testEntryPointClasspath == null) {
+      return null;
+    }
+    for (Path path : testEntryPointClasspath) {
+      if (hasFileName(path, "idea_rt.jar") || hasFileName(path, "intellij.java.rt.jar") || hasFileName(path, "intellij.java.rt")) {
+        return path.toString();
+      }
+    }
+    return null;
+  }
+
+  private static List<Path> getTestEntryPointClasspath() {
     String testEntryPointClasspath = System.getProperty("idea.dev.build.test.entry.point.classpath");
+    if (testEntryPointClasspath == null) {
+      return null;
+    }
+    List<Path> result = new ArrayList<>();
+    for (String entry : testEntryPointClasspath.split(PATH_SEPARATOR)) {
+      try {
+        result.add(Path.of(entry));
+      }
+      catch (InvalidPathException ignored) {
+        // the entry names no file, so it matches no runtime jar
+      }
+    }
+    return result;
+  }
+
+  private static boolean hasFileName(Path path, String fileName) {
+    Path name = path.getFileName();
+    return name != null && name.toString().equals(fileName);
+  }
+
+  private static String findJUnitStarter() {
+    List<Path> testEntryPointClasspath = getTestEntryPointClasspath();
     if (testEntryPointClasspath == null) {
       return null;
     }
@@ -113,11 +160,11 @@ public final class JUnitDevMainKt {
 
     List<String> versions = Arrays.asList("", "5", "6");
     for (String version : versions) {
-      String junitRtJar = File.separator + "junit" + version + "-rt.jar";
-      String junitRtPackage = File.separator + "intellij.junit" + (version.isEmpty() ? "" : ".v" + version) + ".rt";
-      for (String s : testEntryPointClasspath.split(File.pathSeparator)) {
-        if (s.endsWith(junitRtJar) || s.endsWith(junitRtPackage) || s.endsWith(junitRtPackage + ".jar")) {
-          result = result == null ? s : result + File.pathSeparator + s;
+      String junitRtJar = "junit" + version + "-rt.jar";
+      String junitRtPackage = "intellij.junit" + (version.isEmpty() ? "" : ".v" + version) + ".rt";
+      for (Path path : testEntryPointClasspath) {
+        if (hasFileName(path, junitRtJar) || hasFileName(path, junitRtPackage) || hasFileName(path, junitRtPackage + ".jar")) {
+          result = result == null ? path.toString() : result + PATH_SEPARATOR + path;
           break;
         }
       }

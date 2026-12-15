@@ -496,6 +496,10 @@
                  defaultValue="true"
                  description="Save and restore the appearance settings for tool windows with each layout"
                  restartRequired="false"/>
+    <registryKey key="ide.notifications.status.bar.popup"
+                 defaultValue="false"
+                 description="The notification feed opens in a popup above the Notifications status bar widget. The widget shows in every mode, and the Notifications tool window has no stripe button"
+                 restartRequired="true"/>
     <registryKey key="ide.frame.guests.legacy.tool.windows"
                  defaultValue="false"
                  description="In a frame that shows several projects, a tool window that knows one project gets a project selector"
@@ -1726,8 +1730,6 @@
                             order="after Notifications"/>
     <statusBarWidgetFactory id="Memory" implementation="com.intellij.openapi.wm.impl.status.MemoryIndicatorWidgetFactory"
                             order="last"/>
-    <statusBarWidgetFactory id="DevBuildInfo" implementation="com.intellij.openapi.wm.impl.status.dev.DevBuildInfoWidgetFactory"
-                            order="before Memory"/>
     <statusBarWidgetFactory id="settingsEntryPointWidget" implementation="com.intellij.ide.actions.SettingsEntryPointAction$StatusBarManager"
                             order="last"/>
     <applicationService serviceImplementation="com.intellij.openapi.wm.impl.WindowButtonsConfiguration" headlessImplementation=""
@@ -2044,8 +2046,6 @@
               topic="com.intellij.ide.AppLifecycleListener"/>
     <listener class="com.intellij.ide.plugins.CreateAllServicesAndExtensionsActivity"
               topic="com.intellij.ide.AppLifecycleListener" activeInHeadlessMode="false" activeInTestMode="false"/>
-    <listener class="com.intellij.openapi.wm.impl.status.dev.DevBuildInfoAppLifecycleListener"
-              topic="com.intellij.ide.AppLifecycleListener" activeInHeadlessMode="false" activeInTestMode="false"/>
     <listener class="com.intellij.ide.actionsOnSave.impl.CurrentActionListener"
               topic="com.intellij.openapi.actionSystem.ex.AnActionListener"/>
     <listener class="com.intellij.openapi.actionSystem.impl.ActionTechnologyFilterListener"
@@ -2122,6 +2122,8 @@
               topic="com.intellij.psi.util.PsiModificationTracker$Listener"/>
     <listener class="com.intellij.openapi.vfs.newvfs.impl.CachedFileType$ReparseListener"
               topic="com.intellij.openapi.vfs.newvfs.BulkFileListenerBackgroundable"/>
+    <listener class="com.intellij.ide.trustedProjects.ExternallyOpenedFilesMoveListener"
+              topic="com.intellij.openapi.vfs.newvfs.BulkFileListener"/>
     <listener class="com.intellij.openapi.keymap.impl.ModifierKeyDoubleClickHandler$MyAnActionListener"
               topic="com.intellij.openapi.actionSystem.ex.AnActionListener"/>
     <listener class="com.intellij.openapi.keymap.impl.ModifierKeyDoubleClickHandler$KeymapShortcutChangeListener"

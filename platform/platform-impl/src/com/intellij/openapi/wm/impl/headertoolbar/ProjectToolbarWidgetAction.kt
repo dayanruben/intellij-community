@@ -30,7 +30,6 @@ import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.service
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.project.guessProjectDir
 import com.intellij.openapi.ui.popup.JBPopup
 import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.openapi.ui.popup.ListPopup
@@ -42,6 +41,7 @@ import com.intellij.openapi.util.Key
 import com.intellij.openapi.util.NlsSafe
 import com.intellij.openapi.util.io.FileUtil
 import com.intellij.openapi.wm.IdeFrame
+import com.intellij.openapi.wm.ex.guessProjectDirForUser
 import com.intellij.openapi.wm.impl.ExpandableComboAction
 import com.intellij.openapi.wm.impl.ToolbarComboButton
 import com.intellij.openapi.wm.impl.ToolbarComboButtonModel
@@ -125,7 +125,7 @@ open class ProjectToolbarWidgetAction : ExpandableComboAction(), DumbAware {
     val group = createActionGroup(event)
     if (group.childrenCount == 0) return null
     val step = createStep(group, event.dataContext)
-    return createPopup(project = project, step = step)
+    return createPopup(project = project, step = step, popupRowRenderer = createPopupRowRenderers(event))
   }
 
   override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.BGT
@@ -171,7 +171,9 @@ open class ProjectToolbarWidgetAction : ExpandableComboAction(), DumbAware {
     e.presentation.setText(projectName, false)
     e.presentation.putClientProperty(projectKey, project)
     if (projectInitialized) { // compute paths only for fully initialized projects
-      e.presentation.description = FileUtil.getLocationRelativeToUserHome(project?.guessProjectDir()?.path) ?: projectName
+      // a project with no location for the user shows only its name, see ProjectOwnLocationSuppressor
+      val projectDir = project?.let(::guessProjectDirForUser)
+      e.presentation.description = FileUtil.getLocationRelativeToUserHome(projectDir?.path) ?: projectName
     }
 
     if (projectName.isNotEmpty()) { // chevron appears only when project ready
@@ -227,11 +229,13 @@ open class ProjectToolbarWidgetAction : ExpandableComboAction(), DumbAware {
    * own look here. The popup puts the section title above such a row, as above each other row.
    *
    * Each popup calls this once, so a renderer lives as long as its popup and takes the UI settings of the moment.
+   * [event] is the event that opens the popup, so a product can keep the platform look in a window that shows no row of
+   * its own.
    *
    * The inline buttons of the row keep the behavior of the platform: the popup finds the button under the pointer in the
    * right end of the row, so the renderer draws its buttons there.
    */
-  protected open fun createPopupRowRenderers(): ((AnAction) -> ListCellRenderer<PopupFactoryImpl.ActionItem>?)? = null
+  protected open fun createPopupRowRenderers(event: AnActionEvent): ((AnAction) -> ListCellRenderer<PopupFactoryImpl.ActionItem>?)? = null
 
   /**
    * The filter that gives the speed search of the popup the text of each item. The filter of the platform gives a project
@@ -242,9 +246,12 @@ open class ProjectToolbarWidgetAction : ExpandableComboAction(), DumbAware {
    */
   protected open fun createSpeedSearchFilter(): SpeedSearchFilter<PopupFactoryImpl.ActionItem> = ProjectWidgetSpeedsearchFilter()
 
-  private fun createPopup(project: Project, step: ListPopupStep<PopupFactoryImpl.ActionItem>): ListPopup {
+  private fun createPopup(
+    project: Project,
+    step: ListPopupStep<PopupFactoryImpl.ActionItem>,
+    popupRowRenderer: ((AnAction) -> ListCellRenderer<PopupFactoryImpl.ActionItem>?)?,
+  ): ListPopup {
     val widgetRenderer = ProjectWidgetRenderer()
-    val popupRowRenderer = createPopupRowRenderers()
     val renderer = Function<ListCellRenderer<Any>, ListCellRenderer<out Any>> { base ->
       ListCellRenderer<PopupFactoryImpl.ActionItem> { list, value, index, isSelected, cellHasFocus ->
         val action = (value as PopupFactoryImpl.ActionItem).action

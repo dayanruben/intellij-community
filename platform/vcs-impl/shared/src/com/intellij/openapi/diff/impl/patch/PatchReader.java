@@ -12,6 +12,7 @@ import com.intellij.util.io.PathKt;
 import org.jetbrains.annotations.NonNls;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.PropertyKey;
 import org.jetbrains.annotations.Unmodifiable;
 
 import java.nio.file.Path;
@@ -206,7 +207,7 @@ public final class PatchReader {
         mySyntaxException = new PatchSyntaxException(iterator.previousIndex(), VcsBundle.message("patch.empty.additional.info.header"));
         return;
       }
-      while (true) {
+      while (iterator.hasNext()) {
         final String header = iterator.next();
         final int idxHead = header.indexOf(PatchFormatConstants.ADD_INFO_HEADER);
         if (idxHead == -1) {
@@ -352,14 +353,13 @@ public final class PatchReader {
       if (!m.matches()) {
         throw new PatchSyntaxException(iterator.previousIndex(), VcsBundle.message("patch.unknown.hunk.start.syntax"));
       }
-      int startLineBefore = Integer.parseInt(m.group(1));
-      final String linesBeforeText = m.group(3);
-      int linesBefore = linesBeforeText == null ? 1 : Integer.parseInt(linesBeforeText);
-      int startLineAfter = Integer.parseInt(m.group(4));
-      final String linesAfterText = m.group(6);
-      int linesAfter = linesAfterText == null ? 1 : Integer.parseInt(linesAfterText);
-      PatchHunk hunk = new PatchHunk(startLineBefore - 1, startLineBefore + linesBefore - 1,
-                                     startLineAfter - 1, startLineAfter + linesAfter - 1);
+      String key = "patch.unknown.hunk.start.syntax";
+      int startLineBefore = parseLineNumber(m.group(1), iterator, key);
+      int linesBefore = m.group(3) == null ? 1 : parseLineNumber(m.group(3), iterator, key);
+      int startLineAfter = parseLineNumber(m.group(4), iterator, key);
+      int linesAfter = m.group(6) == null ? 1 : parseLineNumber(m.group(6), iterator, key);
+      PatchHunk hunk = new PatchHunk(startLineBefore - 1, rangeEnd(startLineBefore, linesBefore, iterator, key) - 1,
+                                     startLineAfter - 1, rangeEnd(startLineAfter, linesAfter, iterator, key) - 1);
 
       PatchLine lastLine = null;
       int before = 0;
@@ -446,6 +446,8 @@ public final class PatchReader {
       if (!beforeMatcher.matches()) {
         throw new PatchSyntaxException(iterator.previousIndex(), VcsBundle.message("patch.unknown.before.hunk.start.syntax"));
       }
+      int startLineBefore = parseLineNumber(beforeMatcher.group(1), iterator, "patch.unknown.before.hunk.start.syntax");
+      int endLineBefore = parseLineNumber(beforeMatcher.group(2), iterator, "patch.unknown.before.hunk.start.syntax");
       List<String> beforeLines = readContextDiffLines(iterator);
       if (!iterator.hasNext()) {
         throw new PatchSyntaxException(iterator.previousIndex(), VcsBundle.message("patch.missing.after.hunk"));
@@ -454,29 +456,24 @@ public final class PatchReader {
       if (!afterMatcher.matches()) {
         throw new PatchSyntaxException(iterator.previousIndex(), VcsBundle.message("patch.unknown.after.hunk.start.syntax"));
       }
+      int startLineAfter = parseLineNumber(afterMatcher.group(1), iterator, "patch.unknown.after.hunk.start.syntax");
+      int endLineAfter = parseLineNumber(afterMatcher.group(2), iterator, "patch.unknown.after.hunk.start.syntax");
       //if (! iterator.hasNext()) {
       //throw new PatchSyntaxException(iterator.previousIndex(), "Unexpected patch end");
       //}
       List<String> afterLines = readContextDiffLines(iterator);
-      int startLineBefore = Integer.parseInt(beforeMatcher.group(1));
-      int endLineBefore = Integer.parseInt(beforeMatcher.group(2));
-      int startLineAfter = Integer.parseInt(afterMatcher.group(1));
-      int endLineAfter = Integer.parseInt(afterMatcher.group(2));
-      PatchHunk hunk = new PatchHunk(startLineBefore - 1, endLineBefore - 1, startLineAfter - 1, endLineAfter - 1);
+      PatchHunk hunk = new PatchHunk(startLineBefore - 1, Math.max(startLineBefore, endLineBefore) - 1,
+                                     startLineAfter - 1, Math.max(startLineAfter, endLineAfter) - 1);
 
       int beforeLineIndex = 0;
       int afterLineIndex = 0;
       PatchLine lastBeforePatchLine = null;
       PatchLine lastAfterPatchLine = null;
       if (beforeLines.isEmpty()) {
-        for (String line : afterLines) {
-          hunk.addLine(parsePatchLine(line, 2, UNKNOWN_PATCH_FILE_LINE_NUMBER));
-        }
+        addOneSideContextDiffLines(hunk, afterLines);
       }
       else if (afterLines.isEmpty()) {
-        for (String line : beforeLines) {
-          hunk.addLine(parsePatchLine(line, 2, UNKNOWN_PATCH_FILE_LINE_NUMBER));
-        }
+        addOneSideContextDiffLines(hunk, beforeLines);
       }
       else {
         while (beforeLineIndex < beforeLines.size() || afterLineIndex < afterLines.size()) {
@@ -523,8 +520,61 @@ public final class PatchReader {
       return hunk;
     }
 
+    /**
+     * Parses a line number of the hunk header at the previous line of {@code iterator}.
+     * A number out of the {@code int} range is a syntax error with the message of {@code messageKey}.
+     */
+    private static int parseLineNumber(@NotNull String number,
+                                       @NotNull ListIterator<String> iterator,
+                                       @NotNull @PropertyKey(resourceBundle = VcsBundle.BUNDLE) String messageKey)
+      throws PatchSyntaxException {
+      try {
+        return Integer.parseInt(number);
+      }
+      catch (NumberFormatException e) {
+        throw new PatchSyntaxException(iterator.previousIndex(), VcsBundle.message(messageKey));
+      }
+    }
+
+    /**
+     * Returns the end of a range of {@code count} lines from {@code start}, for the hunk header at the previous line of {@code iterator}.
+     * An end out of the {@code int} range is a syntax error with the message of {@code messageKey}.
+     */
+    private static int rangeEnd(int start,
+                                int count,
+                                @NotNull ListIterator<String> iterator,
+                                @NotNull @PropertyKey(resourceBundle = VcsBundle.BUNDLE) String messageKey)
+      throws PatchSyntaxException {
+      try {
+        return Math.addExact(start, count);
+      }
+      catch (ArithmeticException e) {
+        throw new PatchSyntaxException(iterator.previousIndex(), VcsBundle.message(messageKey));
+      }
+    }
+
     private static boolean startsWith(final @Nullable String line, final String prefix) {
       return line != null && line.startsWith(prefix);
+    }
+
+    /**
+     * Adds the lines of a context hunk with one side only.
+     * A {@code \ No newline at end of file} line marks the line before it.
+     * A {@code ! } line has a pair on the other side, so here it is a syntax error, as any other unknown line.
+     */
+    private static void addOneSideContextDiffLines(@NotNull PatchHunk hunk, @NotNull List<String> lines) throws PatchSyntaxException {
+      PatchLine lastLine = null;
+      for (String line : lines) {
+        if (line.startsWith(NO_NEWLINE_SIGNATURE)) {
+          if (lastLine != null) lastLine.setSuppressNewLine(true);
+          continue;
+        }
+        lastLine = parsePatchLine(line, 2, UNKNOWN_PATCH_FILE_LINE_NUMBER);
+        if (lastLine == null) {
+          throw new PatchSyntaxException(-1, VcsBundle.message("patch.unknown.line.prefix"));
+        }
+        hunk.addLine(lastLine);
+      }
     }
 
     private static PatchLine addContextDiffLine(final PatchHunk hunk, final String line, final PatchLine.Type type, final int originalLineNumber) {
@@ -568,7 +618,7 @@ public final class PatchReader {
       // Git escapes a path only inside double quotes.
       // Keep an unquoted path unchanged, so a Windows path such as C:\Users\... does not fail.
       if (fileName.length() > 1 && fileName.charAt(0) == '"' && fileName.charAt(fileName.length() - 1) == '"') {
-        fileName = PathUnescapeUtil.unescape(fileName);
+        fileName = unescapePath(fileName);
       }
       String newFileName = stripPatchNameIfNeeded(fileName, before);
       if (newFileName == null) return;
@@ -577,6 +627,20 @@ public final class PatchReader {
       }
       else {
         patch.setAfterName(newFileName);
+      }
+    }
+
+    /**
+     * Unescapes a Git path with {@link PathUnescapeUtil#unescape}.
+     * A path with a broken escape sequence keeps its escapes, without the enclosing quotes.
+     */
+    static @NotNull String unescapePath(@NotNull String path) {
+      try {
+        return PathUnescapeUtil.unescape(path);
+      }
+      catch (IllegalArgumentException e) {
+        boolean quoted = path.length() >= 2 && path.startsWith("\"") && path.endsWith("\"");
+        return quoted ? path.substring(1, path.length() - 1) : path;
       }
     }
 

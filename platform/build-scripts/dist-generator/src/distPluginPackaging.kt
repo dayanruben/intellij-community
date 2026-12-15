@@ -27,6 +27,8 @@ internal class DistPluginPlanEntry(
   @JvmField val mainModule: String,
   layouts: Map<String, PluginLayout>,
   records: Map<String, DistPluginPlanRecord>,
+  /** Whether the entry holds the published variant of the plugin, see [DistPluginRequest.published]. */
+  @JvmField val published: Boolean = false,
 ) {
   @JvmField val layouts: Map<String, PluginLayout> = Collections.unmodifiableMap(LinkedHashMap(layouts))
   @JvmField val records: Map<String, DistPluginPlanRecord> = Collections.unmodifiableMap(LinkedHashMap(records))
@@ -39,7 +41,11 @@ internal class DistPluginPlanEntry(
   val isNeutral: Boolean
     get() = records.keys == setOf("")
 
-  fun key(variant: String): DistPluginPlanKey = DistPluginPlanKey(product, mainModule, variant)
+  fun key(variant: String): DistPluginPlanKey = DistPluginPlanKey(product, mainModule, variant, published)
+
+  /** The product of the plan texts and the chain class of the entry, see [DistPluginPlanKey.planProduct]. */
+  val planProduct: String
+    get() = key("").planProduct
 
   fun layout(variant: String): PluginLayout = requireNotNull(layouts.get(variant)) { "Plugin '$mainModule' has no layout for variant '$variant'" }
 }
@@ -368,13 +374,14 @@ private class PlainCopy(
  * prefix. A plain tree copy is a tree that keeps the source modes over one raw directory input. With a prefix, the input
  * is a source tree, and the rule copies each of its files. Without a prefix, the input is one directory artifact, and the
  * collector walks it. An optional source tree, a symlink, a transform output and an overlay of two trees are not plain,
- * because a preparation or the packer resolves them.
+ * because a preparation or the packer resolves them. An input with a condition is not plain, because only a complex
+ * plugin omits its asset.
  */
 private fun plainCopy(asset: PluginPackingAsset, rawInputs: Map<String, DistPluginRawInput>): PlainCopy? {
   if (asset.recipe != null || asset.symlinkTarget != null || asset.classPath || asset.destination.isEmpty()) {
     return null
   }
-  val input = asset.inputs.singleOrNull()?.let(rawInputs::get) ?: return null
+  val input = asset.inputs.singleOrNull()?.let(rawInputs::get)?.takeIf { it.condition == null } ?: return null
   val prefix = input.sourceTreePrefix
   return when (asset.kind) {
     "file" -> {

@@ -1897,21 +1897,21 @@ class PyTypingTypeProvider : PyTypeProviderWithCustomContext<Context?>() {
 
     @JvmStatic
     fun <T> isFinal(owner: T, context: TypeEvalContext): Boolean where T : PyTypeCommentOwner, T : PyAnnotationOwner {
-      return PyUtil.getParameterizedCachedValue(owner, context) {
+      return context.query(owner) {
         typeHintedWithName(owner, context, FINAL, FINAL_EXT)
       }
     }
 
     @JvmStatic
     fun <T> isReadOnly(owner: T, context: TypeEvalContext): Boolean where T : PyTypeCommentOwner, T : PyAnnotationOwner {
-      return PyUtil.getParameterizedCachedValue(owner, context) {
+      return context.query(owner) {
         typeHintedWithName(owner, context, READONLY, READONLY_EXT)
       }
     }
 
     @JvmStatic
     fun <T> isClassVar(owner: T, context: TypeEvalContext): Boolean where T : PyAnnotationOwner, T : PyTypeCommentOwner {
-      return PyUtil.getParameterizedCachedValue(owner, context) {
+      return context.query(owner) {
         typeHintedWithName(owner, context, CLASS_VAR)
       }
     }
@@ -2895,15 +2895,21 @@ class PyTypingTypeProvider : PyTypeProviderWithCustomContext<Context?>() {
 
       val containingFile = expression.containingFile
       val anchor = containingFile.context
-      if (containingFile is PyExpressionCodeFragment && anchor is PyClass && anchor.typeParameterList != null && qualifiedName != null) {
-        return PyResolveUtil.resolveQualifiedNameInGenericClassHeader(qualifiedName, anchor, context)
-      }
       val scopeOwner: ScopeOwner? = when {
-        anchor == null -> pyFile
+        // An expression of the AST, such as a base class of a class whose AST is loaded, resolves in its own scope
+        anchor == null -> ScopeUtil.getScopeOwner(expression) ?: pyFile
         // The scope owner of a fragment knows that a parameter or return annotation is resolved outside of the function
         containingFile is PyExpressionCodeFragment -> ScopeUtil.getScopeOwner(containingFile)
         anchor is ScopeOwner -> anchor
         else -> ScopeUtil.getScopeOwner(anchor)
+      }
+      // A fragment of a base class list has the class as its anchor. A base class of the AST has the class as its scope owner.
+      val headerClass = when {
+        containingFile is PyExpressionCodeFragment -> anchor as? PyClass
+        else -> (scopeOwner as? PyClass)?.takeIf { PsiTreeUtil.isAncestor(it.superClassExpressionList, expression, false) }
+      }
+      if (headerClass != null && headerClass.typeParameterList != null && qualifiedName != null) {
+        return PyResolveUtil.resolveQualifiedNameInGenericClassHeader(qualifiedName, headerClass, context)
       }
 
       if (scopeOwner != null && qualifiedName != null) {

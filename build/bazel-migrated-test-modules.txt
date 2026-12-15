@@ -22,6 +22,7 @@ intellij.java.compiler.tests
 intellij.javaee.gradle.tests
 intellij.javaee.web.gradle.tests
 intellij.json.tests.js
+intellij.platform.ijent.impl.tests.wsl
 intellij.platform.images.build.tests.smoke
 intellij.platform.testFramework.tests.smoke
 intellij.platform.tests.lowLevelPerformance
@@ -42,6 +43,8 @@ intellij.python.pixi.test.env
 intellij.python.pyproject.tests
 intellij.python.sdk.tests
 intellij.tasks.tests.vcs
+intellij.ultimate.wslTests
+intellij.ultimate.wslTests.sync
 intellij.vcs.git.backend.split.tests
 intellij.vcs.git.backend.tests
 intellij.vcs.git.coverage.tests
@@ -58,7 +61,6 @@ intellij.vcs.hg.tests
 intellij.vcs.svn.tests
 intellij.xml.tests.js
 language-server.*
-intellij.agentGuidelines.tests
 intellij.air.frontend.session.view.tests
 intellij.ant.jps.tests
 intellij.ant.tests
@@ -84,6 +86,7 @@ intellij.debugger.logpoints.java.tests
 intellij.debuggerMcp.skills.tests
 intellij.debuggerMcp.skills.tests.devBuild
 intellij.debuggerMcp.tests
+intellij.dev.frontend.tests
 intellij.dev.leakDetection.tests
 intellij.dev.pluginLoading.tests
 intellij.devkit.apiDump.lang.tests
@@ -236,6 +239,7 @@ intellij.platform.buildScripts.bazelExecutionReport.tests
 intellij.platform.buildScripts.downloader.tests
 intellij.platform.buildScripts.productDsl.tests
 intellij.platform.buildScripts.runtimeModuleRepository.tests
+intellij.platform.buildScripts.testFramework.tests
 intellij.platform.buildScripts.tests
 intellij.platform.buildScripts.usages.tests
 intellij.platform.buildView.tests
@@ -293,6 +297,7 @@ intellij.platform.instanceContainer.tests
 intellij.platform.jewel.decoratedWindow.tests
 intellij.platform.jewel.foundation.tests
 intellij.platform.jewel.ideLafBridge.tests
+intellij.platform.jewel.intUi.standalone.tests
 intellij.platform.jewel.markdown.core.tests
 intellij.platform.jewel.markdown.extensions.autolink.tests
 intellij.platform.jewel.markdown.extensions.frontMatter.tests
@@ -301,6 +306,7 @@ intellij.platform.jewel.markdown.extensions.gfmTables.tests
 intellij.platform.jewel.markdown.extensions.images.tests
 intellij.platform.jewel.markdown.testing
 intellij.platform.jewel.ui.tests
+intellij.platform.jewel.uiTests
 intellij.platform.jps.build.tests
 intellij.platform.jps.model.serialization.tests
 intellij.platform.jps.model.tests
@@ -420,6 +426,7 @@ intellij.statisticsIdeTests.aggregator
 intellij.statisticsIdeTests.schemeGenerationDevServer
 intellij.statsCollector.tests
 intellij.tasks.tests
+intellij.terminal.backend.vcs.tests
 intellij.terminal.completion.tests
 intellij.terminal.emulator.tests
 intellij.terminal.tests
@@ -555,3 +562,4 @@ intellij.ide.workspace.tests.maven
 intellij.javaee.appServers.jboss.tests.maven
 intellij.javaee.tests.maven
 intellij.packageChecker.tests.maven
+intellij.pycharm.community.build.tests.sdks

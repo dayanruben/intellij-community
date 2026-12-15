@@ -10,10 +10,13 @@ credentials file of its agent:
 
 Then the native files tool signs the macOS and the Windows files of a native tree or archive of a macOS, a Windows or
 the `all` platform before it writes them. The action `SignNativeFiles` keeps the signed files in the remote cache: the
-signing options key it, and the credentials do not. A Linux tree stays unsigned, under its packing action.
+signing options key it, and the credentials do not. A Linux tree stays unsigned, under its packing action. The exception
+is a Linux tree of async-profiler: it holds the agents of every platform, see `native_files_signing_for`.
 
-A validation action `CheckNativeFilesSignatures`, which no cache keeps, checks each signed output against the pinned
-certificates of the signing options. `native_files_signing_probe` signs a probe file of each OS at each build, so a new
+The tool signs a file without a signature and keeps a file with a signature of any signer, as the build scripts do. Each
+signing action also writes the list of the files that it signed. A validation action `CheckNativeFilesSignatures`,
+which no cache keeps, checks each listed file against the pinned certificates of the signing options, and each other
+signable file for a signature. `native_files_signing_probe` signs a probe file of each OS at each build, so a new
 certificate of the signing service fails the build even when every signed output comes from a cache.
 """
 
@@ -33,8 +36,9 @@ NativeFilesSigningInfo = provider(
 )
 
 # The options of the build scripts: `macSigningOptions` and `signMacBinaries` of `sign.kt` sign a Mach-O binary with the
-# content type `application/x-mac-app-bin`, the hardened runtime and `--force`. `signWindowsBinariesOutsideBin` signs a
-# Windows binary with the content type `application/x-exe` and `jsign_replace`, which replaces an existing signature.
+# content type `application/x-mac-app-bin`, the hardened runtime and `--force`. `signWindowsBinaries` signs a Windows
+# binary without a valid signature with the content type `application/x-exe` and `jsign_replace`, which replaces an
+# invalid signature.
 _MAC_CONTENT_TYPE = "application/x-mac-app-bin"
 _MAC_EXTENSIONS = [
     ("mac_codesign_options", "runtime"),
@@ -44,6 +48,11 @@ _WINDOWS_CONTENT_TYPE = "application/x-exe"
 _WINDOWS_EXTENSIONS = [
     ("jsign_replace", "true"),
 ]
+
+# The native library whose tree of each platform holds the files of every platform, `ALL_PLATFORMS_LIB` of the `jarpack`
+# crate: the profiler copies the agent of a remote target to that machine. So its Linux tree holds macOS and Windows
+# files to sign.
+_ALL_PLATFORMS_NATIVE_LIB = "async-profiler"
 
 _FLAG = "//platform/build-scripts/bazel-rules:native_files_signing"
 
@@ -129,28 +138,37 @@ _UNCACHED_EXECUTION_REQUIREMENTS = {
     "no-remote-exec": "1",
 }
 
-def native_files_signing_for(ctx, platform):
-    """The signing of the native files of `platform`, or `None` when the build signs none.
+def native_files_signing_for(ctx, platform, native_lib):
+    """The signing of the native files of `native_lib` for `platform`, or `None` when the build signs none.
 
     Args:
         ctx: the context of a rule with `NATIVE_FILES_SIGNING_ATTRS`.
-        platform: a `HOST_PLATFORMS` token or `all`. A Linux platform signs nothing.
+        platform: a `HOST_PLATFORMS` token or `all`. A Linux platform signs nothing, except for async-profiler, whose
+            Linux tree holds the files of every platform.
+        native_lib: the Maven artifact name of the native library, for example `jna`.
 
     Returns:
         The `NativeFilesSigningInfo` of the flag, or `None`.
     """
     signing = ctx.attr._native_files_signing[NativeFilesSigningInfo]
-    if not signing.client or platform.startswith("linux_"):
+    if not signing.client or (platform.startswith("linux_") and native_lib != _ALL_PLATFORMS_NATIVE_LIB):
         return None
     if not signing.credentials:
         fail("--@community%s names a signing client, so --@community%s_credentials must name the credentials file" % (_FLAG, _FLAG))
     return signing
 
-def add_signing_arguments(args, signing):
-    """Adds the three signing options of the native files tool to `args`."""
+def add_signing_arguments(args, signing, signed_files):
+    """Adds the four signing options of the native files tool to `args`.
+
+    Args:
+        args: the arguments of the signing action.
+        signing: the `NativeFilesSigningInfo` of the signing.
+        signed_files: the declared output that lists the files that the action signs.
+    """
     args.add(signing.client, format = "--sign-client=%s")
     args.add(signing.options, format = "--sign-options=%s")
     args.add(signing.credentials, format = "--sign-credentials=%s")
+    args.add(signed_files, format = "--signed-files=%s")
 
 def check_native_files_signatures(ctx, signing, name, signed, tool, tool_inputs):
     """Declares the check of the signed trees or archives `signed` and returns its stamp, a validation output.
@@ -159,7 +177,8 @@ def check_native_files_signatures(ctx, signing, name, signed, tool, tool_inputs)
         ctx: the rule context.
         signing: the `NativeFilesSigningInfo` of the signing.
         name: the name of the stamp file.
-        signed: the signed trees and archives.
+        signed: a list of `struct(output, signed_files)`: each signed tree or archive with the list of the files that its
+            action signed.
         tool: the native files tool, an executable.
         tool_inputs: the tool inputs of `dist_tool_inputs`.
 
@@ -170,10 +189,12 @@ def check_native_files_signatures(ctx, signing, name, signed, tool, tool_inputs)
     args = ctx.actions.args()
     args.add(stamp, format = "--check-signatures=%s")
     args.add(signing.options, format = "--sign-options=%s")
-    args.add_all(signed, format_each = "--signed=%s", expand_directories = False)
+    for entry in signed:
+        args.add_all([entry.output], format_each = "--signed=%s", expand_directories = False)
+        args.add(entry.signed_files, format = "--signed-files=%s")
     ctx.actions.run(
         mnemonic = "CheckNativeFilesSignatures",
-        inputs = depset(signed + [signing.options]),
+        inputs = depset([entry.output for entry in signed] + [entry.signed_files for entry in signed] + [signing.options]),
         outputs = [stamp],
         executable = tool,
         tools = tool_inputs,
@@ -187,7 +208,7 @@ def check_native_files_signatures(ctx, signing, name, signed, tool, tool_inputs)
 _PROBE_PLATFORMS = ["darwin_aarch64", "windows_x64"]
 
 def _native_files_signing_probe_impl(ctx):
-    signing = native_files_signing_for(ctx, _PROBE_PLATFORMS[0])
+    signing = native_files_signing_for(ctx, _PROBE_PLATFORMS[0], ctx.attr.native_lib)
     if not signing:
         return [DefaultInfo(files = depset())]
     jar = select_library_jar(ctx.attr.jar_name, library_jars(ctx.attr.library), ctx.attr.library.label, attr = "jar_name")
@@ -196,23 +217,24 @@ def _native_files_signing_probe_impl(ctx):
     archives = []
     for platform in _PROBE_PLATFORMS:
         archive = ctx.actions.declare_file("%s.%s.tar" % (ctx.label.name, platform))
+        signed_files = ctx.actions.declare_file("%s.%s.signed_files.txt" % (ctx.label.name, platform))
         args = ctx.actions.args()
         args.add(jar, format = "--library=%s")
         args.add(ctx.attr.native_lib, format = "--native-lib=%s")
         args.add(platform, format = "--platform=%s")
         args.add(archive, format = "--archive=%s")
-        add_signing_arguments(args, signing)
+        add_signing_arguments(args, signing, signed_files)
         ctx.actions.run(
             mnemonic = "SignNativeFilesProbe",
             inputs = depset([jar], transitive = [signing.inputs]),
-            outputs = [archive],
+            outputs = [archive, signed_files],
             executable = tool,
             tools = tools,
             execution_requirements = SIGN_NATIVE_FILES_EXECUTION_REQUIREMENTS | _UNCACHED_EXECUTION_REQUIREMENTS,
             arguments = [args],
             progress_message = "Signing the %s probe files of %%{label}" % platform,
         )
-        archives.append(archive)
+        archives.append(struct(output = archive, signed_files = signed_files))
     return [DefaultInfo(files = depset([check_native_files_signatures(ctx, signing, ctx.label.name + ".signatures", archives, tool, tools)]))]
 
 native_files_signing_probe = rule(

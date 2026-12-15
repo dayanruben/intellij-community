@@ -30,7 +30,10 @@ public final class RunAnythingRecentProjectProvider extends RunAnythingAnActionP
   @Override
   public @NotNull RunAnythingItem getMainListItem(@NotNull DataContext dataContext, @NotNull AnAction value) {
     if (value instanceof ReopenProjectAction o) {
-      return new RecentProjectElement(o, getCommand(value), value.getTemplatePresentation().getIcon());
+      Icon icon = value.getTemplatePresentation().getIcon();
+      // a project with no path to display gets an item with no description, see ReopenProjectAction#getProjectPathToDisplay
+      return o.getProjectPathToDisplay() == null ? new RunAnythingItemBase(getCommand(value), icon)
+                                                 : new RecentProjectElement(o, getCommand(value), icon);
     }
     return super.getMainListItem(dataContext, value);
   }

@@ -6,10 +6,14 @@ import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.debug
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.roots.ex.ProjectRootManagerEx
+import com.intellij.openapi.vfs.StandardFileSystems
+import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.openapi.vfs.newvfs.NewVirtualFile
 import com.intellij.openapi.vfs.newvfs.RefreshQueue
 import com.intellij.openapi.vfs.newvfs.monitoring.VfsUsageCollector
 import com.intellij.platform.ide.productMode.IdeProductMode
 import com.intellij.util.AwaitCancellationAndInvoke
+import com.intellij.util.StartupUiGate
 import com.intellij.util.application
 import com.intellij.util.awaitCancellationAndInvoke
 import kotlinx.coroutines.CompletableDeferred
@@ -60,7 +64,7 @@ class InitialVfsRefreshService(private val project: Project, private val corouti
       @OptIn(AwaitCancellationAndInvoke::class)
       try {
         logger.info("$projectId: marking roots for initial VFS refresh")
-        val roots = ProjectRootManagerEx.getInstanceEx(project).markRootsForRefresh()
+        val roots = markRootsForRefresh()
         logger.info("$projectId: starting initial VFS refresh of ${roots.size} roots")
         val t = System.nanoTime()
         RefreshQueue.getInstance().refresh(/*async: */true, roots)
@@ -91,7 +95,7 @@ class InitialVfsRefreshService(private val project: Project, private val corouti
     @OptIn(AwaitCancellationAndInvoke::class)
     try {
       logger.info("$projectId: marking roots for initial VFS refresh")
-      val roots = ProjectRootManagerEx.getInstanceEx(project).markRootsForRefresh()
+      val roots = markRootsForRefresh()
       logger.info("$projectId: starting initial VFS refresh of ${roots.size} roots")
       val session = RefreshQueue.getInstance().createSession(false, true, null)
       coroutineScope.awaitCancellationAndInvoke { session.cancel() }
@@ -107,11 +111,27 @@ class InitialVfsRefreshService(private val project: Project, private val corouti
     }
   }
 
-  fun isInitialVfsRefreshFinished(): Boolean = job.isCompleted
+  private fun markRootsForRefresh(): List<VirtualFile> {
+    val roots = ProjectRootManagerEx.getInstanceEx(project).markRootsForRefresh()
+    if (roots.isNotEmpty()) {
+      return roots
+    }
+    // a project can have no module roots yet (IJPL-265100); refresh the project directory instead
+    val baseDir = project.basePath?.let(StandardFileSystems.local()::findFileByPath) ?: return roots
+    (baseDir as? NewVirtualFile)?.markDirtyRecursively()
+    return listOf(baseDir)
+  }
+
+  // A light process never runs the indexing scan that completes this refresh. It counts the refresh as finished
+  // once the startup UI gate has opened.
+  fun isInitialVfsRefreshFinished(): Boolean =
+    if (IdeProductMode.isLight) StartupUiGate.isReady else job.isCompleted
 
   suspend fun awaitInitialVfsRefreshFinished() {
-    // A light process never runs the indexing scan that completes this refresh, so waiting for it would hang forever.
-    if (IdeProductMode.isLight) return
+    if (IdeProductMode.isLight) {
+      StartupUiGate.awaitEditorsShown()
+      return
+    }
     job.await()
   }
 

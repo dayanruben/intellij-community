@@ -95,8 +95,6 @@ struct Options {
     /// The Windows launchers to write: the kind, the template of the launcher archive and the output file. The icon of the
     /// launchers is the Windows icon of the home, `bin/<base>.ico`, which the home icons name.
     windows_launchers: Vec<(windows::LauncherKind, PathBuf, PathBuf)>,
-    /// `resource.h` of the native launcher, which names the icon resource. It goes with the launchers.
-    windows_resource_header: Option<PathBuf>,
     /// The Windows launchers of the embedded frontend, which the host home holds beside its own.
     frontend_launchers: Option<FrontendLaunchers>,
     /// The base file name of the embedded frontend, from the plan of the frontend. The Linux home then holds the launcher
@@ -155,6 +153,8 @@ struct ThirdPartyLibraries {
     table: PathBuf,
     /// The `.iml` files and the project library files that declare the libraries that the table names in place of a version.
     declarations: Vec<PathBuf>,
+    /// The license entries of the prepared layout asset sources that the tool adds to the table.
+    license_entries: Vec<PathBuf>,
     html_out: PathBuf,
     json_out: PathBuf,
 }
@@ -184,9 +184,9 @@ fn run(args: impl IntoIterator<Item = OsString>, errors: &mut dyn Write) -> u8 {
 /// Reads the options. Every option but `--frontend-vmoptions-out`, `--host-application-info`,
 /// `--core-classpath-jar-names`, `--replacement`, `--mac-bundle-template`, `--mac-bundle-out`, `--git-revision`,
 /// `--plugin-repository-artifacts-url`, `--runtime-module-repository`, `--builtin-modules`, the two `--broken-plugins`
-/// options, the three `--third-party-libraries` options and `--library-declaration` is required, and the first missing one fails in
-/// this order. A request can state `--replacement`, `--mac-bundle-template` and `--library-declaration` more than once. A
-/// replacement is `KEY=VALUE`.
+/// options, the three `--third-party-libraries` options, `--library-declaration` and `--license-entries` is required, and the
+/// first missing one fails in this order. A request can state `--replacement`, `--mac-bundle-template`,
+/// `--library-declaration` and `--license-entries` more than once. A replacement is `KEY=VALUE`.
 fn parse_options(args: impl IntoIterator<Item = OsString>) -> anyhow::Result<Options> {
     let mut options = cli::parse(args)?;
     let model = options.require("--model")?.into();
@@ -236,6 +236,7 @@ fn parse_options(args: impl IntoIterator<Item = OsString>) -> anyhow::Result<Opt
     let plugin_repository_artifacts_url = options.take("--plugin-repository-artifacts-url")?;
     let runtime_module_repository = options.flag("--runtime-module-repository")?;
     let declarations: Vec<PathBuf> = options.take_all("--library-declaration")?.into_iter().map(PathBuf::from).collect();
+    let license_entries: Vec<PathBuf> = options.take_all("--license-entries")?.into_iter().map(PathBuf::from).collect();
     let third_party_libraries = match (
         options.take("--third-party-libraries")?,
         options.take("--third-party-libraries-html-out")?,
@@ -245,18 +246,18 @@ fn parse_options(args: impl IntoIterator<Item = OsString>) -> anyhow::Result<Opt
             Some(ThirdPartyLibraries {
                 table: table.into(),
                 declarations,
+                license_entries,
                 html_out: html_out.into(),
                 json_out: json_out.into(),
             })
         }
-        (None, None, None) if declarations.is_empty() => None,
-        (None, None, None) => anyhow::bail!("--library-declaration needs --third-party-libraries"),
+        (None, None, None) if declarations.is_empty() && license_entries.is_empty() => None,
+        (None, None, None) => anyhow::bail!("--library-declaration and --license-entries need --third-party-libraries"),
         _ => anyhow::bail!(
             "--third-party-libraries, --third-party-libraries-html-out and --third-party-libraries-json-out go together and must not be empty"
         ),
     };
     let windows_launchers = take_launchers(&mut options, "windows-")?;
-    let windows_resource_header = take_path(&mut options, "--windows-resource-header")?;
     let frontend_launcher_list = take_launchers(&mut options, "frontend-windows-")?;
     let frontend_application_info = take_path(&mut options, "--frontend-application-info")?;
     let frontend_replacements = Replacement::parse_all(&options.take_all("--frontend-replacement")?)?;
@@ -293,9 +294,6 @@ fn parse_options(args: impl IntoIterator<Item = OsString>) -> anyhow::Result<Opt
              --frontend-windows-eap-icon go together"
         ),
     };
-    if (windows_launchers.is_empty() && frontend_launchers.is_none()) != windows_resource_header.is_none() {
-        anyhow::bail!("--windows-resource-header goes with a Windows launcher");
-    }
     if home_files_out.is_none() && !(home_files.is_empty() && templates.is_empty() && home_icons.is_empty() && home_eap_icons.is_empty()) {
         anyhow::bail!("--home-file, --template, --home-icon and --home-eap-icon need --home-files-out");
     }
@@ -352,7 +350,6 @@ fn parse_options(args: impl IntoIterator<Item = OsString>) -> anyhow::Result<Opt
         runtime_module_repository,
         third_party_libraries,
         windows_launchers,
-        windows_resource_header,
         frontend_launchers,
         frontend_base_file_name,
         builtin_modules,
@@ -505,8 +502,13 @@ fn render_to_files(options: &Options) -> anyhow::Result<()> {
                 .iter()
                 .map(|file| Ok((file.clone(), read_text(file)?)))
                 .collect::<anyhow::Result<Vec<_>>>()?;
-            let licenses =
-                licenses::render(&read_text(&libraries.table)?, &declarations).with_context(|| libraries.table.display().to_string())?;
+            let license_entries = libraries
+                .license_entries
+                .iter()
+                .map(|file| Ok((file.clone(), read_text(file)?)))
+                .collect::<anyhow::Result<Vec<_>>>()?;
+            let licenses = licenses::render(&read_text(&libraries.table)?, &declarations, &license_entries)
+                .with_context(|| libraries.table.display().to_string())?;
             Some((libraries, licenses))
         }
         None => None,
@@ -564,15 +566,6 @@ fn render_to_files(options: &Options) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The identifier of the launcher icon, `IDI_WINLAUNCHER` of the resource header.
-fn launcher_icon_id(options: &Options) -> anyhow::Result<u32> {
-    let header = options
-        .windows_resource_header
-        .as_deref()
-        .expect("the parser pairs the header with a launcher");
-    windows::icon_id(&read_text(header)?).with_context(|| header.display().to_string())
-}
-
 /// Patches each of `launchers` for `product` with the icon `icon`, and writes it.
 fn patch_windows_launchers(
     launchers: &[(windows::LauncherKind, PathBuf, PathBuf)],
@@ -617,7 +610,7 @@ fn write_frontend_launchers(options: &Options, frontend: &FrontendLaunchers, bui
         build_number,
         build_date_seconds: options.build_date_seconds,
     };
-    patch_windows_launchers(&frontend.launchers, &product, Some((&icon, launcher_icon_id(options)?)))
+    patch_windows_launchers(&frontend.launchers, &product, Some((&icon, windows::ICON_ID)))
 }
 
 /// Writes each Windows launcher of `options` for `product`.
@@ -629,7 +622,6 @@ fn write_windows_launchers(options: &Options, product: &windows::LauncherProduct
     if options.windows_launchers.is_empty() {
         return Ok(());
     }
-    let icon_id = launcher_icon_id(options)?;
     let icon_path = format!("bin/{}.ico", model.base_file_name);
     let icons = if product.application_info.is_eap {
         &options.home_eap_icons
@@ -641,7 +633,11 @@ fn write_windows_launchers(options: &Options, product: &windows::LauncherProduct
         None if model.language_server => None,
         None => anyhow::bail!("the Windows launchers need the home icon {icon_path}, which the home icons do not name"),
     };
-    patch_windows_launchers(&options.windows_launchers, product, icon.as_deref().map(|icon| (icon, icon_id)))
+    patch_windows_launchers(
+        &options.windows_launchers,
+        product,
+        icon.as_deref().map(|icon| (icon, windows::ICON_ID)),
+    )
 }
 
 /// Renders the scripts, the readme and the template files of the home, picks each icon by the EAP flag, checks that they

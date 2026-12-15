@@ -8,6 +8,7 @@ import com.intellij.openapi.editor.colors.EditorColorsScheme;
 import com.intellij.openapi.editor.colors.TextAttributesKey;
 import com.intellij.openapi.editor.ex.EditorEx;
 import com.intellij.openapi.editor.ex.util.LexerEditorHighlighter;
+import com.intellij.openapi.editor.markup.FontSizeEm;
 import com.intellij.openapi.editor.markup.HighlighterLayer;
 import com.intellij.openapi.editor.markup.TextAttributes;
 import com.intellij.openapi.fileTypes.PlainTextSyntaxHighlighterFactory;
@@ -89,6 +90,24 @@ public class ImmediatePainterTest extends ImmediatePainterTestCase {
     myFixture.runTest(() -> {
       init("a");
       setLetterSpacing(0.2f);
+      assertNotRenderedImmediately(1, 'b');
+    });
+  }
+
+  @Test
+  public void testFontSizeOfOneEmKeepsImmediatePainting() {
+    myFixture.runTest(() -> {
+      init("a");
+      addRangeHighlighter(0, 1, HighlighterLayer.ERROR, fontSizeEm(1f)).setGreedyToRight(true);
+      assertRenderedCorrectly(1, 'b');
+    });
+  }
+
+  @Test
+  public void testLargerFontSizeTurnsImmediatePaintingOff() {
+    myFixture.runTest(() -> {
+      init("a");
+      addRangeHighlighter(0, 1, HighlighterLayer.ERROR, fontSizeEm(2f)).setGreedyToRight(true);
       assertNotRenderedImmediately(1, 'b');
     });
   }
@@ -301,6 +320,12 @@ public class ImmediatePainterTest extends ImmediatePainterTestCase {
   /**
    * Sets a plain text highlighter that gives every token the background {@code color}.
    */
+  private static TextAttributes fontSizeEm(float value) {
+    TextAttributes attributes = new TextAttributes();
+    attributes.setFontSizeEm(FontSizeEm.of(value));
+    return attributes;
+  }
+
   private void setSyntaxBackground(Color color) {
     EditorEx editor = (EditorEx)myFixture.getEditor();
     EditorColorsScheme scheme = editor.getColorsScheme();
@@ -312,7 +337,7 @@ public class ImmediatePainterTest extends ImmediatePainterTestCase {
       }
 
       @Override
-      public TextAttributesKey @NotNull [] getTokenHighlights(IElementType tokenType) {
+      public TextAttributesKey @NotNull [] getTokenHighlights(@NotNull IElementType tokenType) {
         return new TextAttributesKey[]{SYNTAX_BACKGROUND};
       }
     };
@@ -433,13 +458,4 @@ public class ImmediatePainterTest extends ImmediatePainterTestCase {
       assertBufferedLikeDirect(document.getLineEndOffset(line), 'x', scale);
     }
   }
-
-  // TODO Can IDEA really disable syntax highlighting?
-  //public void testDisabledSyntaxHighlighting() throws Exception {
-  //  init("1", TestFileType.JS);
-  //  HighlightingSettingsPerFile settings = (HighlightingSettingsPerFile)HighlightingLevelManager.getInstance(myFixture.getProject());
-  //  settings.setHighlightingSettingForRoot(myFixture.getFile(), FileHighlightingSetting.NONE);
-  //  assertTypedCorrectly(1, '+');
-  //}
-
 }

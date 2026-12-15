@@ -1,3 +1,4 @@
+load("@bazel_skylib//rules:common_settings.bzl", "bool_flag")
 load("@community//build:jps_module.bzl", "jps_module")
 load("@rules_jvm//:jvm.bzl", "jvm_library")
 load("//build:compiler-options.bzl", "create_kotlinc_options")
@@ -181,6 +182,14 @@ dist_complex_plugin(
     artifact_inputs = {
         "//python/pluginCore:community-plugin.jar": "intellij.python.community.plugin",
     },
+    conditional_assets = {
+        "pyrefly/license": "//python/pluginCore:pyrefly_bundled",
+        "{platform:destination}": "//python/pluginCore:pyrefly_bundled",
+    },
+    conditional_inputs = {
+        "layout-source:resource-generator:2:0": "//python/pluginCore:pyrefly_bundled",
+        "layout-source:platform-resource-generator:0:0": "//python/pluginCore:pyrefly_bundled",
+    },
     descriptor = "//python/pluginCore:intellij.python.community.plugin_dev_descriptor",
     directory_name = "python-ce",
     execution_version = 2,
@@ -302,11 +311,32 @@ dist_complex_plugin(
         "{platform:destination}": [],
     },
     remainder_trees = [
+        "helpers/pydev/pydevd_attach_to_process",
+        "helpers/debugpy/_vendored/pydevd/pydevd_attach_to_process",
         "helpers",
         "bundledPyiStubs",
         "pyrefly/license",
     ],
     resource_inputs = {
+        "@python_attach_to_process_extracted//:pydev/attach_amd64.dll": "layout-source:resource-generator:3:0",
+        "@python_attach_to_process_extracted//:pydev/attach_x86.dll": "layout-source:resource-generator:3:1",
+        "@python_attach_to_process_extracted//:pydev/inject_dll_amd64.exe": "layout-source:resource-generator:3:2",
+        "@python_attach_to_process_extracted//:pydev/inject_dll_x86.exe": "layout-source:resource-generator:3:3",
+        "@python_attach_to_process_extracted//:pydev/run_code_on_dllmain_amd64.dll": "layout-source:resource-generator:3:4",
+        "@python_attach_to_process_extracted//:pydev/run_code_on_dllmain_x86.dll": "layout-source:resource-generator:3:5",
+        "@python_attach_to_process_extracted//:pydev/attach.dylib": "layout-source:resource-generator:3:6",
+        "@python_attach_to_process_extracted//:pydev/attach_linux_amd64.so": "layout-source:resource-generator:3:7",
+        "@python_attach_to_process_extracted//:pydev/attach_linux_aarch64.so": "layout-source:resource-generator:3:8",
+        "@python_attach_to_process_extracted//:pydev/attach_linux_x86.so": "layout-source:resource-generator:3:9",
+        "@python_attach_to_process_extracted//:debugpy/attach_amd64.dll": "layout-source:resource-generator:4:0",
+        "@python_attach_to_process_extracted//:debugpy/attach_x86.dll": "layout-source:resource-generator:4:1",
+        "@python_attach_to_process_extracted//:debugpy/inject_dll_amd64.exe": "layout-source:resource-generator:4:2",
+        "@python_attach_to_process_extracted//:debugpy/inject_dll_x86.exe": "layout-source:resource-generator:4:3",
+        "@python_attach_to_process_extracted//:debugpy/run_code_on_dllmain_amd64.dll": "layout-source:resource-generator:4:4",
+        "@python_attach_to_process_extracted//:debugpy/run_code_on_dllmain_x86.dll": "layout-source:resource-generator:4:5",
+        "@python_attach_to_process_extracted//:debugpy/attach.dylib": "layout-source:resource-generator:4:6",
+        "@python_attach_to_process_extracted//:debugpy/attach_linux_amd64.so": "layout-source:resource-generator:4:7",
+        "@python_attach_to_process_extracted//:debugpy/attach_linux_aarch64.so": "layout-source:resource-generator:4:8",
         "@pyrefly_windows_x64_extracted//:Windows-X86_64/pyrefly.exe": "layout-source:platform-resource-generator:0:0",
     },
     source_tree_prefixes = {
@@ -325,6 +355,14 @@ dist_complex_plugin(
 dist_complex_plugin(
     artifact_inputs = {
         "//python/pluginCore:community-plugin.jar": "intellij.python.community.plugin",
+    },
+    conditional_assets = {
+        "pyrefly/license": "//python/pluginCore:pyrefly_bundled",
+        "{platform:destination}": "//python/pluginCore:pyrefly_bundled",
+    },
+    conditional_inputs = {
+        "layout-source:resource-generator:2:0": "//python/pluginCore:pyrefly_bundled",
+        "layout-source:platform-resource-generator:0:0": "//python/pluginCore:pyrefly_bundled",
     },
     descriptor = "//python/pluginCore:intellij.python.community.plugin_dev_descriptor",
     directory_name = "python-ce",
@@ -447,11 +485,32 @@ dist_complex_plugin(
         "{platform:destination}": [],
     },
     remainder_trees = [
+        "helpers/pydev/pydevd_attach_to_process",
+        "helpers/debugpy/_vendored/pydevd/pydevd_attach_to_process",
         "helpers",
         "bundledPyiStubs",
         "pyrefly/license",
     ],
     resource_inputs = {
+        "@python_attach_to_process_extracted//:pydev/attach_amd64.dll": "layout-source:resource-generator:3:0",
+        "@python_attach_to_process_extracted//:pydev/attach_x86.dll": "layout-source:resource-generator:3:1",
+        "@python_attach_to_process_extracted//:pydev/inject_dll_amd64.exe": "layout-source:resource-generator:3:2",
+        "@python_attach_to_process_extracted//:pydev/inject_dll_x86.exe": "layout-source:resource-generator:3:3",
+        "@python_attach_to_process_extracted//:pydev/run_code_on_dllmain_amd64.dll": "layout-source:resource-generator:3:4",
+        "@python_attach_to_process_extracted//:pydev/run_code_on_dllmain_x86.dll": "layout-source:resource-generator:3:5",
+        "@python_attach_to_process_extracted//:pydev/attach.dylib": "layout-source:resource-generator:3:6",
+        "@python_attach_to_process_extracted//:pydev/attach_linux_amd64.so": "layout-source:resource-generator:3:7",
+        "@python_attach_to_process_extracted//:pydev/attach_linux_aarch64.so": "layout-source:resource-generator:3:8",
+        "@python_attach_to_process_extracted//:pydev/attach_linux_x86.so": "layout-source:resource-generator:3:9",
+        "@python_attach_to_process_extracted//:debugpy/attach_amd64.dll": "layout-source:resource-generator:4:0",
+        "@python_attach_to_process_extracted//:debugpy/attach_x86.dll": "layout-source:resource-generator:4:1",
+        "@python_attach_to_process_extracted//:debugpy/inject_dll_amd64.exe": "layout-source:resource-generator:4:2",
+        "@python_attach_to_process_extracted//:debugpy/inject_dll_x86.exe": "layout-source:resource-generator:4:3",
+        "@python_attach_to_process_extracted//:debugpy/run_code_on_dllmain_amd64.dll": "layout-source:resource-generator:4:4",
+        "@python_attach_to_process_extracted//:debugpy/run_code_on_dllmain_x86.dll": "layout-source:resource-generator:4:5",
+        "@python_attach_to_process_extracted//:debugpy/attach.dylib": "layout-source:resource-generator:4:6",
+        "@python_attach_to_process_extracted//:debugpy/attach_linux_amd64.so": "layout-source:resource-generator:4:7",
+        "@python_attach_to_process_extracted//:debugpy/attach_linux_aarch64.so": "layout-source:resource-generator:4:8",
         "@pyrefly_windows_aarch64_extracted//:Windows-AArch64/pyrefly.exe": "layout-source:platform-resource-generator:0:0",
     },
     source_tree_prefixes = {
@@ -471,8 +530,33 @@ dist_complex_plugin(
     artifact_inputs = {
         "//python/pluginCore:community-plugin.jar": "intellij.python.community.plugin",
     },
+    conditional_assets = {
+        "pyrefly/license": "//python/pluginCore:pyrefly_bundled",
+        "{platform:destination}": "//python/pluginCore:pyrefly_bundled",
+    },
+    conditional_inputs = {
+        "layout-source:resource-generator:2:0": "//python/pluginCore:pyrefly_bundled",
+        "layout-source:platform-resource-generator:0:0": "//python/pluginCore:pyrefly_bundled",
+    },
     descriptor = "//python/pluginCore:intellij.python.community.plugin_dev_descriptor",
     directory_name = "python-ce",
+    executables = {
+        "darwin_x64": [
+            "helpers/coveragepy_old/coverage/tracer.cpython-310-x86_64-linux-gnu.so",
+            "helpers/debugpy/_vendored/pydevd/pydevd_attach_to_process/linux_and_mac/compile_linux.sh",
+            "helpers/debugpy/_vendored/pydevd/pydevd_attach_to_process/linux_and_mac/compile_mac.sh",
+            "helpers/debugpy/_vendored/pydevd/pydevd_attach_to_process/linux_and_mac/compile_manylinux.cmd",
+            "helpers/debugpy/update_debugpy.sh",
+            "helpers/pockets/autolog.py",
+            "helpers/py3only/docutils/utils/math/math2html.py",
+            "helpers/py3only/docutils/utils/smartquotes.py",
+            "helpers/py3only/docutils/writers/odf_odt/prepstyles.py",
+            "helpers/pycodestyle-2.10.0.py",
+            "helpers/pydev/_pydevd_bundle/*darwin*.so",
+            "helpers/pydev/_pydevd_frame_eval/*darwin*.so",
+            "helpers/pydev/pydevd_attach_to_process/linux_and_mac/compile_*.sh",
+        ],
+    },
     execution_version = 2,
     independent_artifacts = [
         "//python/common:common_content_module_jar",
@@ -592,11 +676,32 @@ dist_complex_plugin(
         "{platform:destination}": [],
     },
     remainder_trees = [
+        "helpers/pydev/pydevd_attach_to_process",
+        "helpers/debugpy/_vendored/pydevd/pydevd_attach_to_process",
         "helpers",
         "bundledPyiStubs",
         "pyrefly/license",
     ],
     resource_inputs = {
+        "@python_attach_to_process_extracted//:pydev/attach_amd64.dll": "layout-source:resource-generator:3:0",
+        "@python_attach_to_process_extracted//:pydev/attach_x86.dll": "layout-source:resource-generator:3:1",
+        "@python_attach_to_process_extracted//:pydev/inject_dll_amd64.exe": "layout-source:resource-generator:3:2",
+        "@python_attach_to_process_extracted//:pydev/inject_dll_x86.exe": "layout-source:resource-generator:3:3",
+        "@python_attach_to_process_extracted//:pydev/run_code_on_dllmain_amd64.dll": "layout-source:resource-generator:3:4",
+        "@python_attach_to_process_extracted//:pydev/run_code_on_dllmain_x86.dll": "layout-source:resource-generator:3:5",
+        "@python_attach_to_process_extracted//:pydev/attach.dylib": "layout-source:resource-generator:3:6",
+        "@python_attach_to_process_extracted//:pydev/attach_linux_amd64.so": "layout-source:resource-generator:3:7",
+        "@python_attach_to_process_extracted//:pydev/attach_linux_aarch64.so": "layout-source:resource-generator:3:8",
+        "@python_attach_to_process_extracted//:pydev/attach_linux_x86.so": "layout-source:resource-generator:3:9",
+        "@python_attach_to_process_extracted//:debugpy/attach_amd64.dll": "layout-source:resource-generator:4:0",
+        "@python_attach_to_process_extracted//:debugpy/attach_x86.dll": "layout-source:resource-generator:4:1",
+        "@python_attach_to_process_extracted//:debugpy/inject_dll_amd64.exe": "layout-source:resource-generator:4:2",
+        "@python_attach_to_process_extracted//:debugpy/inject_dll_x86.exe": "layout-source:resource-generator:4:3",
+        "@python_attach_to_process_extracted//:debugpy/run_code_on_dllmain_amd64.dll": "layout-source:resource-generator:4:4",
+        "@python_attach_to_process_extracted//:debugpy/run_code_on_dllmain_x86.dll": "layout-source:resource-generator:4:5",
+        "@python_attach_to_process_extracted//:debugpy/attach.dylib": "layout-source:resource-generator:4:6",
+        "@python_attach_to_process_extracted//:debugpy/attach_linux_amd64.so": "layout-source:resource-generator:4:7",
+        "@python_attach_to_process_extracted//:debugpy/attach_linux_aarch64.so": "layout-source:resource-generator:4:8",
         "@pyrefly_darwin_x64_extracted//:macOS-X86_64/pyrefly": "layout-source:platform-resource-generator:0:0",
     },
     source_tree_prefixes = {
@@ -616,8 +721,33 @@ dist_complex_plugin(
     artifact_inputs = {
         "//python/pluginCore:community-plugin.jar": "intellij.python.community.plugin",
     },
+    conditional_assets = {
+        "pyrefly/license": "//python/pluginCore:pyrefly_bundled",
+        "{platform:destination}": "//python/pluginCore:pyrefly_bundled",
+    },
+    conditional_inputs = {
+        "layout-source:resource-generator:2:0": "//python/pluginCore:pyrefly_bundled",
+        "layout-source:platform-resource-generator:0:0": "//python/pluginCore:pyrefly_bundled",
+    },
     descriptor = "//python/pluginCore:intellij.python.community.plugin_dev_descriptor",
     directory_name = "python-ce",
+    executables = {
+        "darwin_aarch64": [
+            "helpers/coveragepy_old/coverage/tracer.cpython-310-x86_64-linux-gnu.so",
+            "helpers/debugpy/_vendored/pydevd/pydevd_attach_to_process/linux_and_mac/compile_linux.sh",
+            "helpers/debugpy/_vendored/pydevd/pydevd_attach_to_process/linux_and_mac/compile_mac.sh",
+            "helpers/debugpy/_vendored/pydevd/pydevd_attach_to_process/linux_and_mac/compile_manylinux.cmd",
+            "helpers/debugpy/update_debugpy.sh",
+            "helpers/pockets/autolog.py",
+            "helpers/py3only/docutils/utils/math/math2html.py",
+            "helpers/py3only/docutils/utils/smartquotes.py",
+            "helpers/py3only/docutils/writers/odf_odt/prepstyles.py",
+            "helpers/pycodestyle-2.10.0.py",
+            "helpers/pydev/_pydevd_bundle/*darwin*.so",
+            "helpers/pydev/_pydevd_frame_eval/*darwin*.so",
+            "helpers/pydev/pydevd_attach_to_process/linux_and_mac/compile_*.sh",
+        ],
+    },
     execution_version = 2,
     independent_artifacts = [
         "//python/common:common_content_module_jar",
@@ -737,11 +867,32 @@ dist_complex_plugin(
         "{platform:destination}": [],
     },
     remainder_trees = [
+        "helpers/pydev/pydevd_attach_to_process",
+        "helpers/debugpy/_vendored/pydevd/pydevd_attach_to_process",
         "helpers",
         "bundledPyiStubs",
         "pyrefly/license",
     ],
     resource_inputs = {
+        "@python_attach_to_process_extracted//:pydev/attach_amd64.dll": "layout-source:resource-generator:3:0",
+        "@python_attach_to_process_extracted//:pydev/attach_x86.dll": "layout-source:resource-generator:3:1",
+        "@python_attach_to_process_extracted//:pydev/inject_dll_amd64.exe": "layout-source:resource-generator:3:2",
+        "@python_attach_to_process_extracted//:pydev/inject_dll_x86.exe": "layout-source:resource-generator:3:3",
+        "@python_attach_to_process_extracted//:pydev/run_code_on_dllmain_amd64.dll": "layout-source:resource-generator:3:4",
+        "@python_attach_to_process_extracted//:pydev/run_code_on_dllmain_x86.dll": "layout-source:resource-generator:3:5",
+        "@python_attach_to_process_extracted//:pydev/attach.dylib": "layout-source:resource-generator:3:6",
+        "@python_attach_to_process_extracted//:pydev/attach_linux_amd64.so": "layout-source:resource-generator:3:7",
+        "@python_attach_to_process_extracted//:pydev/attach_linux_aarch64.so": "layout-source:resource-generator:3:8",
+        "@python_attach_to_process_extracted//:pydev/attach_linux_x86.so": "layout-source:resource-generator:3:9",
+        "@python_attach_to_process_extracted//:debugpy/attach_amd64.dll": "layout-source:resource-generator:4:0",
+        "@python_attach_to_process_extracted//:debugpy/attach_x86.dll": "layout-source:resource-generator:4:1",
+        "@python_attach_to_process_extracted//:debugpy/inject_dll_amd64.exe": "layout-source:resource-generator:4:2",
+        "@python_attach_to_process_extracted//:debugpy/inject_dll_x86.exe": "layout-source:resource-generator:4:3",
+        "@python_attach_to_process_extracted//:debugpy/run_code_on_dllmain_amd64.dll": "layout-source:resource-generator:4:4",
+        "@python_attach_to_process_extracted//:debugpy/run_code_on_dllmain_x86.dll": "layout-source:resource-generator:4:5",
+        "@python_attach_to_process_extracted//:debugpy/attach.dylib": "layout-source:resource-generator:4:6",
+        "@python_attach_to_process_extracted//:debugpy/attach_linux_amd64.so": "layout-source:resource-generator:4:7",
+        "@python_attach_to_process_extracted//:debugpy/attach_linux_aarch64.so": "layout-source:resource-generator:4:8",
         "@pyrefly_darwin_aarch64_extracted//:macOS-AArch64/pyrefly": "layout-source:platform-resource-generator:0:0",
     },
     source_tree_prefixes = {
@@ -761,8 +912,33 @@ dist_complex_plugin(
     artifact_inputs = {
         "//python/pluginCore:community-plugin.jar": "intellij.python.community.plugin",
     },
+    conditional_assets = {
+        "pyrefly/license": "//python/pluginCore:pyrefly_bundled",
+        "{platform:destination}": "//python/pluginCore:pyrefly_bundled",
+    },
+    conditional_inputs = {
+        "layout-source:resource-generator:2:0": "//python/pluginCore:pyrefly_bundled",
+        "layout-source:platform-resource-generator:0:0": "//python/pluginCore:pyrefly_bundled",
+    },
     descriptor = "//python/pluginCore:intellij.python.community.plugin_dev_descriptor",
     directory_name = "python-ce",
+    executables = {
+        "linux_x64": [
+            "helpers/coveragepy_old/coverage/tracer.cpython-310-x86_64-linux-gnu.so",
+            "helpers/debugpy/_vendored/pydevd/pydevd_attach_to_process/linux_and_mac/compile_linux.sh",
+            "helpers/debugpy/_vendored/pydevd/pydevd_attach_to_process/linux_and_mac/compile_mac.sh",
+            "helpers/debugpy/_vendored/pydevd/pydevd_attach_to_process/linux_and_mac/compile_manylinux.cmd",
+            "helpers/debugpy/update_debugpy.sh",
+            "helpers/pockets/autolog.py",
+            "helpers/py3only/docutils/utils/math/math2html.py",
+            "helpers/py3only/docutils/utils/smartquotes.py",
+            "helpers/py3only/docutils/writers/odf_odt/prepstyles.py",
+            "helpers/pycodestyle-2.10.0.py",
+            "helpers/pydev/_pydevd_bundle/*darwin*.so",
+            "helpers/pydev/_pydevd_frame_eval/*darwin*.so",
+            "helpers/pydev/pydevd_attach_to_process/linux_and_mac/compile_*.sh",
+        ],
+    },
     execution_version = 2,
     independent_artifacts = [
         "//python/common:common_content_module_jar",
@@ -882,11 +1058,32 @@ dist_complex_plugin(
         "{platform:destination}": [],
     },
     remainder_trees = [
+        "helpers/pydev/pydevd_attach_to_process",
+        "helpers/debugpy/_vendored/pydevd/pydevd_attach_to_process",
         "helpers",
         "bundledPyiStubs",
         "pyrefly/license",
     ],
     resource_inputs = {
+        "@python_attach_to_process_extracted//:pydev/attach_amd64.dll": "layout-source:resource-generator:3:0",
+        "@python_attach_to_process_extracted//:pydev/attach_x86.dll": "layout-source:resource-generator:3:1",
+        "@python_attach_to_process_extracted//:pydev/inject_dll_amd64.exe": "layout-source:resource-generator:3:2",
+        "@python_attach_to_process_extracted//:pydev/inject_dll_x86.exe": "layout-source:resource-generator:3:3",
+        "@python_attach_to_process_extracted//:pydev/run_code_on_dllmain_amd64.dll": "layout-source:resource-generator:3:4",
+        "@python_attach_to_process_extracted//:pydev/run_code_on_dllmain_x86.dll": "layout-source:resource-generator:3:5",
+        "@python_attach_to_process_extracted//:pydev/attach.dylib": "layout-source:resource-generator:3:6",
+        "@python_attach_to_process_extracted//:pydev/attach_linux_amd64.so": "layout-source:resource-generator:3:7",
+        "@python_attach_to_process_extracted//:pydev/attach_linux_aarch64.so": "layout-source:resource-generator:3:8",
+        "@python_attach_to_process_extracted//:pydev/attach_linux_x86.so": "layout-source:resource-generator:3:9",
+        "@python_attach_to_process_extracted//:debugpy/attach_amd64.dll": "layout-source:resource-generator:4:0",
+        "@python_attach_to_process_extracted//:debugpy/attach_x86.dll": "layout-source:resource-generator:4:1",
+        "@python_attach_to_process_extracted//:debugpy/inject_dll_amd64.exe": "layout-source:resource-generator:4:2",
+        "@python_attach_to_process_extracted//:debugpy/inject_dll_x86.exe": "layout-source:resource-generator:4:3",
+        "@python_attach_to_process_extracted//:debugpy/run_code_on_dllmain_amd64.dll": "layout-source:resource-generator:4:4",
+        "@python_attach_to_process_extracted//:debugpy/run_code_on_dllmain_x86.dll": "layout-source:resource-generator:4:5",
+        "@python_attach_to_process_extracted//:debugpy/attach.dylib": "layout-source:resource-generator:4:6",
+        "@python_attach_to_process_extracted//:debugpy/attach_linux_amd64.so": "layout-source:resource-generator:4:7",
+        "@python_attach_to_process_extracted//:debugpy/attach_linux_aarch64.so": "layout-source:resource-generator:4:8",
         "@pyrefly_linux_x64_extracted//:Linux-X86_64/pyrefly": "layout-source:platform-resource-generator:0:0",
     },
     source_tree_prefixes = {
@@ -906,8 +1103,33 @@ dist_complex_plugin(
     artifact_inputs = {
         "//python/pluginCore:community-plugin.jar": "intellij.python.community.plugin",
     },
+    conditional_assets = {
+        "pyrefly/license": "//python/pluginCore:pyrefly_bundled",
+        "{platform:destination}": "//python/pluginCore:pyrefly_bundled",
+    },
+    conditional_inputs = {
+        "layout-source:resource-generator:2:0": "//python/pluginCore:pyrefly_bundled",
+        "layout-source:platform-resource-generator:0:0": "//python/pluginCore:pyrefly_bundled",
+    },
     descriptor = "//python/pluginCore:intellij.python.community.plugin_dev_descriptor",
     directory_name = "python-ce",
+    executables = {
+        "linux_aarch64": [
+            "helpers/coveragepy_old/coverage/tracer.cpython-310-x86_64-linux-gnu.so",
+            "helpers/debugpy/_vendored/pydevd/pydevd_attach_to_process/linux_and_mac/compile_linux.sh",
+            "helpers/debugpy/_vendored/pydevd/pydevd_attach_to_process/linux_and_mac/compile_mac.sh",
+            "helpers/debugpy/_vendored/pydevd/pydevd_attach_to_process/linux_and_mac/compile_manylinux.cmd",
+            "helpers/debugpy/update_debugpy.sh",
+            "helpers/pockets/autolog.py",
+            "helpers/py3only/docutils/utils/math/math2html.py",
+            "helpers/py3only/docutils/utils/smartquotes.py",
+            "helpers/py3only/docutils/writers/odf_odt/prepstyles.py",
+            "helpers/pycodestyle-2.10.0.py",
+            "helpers/pydev/_pydevd_bundle/*darwin*.so",
+            "helpers/pydev/_pydevd_frame_eval/*darwin*.so",
+            "helpers/pydev/pydevd_attach_to_process/linux_and_mac/compile_*.sh",
+        ],
+    },
     execution_version = 2,
     independent_artifacts = [
         "//python/common:common_content_module_jar",
@@ -1027,11 +1249,32 @@ dist_complex_plugin(
         "{platform:destination}": [],
     },
     remainder_trees = [
+        "helpers/pydev/pydevd_attach_to_process",
+        "helpers/debugpy/_vendored/pydevd/pydevd_attach_to_process",
         "helpers",
         "bundledPyiStubs",
         "pyrefly/license",
     ],
     resource_inputs = {
+        "@python_attach_to_process_extracted//:pydev/attach_amd64.dll": "layout-source:resource-generator:3:0",
+        "@python_attach_to_process_extracted//:pydev/attach_x86.dll": "layout-source:resource-generator:3:1",
+        "@python_attach_to_process_extracted//:pydev/inject_dll_amd64.exe": "layout-source:resource-generator:3:2",
+        "@python_attach_to_process_extracted//:pydev/inject_dll_x86.exe": "layout-source:resource-generator:3:3",
+        "@python_attach_to_process_extracted//:pydev/run_code_on_dllmain_amd64.dll": "layout-source:resource-generator:3:4",
+        "@python_attach_to_process_extracted//:pydev/run_code_on_dllmain_x86.dll": "layout-source:resource-generator:3:5",
+        "@python_attach_to_process_extracted//:pydev/attach.dylib": "layout-source:resource-generator:3:6",
+        "@python_attach_to_process_extracted//:pydev/attach_linux_amd64.so": "layout-source:resource-generator:3:7",
+        "@python_attach_to_process_extracted//:pydev/attach_linux_aarch64.so": "layout-source:resource-generator:3:8",
+        "@python_attach_to_process_extracted//:pydev/attach_linux_x86.so": "layout-source:resource-generator:3:9",
+        "@python_attach_to_process_extracted//:debugpy/attach_amd64.dll": "layout-source:resource-generator:4:0",
+        "@python_attach_to_process_extracted//:debugpy/attach_x86.dll": "layout-source:resource-generator:4:1",
+        "@python_attach_to_process_extracted//:debugpy/inject_dll_amd64.exe": "layout-source:resource-generator:4:2",
+        "@python_attach_to_process_extracted//:debugpy/inject_dll_x86.exe": "layout-source:resource-generator:4:3",
+        "@python_attach_to_process_extracted//:debugpy/run_code_on_dllmain_amd64.dll": "layout-source:resource-generator:4:4",
+        "@python_attach_to_process_extracted//:debugpy/run_code_on_dllmain_x86.dll": "layout-source:resource-generator:4:5",
+        "@python_attach_to_process_extracted//:debugpy/attach.dylib": "layout-source:resource-generator:4:6",
+        "@python_attach_to_process_extracted//:debugpy/attach_linux_amd64.so": "layout-source:resource-generator:4:7",
+        "@python_attach_to_process_extracted//:debugpy/attach_linux_aarch64.so": "layout-source:resource-generator:4:8",
         "@pyrefly_linux_aarch64_extracted//:Linux-AArch64/pyrefly": "layout-source:platform-resource-generator:0:0",
     },
     source_tree_prefixes = {
@@ -1049,6 +1292,21 @@ dist_complex_plugin(
 ### auto-generated section `dev intellij.python.community.plugin` end
 
 downloads_test_suite(name = "downloads_test")
+
+# Whether a distribution bundles pyrefly: its binary and its license below `plugins/python-ce/pyrefly`. The PyCharm EAP
+# installers set it to false, see `pyreflyBundling.kt`. The legacy build reads the system property `pyrefly.bundle`.
+bool_flag(
+    name = "pyrefly_bundle",
+    build_setting_default = True,
+    visibility = ["//visibility:public"],
+)
+
+# The condition of the pyrefly inputs and assets of the `dist_complex_plugin` calls.
+config_setting(
+    name = "pyrefly_bundled",
+    flag_values = {":pyrefly_bundle": "true"},
+    visibility = ["//visibility:public"],
+)
 
 ### auto-generated section `build intellij.python.community.plugin` start
 create_kotlinc_options(

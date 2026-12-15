@@ -1,6 +1,7 @@
 // Copyright 2000-2026 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package org.jetbrains.intellij.build.impl
 
+import kotlinx.collections.immutable.persistentListOf
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.assertj.core.api.Assertions.entry
@@ -41,8 +42,9 @@ class BazelDistInstallersTest {
       entry("plugins/my/lib/my.jar", listOf(PLUGIN_MODULE)),
     )
     assertThat(content.moduleNames().toList()).containsExactly(APP_INFO_MODULE, "intellij.platform.util", PLUGIN_MODULE, CONTENT_MODULE)
-    assertThat(content.bundledPlugins.single().entries.filter { it.kind == BazelDistContentEntry.Kind.MODULE_LIBRARY }.map { it.name to it.path })
-      .containsExactly(PLUGIN_MODULE to "plugins/my/lib/my.jar")
+    assertThat(content.bundledPlugins.single().entries.filter { it.kind == BazelDistContentEntry.Kind.MODULE_LIBRARY }.map { Triple(it.name, it.path, it.libraryFile) })
+      .containsExactly(Triple(PLUGIN_MODULE, "plugins/my/lib/my.jar", "kmermaid-0.7.2.jar"))
+    assertThat(content.core.entries.filter { it.kind == BazelDistContentEntry.Kind.PROJECT_LIBRARY }.map { it.libraryFile }).containsOnlyNulls()
   }
 
   @Test
@@ -82,6 +84,71 @@ class BazelDistInstallersTest {
     manifest.writeText("intellij.python.plugin\tpython\t\n")
     assertThatThrownBy { readPublishedPluginManifest(manifest) }.hasMessageContaining("has 3 fields, not 4")
   }
+
+  @Test
+  fun `a published zip of one platform takes the layout of that platform`() {
+    val perPlatform = SUPPORTED_DISTRIBUTIONS.associate { distribution ->
+      bazelDistPlatform(distribution.os, distribution.arch) to PluginLayout.pluginAuto(PLUGIN_MODULE) { spec ->
+        spec.bundlingRestrictions.supportedOs = persistentListOf(distribution.os)
+        spec.bundlingRestrictions.supportedArch = persistentListOf(distribution.arch)
+      }
+    }
+    val marketplace = PluginLayout.pluginAuto(PLUGIN_MODULE) { spec -> spec.bundlingRestrictions.marketplace = true }
+    val layouts = perPlatform.values.toList() + marketplace
+    for ((platform, layout) in perPlatform) {
+      assertThat(publishedPluginLayout(layouts, PublishedPluginZip(PLUGIN_MODULE, "my", platform, "my-$platform.zip"))).isSameAs(layout)
+    }
+    assertThat(publishedPluginLayout(layouts, PublishedPluginZip(PLUGIN_MODULE, "my", "", "my.zip"))).isSameAs(marketplace)
+
+    val single = PluginLayout.pluginAuto(PLUGIN_MODULE) {}
+    assertThat(publishedPluginLayout(listOf(single), PublishedPluginZip(PLUGIN_MODULE, "my", "linux_x64", "my.zip"))).isSameAs(single)
+
+    val twoLinux = listOf(perPlatform.getValue("linux_x64"), PluginLayout.pluginAuto(PLUGIN_MODULE) { spec ->
+      spec.bundlingRestrictions.supportedOs = persistentListOf(OsFamily.LINUX)
+    })
+    assertThatThrownBy { publishedPluginLayout(twoLinux, PublishedPluginZip(PLUGIN_MODULE, "my", "linux_x64", "my.zip")) }
+      .hasMessageContaining("has 2 layouts for linux_x64")
+  }
+
+  @Test
+  fun `the inputs manifest names each export in the order of the supported distributions`(@TempDir tempDir: Path) {
+    val runfiles = tempDir.resolve("runfiles")
+    runfiles.resolve("_main/build/light_installer_launch_darwin_aarch64.metadata/Contents").createDirectories()
+    runfiles.resolve("_main/build/light_installer_launch_darwin_aarch64.metadata/Contents/local-layout.json").writeText("{}")
+    runfiles.resolve("_main/build/light_installer_launch_linux_x64.metadata").createDirectories()
+    val manifest = tempDir.resolve("inputs.json")
+    manifest.writeText("""
+      {
+        "distTool": "_main/build/dist-tools/bins/dist/dist_opt",
+        "artifacts": "_main/build/light_installer_artifacts",
+        "exports": [
+          {"platform": "darwin_aarch64", "export": "_main/build/darwin.dist", "launch": "_main/build/light_installer_launch_darwin_aarch64.metadata", "content": "_main/build/darwin.json"},
+          {"platform": "linux_x64", "export": "_main/build/linux.dist", "launch": "_main/build/light_installer_launch_linux_x64.metadata", "content": "_main/build/linux.json", "linuxArchive": "_main/build/linux.tar.gz"}
+        ],
+        "publishedPlugins": "_main/build/light_installer_published_plugins",
+        "pluginIndex": "_main/build/plugin-index/index.tsv"
+      }
+    """.trimIndent())
+
+    val inputs = readBazelDistInstallerInputs(manifest) { runfiles.resolve(it) }
+
+    assertThat(inputs.exports.map { bazelDistPlatform(it.os, it.arch) }).containsExactly("darwin_aarch64", "linux_x64")
+    val (mac, linux) = inputs.exports
+    assertThat(mac.layout).isEqualTo(runfiles.resolve("_main/build/light_installer_launch_darwin_aarch64.metadata/Contents/local-layout.json"))
+    assertThat(mac.linuxArchive).isNull()
+    assertThat(linux.layout).isEqualTo(runfiles.resolve("_main/build/light_installer_launch_linux_x64.metadata/local-layout.json"))
+    assertThat(linux.linuxArchive).isEqualTo(runfiles.resolve("_main/build/linux.tar.gz"))
+    assertThat(inputs.distTool).isEqualTo(runfiles.resolve("_main/build/dist-tools/bins/dist/dist_opt"))
+    assertThat(inputs.pluginRoot).isEqualTo(runfiles.resolve("_main"))
+    assertThat(inputs.publishedPlugins).isEqualTo(runfiles.resolve("_main/build/light_installer_published_plugins"))
+    assertThat(inputs.pluginBundles).isNull()
+
+    manifest.writeText("""{"distTool": "_main/dist", "exports": [{"platform": "linux_x64", "export": "a", "launch": "b", "content": "c"}]}""")
+    assertThatThrownBy { readBazelDistInstallerInputs(manifest) { runfiles.resolve(it) } }.hasMessageContaining("has no 'linuxArchive'")
+
+    manifest.writeText("""{"distTool": "_main/dist", "exports": [], "publishedPlugins": "_main/published"}""")
+    assertThatThrownBy { readBazelDistInstallerInputs(manifest) { runfiles.resolve(it) } }.hasMessageContaining("no plugin index")
+  }
 }
 
 /**
@@ -98,7 +165,7 @@ private val LAYOUT = """
     ]},
     {"descriptorModule": "$PLUGIN_MODULE", "additionalFrontendOnlyPlugin": false, "entries": [
       {"kind": "module", "name": "$PLUGIN_MODULE", "path": "plugins/my/lib/my.jar", "relativeOutputFile": "my.jar"},
-      {"kind": "moduleLibrary", "name": "$PLUGIN_MODULE", "path": "plugins/my/lib/my.jar", "relativeOutputFile": "my.jar"},
+      {"kind": "moduleLibrary", "name": "$PLUGIN_MODULE", "path": "plugins/my/lib/my.jar", "relativeOutputFile": "my.jar", "libraryFile": "kmermaid-0.7.2.jar"},
       {"kind": "module", "name": "$CONTENT_MODULE", "path": "plugins/my/lib/modules/optional.jar", "relativeOutputFile": "modules/optional.jar"}
     ]},
     {"descriptorModule": "intellij.frontend.customization", "additionalFrontendOnlyPlugin": true, "entries": [

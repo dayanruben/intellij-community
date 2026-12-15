@@ -11,7 +11,9 @@ import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.application.WriteAction
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
+import com.intellij.openapi.components.serviceIfCreated
 import com.intellij.openapi.diagnostic.Logger
+import com.intellij.openapi.diagnostic.debug
 import com.intellij.openapi.diagnostic.thisLogger
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
@@ -36,6 +38,11 @@ import com.intellij.polySymbols.context.PolyContext
 import com.intellij.polySymbols.context.PolyContextChangeListener
 import com.intellij.polySymbols.context.PolyContextKindRules
 import com.intellij.polySymbols.context.PolyContextKindRules.EnablementRules
+import com.intellij.polySymbols.context.PolyContextPackage
+import com.intellij.polySymbols.context.PolyContextPackageManager
+import com.intellij.polySymbols.context.PolyContextPackageManager.FoundPackage
+import com.intellij.polySymbols.context.PolyContextPackageManagerId
+import com.intellij.polySymbols.context.PolyContextPackageVersion
 import com.intellij.polySymbols.context.PolyContextSourceProximityProvider
 import com.intellij.polySymbols.context.PolyContextSourceProximityProvider.Companion.mergeProximity
 import com.intellij.polySymbols.context.PolyContextSourceProximityProvider.SourceKind
@@ -56,6 +63,7 @@ import java.util.concurrent.ConcurrentMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 private val POLY_SYMBOLS_CONTEXT_EP get() = PolyContext.POLY_SYMBOLS_CONTEXT_EP as PolyContextProviderExtensionCollector
 private val CONTEXT_RELOAD_MARKER_KEY = Key<Any>("polyContext.reloadMarker")
@@ -76,20 +84,130 @@ internal fun findPolyContext(kind: PolyContextKind, location: VirtualFile, proje
 
 @RequiresReadLock(generateAssertion = false /* IJPL-115548 */)
 internal fun buildPolyContext(location: PsiElement): PolyContext =
+  buildPolyContextMap(location)
+    ?.let { PolyContext.create(it) }
+  ?: PolyContext.empty()
+
+@RequiresReadLock(generateAssertion = false /* IJPL-115548 */)
+internal fun buildPolyContextMap(location: PsiElement): Map<PolyContextKind, PolyContextName>? =
   forPsiLocation(location) { locationInfo ->
-    allKinds(locationInfo.rulesConfigInDir, locationInfo.fileConfigInDir)
+    (allKinds(locationInfo.rulesConfigInDir, locationInfo.fileConfigInDir) + locationInfo.syncedContext?.keys.orEmpty())
       .asSequence()
       .mapNotNull { kind -> findPolyContext(kind, locationInfo)?.let { Pair(kind, it) } }
       .toMap()
-      .let { PolyContext.create(it) }
-  } ?: PolyContext.empty()
+  }
 
-private fun findPolyContext(kind: PolyContextKind, locationInfo: LocationInfo): PolyContextName? =
+@RequiresReadLock
+internal fun <V : PolyContextPackageVersion> findPackageVersion(pkg: PolyContextPackage<V>, location: PsiElement): V? =
+  forPsiLocation(location) {
+    findPackageVersion(pkg, it)
+  }
+
+internal fun <V : PolyContextPackageVersion> findPackageVersion(pkg: PolyContextPackage<V>, location: VirtualFile, project: Project): V? =
+  forVfsLocation(project, location) {
+    findPackageVersion(pkg, it)
+  }
+
+/**
+ * Gives the versions of all registered packages at [location], by the key of each package.
+ * The backend sends them to the split-mode frontend.
+ */
+@RequiresReadLock
+internal fun buildSyncedPackageVersions(location: PsiElement): Map<String, SyncedPackageVersion>? =
+  forPsiLocation(location) { locationInfo ->
+    if (locationInfo.dir == null) return@forPsiLocation emptyMap()
+    PolyContextPackageRegistry.getInstance(locationInfo.project).getAll()
+      .mapNotNull { registration ->
+        withPackageChangeCheck(registration, PolyContextPackageManager.find(registration.packageManager)?.id, locationInfo)
+          ?.let { Pair(registration.key, SyncedPackageVersion(it.rawVersion, it.isInstalled)) }
+      }
+      .toMap()
+  }
+
+/**
+ * Stores the data that the backend sent for [file]. Only the split-mode frontend gets the data from the backend.
+ * The stored context comes after the context providers and replaces the local discovery for [file].
+ * The stored package versions replace the local discovery for [file].
+ */
+internal fun setSyncedPolyContext(project: Project, file: VirtualFile, data: PolyContextSyncedData) {
+  project.contextInfo.setSyncedData(file, data)
+}
+
+internal fun getSyncedPolyContext(project: Project, file: VirtualFile): PolyContextSyncedData? =
+  project.contextInfo.getSyncedData(file)
+
+private fun findPolyContext(kind: PolyContextKind, locationInfo: LocationInfo): PolyContextName? {
   locationInfo.psiFile
     ?.let { findEnabledFromProviders(kind, it) }
-  ?: locationInfo.file
+    ?.let { return it }
+  locationInfo.file
     ?.let { findEnabledFromProviders(kind, it, locationInfo.project) }
-  ?: withContextChangeCheck(kind, locationInfo)
+    ?.let { return it }
+  locationInfo.syncedContext
+    ?.let { return it[kind] }
+  return if (locationInfo.dir != null) withContextChangeCheck(kind, locationInfo) else null
+}
+
+private fun <V : PolyContextPackageVersion> findPackageVersion(pkg: PolyContextPackage<V>, locationInfo: LocationInfo): V? {
+  // The backend checked the registration. A package that only the backend registers still has its version here.
+  locationInfo.synced?.let { synced ->
+    return synced.packages[PolyContextPackageRegistry.packageKey(pkg.manager.id, pkg.name)]
+      ?.let { pkg.manager.createVersion(it.rawVersion, it.isInstalled) }
+  }
+  val registration = PolyContextPackageRegistry.getInstance(locationInfo.project).find(pkg.manager.id, pkg.name)
+  if (registration == null) {
+    LOG.error("PolyContext package $pkg is not registered. " +
+              "Register it with the com.intellij.polySymbols.contextPackage extension point, or with PolyContextPackage.register().")
+    return null
+  }
+  if (locationInfo.dir == null) return null
+  val version = withPackageChangeCheck(registration, pkg.manager, locationInfo)
+                ?: return null
+  if (!pkg.manager.versionClass.isInstance(version)) {
+    LOG.error("Package manager ${pkg.manager.id} gave a version of ${version.javaClass.name} for $pkg, " +
+              "but its id declares ${pkg.manager.versionClass.name}.")
+    return null
+  }
+  return pkg.manager.versionClass.cast(version)
+}
+
+/**
+ * Finds the version of the package of [registration]. [managerId] builds the version of a `.ws-context` override.
+ * Without [managerId], an override gives an [OverriddenPackageVersion].
+ */
+private fun findPackageVersionInDirOrFile(
+  registration: PolyContextPackageRegistry.Registration,
+  managerId: PolyContextPackageManagerId<*>?,
+  locationInfo: LocationInfo,
+): PolyContextPackageVersion? {
+  val dir = locationInfo.dir ?: return null
+  // File config overrides any automatic detection
+  locationInfo.fileConfigInDir
+    ?.findByFileName(registration.key, locationInfo.file?.name)
+    ?.let {
+      return when {
+        it == PolyContext.VALUE_NONE -> null
+        managerId != null -> managerId.createVersion(it, true)
+        else -> OverriddenPackageVersion(it)
+      }
+    }
+  return locationInfo.contextInfo.getPackages(dir, registration.packageManager)[registration.name]?.version
+}
+
+private data class OverriddenPackageVersion(override val rawVersion: String) : PolyContextPackageVersion {
+  override val isInstalled: Boolean get() = true
+}
+
+private fun findPackages(project: Project, dir: VirtualFile, managerId: String): CachedValueProvider.Result<Map<String, FoundPackage<*>>> {
+  val registry = PolyContextPackageRegistry.getInstance(project)
+  val manager = PolyContextPackageManager.find(managerId)
+  val names = registry.getPackageNames(managerId)
+  if (manager == null || names.isEmpty()) {
+    return CachedValueProvider.Result.create(emptyMap(), registry.modificationTracker)
+  }
+  val result = manager.findPackages(project, dir, names)
+  return CachedValueProvider.Result.create(result.packages, result.modificationTrackers + registry.modificationTracker)
+}
 
 private fun <T> forPsiLocation(location: PsiElement, action: (LocationInfo) -> T): T? {
   ThreadingAssertions.assertReadAccess()
@@ -116,27 +234,32 @@ private fun <T> forVfsLocation(
 ): T? {
   ProgressManager.checkCanceled()
   if (project.isDisposed) return null
-  val virtualFile = findOriginalFile(location)?.takeIf { it.isInLocalFileSystem || it.fileSystem.getNioPath(it) != null }
+  val originalFile = findOriginalFile(location)
+  val synced = originalFile?.let { project.contextInfo.getSyncedData(it) }
+  val virtualFile = originalFile?.takeIf { it.isInLocalFileSystem || it.fileSystem.getNioPath(it) != null }
 
   val dir =
     when {
       virtualFile == null -> @Suppress("DEPRECATION") project.baseDir
       virtualFile.isDirectory -> virtualFile
       else -> virtualFile.parent?.takeIf { it.isValid }
-    } ?: return null
+    }
+  if (dir == null && synced == null) return null
 
-  return action(LocationInfo(project, dir, psiFile, virtualFile?.takeIf { !it.isDirectory }))
+  return action(LocationInfo(project, dir, psiFile, virtualFile?.takeIf { !it.isDirectory }, synced))
 }
 
 private class LocationInfo(
   val project: Project,
-  val dir: VirtualFile,
+  val dir: VirtualFile?,
   val psiFile: PsiFile?,
   val file: VirtualFile?,
+  val synced: PolyContextSyncedData?,
 ) {
+  val syncedContext: Map<PolyContextKind, PolyContextName>? get() = synced?.context
   val contextInfo: PolyContextDiscoveryInfo = project.contextInfo
-  val rulesConfigInDir: ContextRulesConfigInDir by lazyUnsafe { contextInfo.getContextRulesConfigInDir(dir) }
-  val fileConfigInDir: ContextFileConfigInDir by lazyUnsafe { contextInfo.getContextFileConfigInDir(dir) }
+  val rulesConfigInDir: ContextRulesConfigInDir? by lazyUnsafe { dir?.let { contextInfo.getContextRulesConfigInDir(it) } }
+  val fileConfigInDir: ContextFileConfigInDir? by lazyUnsafe { dir?.let { contextInfo.getContextFileConfigInDir(it) } }
 }
 
 private fun allKinds(rulesConfigInDir: ContextRulesConfigInDir?, fileConfigInDir: ContextFileConfigInDir?): Set<String> =
@@ -145,10 +268,10 @@ private fun allKinds(rulesConfigInDir: ContextRulesConfigInDir?, fileConfigInDir
 private fun findContextInDirOrFileCached(kind: PolyContextKind, locationInfo: LocationInfo): PolyContextName? {
   val project = locationInfo.project
   val contextInfo = locationInfo.contextInfo
-  val dir = locationInfo.dir
+  val dir = locationInfo.dir ?: return null
   val file = locationInfo.file
-  val rulesConfigInDir = locationInfo.rulesConfigInDir
-  val fileConfigInDir = locationInfo.fileConfigInDir
+  val rulesConfigInDir = locationInfo.rulesConfigInDir ?: return null
+  val fileConfigInDir = locationInfo.fileConfigInDir ?: return null
 
   assert(file == null || !file.isDirectory) { "\'${file?.path}\' is not a file." }
   // File config overrides any automatic detection
@@ -210,6 +333,7 @@ private fun calcProximityPerContextFromRules(
           // Check package manager dependencies
           rule.pkgManagerDependencies.asSequence()
             .flatMap { dep ->
+              @Suppress("DEPRECATION")
               val pkgManagerSourceKind = SourceKind.PackageManagerDependency(dep.key)
               dep.value.asSequence().map { Pair(pkgManagerSourceKind, it) }
             }
@@ -220,7 +344,7 @@ private fun calcProximityPerContextFromRules(
     .mapValues { perSourceKind -> perSourceKind.value.groupBy({ it.first }, { it.second }) }
 
   sourceKindToDepsToContext.forEach { (sourceKind, depsToContext) ->
-    PolyContextSourceProximityProvider.calculateProximity(project, directory, depsToContext.keys, sourceKind)
+    calculateProximity(project, directory, depsToContext.keys, sourceKind)
       .let {
         it.dependency2proximity.forEach { (lib, proximity) ->
           depsToContext[lib]?.forEach { (contextKind, contextName) ->
@@ -234,6 +358,30 @@ private fun calcProximityPerContextFromRules(
   }
 
   return Pair(result.mapValues { (_, map) -> map.toMap() }, modificationTrackers)
+}
+
+/**
+ * Takes the proximity of a package manager dependency from its [PolyContextPackageManager],
+ * and from the deprecated [PolyContextSourceProximityProvider] extensions.
+ */
+private fun calculateProximity(
+  project: Project,
+  directory: VirtualFile,
+  sourceNames: Set<String>,
+  sourceKind: SourceKind,
+): PolyContextSourceProximityProvider.Result {
+  val fromProviders = PolyContextSourceProximityProvider.calculateProximity(project, directory, sourceNames, sourceKind)
+  @Suppress("DEPRECATION")
+  val manager = (sourceKind as? SourceKind.PackageManagerDependency)?.let { PolyContextPackageManager.find(it.name) }
+                ?: return fromProviders
+  val fromManager = manager.findPackages(project, directory, sourceNames)
+  // Keep the order of the dependencies. The first context with the minimal proximity wins.
+  val dependency2proximity = LinkedHashMap(fromProviders.dependency2proximity)
+  fromManager.packages.forEach { (name, found) ->
+    dependency2proximity.merge(name, found.proximity, ::mergeProximity)
+  }
+  return PolyContextSourceProximityProvider.Result.create(
+    dependency2proximity, fromProviders.modificationTrackers + fromManager.modificationTrackers)
 }
 
 private fun loadContextRulesConfiguration(project: Project, directory: VirtualFile): ContextRulesConfigInDir {
@@ -380,11 +528,41 @@ private fun withContextChangeCheck(kind: PolyContextKind, locationInfo: Location
   val currentState = findContextInDirOrFileCached(kind, locationInfo)
     ?.takeIf { it != PolyContext.VALUE_NONE }
 
-  val contextFile = locationInfo.file ?: locationInfo.dir
+  val contextFile = locationInfo.file ?: locationInfo.dir ?: return currentState
   val prevState = locationInfo.contextInfo.updateContext(contextFile, kind, currentState ?: EMPTY_CONTEXT)
   if (prevState != null && prevState != (currentState ?: EMPTY_CONTEXT)) {
     reloadProject(kind, prevState.takeIf { it != EMPTY_CONTEXT } ?: "none",
                   currentState ?: "none", locationInfo.project, contextFile)
+  }
+  return currentState
+}
+
+private val ABSENT_PACKAGE = Any()
+
+/**
+ * Finds the version and compares it with the previous version at the same location.
+ * The comparison uses the raw version and the install state, because a version is a function of these two values.
+ */
+private fun withPackageChangeCheck(
+  registration: PolyContextPackageRegistry.Registration,
+  managerId: PolyContextPackageManagerId<*>?,
+  locationInfo: LocationInfo,
+): PolyContextPackageVersion? {
+  val currentState = findPackageVersionInDirOrFile(registration, managerId, locationInfo)
+  val currentKey: Any = currentState?.let { SyncedPackageVersion(it.rawVersion, it.isInstalled) } ?: ABSENT_PACKAGE
+
+  val contextFile = locationInfo.file ?: locationInfo.dir ?: return currentState
+  val prevState = locationInfo.contextInfo.updatePackageVersion(contextFile, registration.key, currentKey)
+  if (prevState != null && prevState != currentKey) {
+    val prevVersion = (prevState as? SyncedPackageVersion)?.rawVersion ?: "none"
+    val newVersion = currentState?.rawVersion ?: "none"
+    if (registration.rescanOnChange) {
+      reloadProject("package ${registration.key}", prevVersion, newVersion, locationInfo.project, contextFile)
+    }
+    else {
+      locationInfo.contextInfo.notifyContextMayHaveChanged(
+        "package ${registration.key} change ($prevVersion -> $newVersion) in file ${contextFile.path}")
+    }
   }
   return currentState
 }
@@ -430,10 +608,20 @@ private fun reloadProject(kind: PolyContextKind, prevState: PolyContextName, new
 private val Project.contextInfo
   get() = service<PolyContextDiscoveryInfo>()
 
+/**
+ * Publishes [PolyContextChangeListener] for [reason]. The notifications of one burst of changes give one event.
+ */
+internal fun notifyPolyContextMayHaveChanged(project: Project, reason: String) {
+  if (project.isDisposed) return
+  project.serviceIfCreated<PolyContextDiscoveryInfo>()?.notifyContextMayHaveChanged(reason)
+}
+
 @Service(Service.Level.PROJECT)
 private class PolyContextDiscoveryInfo(private val project: Project, private val cs: CoroutineScope) : Disposable {
 
   private val previousContext = ConcurrentHashMap<PolyContextKind, MutableMap<VirtualFile, String>>()
+  private val previousPackageVersions = ConcurrentHashMap<String, MutableMap<VirtualFile, Any>>()
+  private val syncedData: ConcurrentMap<VirtualFile, PolyContextSyncedData> = Java11Shim.INSTANCE.createConcurrentWeakMap()
   private val cachedData: ConcurrentMap<VirtualFile, CachedData> = Java11Shim.INSTANCE.createConcurrentWeakMap()
 
   init {
@@ -441,6 +629,7 @@ private class PolyContextDiscoveryInfo(private val project: Project, private val
     messageBus.subscribe(ModuleRootListener.TOPIC, object : ModuleRootListener {
       override fun rootsChanged(event: ModuleRootEvent) {
         previousContext.clear()
+        previousPackageVersions.clear()
         cachedData.clear()
         thisLogger().info("Notifying that PolyContext may have changed due to roots changes.")
         project.messageBus.syncPublisher(PolyContextChangeListener.TOPIC).contextMayHaveChanged()
@@ -463,7 +652,41 @@ private class PolyContextDiscoveryInfo(private val project: Project, private val
     POLY_SYMBOLS_CONTEXT_EP.point!!.addChangeListener(Runnable {
       cachedData.clear()
     }, project)
+    PolyContextPackageManager.EP_NAME.addChangeListener(cs) {
+      cachedData.clear()
+    }
   }
+
+  private val notificationScheduled = AtomicBoolean()
+
+  /**
+   * In split mode, each open file finds a package change for itself. One event for all of them restarts the analysis once.
+   */
+  fun notifyContextMayHaveChanged(reason: String) {
+    if (!notificationScheduled.compareAndSet(false, true)) {
+      thisLogger().debug { "PolyContext change notification is already scheduled, $reason." }
+      return
+    }
+    thisLogger().info("Notifying that PolyContext may have changed due to $reason.")
+    cs.launch {
+      notificationScheduled.set(false)
+      project.messageBus.syncPublisher(PolyContextChangeListener.TOPIC).contextMayHaveChanged()
+    }
+  }
+
+  fun getPackages(dir: VirtualFile, managerId: String): Map<String, FoundPackage<*>> =
+    getCachedDataForDir(dir)
+      .packages
+      .computeIfAbsent(managerId) {
+        CachedValuesManager.getManager(project).createCachedValue {
+          findPackages(project, dir, managerId)
+        }
+      }
+      .value
+
+  fun updatePackageVersion(contextFile: VirtualFile, key: String, version: Any): Any? =
+    previousPackageVersions.computeIfAbsent(key) { Java11Shim.INSTANCE.createConcurrentWeakMap() }
+      .put(contextFile, version)
 
   fun getProximityFromExtensions(dir: VirtualFile, kind: PolyContextKind, name: PolyContextName): Int? =
     getCachedDataForDir(dir)
@@ -474,6 +697,13 @@ private class PolyContextDiscoveryInfo(private val project: Project, private val
         }
       }
       .value
+
+  fun getSyncedData(file: VirtualFile): PolyContextSyncedData? =
+    syncedData[file]
+
+  fun setSyncedData(file: VirtualFile, data: PolyContextSyncedData) {
+    syncedData[file] = data
+  }
 
   fun updateContext(contextFile: VirtualFile, kind: PolyContextKind, name: PolyContextName): String? =
     previousContext.computeIfAbsent(kind) { Java11Shim.INSTANCE.createConcurrentWeakMap() }
@@ -499,6 +729,9 @@ private class PolyContextDiscoveryInfo(private val project: Project, private val
 
     val proximity: MutableMap<Pair<PolyContextKind, PolyContextName>, CachedValue<Int?>> =
       ConcurrentHashMap<Pair<PolyContextKind, PolyContextName>, CachedValue<Int?>>()
+
+    val packages: MutableMap<String, CachedValue<Map<String, FoundPackage<*>>>> =
+      ConcurrentHashMap<String, CachedValue<Map<String, FoundPackage<*>>>>()
 
     val rulesConfig: CachedValue<ContextRulesConfigInDir> =
       CachedValuesManager.getManager(project).createCachedValue {

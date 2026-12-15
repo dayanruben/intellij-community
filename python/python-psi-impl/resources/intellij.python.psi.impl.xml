@@ -544,7 +544,7 @@
     <localInspection language="Python" shortName="PySetFunctionToLiteralInspection" suppressId="PySetFunctionToLiteral"
                      bundle="messages.PyPsiBundle"
                      groupPathKey="INSP.GROUP.python" groupKey="INSP.GROUP.python.code.style.issues"
-                     key="INSP.NAME.set.function.to.literal" enabledByDefault="true" level="WARNING"
+                     key="INSP.NAME.set.function.to.literal" enabledByDefault="true" level="WEAK WARNING"
                      implementationClass="com.jetbrains.python.inspections.PySetFunctionToLiteralInspection"/>
     <localInspection language="Python" shortName="PyDecoratorInspection" suppressId="PyDecorator" bundle="messages.PyPsiBundle"
                      groupPathKey="INSP.GROUP.python" groupKey="INSP.GROUP.python.general"
@@ -983,6 +983,8 @@
                  description="When enabled, activates LiteralString inference for Python string literals" />
     <registryKey key="python.optimized.type.eval.context" defaultValue="true"
                  description="It optimises cache usage for storing calculated types."/>
+    <registryKey key="python.type.eval.context.reuse.for.body.local.function.changes" defaultValue="true"
+                 description="Keep the TypeEvalContext instances after a change in the body of a body-local function (see PyBodyLocalFunctions)."/>
     <registryKey key="python.use.separated.libraries.type.cache" defaultValue="true"
                  description="It enables the use of a library-level cache for PSI elements from packages."/>
     <registryKey key="python.strict.type.narrow" defaultValue="true"
@@ -1096,9 +1098,6 @@
     <inspectionExtension implementation="com.jetbrains.python.codeInsight.typing.PyTypingInspectionExtension"/>
     <knownDecoratorProvider implementation="com.jetbrains.python.psi.PyStdKnownDecoratorProvider"/>
     <pyClassMembersProvider implementation="com.jetbrains.python.codeInsight.stdlib.PyDataclassClassMembersProvider"/>
-
-    <!-- IPython -->
-    <pyReferenceResolveProvider implementation="com.jetbrains.python.psi.resolve.PyIPythonBuiltinReferenceResolveProvider"/>
 
     <pyReferenceResolveProvider implementation="com.jetbrains.python.psi.resolve.PythonBuiltinReferenceResolveProvider"/>
     <pyReferenceResolveProvider implementation="com.jetbrains.python.psi.resolve.PythonOverridingBuiltinReferenceResolveProvider"/>

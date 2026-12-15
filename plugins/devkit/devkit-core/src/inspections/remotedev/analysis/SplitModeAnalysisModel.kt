@@ -14,15 +14,16 @@ internal enum class ApiUsagePolicy(val id: String) {
   BACKEND_WITH_NON_UI_API_PERMIT("backendWithNonUiApiPermit"),
 }
 
+/**
+ * Tells if the descriptor directly depends on a frontend or backend platform module, such as `intellij.platform.frontend`.
+ * Without such a dependency, a frontend or backend main plugin.xml gets one warning on its root tag instead of the XML warnings.
+ */
 internal data class ModuleKindEvidence(
-  val hasOwnFrontendEvidence: Boolean = false,
-  val hasOwnBackendEvidence: Boolean = false,
   val hasOwnExplicitFrontendDependency: Boolean = false,
   val hasOwnExplicitBackendDependency: Boolean = false,
-  val hasOwnExplicitMonolithDependency: Boolean = false,
 ) {
   val hasOwnExplicitPlatformDependency: Boolean
-    get() = hasOwnExplicitFrontendDependency || hasOwnExplicitBackendDependency || hasOwnExplicitMonolithDependency
+    get() = hasOwnExplicitFrontendDependency || hasOwnExplicitBackendDependency
 }
 
 internal data class ResolvedModuleKind(
@@ -68,14 +69,5 @@ internal data class DependencyFacts(
 
   fun representativeDependencies(): List<DependencyInfo> {
     return listOfNotNull(monolithEvidence, frontendEvidence, backendEvidence, rpcEvidence)
-  }
-
-  fun mapTraces(transform: (DependencyTrace) -> DependencyTrace): DependencyFacts {
-    return DependencyFacts(
-      frontendEvidence = frontendEvidence?.let { it.copy(trace = transform(it.trace)) },
-      backendEvidence = backendEvidence?.let { it.copy(trace = transform(it.trace)) },
-      monolithEvidence = monolithEvidence?.let { it.copy(trace = transform(it.trace)) },
-      rpcEvidence = rpcEvidence?.let { it.copy(trace = transform(it.trace)) },
-    )
   }
 }

@@ -15,6 +15,7 @@ import org.jetbrains.intellij.build.ModuleOutputProvider
 import org.jetbrains.intellij.build.OsFamily
 import org.jetbrains.intellij.build.PluginDistribution
 import org.jetbrains.intellij.build.ProductProperties
+import org.jetbrains.intellij.build.dev.LayoutAssetSpec
 import org.jetbrains.intellij.build.impl.BazelTargetsInfo
 import org.jetbrains.intellij.build.impl.DescriptorMarker
 import org.jetbrains.intellij.build.impl.DescriptorMarkerPatcher
@@ -262,6 +263,78 @@ class DistUnplannablePluginsTest {
   }
 
   @Test
+  fun `an update module with a layout of each platform and a marketplace layout gets the layout of each platform`() {
+    val linux = PluginLayout.pluginAuto("intellij.native") {
+      it.bundlingRestrictions.supportedOs = persistentListOf(OsFamily.LINUX)
+      it.bundlingRestrictions.supportedArch = persistentListOf(JvmArchitecture.x64)
+    }
+    val mac = PluginLayout.pluginAuto("intellij.native") {
+      it.bundlingRestrictions.supportedOs = persistentListOf(OsFamily.MACOS)
+      it.bundlingRestrictions.supportedArch = persistentListOf(JvmArchitecture.aarch64)
+    }
+    val marketplace = PluginLayout.pluginAuto("intellij.native") { it.bundlingRestrictions.marketplace = true }
+    val properties = SyntheticProductProperties(persistentListOf(linux, mac, marketplace))
+
+    val requests = enumerateDistPluginRequests(
+      product = "idea",
+      properties = properties,
+      bundledPluginModules = emptyList(),
+      variants = listOf(linuxX64, macAarch64),
+      additionalModules = emptyList(),
+      extraPluginModules = emptyList(),
+      updateModules = listOf("intellij.native"),
+    )
+
+    assertThat(requests.map { it.variant.id to it.layout }).containsExactly("linux_x64" to linux, "mac_aarch64" to mac)
+
+    // An installer product also plans the marketplace layout as the published variant on each platform.
+    val published = enumerateDistPluginRequests(
+      product = "idea",
+      properties = properties,
+      bundledPluginModules = emptyList(),
+      variants = listOf(linuxX64, macAarch64),
+      additionalModules = emptyList(),
+      extraPluginModules = emptyList(),
+      updateModules = listOf("intellij.native"),
+      plansPublishedVariants = true,
+    )
+    assertThat(published.map { listOf(it.variant.id, it.layout, it.tier, it.published) }).containsExactly(
+      listOf("linux_x64", linux, DistPluginTier.ADDITIONAL, false),
+      listOf("linux_x64", marketplace, DistPluginTier.PUBLISHED, true),
+      listOf("mac_aarch64", mac, DistPluginTier.ADDITIONAL, false),
+      listOf("mac_aarch64", marketplace, DistPluginTier.PUBLISHED, true),
+    )
+    assertThat(published.map { it.key }.toSet()).hasSize(4)
+  }
+
+  @Test
+  fun `an installer product publishes an update layout of every platform without its platform content`() {
+    val chatter = PluginLayout.pluginAuto("intellij.chatter") { spec ->
+      spec.withCustomAsset(checkNotNull(linuxX64.distribution), LayoutAssetSpec.OMITTED) { null }
+    }
+    val plain = PluginLayout.pluginAuto("intellij.plain") {}
+    val published = enumerateDistPluginRequests(
+      product = "idea",
+      properties = SyntheticProductProperties(persistentListOf(chatter, plain)),
+      bundledPluginModules = emptyList(),
+      variants = listOf(linuxX64, macAarch64),
+      additionalModules = emptyList(),
+      extraPluginModules = emptyList(),
+      updateModules = listOf("intellij.chatter", "intellij.plain"),
+      plansPublishedVariants = true,
+    )
+
+    // The published variant takes the same layout, and its variant has no distribution, so it plans no platform content.
+    assertThat(published.filter { it.published }.map { listOf(it.variant.id, it.variant.distribution, it.layout, it.tier) }).containsExactly(
+      listOf("linux_x64", null, chatter, DistPluginTier.PUBLISHED),
+      listOf("mac_aarch64", null, chatter, DistPluginTier.PUBLISHED),
+    )
+    assertThat(published.filter { !it.published }.map { it.layout.mainModule }).containsExactly(
+      "intellij.chatter", "intellij.plain", "intellij.chatter", "intellij.plain",
+    )
+  }
+
+  @Test
   fun `several refused update modules are named in one failure, and a hold-out is not`() {
     val crossPlatformOnly = PluginLayout.pluginWithCustomLayout("intellij.cross") {
       it.bundlingRestrictions.includeInDistribution = PluginDistribution.CROSS_PLATFORM_DIST_ONLY
@@ -490,8 +563,8 @@ class DistUnplannablePluginsTest {
     assertThat(properties.productLayout.pluginLayouts.value).doesNotContain(auto)
   }
 
-  /** The plan entry of [layout] with the facts the layout states and no descriptor row. */
-  private fun descriptorEntry(layout: PluginLayout): PluginDescriptorEntry {
+  /** The plan entry of [layout] with the facts the layout states and no descriptor row. [published] marks the published variant. */
+  private fun descriptorEntry(layout: PluginLayout, published: Boolean = false): PluginDescriptorEntry {
     val facts = statedDescriptorFacts(layout.mainModule, "", layout, null, null)
     return PluginDescriptorEntry(
       mainModule = layout.mainModule,
@@ -513,6 +586,7 @@ class DistUnplannablePluginsTest {
       retainProductDescriptor = false,
       directoryName = null,
       layout = layout,
+      published = published,
     )
   }
 
@@ -706,6 +780,30 @@ class DistUnplannablePluginsTest {
       entry("//a:resources/META-INF/a.xml", "META-INF/a.xml"),
       entry("//d:resources/intellij.d.xml", "intellij.other.xml"),
     )
+  }
+
+  @Test
+  fun `a published variant has no baseline leaf, and its leaf goes to the product package of the first product`() {
+    val layout = plainLayout("intellij.x")
+    val plans = listOf(
+      PluginDescriptorPlan(platformPrefix = "idea", plugins = listOf(descriptorEntry(layout, published = true))),
+      PluginDescriptorPlan(platformPrefix = "server", plugins = listOf(descriptorEntry(layout, published = true))),
+    )
+
+    val classes = computeDescriptorResidueClasses(plans, productOrder = listOf("idea", "server"))
+    val packages = collectCrossHalfDescriptorPackages(verdicts(ownLeaf = "@community//plugins/x:intellij.x_dev_descriptor"), classes, planLabel = { it }, conventionalLabel = { null }, half = CommunityDistHalf)
+
+    val residue = classes.getValue("intellij.x/published")
+    assertThat(residue.ownsHome).isFalse()
+    assertThat(residue.isBaseline("idea")).isFalse()
+    assertThat(residue.home("idea")).isEqualTo("idea")
+    assertThat(residue.divergent.map { it.product }).containsExactly("idea", "server")
+    assertThat(packages.files(emptyMap()).keys).containsExactly("build/dist-descriptors/intellij.x/idea/BUILD.bazel")
+    for (plan in plans) {
+      val entry: PluginDescriptorEntry = plan.plugins.single()
+      assertThat(packages.sharedDeclaration(entry)).isNull()
+      assertThat(packages.productDeclaration(plan.platformPrefix, entry)?.label).isEqualTo("//build/dist-descriptors/intellij.x/idea:intellij.x_dev_descriptor")
+    }
   }
 
   @Test

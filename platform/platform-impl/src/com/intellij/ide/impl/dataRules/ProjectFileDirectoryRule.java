@@ -5,12 +5,19 @@ import com.intellij.openapi.actionSystem.CommonDataKeys;
 import com.intellij.openapi.actionSystem.DataMap;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vfs.VirtualFile;
+import com.intellij.openapi.wm.ex.ProjectOwnLocationKt;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 final class ProjectFileDirectoryRule {
   static @Nullable VirtualFile getData(@NotNull DataMap dataProvider) {
     Project project = dataProvider.get(CommonDataKeys.PROJECT);
-    return project == null ? null : project.getBaseDir();
+    if (project == null) {
+      return null;
+    }
+    // a directory of the product is no location for the user, see ProjectOwnLocationSuppressor; another base directory stays
+    return ProjectOwnLocationKt.isOwnLocationSuppressed(project)
+           ? ProjectOwnLocationKt.guessProjectDirForUser(project)
+           : project.getBaseDir();
   }
 }

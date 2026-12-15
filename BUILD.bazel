@@ -72,6 +72,12 @@ exports_files(
     visibility = ["//visibility:public"],
 )
 
+# The renderer of the skill outputs, which `//tests/agentGuidelines:skills_test` of the ultimate root runs.
+exports_files(
+    [".ai/render-guides.mjs"],
+    visibility = ["//visibility:public"],
+)
+
 # The community skill sources, which `//tests/agentGuidelines` of the ultimate root checks.
 source_tree_files(
     name = "skills_tree_files",
@@ -547,6 +553,7 @@ jvm_library(
         "//tools/intellij.tools.ide.starter.junit5:ide-starter-junit5",
         "//platform/build-scripts/product-dsl",
         "//plugins/terminal/tests:tests_test_lib",
+        "//plugins/terminal/backend/vcs/tests:tests_test_lib",
         "//plugins/git4idea/terminal",
         "//plugins/editor-tab-grouping:editorTabGrouping-tests_test_lib",
         "//platform/instanceContainer:instanceContainer-tests_test_lib",
@@ -778,6 +785,7 @@ jvm_library(
         "//platform/discoverability:discoverability-tests_test_lib",
         "//plugins/dev/intellij.dev.leakDetection:leakDetection-tests_test_lib",
         "//plugins/dev/intellij.dev.pluginLoading:pluginLoading-tests_test_lib",
+        "//plugins/dev/intellij.dev.frontend:frontend-tests_test_lib",
         "//plugins/mcp-server/tests:tests_test_lib",
         "//java/mcp:mcp-tests_test_lib",
         "//plugins/kotlin/mcp:mcp-tests_test_lib",

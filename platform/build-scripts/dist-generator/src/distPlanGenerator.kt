@@ -32,6 +32,7 @@ import org.jetbrains.intellij.build.buildSpan
 import org.jetbrains.intellij.build.classPath.bundledPluginsWithIdeaClassloader
 import org.jetbrains.intellij.build.classPath.platformLibraryJarDestination
 import org.jetbrains.intellij.build.classPath.splitDistributionCoreClassPathJarNames
+import org.jetbrains.intellij.build.dev.LayoutAssetOwner
 import org.jetbrains.intellij.build.dev.LayoutAssetSource
 import org.jetbrains.intellij.build.dist.isNativeTreeAsset
 import org.jetbrains.intellij.build.findProductSvgIconInSources
@@ -47,6 +48,7 @@ import org.jetbrains.intellij.build.impl.createProductModeContentModuleFilter
 import org.jetbrains.intellij.build.impl.getBundledPluginModules
 import org.jetbrains.intellij.build.impl.getLibNameBySourceFile
 import org.jetbrains.intellij.build.impl.getPluginLayoutsByJpsModuleNames
+import org.jetbrains.intellij.build.impl.isProductContentModuleScrambled
 import org.jetbrains.intellij.build.impl.locateIcoFileForWindowsLauncher
 import org.jetbrains.intellij.build.impl.locateIconForLinuxLauncher
 import org.jetbrains.intellij.build.impl.nativeBinFiles
@@ -342,7 +344,9 @@ internal fun computeDistPluginExecutions(
     val reused = buildSpan("plugin executions: decide upstream reuse") {
       // The plan files keyed by directory, then by file name, in path order.
       val filesByDirectory = HashMap<String, LinkedHashMap<String, String>>()
+      // A published variant is no file of the community half, so the reuse decision leaves it out.
       for ((path, text) in firstFiles.files) {
+        if (path in firstFiles.publishedPaths) continue
         filesByDirectory.computeIfAbsent(path.substringBeforeLast('/', missingDelimiterValue = "")) { LinkedHashMap() }.put(path.substringAfterLast('/'), text)
       }
       firstFiles.homes.keys.filterTo(TreeSet()) { plugin ->
@@ -419,7 +423,7 @@ internal fun computeDistPlan(
   val crossHalfPluginTargets = renderCrossHalfDevPluginTargets(sections)
   val crossHalfPluginCalls = TreeMap<String, String>()
   for (call in pluginExecutions.calls.values) {
-    val text = call.crossHalfText ?: continue
+    val text = call.productPackageText ?: continue
     check(crossHalfPluginCalls.put(call.crossHalfPath, text) == null) { "Two complex plugins render into '${call.crossHalfPath}'" }
   }
   val verdicts = sections.verdicts
@@ -442,6 +446,9 @@ internal fun computeDistPlan(
       runtimeModuleRepositoryProducts = distRuntimeModuleRepositoryProducts(runConfigurations, splitProducts) +
                                         splitProducts.filter { half.splitDistributions.get(it)?.installer == true },
       communityProducts = communityProducts,
+      updatePluginModules = sections.updatePluginModules,
+      platformComponents = pluginExecutions.platformComponents,
+      publishedComponents = pluginExecutions.publishedComponents,
     )
   }
   val sortedProducts = collected.products.sortedBy(ProductComponentPlan::platformPrefix)
@@ -624,8 +631,9 @@ private fun renderCrossHalfDevPluginTargets(sections: DistBuildSections): Map<St
   val plans = sections.descriptorPlans.associateBy(PluginDescriptorPlan::platformPrefix)
   val result = TreeMap<String, String>()
   for (entry in sections.pluginPlanEntries) {
-    // The component of such a plugin is its `ij_plugin` target, so the plugin has no `dev_plugin`.
-    if (sections.isIjPluginComponent(entry.mainModule)) continue
+    // The component of such a plugin is its `ij_plugin` target, so the plugin has no `dev_plugin`. A published variant
+    // keeps its plan file, so it has no `dev_plugin` either.
+    if (entry.published || sections.isIjPluginComponent(entry.mainModule)) continue
     val packaging = sections.simplePackaging(entry.mainModule, entry.product) ?: continue
     val path = when {
       sections.readsProductPackage(entry.mainModule, entry.product) -> {
@@ -831,6 +839,10 @@ private data class ProductComponentPlan(
   @JvmField val thirdPartyLibraries: ThirdPartyLibrariesPlan? = null,
   /** The names of the installer artifacts, or `null` for a product without [SplitDistribution.installer]. */
   @JvmField val installerArtifactNames: InstallerArtifactNames? = null,
+  /** The ZKM runs of the installers, or `null` for a product without [SplitDistribution.installer] or without ZKM. */
+  @JvmField val installerZkm: InstallerZkmPlan? = null,
+  /** The published plugins with zips per platform, or `null` for a product without [SplitDistribution.installer]. */
+  @JvmField val installerPluginZips: InstallerPluginZips? = null,
   /** The label of the base `idea.properties` of [launchModel], see [DistHalf.baseIdeaProperties]. */
   @JvmField val ideaProperties: String,
   /** `WindowsDistributionCustomizer.includeGuiLauncher`, or false for a product without a Windows customizer. */
@@ -894,6 +906,8 @@ internal data class PlatformArchiveTree(
   @JvmField val directory: String,
   @JvmField val includes: List<String>,
   @JvmField val executables: List<String>,
+  /** Whether [includes] may select no file, as for a [ProductArchiveTree] of a product that the archive has no file for. */
+  @JvmField val allowEmpty: Boolean = false,
 )
 
 /** The platform's declared dist files of one product, as the `platform_assets` component collects them, keyed by host platform. */
@@ -933,6 +947,7 @@ internal fun collectPluginDescriptorPlans(
   embeddedClasses: DistEmbeddedFrontendClasses,
   updateOnlyByProduct: Map<String, Set<String>> = emptyMap(),
   refusals: DistUpdateRefusals? = null,
+  publishedLayoutsByProduct: Map<String, Set<PluginLayout>> = emptyMap(),
 ): List<PluginDescriptorPlan> {
   val splitModes = products
     .filter { it.name in half.splitDistributions }
@@ -980,6 +995,7 @@ internal fun collectPluginDescriptorPlans(
       refuseUpdate = { mainModule, reason ->
         checkNotNull(refusals) { reason }.add(product.name, mainModule, DistUpdateRefusalStage.DESCRIPTOR_PLAN, reason)
       },
+      publishedLayouts = publishedLayoutsByProduct.get(product.name).orEmpty(),
     )
   }.filterNotNull()
   checkEmbeddedDescriptorClassesPlanAlike(plans)
@@ -1234,6 +1250,12 @@ private fun collectDescriptorFiles(
   targets: BazelTargetsInfo.TargetsFile,
   runtimeModuleRepositoryProducts: Set<String>,
   communityProducts: Set<String>,
+  /** The update plugins of each updater product without the hold-outs, see [DistHalf.updatePluginModules]. */
+  updatePluginModules: Map<String, List<String>>,
+  /** The main modules of each product whose component is one label per host platform. */
+  platformComponents: Map<String, Set<String>>,
+  /** The label of the published variant of each plugin, keyed by product and main module, see [DistPluginRequest.published]. */
+  publishedComponents: Map<String, Map<String, String>> = emptyMap(),
 ): CollectedPlan {
   val contentByProduct = walk.contentByProduct
   // In the product order, so the first product of a group of equal plans names the shared action, as an embedded
@@ -1297,6 +1319,9 @@ private fun collectDescriptorFiles(
       productDescriptor = productDescriptors.get(product.name),
       modeFilters = modeFilters,
       pluginDescriptorPlan = pluginDescriptorPlans.firstOrNull { it.platformPrefix == product.name },
+      updatePluginModules = updatePluginModules.get(product.name).orEmpty(),
+      platformComponents = platformComponents.get(product.name).orEmpty(),
+      publishedComponents = publishedComponents.get(product.name).orEmpty(),
     )
   }
   // The label of a set member is written once here, and a product body keeps only the labels no set carries, see
@@ -1598,6 +1623,12 @@ private fun collectComponentPlan(
   modeFilters: Map<String, ContentModuleFilter>,
   /** The bundled plugins of the product with their layouts and content, or `null` for a product without a plan of them. */
   pluginDescriptorPlan: PluginDescriptorPlan?,
+  /** The update plugins of the product without the hold-outs, see [DistHalf.updatePluginModules]. */
+  updatePluginModules: List<String>,
+  /** The main modules of the product whose component is one label per host platform. */
+  platformComponents: Set<String>,
+  /** The label of the published variant of each plugin of the product, keyed by main module, see [DistPluginRequest.published]. */
+  publishedComponents: Map<String, String> = emptyMap(),
 ): ProductComponentPlan? {
   val config = half.splitDistributions.get(product.name) ?: return null
   val properties = product.properties as? ProductProperties
@@ -1650,7 +1681,23 @@ private fun collectComponentPlan(
   fun usesProductDescriptor(residualJars: Collection<ResidualPlatformJar>): Boolean {
     return isFrontend || residualJars.any { it.patchedModule == properties.applicationInfoModule }
   }
-  val layout = createPlatformLayout(properties, outputProvider)
+  // The installers of the product scramble with ZKM. The platform run then also scrambles each product module that the
+  // layout marks, as `markContentModuleToScrambleIfNeeded` adds it in a build. The answer does not change the layout.
+  val scramblesInstaller = config.installer && properties.scrambleMainJar
+  val scrambledProductModules = LinkedHashSet<String>()
+  val layout = createPlatformLayout(
+    productProperties = properties,
+    outputProvider = outputProvider,
+    markModuleForScrambling = { moduleName, isEmbedded ->
+      scramblesInstaller && isProductContentModuleScrambled(
+        moduleName = moduleName,
+        isEmbedded = isEmbedded,
+        productProperties = properties,
+        outputProvider = outputProvider,
+        communityHomeDir = index.communityRoot,
+      ).also { if (it) scrambledProductModules.add(moduleName) }
+    },
+  )
   // A module library merges into the jar of its module, as the content module jar packs it. No producer of the split
   // distribution packs one that the layout places elsewhere, see decision 2026-09-28-the-platform-ships-no-swingx.
   layout.getIncludedModuleLibraries().firstOrNull()?.let {
@@ -1942,7 +1989,29 @@ private fun collectComponentPlan(
   val macCustomizer = properties.createMacCustomizer(index.projectRoot)
   val windowsCustomizer = properties.createWindowsCustomizer(index.projectRoot)
   val linuxCustomizer = properties.createLinuxCustomizer(index.projectRoot)
-  val installerArtifactNames = if (config.installer) installerArtifactNames(properties, linuxCustomizer, jpsProject) else null
+  check(config.installer == config.installerTargetPrefix.isNotEmpty()) {
+    "${product.name}: an installer product needs the prefix of its installer targets, and only an installer product has one"
+  }
+  val installerArtifactNames = if (config.installer) installerArtifactNames(properties, linuxCustomizer, jpsProject, config.installerTargetPrefix) else null
+  // The installers publish the update plugins, as the build scripts publish the layouts of `toPublish`.
+  val publishedPluginLayouts = if (config.installer) getPluginLayoutsByJpsModuleNames(updatePluginModules, properties.productLayout, toPublish = true) else emptySet()
+  val installerZkm = if (scramblesInstaller) {
+    installerZkmPlan(
+      product = product.name,
+      properties = properties,
+      zkm = checkNotNull(half.zkm) { "The installer product '${product.name}' scrambles with ZKM, and the ${half.name} half cannot plan a ZKM run" },
+      contentModulesToScramble = properties.contentModulesToScramble + scrambledProductModules,
+      layout = layout,
+      bundledPluginLayouts = getPluginLayoutsByJpsModuleNames(getBundledPluginModules(properties, outputProvider), properties.productLayout),
+      publishedPluginLayouts = publishedPluginLayouts,
+      communityRoot = index.communityRoot,
+      projectRoot = index.projectRoot,
+      label = { checkoutFileLabel(it, index) },
+    )
+  }
+  else {
+    null
+  }
   val launchModel = computeDevProductLaunchModel(
     properties = properties,
     outputProvider = outputProvider,
@@ -1971,7 +2040,13 @@ private fun collectComponentPlan(
     embeddedFrontend = embeddedFrontend,
     modularLoader = modularLoader,
     payloads = listOf(platformLibPayload),
-    platformAssets = collectPlatformAssets(layout = layout, properties = properties, index = index, binder = half.assetBinder),
+    platformAssets = collectPlatformAssets(
+      layout = layout,
+      properties = properties,
+      index = index,
+      binder = half.assetBinder,
+      bundledPluginLayouts = getPluginLayoutsByJpsModuleNames(bundledModules, properties.productLayout),
+    ),
     launchModel = launchModel,
     macAppIcons = macAppIcons,
     launchModelRelativePath = launchModelRelativePath(half.caseSafeProductName(product.name)),
@@ -1983,12 +2058,20 @@ private fun collectComponentPlan(
         project = jpsProject,
         outputProvider = outputProvider,
         index = index,
+        binder = half.assetBinder,
       )
     }
     else {
       null
     },
     installerArtifactNames = installerArtifactNames,
+    installerZkm = installerZkm,
+    installerPluginZips = if (config.installer) {
+      installerPluginZips(publishedPluginLayouts, platformComponents, publishedComponents.mapValues { index.planLabel(it.value) })
+    }
+    else {
+      null
+    },
     ideaProperties = index.planLabel(half.baseIdeaProperties(product.name, languageServerBase = launchModel.ideaProperties.languageServerBase)),
     windowsGuiLauncher = windowsCustomizer?.includeGuiLauncher == true,
     windowsConsoleLauncher = windowsCustomizer?.includeConsoleLauncher == true,
@@ -2424,7 +2507,8 @@ private fun hostPlatformName(os: OsFamily, arch: JvmArchitecture): String = "${i
 
 /**
  * Derives the `platform_assets` component of one product from the platform layout's declared dist files, the `bin`
- * natives of `community/bin` and the product's [ProductProperties.additionalOsSpecificFiles].
+ * natives of `community/bin`, the product's [ProductProperties.additionalOsSpecificFiles] and its
+ * [ProductProperties.sharedDistFiles]. A shared file goes to every platform.
  *
  * The component places explicit files, one label each, so a declaration is held to the shape one label can express:
  * one archive-tree asset per archive, whose source is a download repository, whose mappings name one archive path each
@@ -2438,6 +2522,7 @@ internal fun collectPlatformAssets(
   properties: ProductProperties,
   index: DistBazelIndex,
   binder: DistAssetBinder,
+  bundledPluginLayouts: Collection<PluginLayout> = emptyList(),
 ): PlatformAssets {
   val files = TreeMap<String, MutableList<PlatformAssetFile>>()
   val archiveTrees = TreeMap<String, MutableList<PlatformArchiveTree>>()
@@ -2488,6 +2573,26 @@ internal fun collectPlatformAssets(
     }
   }
 
+  // The product archive trees of the bundled plugins: the product places the files that the archive has for it.
+  val productTrees = bundledPluginLayouts.sortedBy { it.directoryName }.flatMap { plugin ->
+    plugin.productArchiveTrees.map { tree ->
+      PlatformArchiveTree(
+        repository = tree.repository,
+        directory = "plugins/${plugin.directoryName}",
+        includes = listOf(tree.includeFor(properties.platformPrefix)),
+        executables = emptyList(),
+        allowEmpty = true,
+      )
+    }
+  }
+  if (productTrees.isNotEmpty()) {
+    for (os in OsFamily.ALL) {
+      for (arch in JvmArchitecture.entries) {
+        archiveTrees.getOrPut(hostPlatformName(os, arch)) { ArrayList() }.addAll(productTrees)
+      }
+    }
+  }
+
   val copyMethod = properties.javaClass.getMethod(
     "copyAdditionalOsSpecificFiles", Path::class.java, OsFamily::class.java, JvmArchitecture::class.java, BuildContext::class.java,
   )
@@ -2498,6 +2603,9 @@ internal fun collectPlatformAssets(
   val communityRoot = index.communityRoot
   val binDir = communityRoot.resolve("bin")
   val licenses = licenseFiles(properties, index)
+  val sharedFiles = properties.sharedDistFiles().map { file ->
+    PlatformAssetFile(source = index.planLabel(file.label), path = file.relativePath, executable = file.executable)
+  }
   for (os in OsFamily.ALL) {
     for (arch in JvmArchitecture.entries) {
       val hostPlatform = hostPlatformName(os, arch)
@@ -2515,6 +2623,7 @@ internal fun collectPlatformAssets(
       for (file in properties.additionalOsSpecificFiles(os, arch)) {
         platformFiles.add(PlatformAssetFile(source = index.planLabel(file.label), path = file.relativePath, executable = file.executable))
       }
+      platformFiles.addAll(sharedFiles)
       platformFiles.addAll(licenses)
       val duplicates = platformFiles.groupBy { it.path }.filterValues { it.size > 1 }.keys
       check(duplicates.isEmpty()) { "Two platform dist files on $hostPlatform share a destination: $duplicates" }
@@ -3658,7 +3767,11 @@ private fun planFieldBodies(product: ProductComponentPlan): List<PlanFieldBody> 
         for (tree in trees) {
           append("        struct(repository = \"").append(tree.repository).append("\", directory = \"").append(tree.directory)
             .append("\", includes = ").append(starlarkStrings(tree.includes))
-            .append(", executables = ").append(starlarkStrings(tree.executables)).append("),\n")
+            .append(", executables = ").append(starlarkStrings(tree.executables))
+          if (tree.allowEmpty) {
+            append(", allow_empty = True")
+          }
+          append("),\n")
         }
         append("    ],\n")
       }
@@ -3806,13 +3919,27 @@ private fun renderPlanFields(product: ProductComponentPlan, indent: String, shar
       append(indent).append("    \"").append(label).append("\",\n")
     }
     append(indent).append("],\n")
+    // Only a product that bundles a source with license entries states them.
+    if (table.licenseEntries.isNotEmpty()) {
+      append(indent).append("third_party_license_entries = [\n")
+      for (label in table.licenseEntries) {
+        append(indent).append("    \"").append(label).append("\",\n")
+      }
+      append(indent).append("],\n")
+    }
   }
-  // The installer targets name the published files and the root directory of the Linux archive with these names.
+  // The installer targets name the published files and the root directory of the Linux archive with these names, and
+  // themselves with the prefix. Only a product that publishes the doc authoring assets states them.
   product.installerArtifactNames?.let { names ->
     append(indent).append("installer_artifacts = struct(base_name = ").append(quoteStarlarkString(names.baseName))
+    if (names.docAuthoringAssets) {
+      append(", doc_authoring_assets = True")
+    }
     names.linuxRootDirectory?.let { append(", linux_root_directory = ").append(quoteStarlarkString(it)) }
+    append(", target_prefix = ").append(quoteStarlarkString(names.targetPrefix))
     append("),\n")
   }
+  append(renderInstallerPlanFields(zkm = product.installerZkm, zips = product.installerPluginZips, indent = indent))
   if (bodies.containsKey("platform_assets")) appendField("platform_assets") else append(indent).append("platform_assets = {},\n")
   appendField("platform_archives")
   appendField("launch")
@@ -3824,17 +3951,29 @@ private fun renderPlanFields(product: ProductComponentPlan, indent: String, shar
  * [json] names a library in place of its version, see `ThirdPartyLibrariesTable`. Each label of [declarations] is an
  * `.iml` file or a project library file that declares such a library. The product files action reads the version from it.
  */
-internal class ThirdPartyLibrariesPlan(@JvmField val json: String, @JvmField val declarations: List<String>)
+internal class ThirdPartyLibrariesPlan(
+  @JvmField val json: String,
+  @JvmField val declarations: List<String>,
+  /**
+   * The labels of the license entries that the targets of the layout asset sources of the bundled plugins write, sorted,
+   * see [DistAssetBinder.bindLicenseEntries]. The product files action adds them to [json].
+   */
+  @JvmField val licenseEntries: List<String> = emptyList(),
+)
 
 /**
- * The names of the artifacts of an installer product. [INSTALLER_BUILD_NUMBER_PLACEHOLDER] stands for the build number,
- * and the installer actions replace it.
+ * The names of the artifacts of an installer product and of the targets that write them. [INSTALLER_BUILD_NUMBER_PLACEHOLDER]
+ * stands for the build number, and the installer actions replace it.
  */
 internal data class InstallerArtifactNames(
   /** `ProductProperties.getBaseArtifactName`, the start of the name of each published file. */
   @JvmField val baseName: String,
   /** `LinuxDistributionCustomizer.getRootDirectoryName`, or `null` for a product without a Linux distribution. */
   @JvmField val linuxRootDirectory: String?,
+  /** [SplitDistribution.installerTargetPrefix], the prefix of the installer targets in `//build`. */
+  @JvmField val targetPrefix: String,
+  /** `ProductProperties.buildDocAuthoringAssets`: whether the installers publish the doc authoring assets. */
+  @JvmField val docAuthoringAssets: Boolean,
 )
 
 /** The text of an installer artifact name that the build number takes the place of, as `dist artifact-directory` reads it. */
@@ -3850,6 +3989,7 @@ private fun installerArtifactNames(
   properties: ProductProperties,
   linuxCustomizer: LinuxDistributionCustomizer?,
   project: JpsProject,
+  targetPrefix: String,
 ): InstallerArtifactNames {
   val appInfo = loadDevDistributionApplicationInfo(project, properties, PINNED_BUILD_DATE_IN_SECONDS)
   fun checked(kind: String, name: String): String {
@@ -3864,6 +4004,8 @@ private fun installerArtifactNames(
     linuxRootDirectory = linuxCustomizer?.let {
       checked("Linux root directory name", it.getRootDirectoryName(appInfo, INSTALLER_BUILD_NUMBER_PLACEHOLDER))
     },
+    targetPrefix = targetPrefix,
+    docAuthoringAssets = properties.buildDocAuthoringAssets,
   )
 }
 
@@ -3879,6 +4021,9 @@ private val ProductComponentPlan.thirdPartyLibrariesRelativePath: String
  * that the product does not refuse, the members of its layout and, for an `auto` layout, the children that
  * `inferredAutoLayoutChildren` adds. The generator writes the JSON with the writer of the build scripts, so the bytes are
  * the bytes of the installer, except that the table names a library in place of its version.
+ *
+ * The build scripts also add the license entries of a prepared layout asset source, such as the npm packages of the
+ * Jupyter frontend, at build time. [binder] gives the label of such entries for each source of a bundled plugin.
  */
 private fun thirdPartyLibrariesTable(
   layout: PlatformLayout,
@@ -3887,8 +4032,10 @@ private fun thirdPartyLibrariesTable(
   project: JpsProject,
   outputProvider: ModuleOutputProvider,
   index: DistBazelIndex,
+  binder: DistAssetBinder,
 ): ThirdPartyLibrariesPlan {
   val moduleNames = layout.includedModules.mapTo(HashSet()) { it.moduleName }
+  val licenseEntries = sortedSetOf<String>()
   // The plan also holds the plugins that the product adds or updates, and only the bundled ones are in the installer.
   val bundledPluginModules = getBundledPluginModules(properties, outputProvider).toHashSet()
   for (plugin in plugins) {
@@ -3896,6 +4043,10 @@ private fun thirdPartyLibrariesTable(
       continue
     }
     val pluginLayout = requireNotNull(plugin.layout) { "The bundled plugin '${plugin.mainModule}' has no layout" }
+    pluginLayout.resourceGenerators.asSequence()
+      .filterIsInstance<LayoutAssetOwner>()
+      .flatMap { it.layoutAssetSpec.sources.asSequence() }
+      .mapNotNullTo(licenseEntries) { binder.bindLicenseEntries(it, index) }
     val addedModules = plugin.contentModules.asSequence()
       .map { it.name }
       .filter { !it.contains('/') && it !in plugin.refusedContentModules }
@@ -3928,7 +4079,7 @@ private fun thirdPartyLibrariesTable(
       index.planLabel(requireNotNull(index.imlLabel(module)) { "The module '$module' of the library '$library' has no .iml label" })
     }
   }
-  return ThirdPartyLibrariesPlan(json = table.json, declarations = declarations.toList())
+  return ThirdPartyLibrariesPlan(json = table.json, declarations = declarations.toList(), licenseEntries = licenseEntries.toList())
 }
 
 private const val PROJECT_LIBRARIES_DIRECTORY: String = ".idea/libraries"

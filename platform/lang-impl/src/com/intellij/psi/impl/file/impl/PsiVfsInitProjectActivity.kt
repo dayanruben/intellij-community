@@ -8,7 +8,7 @@ import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.service
 import com.intellij.openapi.components.serviceAsync
 import com.intellij.openapi.editor.Document
-import com.intellij.openapi.fileEditor.FileDocumentManagerListener
+import com.intellij.openapi.fileEditor.FileDocumentManagerListenerBackgroundable
 import com.intellij.openapi.fileEditor.impl.FileDocumentManagerImpl
 import com.intellij.openapi.fileTypes.FileTypeEvent
 import com.intellij.openapi.fileTypes.FileTypeListener
@@ -21,7 +21,7 @@ import com.intellij.openapi.startup.InitProjectActivity
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.VirtualFileManager
 import com.intellij.openapi.vfs.isTooLarge
-import com.intellij.openapi.vfs.newvfs.BulkFileListener
+import com.intellij.openapi.vfs.newvfs.BulkFileListenerBackgroundable
 import com.intellij.openapi.vfs.newvfs.events.VFileEvent
 import com.intellij.psi.LanguageSubstitutors
 import com.intellij.psi.PsiLargeFile
@@ -47,7 +47,7 @@ internal class PsiVfsInitProjectActivity : InitProjectActivity {
         processFileTypesChanged(project, clearViewProviders = e.removedFileType != null)
       }
     })
-    connection.subscribe(FileDocumentManagerListener.TOPIC, MyFileDocumentManagerListener(project))
+    connection.subscribe(FileDocumentManagerListenerBackgroundable.TOPIC, MyFileDocumentManagerListener(project))
 
     connection.subscribe(DynamicPluginListener.TOPIC, object : DynamicPluginListener {
       override fun pluginLoaded(pluginDescriptor: IdeaPluginDescriptor) {
@@ -67,33 +67,34 @@ internal class PsiVfsInitProjectActivity : InitProjectActivity {
       return
     }
 
-    ApplicationManager.getApplication().messageBus.simpleConnect().subscribe(VirtualFileManager.VFS_CHANGES, object : BulkFileListener {
-      override fun before(events: List<VFileEvent>) {
-        for (project in ProjectUtilCore.getOpenProjects()) {
-          if (!project.isDisposed) {
-            project.service<PsiVFSListener>().before(events)
+    val connection = ApplicationManager.getApplication().messageBus.simpleConnect()
+    connection.subscribe(VirtualFileManager.VFS_CHANGES_BG, object : BulkFileListenerBackgroundable {
+        override fun before(events: List<VFileEvent>) {
+          for (project in ProjectUtilCore.getOpenProjects()) {
+            if (!project.isDisposed) {
+              project.service<PsiVFSListener>().before(events)
+            }
           }
         }
-      }
 
-      override fun after(events: List<VFileEvent>) {
-        val projects = ProjectUtilCore.getOpenProjects()
-        // let PushedFilePropertiesUpdater process all pending VFS events and update file properties before we issue PSI events
-        for (project in projects) {
-          val updater = PushedFilePropertiesUpdater.getInstance(project)
-          if (updater is PushedFilePropertiesUpdaterImpl) {
-            updater.processAfterVfsChanges(events)
+        override fun after(events: List<VFileEvent>) {
+          val projects = ProjectUtilCore.getOpenProjects()
+          // let PushedFilePropertiesUpdater process all pending VFS events and update file properties before we issue PSI events
+          for (project in projects) {
+            val updater = PushedFilePropertiesUpdater.getInstance(project)
+            if (updater is PushedFilePropertiesUpdaterImpl) {
+              updater.processAfterVfsChanges(events)
+            }
+          }
+          for (project in projects) {
+            project.service<PsiVFSListener>().after(events)
           }
         }
-        for (project in projects) {
-          project.service<PsiVFSListener>().after(events)
-        }
-      }
     })
   }
 }
 
-internal class MyFileDocumentManagerListener(private val project: Project) : FileDocumentManagerListener {
+internal class MyFileDocumentManagerListener(private val project: Project) : FileDocumentManagerListenerBackgroundable {
   private val fileManager = PsiManagerEx.getInstanceEx(project).fileManager as FileManagerEx
   override fun fileWithNoDocumentChanged(file: VirtualFile) {
     val viewProviders = fileManager.findCachedViewProviders(file)

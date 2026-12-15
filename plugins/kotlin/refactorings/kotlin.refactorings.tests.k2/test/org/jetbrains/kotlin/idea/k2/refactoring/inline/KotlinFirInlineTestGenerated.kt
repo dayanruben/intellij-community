@@ -2599,6 +2599,12 @@ abstract class KotlinFirInlineTestGenerated {
             }
 
             @Test
+            @TestMetadata("letCall.kt")
+            fun testLetCall() {
+                runTest("testData/inline/namedFunction/returnAtEnd/letCall.kt")
+            }
+
+            @Test
             @TestMetadata("MultipleStatements.kt")
             fun testMultipleStatements() {
                 runTest("testData/inline/namedFunction/returnAtEnd/MultipleStatements.kt")
@@ -3699,6 +3705,24 @@ abstract class KotlinFirInlineTestGenerated {
             @TestMetadata("singleArgumentVarargs.kt")
             fun testSingleArgumentVarargs() {
                 runTest("testData/inline/namedFunction/singleArgumentVarargs.kt")
+            }
+
+            @Test
+            @TestMetadata("smartCastImplicitDispatchReceiver.kt")
+            fun testSmartCastImplicitDispatchReceiver() {
+                runTest("testData/inline/namedFunction/smartCastImplicitDispatchReceiver.kt")
+            }
+
+            @Test
+            @TestMetadata("smartCastImplicitThis.kt")
+            fun testSmartCastImplicitThis() {
+                runTest("testData/inline/namedFunction/smartCastImplicitThis.kt")
+            }
+
+            @Test
+            @TestMetadata("smartCastImplicitThisExtension.kt")
+            fun testSmartCastImplicitThisExtension() {
+                runTest("testData/inline/namedFunction/smartCastImplicitThisExtension.kt")
             }
 
             @Test

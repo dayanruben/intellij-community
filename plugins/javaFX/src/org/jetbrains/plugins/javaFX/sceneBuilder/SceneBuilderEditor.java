@@ -29,11 +29,11 @@ import com.intellij.util.download.DownloadableFileService;
 import com.intellij.util.download.FileDownloader;
 import com.intellij.util.ui.JBUI;
 import com.intellij.util.ui.UIUtil;
+import kotlinx.coroutines.Job;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.idea.maven.utils.library.RepositoryLibraryProperties;
 import org.jetbrains.plugins.javaFX.JavaFXBundle;
-import org.jetbrains.plugins.javaFX.fxml.JavaFxCommonNames;
 
 import javax.swing.JComponent;
 import javax.swing.JPanel;
@@ -72,6 +72,7 @@ public final class SceneBuilderEditor extends UserDataHolderBase implements File
   private final ExternalChangeListener myChangeListener;
 
   private SceneBuilder mySceneBuilder;
+  private Job myCreateJob;
   private NonOpaquePanel myWrapper;
 
   public SceneBuilderEditor(@NotNull Project project, @NotNull VirtualFile file) {
@@ -111,7 +112,7 @@ public final class SceneBuilderEditor extends UserDataHolderBase implements File
     myErrorStack.setText("");
 
     if (CurrentJavaVersion.currentJavaVersion().feature > 11 &&
-        e instanceof NoClassDefFoundError &&
+        (e instanceof NoClassDefFoundError || e instanceof ClassNotFoundException) &&
         !Files.exists(SceneBuilderUtil.getSceneBuilder11Path())) {
       myErrorNotification.setText(JavaFXBundle.message("javafx.scene.builder.editor.failed.to.open.file.error"));
       myErrorNotification.createActionLabel(
@@ -140,7 +141,7 @@ public final class SceneBuilderEditor extends UserDataHolderBase implements File
             Files.copy(VfsUtil.getLocalFile(list.getFirst().first).toNioPath(), target, StandardCopyOption.REPLACE_EXISTING);
             EelFileUtils.deleteRecursively(tempDir);
 
-            SceneBuilderUtil.updateLoader(myProject);
+            SceneBuilderUtil.updateLoader();
             updateState();
           }
           catch (IOException e2) {
@@ -151,20 +152,15 @@ public final class SceneBuilderEditor extends UserDataHolderBase implements File
       myLayout.show(myPanel, ERROR_CARD);
       return;
     }
-    if (CurrentJavaVersion.currentJavaVersion().feature > 11) {
-      try {
-        Class.forName(JavaFxCommonNames.JAVAFX_SCENE_NODE);
-      }
-      catch (ClassNotFoundException exception) {
-        myErrorNotification.clear();
-        myErrorNotification.setText(JavaFXBundle.message("javafx.scene.builder.editor.failed.to.open.file.error"));
-        myErrorNotification.createActionLabel(
-          JavaFXBundle.message("javafx.scene.builder.editor.download.javafx"),
-          () -> downloadJavaFxDependencies()
-        );
-        myLayout.show(myPanel, ERROR_CARD);
-        return;
-      }
+    if (CurrentJavaVersion.currentJavaVersion().feature > 11 && !SceneBuilderUtil.isJavaFxAvailable()) {
+      myErrorNotification.clear();
+      myErrorNotification.setText(JavaFXBundle.message("javafx.scene.builder.editor.failed.to.open.file.error"));
+      myErrorNotification.createActionLabel(
+        JavaFXBundle.message("javafx.scene.builder.editor.download.javafx"),
+        () -> downloadJavaFxDependencies()
+      );
+      myLayout.show(myPanel, ERROR_CARD);
+      return;
     }
 
     final String description;
@@ -198,7 +194,7 @@ public final class SceneBuilderEditor extends UserDataHolderBase implements File
         new RepositoryLibraryProperties("org.openjfx:" + coordinate + ":" + SceneBuilderUtil.JAVAFX_VERSION, true);
       JarRepositoryManager.loadDependenciesModal(myProject, libraryProperties, false, false, null, null);
     }
-    SceneBuilderUtil.updateLoader(myProject);
+    SceneBuilderUtil.updateLoader();
     updateState();
   }
 
@@ -256,7 +252,10 @@ public final class SceneBuilderEditor extends UserDataHolderBase implements File
 
   private void addSceneBuilderImpl() {
     try {
-      ApplicationManager.getApplication().runWriteAction(() -> FileDocumentManager.getInstance().saveDocument(myDocument));
+      var fileDocumentManager = FileDocumentManager.getInstance();
+      if (fileDocumentManager.isDocumentUnsaved(myDocument)) {
+        ApplicationManager.getApplication().runWriteAction(() -> fileDocumentManager.saveDocument(myDocument));
+      }
 
       final SceneBuilder sceneBuilder = mySceneBuilder;
       if (sceneBuilder != null) {
@@ -279,12 +278,14 @@ public final class SceneBuilderEditor extends UserDataHolderBase implements File
   private void recreateSceneBuilder() {
     try {
       removeSceneBuilder();
-      mySceneBuilder = SceneBuilderUtil.create(Path.of(myFile.getPath()).toUri().toURL(), myProject, this);
+      var url = Path.of(myFile.getPath()).toUri().toURL();
+      myCreateJob = SceneBuilderBackgroundService.getInstance(myProject).createSceneBuilder(url, this, sceneBuilder -> {
+        mySceneBuilder = sceneBuilder;
+        myPanel.add(sceneBuilder.getPanel(), SCENE_CARD);
+        myLayout.show(myPanel, SCENE_CARD);
 
-      myPanel.add(mySceneBuilder.getPanel(), SCENE_CARD);
-      myLayout.show(myPanel, SCENE_CARD);
-
-      myChangeListener.start();
+        myChangeListener.start();
+      }, this::showErrorPage);
     }
     catch (Throwable e) {
       showErrorPage(e);
@@ -293,6 +294,11 @@ public final class SceneBuilderEditor extends UserDataHolderBase implements File
 
   private void removeSceneBuilder() {
     myChangeListener.stop();
+
+    if (myCreateJob != null) {
+      myCreateJob.cancel(null);
+      myCreateJob = null;
+    }
 
     if (mySceneBuilder != null) {
       myPanel.remove(mySceneBuilder.getPanel());

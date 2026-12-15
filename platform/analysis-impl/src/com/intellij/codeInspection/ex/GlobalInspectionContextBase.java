@@ -4,6 +4,7 @@ package com.intellij.codeInspection.ex;
 import com.intellij.analysis.AnalysisBundle;
 import com.intellij.analysis.AnalysisScope;
 import com.intellij.codeInsight.daemon.impl.DaemonProgressIndicator;
+import com.intellij.codeInspection.CommonProblemDescriptor;
 import com.intellij.codeInspection.GlobalInspectionContext;
 import com.intellij.codeInspection.GlobalInspectionTool;
 import com.intellij.codeInspection.InspectionEP;
@@ -31,6 +32,7 @@ import com.intellij.modcommand.ModCommandExecutor;
 import com.intellij.modcommand.ModCommandQuickFix;
 import com.intellij.modcommand.ModHighlight;
 import com.intellij.modcommand.ModNavigate;
+import com.intellij.modcommand.ModRegisterTabOut;
 import com.intellij.modcommand.ModUpdateFileText;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ReadAction;
@@ -84,7 +86,6 @@ import org.jetbrains.annotations.VisibleForTesting;
 
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -602,6 +603,9 @@ public class GlobalInspectionContextBase extends UserDataHolderBase implements G
    * It applies only the {@link ModCommandQuickFix} fixes whose commands change the copy only. It skips the other fixes.
    * The scope of the inspections of the original file selects the inspections.
    * The cleanup can replace the PSI of the elements. Keep a {@link com.intellij.psi.SmartPsiElementPointer} to use an element after it.
+   * <p>
+   * It does not support injected fragments. It does not inspect the injected fragments inside the elements.
+   * For elements inside an injected fragment, it does nothing.
    *
    * @param scope the elements to clean up. They must be in the same non-physical file that has a document.
    */
@@ -627,16 +631,17 @@ public class GlobalInspectionContextBase extends UserDataHolderBase implements G
     TextRange restrictRange = ranges.stream().reduce(TextRange::union).orElseThrow();
     Map<LocalInspectionToolWrapper, List<ProblemDescriptor>> map = ConcurrencyUtils.runWithIndicatorOrContextCancellation(
       _ -> InspectionEngine.inspectEx(tools, file, restrictRange, restrictRange, false, false, true, PairProcessor.alwaysTrue()));
-    // From the end of the file to its start, thus a fix does not move the problems that are not fixed yet.
+    // The order of the code cleanup on a physical file: from the end of the file to its start, thus a fix does not move the problems
+    // that are not fixed yet. At one element, the order of the description templates decides which fix comes first.
     List<ProblemDescriptorBase> descriptors = map.values().stream()
       .flatMap(List::stream)
       .map(descriptor -> ObjectUtils.tryCast(descriptor, ProblemDescriptorBase.class))
       .filter(descriptor -> {
         if (descriptor == null) return false;
         TextRange range = descriptor.getTextRange();
-        return range != null && ContainerUtil.exists(ranges, r -> r.contains(range));
+        return range != null && ContainerUtil.exists(ranges, r -> r.intersects(range));
       })
-      .sorted(Comparator.comparingInt((ProblemDescriptorBase descriptor) -> descriptor.getTextRange().getStartOffset()).reversed())
+      .sorted(CommonProblemDescriptor.DESCRIPTOR_COMPARATOR)
       .toList();
     VirtualFile virtualFile = file.getOriginalFile().getVirtualFile();
     ModCommandExecutor executor = ModCommandExecutor.getInstance();
@@ -657,7 +662,7 @@ public class GlobalInspectionContextBase extends UserDataHolderBase implements G
    */
   private static boolean changesOnlyFile(@NotNull ModCommand command, @Nullable VirtualFile file) {
     return ContainerUtil.and(command.unpack(), c -> c instanceof ModUpdateFileText update ? update.file().equals(file) :
-                                                    c instanceof ModNavigate || c instanceof ModHighlight);
+                                                    c instanceof ModNavigate || c instanceof ModHighlight || c instanceof ModRegisterTabOut);
   }
 
   /**

@@ -56,6 +56,10 @@ interface DistHalf {
   /** The platform patches of the half, or `null` when the half cannot plan a platform patch. */
   val platformPatches: DistPlatformPatchSupport?
 
+  /** The ZKM facts of the half, or `null` when the half cannot plan the ZKM runs of an installer product. */
+  val zkm: DistZkmSupport?
+    get() = null
+
   /**
    * The directories of the generated module-set descriptors, relative to the root of the half, each with the module that
    * owns it. The descriptor walk lists every file of a directory whose module the project model holds.
@@ -195,6 +199,11 @@ data class SplitDistribution(
    * of the third-party libraries, as `createBuildThirdPartyLibraryListJob` writes it for every installer.
    */
   @JvmField val installer: Boolean = false,
+  /**
+   * The prefix of the installer targets of the product in `//build`, such as `light` for `light_installer_inputs`. A
+   * product with [installer] needs one, and the plan states it as `target_prefix` of `installer_artifacts`.
+   */
+  @JvmField val installerTargetPrefix: String = "",
 )
 
 /**
@@ -415,6 +424,14 @@ interface DistAssetBinder {
    * places the files of such an archive tree in the home, see `PlatformLayout.withOsSpecificFiles`.
    */
   fun bindArchiveTree(source: LayoutAssetSource, index: DistBazelIndex): String
+
+  /**
+   * The label of the license entries that the target of [source] writes, or `null` when it writes none. The build scripts
+   * add such entries to `allLibraryLicenses` when they prepare the source, so the table of the third-party libraries of
+   * an installer product that bundles the source holds them. The file has the fields of `LibraryLicense` that the table
+   * writes.
+   */
+  fun bindLicenseEntries(source: LayoutAssetSource, index: DistBazelIndex): String? = null
 
   /** The statements that the targets of the sources of [requests] add to the `dev` sections. */
   fun sectionStatements(requests: List<DistPluginRequest>, index: DistBazelIndex): DistHalfSectionStatements
