@@ -40,7 +40,9 @@ class JoinWhenEntryHandler : JoinRawLinesHandlerDelegate {
         if (element is PsiWhiteSpace && element.text.contains('\n') && element.noKtWhenEntryTillNewLine(false))
             return JoinLinesHandlerDelegate.CANNOT_JOIN
 
-        if (nextEntry.isElse || entry.hasComments() || nextEntry.hasComments() || !nextEntry.hasSameExpression(entry)) {
+        if (nextEntry.isElse || entry.hasComments() || nextEntry.hasComments() || !nextEntry.hasSameExpression(entry) ||
+            entry.guard != null || nextEntry.guard != null
+        ) {
             return joinWithSemicolon(document,
                                      prevSiblingIgnoringWhitespace ?: entry,
                                      nextSiblingIgnoringWhitespace ?: nextEntry)
@@ -68,6 +70,15 @@ class JoinWhenEntryHandler : JoinRawLinesHandlerDelegate {
 
     private fun KtWhenEntry.hasSameExpression(other: KtWhenEntry) = expression?.text == other.expression?.text
 
-    private fun PsiElement.noKtWhenEntryTillNewLine(forward: Boolean = true) =
-        siblings(forward = forward, withItself = false).takeWhile { !it.textContains('\n') }.none { it is KtWhenEntry }
+    /**
+     * Whether no `when` entry starts or ends on the line of this element, in the direction [forward].
+     * A multi-line entry that starts or ends on this line also counts.
+     */
+    private fun PsiElement.noKtWhenEntryTillNewLine(forward: Boolean = true): Boolean {
+        for (sibling in siblings(forward = forward, withItself = false)) {
+            if (sibling is KtWhenEntry) return false
+            if (sibling.textContains('\n')) return true
+        }
+        return true
+    }
 }

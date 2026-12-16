@@ -2443,6 +2443,24 @@ abstract class K2QuickFixTestGenerated {
             }
 
             @Test
+            @TestMetadata("existingNamedOptIn.kt")
+            fun testExistingNamedOptIn() {
+                runTest("../../../idea/tests/testData/quickfix/optIn/existingNamedOptIn.kt")
+            }
+
+            @Test
+            @TestMetadata("existingNamedSingleOptIn.kt")
+            fun testExistingNamedSingleOptIn() {
+                runTest("../../../idea/tests/testData/quickfix/optIn/existingNamedSingleOptIn.kt")
+            }
+
+            @Test
+            @TestMetadata("existingNamedSpreadOptIn.kt")
+            fun testExistingNamedSpreadOptIn() {
+                runTest("../../../idea/tests/testData/quickfix/optIn/existingNamedSpreadOptIn.kt")
+            }
+
+            @Test
             @TestMetadata("expressionUseSiteOptIn.kt")
             fun testExpressionUseSiteOptIn() {
                 runTest("../../../idea/tests/testData/quickfix/optIn/expressionUseSiteOptIn.kt")

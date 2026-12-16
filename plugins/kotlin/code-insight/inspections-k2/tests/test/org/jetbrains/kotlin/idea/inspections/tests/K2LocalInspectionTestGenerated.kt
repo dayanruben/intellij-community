@@ -20019,6 +20019,30 @@ abstract class K2LocalInspectionTestGenerated {
             }
 
             @Test
+            @TestMetadata("componentsPrivatePropertyDestructuredInClass.kt")
+            fun testComponentsPrivatePropertyDestructuredInClass() {
+                runTest("testData/inspectionsLocal/convertToValueClass/componentsPrivatePropertyDestructuredInClass.kt")
+            }
+
+            @Test
+            @TestMetadata("componentsPrivatePropertyExplicitCall.kt")
+            fun testComponentsPrivatePropertyExplicitCall() {
+                runTest("testData/inspectionsLocal/convertToValueClass/componentsPrivatePropertyExplicitCall.kt")
+            }
+
+            @Test
+            @TestMetadata("componentsPrivatePropertyOtherClassDestructured.kt")
+            fun testComponentsPrivatePropertyOtherClassDestructured() {
+                runTest("testData/inspectionsLocal/convertToValueClass/componentsPrivatePropertyOtherClassDestructured.kt")
+            }
+
+            @Test
+            @TestMetadata("componentsProtectedPropertyDestructuredInClass.kt")
+            fun testComponentsProtectedPropertyDestructuredInClass() {
+                runTest("testData/inspectionsLocal/convertToValueClass/componentsProtectedPropertyDestructuredInClass.kt")
+            }
+
+            @Test
             @TestMetadata("computedBodyProperty.kt")
             fun testComputedBodyProperty() {
                 runTest("testData/inspectionsLocal/convertToValueClass/computedBodyProperty.kt")
@@ -20040,6 +20064,12 @@ abstract class K2LocalInspectionTestGenerated {
             @TestMetadata("copyOnly.kt")
             fun testCopyOnly() {
                 runTest("testData/inspectionsLocal/convertToValueClass/copyOnly.kt")
+            }
+
+            @Test
+            @TestMetadata("copyOutTypeParameter.kt")
+            fun testCopyOutTypeParameter() {
+                runTest("testData/inspectionsLocal/convertToValueClass/copyOutTypeParameter.kt")
             }
 
             @Test
@@ -20202,6 +20232,18 @@ abstract class K2LocalInspectionTestGenerated {
             @TestMetadata("singleProperty.kt")
             fun testSingleProperty() {
                 runTest("testData/inspectionsLocal/convertToValueClass/singleProperty.kt")
+            }
+
+            @Test
+            @TestMetadata("willBecomeValue.kt")
+            fun testWillBecomeValue() {
+                runTest("testData/inspectionsLocal/convertToValueClass/willBecomeValue.kt")
+            }
+
+            @Test
+            @TestMetadata("willBecomeValueOtherOptInKept.kt")
+            fun testWillBecomeValueOtherOptInKept() {
+                runTest("testData/inspectionsLocal/convertToValueClass/willBecomeValueOtherOptInKept.kt")
             }
         }
 

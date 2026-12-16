@@ -1,9 +1,12 @@
-// Copyright 2000-2020 JetBrains s.r.o. Use of this source code is governed by the Apache 2.0 license that can be found in the LICENSE file.
+// Copyright 2000-2026 JetBrains s.r.o. Use of this source code is governed by the Apache 2.0 license that can be found in the LICENSE file.
 package com.intellij.openapi.editor.impl.softwrap;
 
 import com.intellij.ide.impl.OpenProjectTask;
+import com.intellij.openapi.command.WriteCommandAction;
+import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.editor.FoldRegion;
+import com.intellij.openapi.editor.Inlay;
 import com.intellij.openapi.editor.SoftWrap;
 import com.intellij.openapi.editor.colors.FontPreferences;
 import com.intellij.openapi.editor.colors.impl.FontPreferencesImpl;
@@ -13,6 +16,7 @@ import com.intellij.openapi.editor.impl.EditorModelFixture;
 import com.intellij.openapi.editor.impl.SoftWrapModelImpl;
 import com.intellij.openapi.fileTypes.PlainTextFileType;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.util.Disposer;
 import com.intellij.testFramework.EditorTestUtil;
 import com.intellij.testFramework.junit5.TestApplication;
 import com.intellij.testFramework.junit5.fixture.TestFixture;
@@ -37,6 +41,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @TestApplication
 public class SoftWrapTest {
   private static final int CHAR_WIDTH = EditorModelFixture.TEST_CHAR_WIDTH;
+  private static final String WRAPPED_LINE = "aaaa bbbb cccc dddd eeee ffff\n"; // longer than the 10 characters of the editor
+  private static final int WRAPPED_LINE_COUNT = 12;
 
   @SuppressWarnings("deprecation")
   private static final TestFixture<Project> projectFixture = projectFixture(tempPathFixture(), OpenProjectTask.build(), true);
@@ -53,28 +59,28 @@ public class SoftWrapTest {
   @Test
   public void testCollapsedRegionWithLongPlaceholderAtLineStart1() {
     myFixture.runTest(() -> {
-      doTestSoftWraps(10, "<fold text='veryVeryVeryLongPlaceholder'>foo</fold>");
+      doTestSoftWraps("<fold text='veryVeryVeryLongPlaceholder'>foo</fold>");
     });
   }
 
   @Test
   public void testCollapsedRegionWithLongPlaceholderAtLineStart2() {
     myFixture.runTest(() -> {
-      doTestSoftWraps(10, "<fold text='veryVeryVeryLongPlaceholder'>foo</fold><wrap>bar");
+      doTestSoftWraps("<fold text='veryVeryVeryLongPlaceholder'>foo</fold><wrap>bar");
     });
   }
 
   @Test
   public void testCollapsedRegionWithLongPlaceholderAtLineStart3() {
     myFixture.runTest(() -> {
-      doTestSoftWraps(10, "<fold text='veryVeryVeryLongPlaceholder'>foo</fold>\nvery long <wrap>text");
+      doTestSoftWraps("<fold text='veryVeryVeryLongPlaceholder'>foo</fold>\nvery long <wrap>text");
     });
   }
 
   @Test
   public void testNoWrapInsideFoldRegion() {
     myFixture.runTest(() -> {
-      doTestSoftWraps(10, "start<fold text='.....'>text with space</fold><wrap>end");
+      doTestSoftWraps("start<fold text='.....'>text with space</fold><wrap>end");
     });
   }
 
@@ -152,6 +158,62 @@ public class SoftWrapTest {
     });
   }
 
+  @Test
+  public void testFoldBatchGivesTheSoftWrapsOfAFullRecalculation() {
+    myFixture.runTest(() -> {
+      Editor editor = initWrappedText(WRAPPED_LINE.repeat(WRAPPED_LINE_COUNT), true, false);
+      myFixture.foldOccurrences("bbbb", ".");
+      assertSoftWrapsOfFullRecalculation(editor);
+    });
+  }
+
+  @Test
+  public void testTypingAfterFoldsGivesTheSoftWrapsOfAFullRecalculation() {
+    myFixture.runTest(() -> {
+      Editor editor = initWrappedText(WRAPPED_LINE.repeat(WRAPPED_LINE_COUNT), true, false);
+      myFixture.foldOccurrences("bbbb", ".");
+      softWrapOffsets(editor);
+      Document document = editor.getDocument();
+      int deletionStart = WRAPPED_LINE.length() * 7 + WRAPPED_LINE.indexOf("cccc");
+      int insertionOffset = WRAPPED_LINE.length() * 3 + 2;
+      WriteCommandAction.runWriteCommandAction(myFixture.getProject(), () -> {
+        document.deleteString(deletionStart, deletionStart + "cccc ".length());
+        document.insertString(insertionOffset, "xxxx yyyy ");
+      });
+      assertSoftWrapsOfFullRecalculation(editor);
+    });
+  }
+
+  @Test
+  public void testInlayBatchGivesTheSoftWrapsOfAFullRecalculation() {
+    myFixture.runTest(() -> {
+      Editor editor = initWrappedText(WRAPPED_LINE.repeat(WRAPPED_LINE_COUNT), true, false);
+      softWrapOffsets(editor);
+      List<Inlay<?>> inlays = new ArrayList<>();
+      editor.getInlayModel().execute(true, () -> {
+        for (int line = 1; line < WRAPPED_LINE_COUNT; line += 3) {
+          inlays.add(EditorTestUtil.addInlay(editor, WRAPPED_LINE.length() * line + 2, false, 3 * CHAR_WIDTH));
+        }
+      });
+      assertSoftWrapsOfFullRecalculation(editor);
+      editor.getInlayModel().execute(true, () -> {
+        Disposer.dispose(inlays.get(1));
+      });
+      assertSoftWrapsOfFullRecalculation(editor);
+    });
+  }
+
+  /**
+   * Checks that the soft wraps of the editor are the soft wraps of a full recalculation.
+   */
+  private static void assertSoftWrapsOfFullRecalculation(Editor editor) {
+    List<Integer> incremental = softWrapOffsets(editor);
+    ((SoftWrapModelImpl)editor.getSoftWrapModel()).getApplianceManager().recalculateAll("test");
+    List<Integer> full = softWrapOffsets(editor);
+    assertTrue(full.size() > WRAPPED_LINE_COUNT, "Too few soft wraps: " + full);
+    assertEquals(full, incremental);
+  }
+
   /**
    * Opens {@code text} in an editor that is 10 characters wide.
    * Each soft-wrap sign is 1 character wide, and the custom soft-wrap indent is 1 character.
@@ -187,7 +249,7 @@ public class SoftWrapTest {
 
   private static final String TAGS_PATTERN = "(<fold(\\stext='([^']*)')?>)|(</fold>)|<wrap>";
 
-  private void doTestSoftWraps(int wrapWidth, String text) {
+  private void doTestSoftWraps(String text) {
     List<MyFoldRegion> foldRegions = new ArrayList<>();
     List<Integer> wrapPositions = new ArrayList<>();
     int foldInsertPosition = 0;
@@ -222,7 +284,7 @@ public class SoftWrapTest {
       }
     }
 
-    EditorTestUtil.configureSoftWraps(myFixture.getEditor(), wrapWidth);
+    EditorTestUtil.configureSoftWraps(myFixture.getEditor(), 10);
 
     List<Integer> actualWrapPositions = new ArrayList<>();
     Editor editor = myFixture.getEditor();

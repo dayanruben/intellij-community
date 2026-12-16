@@ -1,7 +1,6 @@
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load(
     "@community//platform/build-scripts/bazel-rules/ij-ide-build-settings:defs.bzl",
-    _IdeBuildNumberProvider = "IdeBuildNumberProvider",
     _IdeStabilityLevelProvider = "IdeStabilityLevelProvider",
     _PluginVersionProvider = "PluginVersionProvider",
 )
@@ -17,6 +16,17 @@ load("@rules_kotlin//kotlin/internal:defs.bzl", _KtJvmInfo = "KtJvmInfo")
 load("//platform/build-scripts/bazel-rules:ij_plugin_module.bzl", _PluginModuleInfo = "PluginModuleInfo")
 load(":content_module_jar.bzl", _module_output_jar = "module_output_jar")
 
+IjPluginInfo = provider(
+    doc = "The plugin that an `ij_plugin` target builds, and the files of its distribution.",
+    fields = {
+        "plugin_descriptor_module": "The name of the module that holds `META-INF/plugin.xml`.",
+        "platform": "The target platform of the variant: `jvm` or an `IJ_TARGET_PLATFORMS` entry. `None` for a plugin without platform-specific data.",
+        "plugin_directory": "The plugin directory in the dist directory.",
+        "packed_modules_file": "The `packed-modules.yaml` file in the dist directory.",
+        "file_attributes_file": "The `file-attributes.txt` file in the dist directory.",
+    },
+)
+
 def _ij_plugin_impl(ctx):
     _check_platform_specific_modules(ctx)
     plugin_descriptor_module_info = _plugin_module_info(ctx.attr.descriptor_module)
@@ -26,16 +36,10 @@ def _ij_plugin_impl(ctx):
     packed_modules_file = ctx.actions.declare_file(dist_dir_name + "/packed-modules.yaml")
     file_attributes_file = ctx.actions.declare_file(dist_dir_name + "/file-attributes.txt")
 
-    ide_build_number = ctx.attr._ide_build_number[_IdeBuildNumberProvider].build_number
     explicit_plugin_version = ctx.attr._plugin_version[_PluginVersionProvider].plugin_version
-    default_ide_build_number_file = ctx.file._default_ide_build_number_file
+    ide_build_number_file = ctx.file._ide_build_number_file
     ide_stability_level = ctx.attr._ide_stability_level[_IdeStabilityLevelProvider].stability_level
     force_exact_build_compatibility = ctx.attr._force_exact_build_compatibility[BuildSettingInfo].value
-
-    plugin_version = _computePluginVersion(explicit_plugin_version, ide_build_number)
-    use_exact_build_compatibility = force_exact_build_compatibility or ctx.attr.until_build == "$since_build"
-    since_build = _computeSinceBuild(ctx.attr.since_build, ide_build_number, use_exact_build_compatibility)
-    until_build = _computeUntilBuild(ctx.attr.until_build, since_build, ide_build_number, ide_stability_level, use_exact_build_compatibility)
 
     inputs = []
     plugin_descriptor_jars = plugin_descriptor_module_info.all_output_jars
@@ -47,16 +51,20 @@ def _ij_plugin_impl(ctx):
     args.use_param_file("--flagfile=%s", use_always = True)
     args.add_all([output_dir], expand_directories = False)
 
-    args.add("--plugin_version")
-    args.add(plugin_version)
+    args.add("--build_number_file")
+    args.add(ide_build_number_file)
+    inputs.append(ide_build_number_file)
+    if explicit_plugin_version:
+        args.add("--plugin_version")
+        args.add(explicit_plugin_version)
     args.add("--since_build")
-    args.add(since_build)
+    args.add(ctx.attr.since_build)
     args.add("--until_build")
-    args.add(until_build)
-    if plugin_version == _build_number_from_file or since_build == _build_number_from_file or until_build == _build_number_from_file:
-        args.add("--build_number_file")
-        args.add(default_ide_build_number_file)
-        inputs.append(default_ide_build_number_file)
+    args.add(ctx.attr.until_build)
+    args.add("--ide_stability_level")
+    args.add(ide_stability_level)
+    if force_exact_build_compatibility:
+        args.add("--exact_build_compatibility")
 
     target_platform = ctx.attr._target_platform[_IjTargetPlatformInfo].platform
     if ctx.attr.platform_specific and target_platform:
@@ -123,6 +131,13 @@ def _ij_plugin_impl(ctx):
     )
     return [
         DefaultInfo(files = depset([output_dir, packed_modules_file, file_attributes_file])),
+        IjPluginInfo(
+            plugin_descriptor_module = plugin_descriptor_module_info.module_name,
+            platform = (target_platform or "jvm") if ctx.attr.platform_specific else None,
+            plugin_directory = output_dir,
+            packed_modules_file = packed_modules_file,
+            file_attributes_file = file_attributes_file,
+        ),
     ]
 
 def _check_platform_specific_modules(ctx):
@@ -180,37 +195,6 @@ def _add_entry_renamings(args, module_info):
 # The dist directory is in the package of the target, and holds the plugin directory, `packed-modules.yaml` and `file-attributes.txt`.
 # `BazelBuildFileGenerator` uses the same suffix in `bazel-targets.json`.
 _DIST_DIRECTORY_SUFFIX = "_dist"
-
-_build_number_from_file = "$build_number_from_file"
-
-def _computePluginVersion(explicit_plugin_version, ide_build_number):
-    if explicit_plugin_version:
-        return explicit_plugin_version
-    if ide_build_number:
-        return ide_build_number
-    return _build_number_from_file
-
-def _computeSinceBuild(since_build, ide_build_number, use_exact_build_compatibility):
-    if since_build != "$auto":
-        return since_build
-    if not ide_build_number:
-        return _build_number_from_file
-    components = ide_build_number.split(".")
-    if use_exact_build_compatibility or len(components) <= 2:
-        return ide_build_number
-    return ".".join(components[:-1])
-
-def _computeUntilBuild(until_build, since_build, ide_build_number, ide_stability_level, use_exact_build_compatibility):
-    if use_exact_build_compatibility:
-        return since_build
-    if until_build != "$auto":
-        return until_build
-    if not ide_build_number:
-        return _build_number_from_file
-    components = ide_build_number.split(".")
-    if ide_stability_level == "release":
-        return components[0] + ".*"
-    return ".".join(components[:-1]) + ".*"
 
 def _computeDirectoryName(directory_name, descriptor_module_name):
     if directory_name == "$auto":
@@ -294,12 +278,9 @@ This rule is experimental, and its API may change. Do not migrate plugins to it 
             default = Label("//platform/build-scripts/bazel-rules/ij-target-platforms:target_platform"),
             providers = [_IjTargetPlatformInfo],
         ),
-        "_default_ide_build_number_file": attr.label(
+        "_ide_build_number_file": attr.label(
             allow_single_file = True,
-            default = Label("@community//:build.txt"),
-        ),
-        "_ide_build_number": attr.label(
-            default = Label("@community//platform/build-scripts/bazel-rules/ij-ide-build-settings:ide_build_number"),
+            default = Label("@community//platform/build-scripts/bazel-rules/ij-ide-build-settings:ide_build_number_file"),
         ),
         "_plugin_version": attr.label(
             default = Label("@community//platform/build-scripts/bazel-rules/ij-ide-build-settings:ij_plugin_version"),
@@ -375,12 +356,17 @@ The minimum IDE build number compatible with the plugin.
 
 The value is used as the `since-build` attribute in the `idea-version` tag in `plugin.xml`.
 
-The default value, `$auto`, is computed from the target IDE's build number and stability level, as specified by the `ide_build_number` and `ide_stability_level` settings,
-and also depends on the value of `ij_plugin_force_exact_build_compatibility` setting and `until_build` attribute:
+The default value, `$auto`, is computed from the build number of the target IDE.
+The build number is the value of the `ide_build_number` setting, else the content of `build.txt`.
+The stability level of the IDE does not change the value:
 
-- For `release` builds the value is the build number without its third component, if the compatibility range isn't limited to the single IDE build
-  via `ij_plugin_force_exact_build_compatibility` setting or `until_build` attribute. This makes the plugin compatible with other builds from the release branch.
-- In other cases, the value is the exact build number.
+- The value is the exact build number if one of these conditions is true:
+    - The `ij_plugin_force_exact_build_compatibility` setting is enabled.
+    - The `until_build` attribute is `$since_build`.
+    - The build number has two components or fewer, for example `263.12345`.
+    - The build number contains `SNAPSHOT`, for example `263.SNAPSHOT` from `build.txt`.
+- In other cases, the value is the build number without its last component, for example `263.1234` for `263.1234.56`.
+  This makes the plugin compatible with the next builds from the same branch.
 """,
             default = "$auto",
         ),
@@ -392,11 +378,16 @@ The value is used as the `until-build` attribute in the `idea-version` tag in `p
 
 The following placeholders are supported:
 
-- `$since_build`: Uses the `since-build` value, making the plugin compatible with only one IDE build.
-- `$auto`: Computes the value from the `ide_stability_level` and `ij_plugin_force_exact_build_compatibility` settings:
-    - If `ij_plugin_force_exact_build_compatibility` is enabled, uses the `since-build` value.
-    - For `release` builds, adds `.*` to the first component in `since-build`, making the plugin compatible with all newer IDE builds of the same major version.
-    - For other builds, replaces the last component in `since-build` with `*`, making the plugin compatible with all newer IDE builds from the same branch.
+- `$since_build`: Uses the `since-build` value. This makes the plugin compatible with only one IDE build.
+- `$auto`: Computes the value from the build number of the target IDE, as for `since_build`, and from the `ide_stability_level` setting:
+    - If `ij_plugin_force_exact_build_compatibility` is enabled, the value is the `since-build` value.
+    - If the build number contains `SNAPSHOT`, the value is the exact build number, for example `263.SNAPSHOT`.
+    - For `release` builds, the value is the first component of the build number with `.*`, for example `263.*` for `263.12345.67`.
+      This makes the plugin compatible with all newer IDE builds of the same major version.
+    - For other builds, the value is the build number with `*` in place of its last component, for example `263.1234.*` for `263.1234.56`.
+      This makes the plugin compatible with all newer IDE builds from the same branch.
+
+The setting `ij_plugin_force_exact_build_compatibility` also overrides an explicit value: the value is then the `since-build` value.
 """,
             default = "$auto",
         ),

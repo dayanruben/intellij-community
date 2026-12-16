@@ -4542,6 +4542,36 @@ abstract class HighLevelQuickFixTestGenerated {
             }
 
             @Test
+            @TestMetadata("genericContextParameterInferred.kt")
+            fun testGenericContextParameterInferred() {
+                runTest("../../../idea/tests/testData/quickfix/contextParameter/addNameToContextArgument/genericContextParameterInferred.kt")
+            }
+
+            @Test
+            @TestMetadata("genericContextParameterInferredAfterValueArgument.kt")
+            fun testGenericContextParameterInferredAfterValueArgument() {
+                runTest("../../../idea/tests/testData/quickfix/contextParameter/addNameToContextArgument/genericContextParameterInferredAfterValueArgument.kt")
+            }
+
+            @Test
+            @TestMetadata("genericContextParameterInferredBoundMismatch.kt")
+            fun testGenericContextParameterInferredBoundMismatch() {
+                runTest("../../../idea/tests/testData/quickfix/contextParameter/addNameToContextArgument/genericContextParameterInferredBoundMismatch.kt")
+            }
+
+            @Test
+            @TestMetadata("genericContextParameterInferredTwoBounds.kt")
+            fun testGenericContextParameterInferredTwoBounds() {
+                runTest("../../../idea/tests/testData/quickfix/contextParameter/addNameToContextArgument/genericContextParameterInferredTwoBounds.kt")
+            }
+
+            @Test
+            @TestMetadata("genericContextParameterInferredTwoBoundsMismatch.kt")
+            fun testGenericContextParameterInferredTwoBoundsMismatch() {
+                runTest("../../../idea/tests/testData/quickfix/contextParameter/addNameToContextArgument/genericContextParameterInferredTwoBoundsMismatch.kt")
+            }
+
+            @Test
             @TestMetadata("noContextParameter.kt")
             fun testNoContextParameter() {
                 runTest("../../../idea/tests/testData/quickfix/contextParameter/addNameToContextArgument/noContextParameter.kt")
@@ -5304,6 +5334,18 @@ abstract class HighLevelQuickFixTestGenerated {
             @TestMetadata("createSuperClassFromSuperTypeEntryForInline.kt")
             fun testCreateSuperClassFromSuperTypeEntryForInline() {
                 runTest("../../../idea/tests/testData/quickfix/createFromUsage/createClass/delegationSpecifier/createSuperClassFromSuperTypeEntryForInline.kt")
+            }
+
+            @Test
+            @TestMetadata("createSuperClassFromSuperTypeEntryForInlineValueClass.kt")
+            fun testCreateSuperClassFromSuperTypeEntryForInlineValueClass() {
+                runTest("../../../idea/tests/testData/quickfix/createFromUsage/createClass/delegationSpecifier/createSuperClassFromSuperTypeEntryForInlineValueClass.kt")
+            }
+
+            @Test
+            @TestMetadata("createSuperClassFromSuperTypeEntryForJvmInlineValueClass.kt")
+            fun testCreateSuperClassFromSuperTypeEntryForJvmInlineValueClass() {
+                runTest("../../../idea/tests/testData/quickfix/createFromUsage/createClass/delegationSpecifier/createSuperClassFromSuperTypeEntryForJvmInlineValueClass.kt")
             }
 
             @Test
@@ -23126,6 +23168,12 @@ abstract class HighLevelQuickFixTestGenerated {
             }
 
             @Test
+            @TestMetadata("existingNamedOptIn.kt")
+            fun testExistingNamedOptIn() {
+                runTest("../../../idea/tests/testData/quickfix/willBecomeValue/cannotExtendIdentityClasses/existingNamedOptIn.kt")
+            }
+
+            @Test
             @TestMetadata("existingOptIn.kt")
             fun testExistingOptIn() {
                 runTest("../../../idea/tests/testData/quickfix/willBecomeValue/cannotExtendIdentityClasses/existingOptIn.kt")
@@ -23135,6 +23183,12 @@ abstract class HighLevelQuickFixTestGenerated {
             @TestMetadata("existingOptInHierarchy.kt")
             fun testExistingOptInHierarchy() {
                 runTest("../../../idea/tests/testData/quickfix/willBecomeValue/cannotExtendIdentityClasses/existingOptInHierarchy.kt")
+            }
+
+            @Test
+            @TestMetadata("existingOptInImportAlias.kt")
+            fun testExistingOptInImportAlias() {
+                runTest("../../../idea/tests/testData/quickfix/willBecomeValue/cannotExtendIdentityClasses/existingOptInImportAlias.kt")
             }
 
             @Test

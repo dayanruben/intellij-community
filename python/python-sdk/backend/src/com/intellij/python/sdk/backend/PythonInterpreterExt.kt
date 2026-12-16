@@ -73,7 +73,7 @@ private fun EelOsFamily.executableName(binaryName: String): String = when (this)
  * environment, not of the tool. Only a native interpreter is supported: `null` for a target.
  */
 @RequiresBackgroundThread
-// Off until PY-93940.
+// Off until PY-94387.
 @RequiresReadLockAbsence(generateAssertion = false)
 fun PythonInterpreter.findToolExecutable(tool: PyTool, executableName: String = tool.packageName.name): Path? =
   when (this) {
@@ -479,8 +479,8 @@ suspend fun PythonInterpreter.activationEnvironment(): PyResult<Map<String, Stri
 }
 
 /**
- * [activationEnvironment] for a Java caller that cannot suspend. Call it off the EDT. The assertion is off, as for the
- * SDK variant before it: a run configuration test builds its command line on the EDT.
+ * [activationEnvironment] for a Java caller that cannot suspend. Call it off the EDT. The assertion is off: a run
+ * configuration test builds its command line on the EDT.
  */
 @Internal
 @RequiresBackgroundThread(generateAssertion = false)

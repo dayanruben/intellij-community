@@ -143,7 +143,8 @@ suspend fun removeTestInterpreterFromOpenProjects(interpreter: PythonInterpreter
 
 /**
  * Makes [sdk] the interpreter of this module, for a test that makes its SDK itself, such as a mock SDK or an SDK of a
- * real environment. Every other caller uses `PyProject.setPythonInterpreter`.
+ * real environment. Every other caller uses `PyProject.setPythonInterpreter`. PY-94971 moves these tests off this `Sdk`
+ * variant.
  *
  * In the interpreter library flow, see [isInterpreterLibraryFlowEnabled], the registry holds [sdk] itself, owned by the
  * first content root of the module, see [putTestSdk], and the SDK is in no SDK table. The
@@ -151,27 +152,30 @@ suspend fun removeTestInterpreterFromOpenProjects(interpreter: PythonInterpreter
  * edits the roots of [sdk] edits the SDK of the interpreter. Remove it with [removeTestSdk].
  *
  * In the legacy flow the module refers to [sdk] by name.
+ *
+ * A test can call it on any thread, the EDT included.
  */
 @TestOnly
 @ApiStatus.Internal
-@RequiresBackgroundThread(generateAssertion = false)
 fun Module.setPythonSdkForTests(sdk: Sdk?) {
   val prevSdk = PythonSdkUtil.readStoredPythonSdk(this)
   if (isInterpreterLibraryFlowEnabled()) {
     val ownerDir = asPyProjectCandidate()?.contentRoots?.minByOrNull { it.url }?.toNioPathOrNull()
-    val key = if (sdk != null && ownerDir != null) blockingForTests { PythonInterpreterRegistry.getInstance(project).putTestSdk(sdk, ownerDir) } else null
+    val key = if (sdk != null && ownerDir != null) project.blockingForTests { PythonInterpreterRegistry.getInstance(project).putTestSdk(sdk, ownerDir) } else null
     writeInterpreterLibraryEntryForTests(key)
   }
   else {
     writePythonSdk(sdk)
   }
-  notifyPythonInterpreterChanged(prevSdk?.pythonInterpreterResult(project)?.successOrNull, sdk?.pythonInterpreterResult(project)?.successOrNull)
+  val (previous, current) = project.blockingForTests {
+    prevSdk?.pythonInterpreterResultAsync(project)?.successOrNull to sdk?.pythonInterpreterResultAsync(project)?.successOrNull
+  }
+  notifyPythonInterpreterChanged(previous, current)
 }
 
 /** [setPythonSdkForTests] for a test that holds the interpreter, such as one that a fixture built. */
 @TestOnly
 @ApiStatus.Internal
-@RequiresBackgroundThread(generateAssertion = false)
 fun Module.setPythonSdkForTests(interpreter: PythonInterpreter?) {
   setPythonSdkForTests(interpreter?.sdk)
 }
@@ -199,7 +203,7 @@ fun Module.writeInterpreterEntryForTests(key: PythonInterpreterKey, version: Str
 /** Writes the interpreter library entry of [key] to this module, or removes the entry for a `null` [key]. */
 private fun Module.writeInterpreterLibraryEntryForTests(key: PythonInterpreterKey?) {
   val name = key?.let { PyInterpreterLibraryName.of(checkNotNull(project.interpreterOwnerProjectDir), it) }
-  blockingForTests {
+  project.blockingForTests {
     project.workspaceModel.update("Set the Python interpreter of $name for a test") { storage ->
       val module = findModuleEntity(storage) ?: return@update
       if (module.dependencies.pyInterpreterDependency == null && name == null) return@update
@@ -213,16 +217,16 @@ private fun Module.writeInterpreterLibraryEntryForTests(key: PythonInterpreterKe
 @ApiStatus.Internal
 fun Module.removeTestSdk(sdk: Sdk) {
   if (isDisposed || project.isDisposed) return
-  blockingForTests { PythonInterpreterRegistry.getInstance(project).store.removeSdkForTests(sdk) }
+  project.blockingForTests { PythonInterpreterRegistry.getInstance(project).store.removeSdkForTests(sdk) }
 }
 
 /**
  * Runs [action] and waits for it, on any thread. On the EDT it waits under a modal progress, which keeps the EDT
  * running, so [action] can take a write action there.
  */
-private fun <T> Module.blockingForTests(action: suspend () -> T): T =
+private fun <T> Project.blockingForTests(action: suspend () -> T): T =
   if (ApplicationManager.getApplication().isDispatchThread) {
-    runWithModalProgressBlocking(project, "") { action() }
+    runWithModalProgressBlocking(this, "") { action() }
   }
   else {
     runBlockingMaybeCancellable { action() }
@@ -241,13 +245,13 @@ fun PythonInterpreterRegistry.describeForTests(): String = store.describeForTest
 suspend fun Sdk.buildInterpreterForTests(project: Project, forceRefresh: Boolean = false): PyResult<PythonInterpreter> =
   pythonInterpreterResultAsync(project, forceRefresh)
 
-/** [buildInterpreterForTests] for a test that cannot suspend. */
+/** [buildInterpreterForTests] for a test that cannot suspend, on any thread. */
 @TestOnly
-@RequiresBackgroundThread(generateAssertion = false)
-fun Sdk.buildInterpreterForTestsBlocking(project: Project): PyResult<PythonInterpreter> = pythonInterpreterResult(project)
+fun Sdk.buildInterpreterForTestsBlocking(project: Project): PyResult<PythonInterpreter> =
+  project.blockingForTests { buildInterpreterForTests(project) }
 
 /** [buildInterpreterForTestsBlocking] for a Java test. It throws [InvalidSdkException] when the SDK names no interpreter. */
 @TestOnly
-@RequiresBackgroundThread(generateAssertion = false)
 @Throws(InvalidSdkException::class)
-fun Sdk.buildInterpreterOrThrowForTests(project: Project): PythonInterpreter = pythonInterpreterOrThrow(project)
+fun Sdk.buildInterpreterOrThrowForTests(project: Project): PythonInterpreter =
+  buildInterpreterForTestsBlocking(project).getOr { throw InvalidSdkException(it.error.message) }

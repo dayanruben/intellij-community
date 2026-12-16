@@ -2,12 +2,13 @@
 package com.intellij.codeInsight.documentation.render
 
 import com.intellij.codeInsight.documentation.render.DocRenderPassFactory.Item
+import com.intellij.codeInsight.documentation.render.DocRenderPassFactory.Items
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.readAction
-import com.intellij.openapi.application.writeIntentReadAction
 import com.intellij.openapi.components.serviceAsync
 import com.intellij.openapi.editor.CustomFoldRegion
 import com.intellij.openapi.editor.Editor
+import com.intellij.openapi.editor.FoldRegion
 import com.intellij.openapi.editor.impl.zombie.CleaverNecromancer
 import com.intellij.openapi.editor.impl.zombie.Necromancer
 import com.intellij.openapi.editor.impl.zombie.NecromancerAwaker
@@ -19,11 +20,11 @@ import com.intellij.openapi.util.TextRange
 import com.intellij.openapi.util.registry.Registry
 import com.intellij.platform.ide.diagnostic.startUpPerformanceReporter.FUSProjectHotStartUpMeasurer
 import com.intellij.platform.ide.diagnostic.startUpPerformanceReporter.FUSProjectHotStartUpMeasurer.MarkupType
+import com.intellij.psi.PsiDocumentManager
 import com.intellij.psi.PsiManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-
 
 internal class DocRenderNecromancerAwaker : NecromancerAwaker<DocRenderZombie> {
   override fun awake(project: Project, coroutineScope: CoroutineScope): Necromancer<DocRenderZombie> {
@@ -40,7 +41,6 @@ private class DocRenderNecromancer(
   "graved-doc-render",
   DocRenderZombie.Necromancy,
 ) {
-
   override fun enoughMana(recipe: Recipe): Boolean {
     return true
   }
@@ -50,33 +50,19 @@ private class DocRenderNecromancer(
   }
 
   override fun cutIntoLimbs(recipe: TurningRecipe): List<DocRenderZombie.Limb> {
-    val limbs = mutableListOf<DocRenderZombie.Limb>()
-    for (foldRegion in recipe.editor.foldingModel.allFoldRegions) {
-      if (foldRegion.group == null && foldRegion is CustomFoldRegion) {
-        val renderer = foldRegion.renderer
-        if (renderer is DocRenderer) {
-          val text = renderer.item.textToRender
-          if (text != null) {
-            limbs.add(DocRenderZombie.Limb(foldRegion.startOffset, foldRegion.endOffset, text))
-          }
-        }
-      }
+    return recipe.editor.foldingModel.allFoldRegions.mapNotNull { foldRegion ->
+      cutIntoLimb(foldRegion)
     }
-    return limbs
   }
 
   override suspend fun spawnZombie(
     recipe: SpawnRecipe,
     limbs: List<DocRenderZombie.Limb>,
   ): ((Editor) -> Unit)? {
-    val itemList = limbs.map { limb ->
-      Item(TextRange(limb.startOffset, limb.endOffset), limb.text)
-    }
-    val items = DocRenderPassFactory.Items(itemList, true)
-    val editor = recipe.editorSupplier()
-    if (!DocRenderManager.isDocRenderingEnabled(editor)) {
+    if (!DocRenderManager.isDocRenderingEnabled(recipe.editorSupplier())) {
       return null
     }
+    val items = limbsToItems(limbs)
     return { editor ->
       DocRenderPassFactory.applyItemsToRender(editor, recipe.project, items, true)
       DocRenderPassFactory.forceRefreshOnNextPass(editor)
@@ -85,29 +71,58 @@ private class DocRenderNecromancer(
   }
 
   override suspend fun spawnNoZombie(recipe: SpawnRecipe) {
-    val project = recipe.project
     val editor = recipe.editorSupplier()
     if (!DocRenderManager.isDocRenderingEnabled(editor)) {
       // abort items calc asap IJPL-160508
       return
     }
+    val (stamp, items) = calculateItems(recipe) ?: return
+    if (!items.isEmpty) {
+      applyItems(recipe, editor, stamp, items)
+    }
+  }
+
+  private fun cutIntoLimb(foldRegion: FoldRegion): DocRenderZombie.Limb? {
+    if (foldRegion.group != null || foldRegion !is CustomFoldRegion) {
+      return null
+    }
+    val renderer = foldRegion.renderer as? DocRenderer ?: return null
+    val text = renderer.item.textToRender ?: return null
+    return DocRenderZombie.Limb(foldRegion.startOffset, foldRegion.endOffset, text)
+  }
+
+  private fun limbsToItems(limbs: List<DocRenderZombie.Limb>): Items {
+    val items = limbs.map { limb ->
+      Item(TextRange(limb.startOffset, limb.endOffset), limb.text)
+    }
+    return Items(items, true)
+  }
+
+  private suspend fun calculateItems(recipe: SpawnRecipe): Pair<Long, Items>? {
     val document = recipe.document
-    val psiManager = project.serviceAsync<PsiManager>()
-    val stampAndItems = readAction {
-      psiManager.findFile(recipe.file)?.let { psiFile ->
-        document.modificationStamp to DocRenderPassFactory.calculateItemsToRender(document, psiFile, true)
+    val psiManager = recipe.project.serviceAsync<PsiManager>()
+    val psiDocumentManager = recipe.project.serviceAsync<PsiDocumentManager>()
+    return readAction {
+      if (psiDocumentManager.isCommitted(document)) {
+        psiManager.findFile(recipe.file)?.let { psiFile ->
+          document.modificationStamp to DocRenderPassFactory.calculateItemsToRender(document, psiFile, true)
+        }
+      } else {
+        null
       }
     }
-    if (stampAndItems != null) {
-      val (stamp, items) = stampAndItems
-      if (!items.isEmpty) {
-        withContext(Dispatchers.EDT) {
-          if (!project.isDisposed && !editor.isDisposed && document.modificationStamp == stamp) {
-            writeIntentReadAction {
-              DocRenderPassFactory.applyItemsToRender(editor, project, items, true)
-            }
-          }
-        }
+  }
+
+  private suspend fun applyItems(
+    recipe: SpawnRecipe,
+    editor: Editor,
+    stamp: Long,
+    items: Items,
+  ) {
+    val project = recipe.project
+    withContext(Dispatchers.EDT) {
+      if (!project.isDisposed && !editor.isDisposed && recipe.document.modificationStamp == stamp) {
+        DocRenderPassFactory.applyItemsToRender(editor, project, items, true)
       }
     }
   }

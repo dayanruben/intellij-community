@@ -18,7 +18,7 @@ exports_files(["dist_app_starter_run.sh"])
 # and it is public rather than package-private because it is set from the command line of the repository that wraps this
 # one:
 #
-#     bazel build //build:idea_air_dist --@community//platform/build-scripts/bazel-rules:trace_spans
+#     bazel build //build:idea_dist --@community//platform/build-scripts/bazel-rules:trace_spans
 bool_flag(
     name = "trace_spans",
     build_setting_default = False,
@@ -145,6 +145,7 @@ test_suite(
         "//platform/build-scripts/bazel-rules/ij-plugin-packager/tests:ij-plugin-packager-tests",
         "//platform/build-scripts/bazel-rules/ij-plugin-packager/tests/smoke:non-classpath-data-attributes-tests",
         "//platform/build-scripts/bazel-rules/ij-plugin-packager/tests/smoke:packed-deps-entry-renaming-tests",
+        "//platform/build-scripts/bazel-rules/ij-plugin-set-tests:ij_plugin_set_tests",
         "//platform/build-scripts/bazel-rules/kotlin-class-merger:kotlin_class_merger_test",
         "//platform/build-scripts/bazel-rules/product-application-info-tests:dist_frontend_application_info_tests",
         "//platform/build-scripts/bazel-rules/product-application-info-tests:dist_product_application_info_tests",

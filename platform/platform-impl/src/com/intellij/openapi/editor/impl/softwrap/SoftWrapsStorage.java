@@ -2,8 +2,6 @@
 package com.intellij.openapi.editor.impl.softwrap;
 
 import com.intellij.diagnostic.Dumpable;
-import com.intellij.openapi.editor.SoftWrap;
-import com.intellij.openapi.editor.TextChange;
 import com.intellij.util.ObjectUtils;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
@@ -16,15 +14,18 @@ import java.util.List;
 /**
  * Holds registered soft wraps and provides monitoring and management facilities for them.
  * <p/>
+ * The storage can hide the soft wraps from an offset to the end, see {@link #hideStartingFrom}.
+ * The other methods then see only the shown soft wraps.
+ * <p/>
  * Not thread-safe.
  */
 @ApiStatus.Internal
 public final class SoftWrapsStorage implements Dumpable {
-  private final List<SoftWrapEx> myWraps = new ArrayList<>();
+  private final SoftWrapGapList myWraps = new SoftWrapGapList();
   private final List<SoftWrapEx> myWrapsView = Collections.unmodifiableList(myWraps);
 
   /**
-   * @return    {@code true} if there is at least one soft wrap registered at the current storage; {@code false} otherwise
+   * @return    {@code true} if the storage shows no soft wrap; {@code false} otherwise
    */
   public boolean isEmpty() {
     return myWraps.isEmpty();
@@ -56,43 +57,14 @@ public final class SoftWrapsStorage implements Dumpable {
   }
 
   /**
-   * Allows to answer how many soft wraps which {@link TextChange#getStart() start offsets} belong to given
-   * {@code [start; end]} interval are registered withing the current storage.
-   * 
-   * @param startOffset   target start offset (inclusive)
-   * @param endOffset     target end offset (inclusive)
-   * @return              number of soft wraps which {@link TextChange#getStart() start offsets} belong to the target range
+   * Answers whether a soft wrap starts in the {@code [startOffset; endOffset]} range.
    */
-  public int getNumberOfSoftWrapsInRange(int startOffset, int endOffset) {
-    return getNumberOfSoftWrapsInRange(startOffset, endOffset, Integer.MAX_VALUE);
-  }
-
-  private int getNumberOfSoftWrapsInRange(int startOffset, int endOffset, int stopCountingAfter) {
+  public boolean hasSoftWrapsInRange(int startOffset, int endOffset) {
     int startIndex = getSoftWrapIndex(startOffset);
     if (startIndex < 0) {
       startIndex = -startIndex - 1;
     }
-
-    if (startIndex >= myWraps.size()) {
-      return 0;
-    }
-    int result = 0;
-    int endIndex = startIndex;
-    for (; endIndex < myWraps.size() && result < stopCountingAfter; endIndex++) {
-      SoftWrap softWrap = myWraps.get(endIndex);
-      if (softWrap.getStart() > endOffset) {
-        break;
-      }
-      result++;
-    }
-    return result;
-  }
-
-  /**
-   * Same as {@code getNumberOfSoftWrapsInRange(startOffset, endOffset) > 0}.
-   */
-  public boolean hasSoftWrapsInRange(int startOffset, int endOffset) {
-    return getNumberOfSoftWrapsInRange(startOffset, endOffset, 1) > 0;
+    return startIndex < myWraps.size() && myWraps.get(startIndex).getStart() <= endOffset;
   }
   
   /**
@@ -157,6 +129,36 @@ public final class SoftWrapsStorage implements Dumpable {
   }
 
   /**
+   * Hides the soft wraps with offsets equal or larger than a given offset, until {@link #showHidden} or {@link #dropHidden}.
+   * The storage then shows only the soft wraps before them, and it stores new soft wraps before them.
+   *
+   * @return the hidden soft wraps, ordered by offset; the view is valid until {@link #showHidden} or {@link #dropHidden}
+   */
+  public List<SoftWrapEx> hideStartingFrom(int offset) {
+    int startIndex = getSoftWrapIndex(offset);
+    if (startIndex < 0) {
+      startIndex = -startIndex - 1;
+    }
+    return myWraps.hideTail(startIndex);
+  }
+
+  /**
+   * Removes the first {@code dropCount} hidden soft wraps, and shows the other hidden soft wraps again after the shown ones.
+   * Without hidden soft wraps, {@code dropCount} must be 0, and the call does nothing.
+   */
+  public void showHidden(int dropCount) {
+    myWraps.showTail(dropCount);
+  }
+
+  /**
+   * Removes all hidden soft wraps.
+   * Without hidden soft wraps, the call does nothing.
+   */
+  public void dropHidden() {
+    myWraps.dropTail();
+  }
+
+  /**
    * Adds soft wraps to storage. They are supposed to be sorted by their offsets, and have offsets larger than offsets for soft wraps 
    * existing in storage at the moment.
    */
@@ -165,7 +167,8 @@ public final class SoftWrapsStorage implements Dumpable {
   }
 
   /**
-   * Removes all soft wraps registered at the current storage.
+   * Removes all shown soft wraps.
+   * The hidden soft wraps stay hidden.
    */
   public void removeAll() {
     myWraps.clear();

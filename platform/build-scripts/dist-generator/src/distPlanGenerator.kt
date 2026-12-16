@@ -126,6 +126,11 @@ private fun launchModelRelativePath(caseSafeName: String): String = "$DIST_LAUNC
 
 private const val THIRD_PARTY_LIBRARIES_SUFFIX: String = ".third-party-libraries.json"
 
+/** The catalog of the entries of the third-party library tables of all installer products, see [ThirdPartyLibrariesCatalog]. */
+private const val THIRD_PARTY_LIBRARIES_CATALOG_FILE_NAME: String = "third-party-libraries.catalog.json"
+
+private const val THIRD_PARTY_LIBRARIES_CATALOG_RELATIVE_PATH: String = "$DIST_LAUNCH_DIRECTORY/$THIRD_PARTY_LIBRARIES_CATALOG_FILE_NAME"
+
 /**
  * The `lib/` jar order of the platform as a rule with two lists. The core plugin lists the jars of [first] in that
  * order. Then it lists every other jar with a module, sorted by its smallest member module name. Then it lists the jars
@@ -197,7 +202,7 @@ private fun listLaunchModels(projectRoot: Path): List<String> {
   }
   return Files.newDirectoryStream(directory).use { stream ->
     stream.map { it.fileName.toString() }
-      .filter { it.endsWith(LAUNCH_MODEL_SUFFIX) || it.endsWith(THIRD_PARTY_LIBRARIES_SUFFIX) }
+      .filter { it.endsWith(LAUNCH_MODEL_SUFFIX) || it.endsWith(THIRD_PARTY_LIBRARIES_SUFFIX) || it == THIRD_PARTY_LIBRARIES_CATALOG_FILE_NAME }
       .map { "$DIST_LAUNCH_DIRECTORY/$it" }
       .sorted()
   }
@@ -525,10 +530,12 @@ internal fun computeDistPlan(
       productDescriptorFiles.entries.mapTo(this) { it.key to it.value }
       collected.platformPatches?.renderPackage()?.entries?.mapTo(this) { it.key to it.value }
       relocatedContentModuleJarPackage?.let { add(relocatedContentModuleJarPackagePath to it) }
+      val librariesCatalog = librariesCatalog(sortedProducts)
       for (product in sortedProducts) {
         add(product.launchModelRelativePath to encodeProductLaunchModel(product.launchModel))
-        product.thirdPartyLibraries?.let { add(product.thirdPartyLibrariesRelativePath to it.json) }
+        librariesCatalog?.tables?.get(product.thirdPartyLibrariesRelativePath)?.let { add(product.thirdPartyLibrariesRelativePath to it) }
       }
+      librariesCatalog?.let { add(THIRD_PARTY_LIBRARIES_CATALOG_RELATIVE_PATH to it.catalog) }
     }
     renderSpan.setAttribute("files", contents.size.toLong())
     contents
@@ -557,6 +564,9 @@ internal fun computeDistPlan(
     // A product that leaves the split path, or that the community half now plans, leaves its launch model behind.
     val launchModelPaths = sortedProducts.mapTo(HashSet()) { it.launchModelRelativePath }
     sortedProducts.filter { it.thirdPartyLibraries != null }.mapTo(launchModelPaths) { it.thirdPartyLibrariesRelativePath }
+    if (launchModelPaths.any { it.endsWith(THIRD_PARTY_LIBRARIES_SUFFIX) }) {
+      launchModelPaths.add(THIRD_PARTY_LIBRARIES_CATALOG_RELATIVE_PATH)
+    }
     for (relativePath in listLaunchModels(projectRoot)) {
       if (relativePath !in launchModelPaths) {
         updater.delete(projectRoot.resolve(relativePath))
@@ -3590,14 +3600,27 @@ private fun renderPartition(products: List<ProductComponentPlan>, half: DistHalf
   append("# several products state alike is named after the field and the first of them. Products with equal plans\n")
   append("# share one private `_PLAN_<first product>` struct. The readers take a product's struct by its key, so a\n")
   append("# shared value reads like an inline one.\n")
+  val librariesBase = thirdPartyLibrariesBase(products.mapNotNull { product -> product.thirdPartyLibraries?.let { product.platformPrefix to it.declarations } })
+  if (librariesBase.isNotEmpty()) {
+    append("#\n")
+    append("# `${THIRD_PARTY_LIBRARIES_BASE}` holds the library declarations that all products with shared declarations\n")
+    append("# state. Such a product states that list and its own declarations. The readers sort the list.\n")
+  }
   val sharedFields = sharePlanFieldBodies(products)
   for ((field, name) in sharedFields) {
     append(name).append(" = ").append(field.body).append("\n\n")
   }
+  if (librariesBase.isNotEmpty()) {
+    append(THIRD_PARTY_LIBRARIES_BASE).append(" = [\n")
+    for (label in librariesBase) {
+      append("    \"").append(label).append("\",\n")
+    }
+    append("]\n\n")
+  }
   // The body of every product at the top-level indent, and the products that render each body.
   val bodyOwners = LinkedHashMap<String, MutableList<ProductComponentPlan>>()
   for (product in products) {
-    bodyOwners.computeIfAbsent(renderPlanFields(product, indent = "    ", sharedFields)) { ArrayList() }.add(product)
+    bodyOwners.computeIfAbsent(renderPlanFields(product, indent = "    ", sharedFields, librariesBase)) { ArrayList() }.add(product)
   }
   val sharedBodyNames = HashMap<String, String>()
   for ((body, owners) in bodyOwners) {
@@ -3630,7 +3653,7 @@ private fun renderPartition(products: List<ProductComponentPlan>, half: DistHalf
     append("    \"").append(product.platformPrefix).append("\": ")
     val sharedName = sharedBodyNames.get(product.platformPrefix)
     if (sharedName == null) {
-      append("struct(\n").append(renderPlanFields(product, indent = "        ", sharedFields)).append("    ),\n")
+      append("struct(\n").append(renderPlanFields(product, indent = "        ", sharedFields, librariesBase)).append("    ),\n")
     }
     else {
       append(sharedName).append(",\n")
@@ -3891,8 +3914,73 @@ private fun sharePlanFieldBodies(products: List<ProductComponentPlan>): Map<Plan
   return shared
 }
 
-/** The fields of one product plan with [indent] before every field, a shared value written as its name. */
-private fun renderPlanFields(product: ProductComponentPlan, indent: String, sharedFields: Map<PlanFieldBody, String>): String = buildString {
+/** The private name of the library declarations that [thirdPartyLibrariesBase] selects. */
+private const val THIRD_PARTY_LIBRARIES_BASE = "_THIRD_PARTY_LIBRARIES_BASE"
+
+/**
+ * The library declarations that the plan file states once, sorted, or an empty list.
+ *
+ * [declarations] are the declarations of each installer product. A product shares declarations when at least one of its
+ * labels is also a label of another product. The base is the labels that all sharing products state. Fewer than two
+ * sharing products give no base. A product without a shared label keeps its list inline, see [renderThirdPartyLibraries].
+ */
+internal fun thirdPartyLibrariesBase(declarations: List<Pair<String, List<String>>>): List<String> {
+  val counts = HashMap<String, Int>()
+  for ((_, labels) in declarations) {
+    for (label in labels.toSet()) {
+      counts.merge(label, 1, Int::plus)
+    }
+  }
+  val sharing = declarations.filter { (_, labels) -> labels.any { counts.getValue(it) > 1 } }
+  if (sharing.size < 2) {
+    return emptyList()
+  }
+  val base = TreeSet(sharing.first().second)
+  for ((_, labels) in sharing.drop(1)) {
+    base.retainAll(labels.toSet())
+  }
+  return base.toList()
+}
+
+/**
+ * The `third_party_libraries` field of [declarations] with [indent] before it. When [declarations] contain each label
+ * of a non-empty [base], the field is `_THIRD_PARTY_LIBRARIES_BASE` plus the other labels, in the order of [declarations].
+ */
+internal fun renderThirdPartyLibraries(declarations: List<String>, base: List<String>, indent: String): String = buildString {
+  fun appendList(labels: List<String>) {
+    append("[\n")
+    for (label in labels) {
+      append(indent).append("    \"").append(label).append("\",\n")
+    }
+    append(indent).append("]")
+  }
+
+  append(indent).append("third_party_libraries = ")
+  if (base.isNotEmpty() && declarations.containsAll(base)) {
+    append(THIRD_PARTY_LIBRARIES_BASE)
+    val baseSet = base.toHashSet()
+    val own = declarations.filterNot(baseSet::contains)
+    if (own.isNotEmpty()) {
+      append(" + ")
+      appendList(own)
+    }
+  }
+  else {
+    appendList(declarations)
+  }
+  append(",\n")
+}
+
+/**
+ * The fields of one product plan with [indent] before every field, a shared value written as its name. [librariesBase]
+ * is the result of [thirdPartyLibrariesBase].
+ */
+private fun renderPlanFields(
+  product: ProductComponentPlan,
+  indent: String,
+  sharedFields: Map<PlanFieldBody, String>,
+  librariesBase: List<String>,
+): String = buildString {
   val bodies = planFieldBodies(product).associateBy { it.field }
   fun appendField(field: String) {
     val body = bodies.get(field) ?: return
@@ -3914,11 +4002,7 @@ private fun renderPlanFields(product: ProductComponentPlan, indent: String, shar
   }
   // The product files action writes the license files from the table beside the launch model and these declarations.
   product.thirdPartyLibraries?.let { table ->
-    append(indent).append("third_party_libraries = [\n")
-    for (label in table.declarations) {
-      append(indent).append("    \"").append(label).append("\",\n")
-    }
-    append(indent).append("],\n")
+    append(renderThirdPartyLibraries(declarations = table.declarations, base = librariesBase, indent = indent))
     // Only a product that bundles a source with license entries states them.
     if (table.licenseEntries.isNotEmpty()) {
       append(indent).append("third_party_license_entries = [\n")
@@ -4007,6 +4091,12 @@ private fun installerArtifactNames(
     targetPrefix = targetPrefix,
     docAuthoringAssets = properties.buildDocAuthoringAssets,
   )
+}
+
+/** The catalog of the tables of [products], or `null` when no product has a table. */
+private fun librariesCatalog(products: List<ProductComponentPlan>): ThirdPartyLibrariesCatalog? {
+  val tables = products.mapNotNull { product -> product.thirdPartyLibraries?.let { product.thirdPartyLibrariesRelativePath to it.json } }
+  return if (tables.isEmpty()) null else thirdPartyLibrariesCatalog(tables.toMap(LinkedHashMap()))
 }
 
 /** Where the table of the third-party libraries of [this] product lives: beside its launch model, under the same name. */
@@ -4363,7 +4453,11 @@ private fun renderContentSets(
   append("# `plugin_components` expands the compact tables below into the map at load time. A table states the component\n")
   append("# of a plugin once, and a product names only the main modules of each tier.\n")
   val communityBuildPackage = if (half.writesCommunityPackages) "//build" else "${COMMUNITY_REPOSITORY_PREFIX}build"
-  append("load(\"").append(communityBuildPackage).append(":dist_plugin_components.bzl\", \"plugin_components\")\n")
+  append("load(\"").append(communityBuildPackage).append(":dist_plugin_components.bzl\", \"plugin_components\"")
+  if (updatePlugins.isNotEmpty()) {
+    append(", \"update_plugins\"")
+  }
+  append(")\n")
   append("\n")
   append(pluginExecutions.components)
   val testPlugins = renderTestPlugins(pluginExecutions.testPlugins)
@@ -4378,26 +4472,37 @@ private fun renderContentSets(
     append("\n")
     append("# `DIST_UPDATE_PLUGINS`, derived from the published plugins of each updater product: the update plugins in\n")
     append("# the `additional` tier of `DIST_PLUGIN_COMPONENTS`, without the hold-outs, by product key. The modules are\n")
-    append("# sorted. An updater product keeps its key also with no plugin.\n")
-    append(renderUpdatePlugins(updatePlugins))
+    append("# sorted. An updater product keeps its key also with no plugin. `update_plugins` computes it at load time from\n")
+    append("# the `additional` tier and `_NOT_UPDATED_PLUGINS`, the sorted plugins of that tier that are not update plugins.\n")
+    append(renderUpdatePlugins(updatePlugins, pluginExecutions.additionalModules))
   }
 }
 
-/** The `DIST_UPDATE_PLUGINS` dict of [updatePlugins], in the key order of the map. */
-private fun renderUpdatePlugins(updatePlugins: Map<String, List<String>>): String = buildString {
-  append("DIST_UPDATE_PLUGINS = {\n")
+/**
+ * The `DIST_UPDATE_PLUGINS` dict of [updatePlugins], in the key order of the map: the `_NOT_UPDATED_PLUGINS` table and
+ * the `update_plugins` call that subtracts it from the `additional` tier of each product in [additionalModules]. The
+ * run fails when an update plugin is not in that tier, as the call could not give it back.
+ */
+internal fun renderUpdatePlugins(updatePlugins: Map<String, List<String>>, additionalModules: Map<String, Set<String>>): String = buildString {
+  append("_NOT_UPDATED_PLUGINS = {\n")
   for ((product, modules) in updatePlugins) {
-    if (modules.isEmpty()) {
+    val additional = additionalModules.get(product).orEmpty()
+    val missing = modules.filterNot(additional::contains)
+    check(missing.isEmpty()) { "The update plugins $missing of '$product' are not in its additional tier" }
+    val notUpdated = additional.filterNot(modules.toHashSet()::contains).sorted()
+    if (notUpdated.isEmpty()) {
       append("    \"").append(product).append("\": [],\n")
       continue
     }
     append("    \"").append(product).append("\": [\n")
-    for (module in modules) {
+    for (module in notUpdated) {
       append("        \"").append(module).append("\",\n")
     }
     append("    ],\n")
   }
   append("}\n")
+  append("\n")
+  append("DIST_UPDATE_PLUGINS = update_plugins(DIST_PLUGIN_COMPONENTS, _NOT_UPDATED_PLUGINS)\n")
 }
 
 /**

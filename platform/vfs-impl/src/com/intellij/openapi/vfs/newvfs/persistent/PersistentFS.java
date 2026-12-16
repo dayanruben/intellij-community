@@ -54,13 +54,33 @@ public abstract class PersistentFS extends ManagingFS {
     return new DiskQueryRelay<>(function)::accessDiskWithCheckCanceled;
   }
 
+  /// @return a number that's incremented every time something changes for the file: name, size, flags, content.
+  /// The number persists between IDE sessions, so it always increases.
+  /// The method invocation may involve IO.
+  @SuppressWarnings("deprecation")
+  @Override
+  public abstract int getModificationCount(@NotNull VirtualFile fileOrDirectory);
+
+  /// @return a number that's incremented every time [#getModificationCount(VirtualFile)] of some file is advanced.
+  /// The number persists between IDE sessions, so it always increases.
+  @Override
+  public abstract int getFilesystemModificationCount();
+
+  /// @return a timestamp of VFS creation. It should be treated as 'version tag' for VFS: i.e. persistent structures that are tightly
+  /// tied to VFS (e.g. to VFS-assigned file ids) may use this version tag to know that VFS was re-created, and they should adjust
+  /// accordingly -- usually by reset and rebuild themselves.
+  /// The fact that it is really a timestamp -- should be seen as implementation detail sneaked through the API by historical reasons.
+  @SuppressWarnings("deprecation")
+  @Override
+  public abstract long getCreationTimestamp();
+
   /// @deprecated In the current implementation the method does nothing.
   /// Its uses are likely some sort of abstraction leaks, since the details of VFS caching layers shouldn't be of a concern for clients
   /// MAYBE RC: introduce a more generic method like 'drop unused entries from VFS cache' -- which still makes some sense
   @Deprecated(forRemoval = true)
   public abstract void clearIdCache();
 
-  /// @return children already cached in VFS (persistent) storage. It may be \_not all\_ the actual children!
+  /// @return children already cached in VFS (persistent) storage. It may be **not all** the actual children!
   //MAYBE RC: rename to listCachedNames()
   //MAYBE RC: remove this method, use FSRecordsImpl.list() instead
   @ApiStatus.Internal

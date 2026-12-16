@@ -136,7 +136,7 @@ private fun DiffContext.getCombinedDiffNavigation(): CombinedDiffNavigation? = g
 
 internal class CombinedToggleExpandByDefaultAction(private val textSettings: TextDiffSettingsHolder.TextDiffSettings,
                                                    private val foldingModels: () -> List<FoldingModelSupport>) :
-  DumbAwareToggleAction(message("collapse.unchanged.fragments"), null, null) {
+  DumbAwareToggleAction(message("collapse.unchanged.fragments"), null, AllIcons.Actions.Collapseall) {
 
   override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.EDT
 
@@ -165,9 +165,13 @@ internal class CombinedIgnorePolicySettingAction(settings: TextDiffSettingsHolde
 internal class CombinedHighlightPolicySettingAction(settings: TextDiffSettingsHolder.TextDiffSettings) :
   TextDiffViewerUtil.HighlightPolicySettingAction(settings, *SmartTextDiffProvider.HIGHLIGHT_POLICIES)
 
-internal class CombinedEditorSettingsActionGroup(private val settings: TextDiffSettingsHolder.TextDiffSettings,
-                                                 private val foldingModels: () -> List<FoldingModelSupport>,
-                                                 editors: () -> List<Editor>) : SetEditorSettingsActionGroup(settings, editors) {
+internal class CombinedEditorSettingsActionGroup(
+  private val settings: TextDiffSettingsHolder.TextDiffSettings,
+  editors: () -> List<Editor>,
+) : SetEditorSettingsActionGroup(settings, editors) {
+  private val ignorePolicySettingAction = CombinedIgnorePolicySettingAction(settings)
+
+  val ignorePolicyToolbarSelector: AnAction get() = ignorePolicySettingAction.toolbarSelector
 
   override fun getChildren(e: AnActionEvent?): Array<AnAction> {
     val isRightToolbarPlace = e != null && e.place.endsWith(ActionPlaces.DIFF_RIGHT_TOOLBAR)
@@ -176,16 +180,13 @@ internal class CombinedEditorSettingsActionGroup(private val settings: TextDiffS
         add(ActionManager.getInstance().getAction(IdeActions.GROUP_DIFF_EDITOR_MODES))
         add(ActionManager.getInstance().getAction(IdeActions.GROUP_DIFF_VIEWER_SETTINGS))
       }
-      add(CombinedToggleExpandByDefaultAction(settings, foldingModels))
-      add(CombinedIgnorePolicySettingAction(settings).actions.apply {
-        add(Separator.create(message("option.ignore.policy.group.name")), Constraints.FIRST)
-      })
+      add(ignorePolicySettingAction.menuActions)
       add(Separator.getInstance())
       add(CombinedHighlightPolicySettingAction(settings).actions.apply {
         add(Separator.create(message("option.highlighting.policy.group.name")), Constraints.FIRST)
       })
       add(Separator.getInstance())
-      add(appearanceGroup)
+      add(editorSettingsGroup)
       add(ActionManager.getInstance().getAction(IdeActions.ACTION_CONTEXT_HELP))
     }.toTypedArray()
   }

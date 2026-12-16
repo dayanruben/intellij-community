@@ -13,8 +13,7 @@ import kotlin.io.path.isExecutable
 
 
 @RequiresBackgroundThread(generateAssertion = false /* IJPL-115548 */)
-// Off until PY-93940.
-@RequiresReadLockAbsence(generateAssertion = false)
+@RequiresReadLockAbsence
 fun PythonHomePath.resolvePythonBinary(): PythonBinary? {
   return VirtualEnvReader().findPythonInPythonRoot(this)
 }
@@ -36,7 +35,7 @@ fun PythonBinary.resolvePythonHome(): PythonHomePath = VirtualEnvReader().resolv
  * layout is broken.
  */
 @RequiresBackgroundThread(generateAssertion = false /* IJPL-115548 */)
-// Off until PY-93940.
+// Off until PY-94386.
 @RequiresReadLockAbsence(generateAssertion = false)
 fun PythonBinary.detectPythonEnvironment(): PyResult<PythonEnvironment> {
   if (!isExecutable()) return PyResult.localizedError(message("python.sdk.detect.binary.not.executable", this))
