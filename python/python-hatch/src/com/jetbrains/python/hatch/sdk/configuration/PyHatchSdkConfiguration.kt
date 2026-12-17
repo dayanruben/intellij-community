@@ -1,6 +1,8 @@
 // Copyright 2000-2026 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package com.jetbrains.python.hatch.sdk.configuration
 
+import com.jetbrains.python.sdk.configuration.suggestToolInstallationFor
+import com.intellij.python.pytools.backend.PyTool
 import com.intellij.python.sdk.backend.PySdkBundle
 import com.intellij.python.sdk.common.PyInterpreterRef
 import com.intellij.python.sdk.backend.PythonInterpreterKey
@@ -13,7 +15,6 @@ import com.intellij.python.sdk.backend.resolvePythonBinary
 import com.jetbrains.python.PythonInfo
 import com.intellij.openapi.diagnostic.Logger
 import com.intellij.platform.util.progress.reportRawProgress
-import com.intellij.python.community.common.tools.ToolId
 import com.intellij.python.hatch.HATCH_TOML
 import com.intellij.python.hatch.HatchExecutableNotFoundHatchError
 import com.intellij.python.hatch.HatchPyTool
@@ -23,7 +24,6 @@ import com.jetbrains.python.Result
 import com.intellij.python.hatch.PythonVirtualEnvironment
 import com.intellij.python.hatch.cli.HatchEnvironment
 import com.intellij.python.hatch.getHatchService
-import com.intellij.python.hatch.impl.HATCH_TOOL_ID
 import com.intellij.python.pyproject.PY_PROJECT_TOML
 import com.intellij.python.pyproject.PyProjectToml
 import com.intellij.python.pyproject.safeGet
@@ -39,40 +39,34 @@ import com.jetbrains.python.project.eelDescriptor
 import com.jetbrains.python.project.getEel
 import com.jetbrains.python.project.project
 import com.jetbrains.python.sdk.add.v2.toFileSystem
-import com.jetbrains.python.sdk.configuration.CheckToml
 import com.jetbrains.python.sdk.configuration.CreateInterpreterInfo
 import com.jetbrains.python.sdk.configuration.EnvCheckerResult
 import com.jetbrains.python.sdk.configuration.EnvExists
-import com.jetbrains.python.sdk.configuration.PyProjectTomlConfigurationExtension
+import com.jetbrains.python.sdk.configuration.PyProjectSdkConfigurationExtension
 import com.jetbrains.python.sdk.configuration.prepareSdkCreator
 import com.jetbrains.python.util.runWithModalBlockingOrInBackground
 import org.apache.tuweni.toml.TomlTable
 import kotlin.io.path.exists
 
-internal class PyHatchSdkConfiguration : PyProjectTomlConfigurationExtension {
+internal class PyHatchSdkConfiguration : PyProjectSdkConfigurationExtension {
   companion object {
     private val LOGGER = Logger.getInstance(PyHatchSdkConfiguration::class.java)
   }
 
-  override val toolId: ToolId = HATCH_TOOL_ID
+  override val tool: PyTool get() = HatchPyTool.getInstance()
 
   override val potentialDependencyFiles: Set<String> = setOf(PY_PROJECT_TOML, HATCH_TOML)
 
   override suspend fun checkEnvironmentAndPrepareSdkCreator(pyProject: PyProject, venvs: List<PythonBinary>): CreateInterpreterInfo? =
     prepareSdkCreator(
-      { checkManageableEnv(pyProject, true) },
+      { checkManageableEnv(pyProject) },
     ) { envExists -> { createSdk(pyProject, envExists) } }
-
-  override suspend fun createSdkWithoutPyProjectTomlChecks(pyProject: PyProject, venvs: List<PythonBinary>): CreateInterpreterInfo? =
-    prepareSdkCreator(
-      { checkManageableEnv(pyProject, false) },
-    ) { envExists -> { createSdk(pyProject, envExists) } }
-
-  override fun asPyProjectTomlSdkConfigurationExtension(): PyProjectTomlConfigurationExtension = this
 
   /** The hatch environment that the entry names by its name, see `HatchSdkFlavor.toolEnvRefOf`. */
   override suspend fun prepareSdkCreatorFor(pyProject: PyProject, key: PythonInterpreterKey): CreateInterpreterInfo? {
     if (key.ref.manager != HatchPyTool.getInstance().fusId) return null
+    // A machine without the tool gets the offer to install it.
+    suggestToolInstallationFor(pyProject, key.ref)?.let { return it }
     when (key.ref.mode) {
       PyInterpreterRef.Mode.Native -> Unit
       is PyInterpreterRef.Mode.Target -> return null
@@ -83,9 +77,7 @@ internal class PyHatchSdkConfiguration : PyProjectTomlConfigurationExtension {
     ) { { createSdk(pyProject, envExists = false, envName = envName) } }
   }
 
-  private suspend fun checkManageableEnv(
-    pyProject: PyProject, checkToml: CheckToml,
-  ): EnvCheckerResult = reportRawProgress {
+  private suspend fun checkManageableEnv(pyProject: PyProject): EnvCheckerResult = reportRawProgress {
     it.text(PyHatchBundle.message("sdk.set.up.hatch.project.analysis"))
     val fileSystem = pyProject.getEel().toFileSystem()
     if (fileSystem.resolveExecutable(HatchPyTool.getInstance()) == null) {
@@ -93,7 +85,7 @@ internal class PyHatchSdkConfiguration : PyProjectTomlConfigurationExtension {
       else EnvCheckerResult.CannotConfigure
     }
     val hatchService = pyProject.baseDir.getHatchService(fileSystem).getOr { return EnvCheckerResult.CannotConfigure }
-    val canManage = if (checkToml) pyProject.declaresHatchProject() else true
+    val canManage = pyProject.declaresHatchProject()
     val intentionName = PyHatchBundle.message("sdk.set.up.hatch.environment")
     val envNotFound = EnvCheckerResult.EnvNotFound(intentionName)
 

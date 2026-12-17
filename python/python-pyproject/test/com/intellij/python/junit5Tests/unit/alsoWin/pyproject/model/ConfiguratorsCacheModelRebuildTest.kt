@@ -1,11 +1,12 @@
 // Copyright 2000-2026 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package com.intellij.python.junit5Tests.unit.alsoWin.pyproject.model
 
+import com.jetbrains.python.packaging.PyPackageName
+import com.intellij.python.pytools.backend.PyTool
 import com.intellij.idea.TestFor
 import com.intellij.openapi.application.edtWriteAction
 import com.intellij.openapi.project.modules
 import com.intellij.openapi.util.Disposer
-import com.intellij.python.community.common.tools.ToolId
 import com.intellij.python.junit5Tests.framework.PyDefaultTestApplication
 import com.intellij.python.pyproject.PY_PROJECT_TOML
 import com.intellij.testFramework.ExtensionTestUtil
@@ -17,7 +18,6 @@ import com.jetbrains.python.project.PyProject.Companion.asPyProject
 import com.jetbrains.python.sdk.configuration.CreateInterpreterInfo
 import com.jetbrains.python.sdk.configuration.EnvCheckerResult
 import com.jetbrains.python.sdk.configuration.PyProjectSdkConfigurationExtension
-import com.jetbrains.python.sdk.configuration.PyProjectTomlConfigurationExtension
 import com.jetbrains.python.sdk.configuration.prepareSdkCreator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -52,7 +52,9 @@ internal class ConfiguratorsCacheModelRebuildTest {
    */
   private class TomlReadingConfigurator : PyProjectSdkConfigurationExtension {
     val probes = AtomicInteger()
-    override val toolId: ToolId = ToolId("toml-reading")
+    override val tool: PyTool = object : PyTool {
+      override val packageName: PyPackageName = PyPackageName.from("toml-reading")
+    }
     override val potentialDependencyFiles: Set<String> = emptySet()
 
     override suspend fun checkEnvironmentAndPrepareSdkCreator(pyProject: PyProject, venvs: List<PythonBinary>): CreateInterpreterInfo? {
@@ -62,8 +64,6 @@ internal class ConfiguratorsCacheModelRebuildTest {
       val answer = if ("[tool.hatch." in toml) DECLARES_HATCH else DECLARES_NO_TOOL
       return prepareSdkCreator({ EnvCheckerResult.EnvNotFound(answer) }) { { Result.localizedError("never created") } }
     }
-
-    override fun asPyProjectTomlSdkConfigurationExtension(): PyProjectTomlConfigurationExtension? = null
   }
 
   @Test

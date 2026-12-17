@@ -18,6 +18,7 @@ import com.intellij.psi.createSmartPointer
 import com.intellij.psi.util.isAncestor
 import com.intellij.psi.util.parents
 import org.jetbrains.kotlin.analysis.api.KaSession
+import org.jetbrains.kotlin.analysis.api.components.ShortenStrategy
 import org.jetbrains.kotlin.analysis.api.components.compositeScope
 import org.jetbrains.kotlin.analysis.api.components.resolveToSymbol
 import org.jetbrains.kotlin.analysis.api.components.scopeContext
@@ -28,11 +29,14 @@ import org.jetbrains.kotlin.analysis.api.symbols.KaCallableSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaFunctionSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaVariableSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.findClass
+import org.jetbrains.kotlin.analysis.api.types.KaDefinitelyNotNullType
 import org.jetbrains.kotlin.analysis.api.types.KaType
+import org.jetbrains.kotlin.analysis.api.types.KaTypeParameterType
 import org.jetbrains.kotlin.analysis.api.types.classId
 import org.jetbrains.kotlin.analysis.api.types.expandedSymbol
 import org.jetbrains.kotlin.analysis.api.types.isSubtypeOf
 import org.jetbrains.kotlin.builtins.StandardNames
+import org.jetbrains.kotlin.idea.base.analysis.api.utils.shortenReferences
 import org.jetbrains.kotlin.idea.base.psi.EditCommaSeparatedListHelper
 import org.jetbrains.kotlin.idea.base.psi.appendTypeArgument
 import org.jetbrains.kotlin.idea.base.psi.appendValueArgument
@@ -46,7 +50,9 @@ import org.jetbrains.kotlin.idea.codeinsight.utils.getImplicitReceiverInfo
 import org.jetbrains.kotlin.idea.codeinsight.utils.getTopmostParenthesizedExpressionOrSelf
 import org.jetbrains.kotlin.idea.references.mainReference
 import org.jetbrains.kotlin.lexer.KtTokens
+import org.jetbrains.kotlin.name.CallableId
 import org.jetbrains.kotlin.name.ClassId
+import org.jetbrains.kotlin.name.Name
 import org.jetbrains.kotlin.name.StandardClassIds
 import org.jetbrains.kotlin.psi.KtBinaryExpression
 import org.jetbrains.kotlin.psi.KtBlockExpression
@@ -168,7 +174,7 @@ class CollectionConcatenationToBuildCollectionInspection :
 
         if (expressionToConvert.hasReferenceCapturedByBuilderReceiver(collectionType)) return null
 
-        val rebinderContext = ThisRebinderForAddingNewReceiver.createContext(expressionToConvert)
+        val rebinderContext = ThisRebinderForAddingNewReceiver.createContext(expressionToConvert) ?: return null
         return Context(collectionType, operations, rebinderContext)
     }
 
@@ -183,10 +189,15 @@ class CollectionConcatenationToBuildCollectionInspection :
         val scope = containingKtFile.scopeContext(this).compositeScope()
         val builderReceiverSupertypes = collectionType.builderReceiverSupertypeClassIds
 
-        fun KaCallableSymbol.isExtensionOfBuilderReceiver(): Boolean {
-            val receiverType = receiverParameter?.returnType ?: return false
-            return receiverType.expandedSymbol?.classId in builderReceiverSupertypes
+        fun KaType.acceptsBuilderReceiver(): Boolean = when (this) {
+            // `fun <T> T.bump()` accepts the builder receiver when the receiver satisfies each bound of `T`
+            is KaTypeParameterType -> symbol.upperBounds.all { it.acceptsBuilderReceiver() }
+            is KaDefinitelyNotNullType -> original.acceptsBuilderReceiver()
+            else -> expandedSymbol?.classId in builderReceiverSupertypes
         }
+
+        fun KaCallableSymbol.isExtensionOfBuilderReceiver(): Boolean =
+            receiverParameter?.returnType?.acceptsBuilderReceiver() == true
 
         val element = this
         return anyDescendantOfType<KtNameReferenceExpression> { reference ->
@@ -194,10 +205,10 @@ class CollectionConcatenationToBuildCollectionInspection :
             val isCallee = (parent as? KtCallExpression)?.calleeExpression == reference
             val referenceOrCall = if (isCallee) parent else reference
             if ((referenceOrCall.parent as? KtQualifiedExpression)?.selectorExpression == referenceOrCall) return@anyDescendantOfType false
-            val callableReference = parent as? KtCallableReferenceExpression
-            if (callableReference != null && (callableReference.callableReference != reference || callableReference.receiverExpression != null)) {
-                return@anyDescendantOfType false
-            }
+            // The receiver of `size::plus` is a variable reference.
+            // The name after `::` of a reference with a receiver does not resolve in the builder scope.
+            val callableReference = (parent as? KtCallableReferenceExpression)?.takeIf { it.callableReference == reference }
+            if (callableReference?.receiverExpression != null) return@anyDescendantOfType false
             val argumentCount = (parent as? KtCallExpression)?.valueArguments?.size ?: 0
             fun KaCallableSymbol.hasKindOfReference(): Boolean = when {
                 callableReference != null -> true
@@ -211,10 +222,16 @@ class CollectionConcatenationToBuildCollectionInspection :
             if (!builderHasName) return@anyDescendantOfType false
 
             val target = reference.mainReference.resolveToSymbol() ?: return@anyDescendantOfType false
+            // `run { }` becomes `T.run { }` inside the builder lambda, and only the receiver of the block changes
+            if ((target as? KaCallableSymbol)?.callableId == KOTLIN_RUN) return@anyDescendantOfType false
             if (target.psi?.let { element.isAncestor(it, strict = false) } == true) return@anyDescendantOfType false
-            reference.getImplicitReceiverInfo() == null
+            // The receiver of a lambda in a variable or of an anonymous object has no label for `this@label`
+            val receiverInfo = reference.getImplicitReceiverInfo() ?: return@anyDescendantOfType true
+            receiverInfo.receiverLabel == null && receiverInfo.receiverProvidedBy.isAncestor(element)
         }
     }
+
+    private val KOTLIN_RUN: CallableId = CallableId(StandardNames.BUILT_INS_PACKAGE_FQ_NAME, Name.identifier("run"))
 
     private fun KaFunctionSymbol.acceptsArgumentCount(argumentCount: Int): Boolean {
         val requiredCount = valueParameters.count { !it.hasDefaultValue && !it.isVararg }
@@ -396,7 +413,17 @@ class CollectionConcatenationToBuildCollectionInspection :
                 }
             }
         }
-        replacementTarget.replace(buildCall) as KtExpression
+        val result = replacementTarget.replace(buildCall) as KtExpression
+        val classesToShorten = elementContext.rebinderContext.allClasses().toSet()
+        if (classesToShorten.isNotEmpty()) {
+            shortenReferences(
+                result,
+                classShortenStrategy = { symbol ->
+                    if (symbol.classId?.asSingleFqName() in classesToShorten) ShortenStrategy.SHORTEN_IF_ALREADY_IMPORTED else ShortenStrategy.DO_NOT_SHORTEN
+                },
+                callableShortenStrategy = { ShortenStrategy.DO_NOT_SHORTEN },
+            )
+        }
     }
 
     /**
@@ -433,6 +460,7 @@ class CollectionConcatenationToBuildCollectionInspection :
             ThisRebinderForAddingNewReceiver.Context.CallToAddImplicitReceiver(
                 updater.getWritable(element).createSmartPointer(),
                 call.labelToAdd,
+                call.classToAdd,
             )
         }
         val thisExpressionsToAddLabels = thisExpressionsToAddLabels.map { thisExpression ->

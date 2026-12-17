@@ -12,6 +12,7 @@ import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.remoting.ActionRemoteBehavior
 import com.intellij.openapi.actionSystem.remoting.ActionRemoteBehaviorSpecification
 import com.intellij.openapi.project.DumbAwareAction
+import com.intellij.openapi.wm.impl.IdeFrameGuests
 import com.intellij.platform.projectView.settings.FileNestingStateDTO
 import com.intellij.platform.projectView.settings.NestingRuleDTO
 import com.intellij.platform.projectView.settings.toDTO
@@ -35,20 +36,19 @@ internal class ConfigureFilesNestingAction : DumbAwareAction(), ActionRemoteBeha
   }
 
   private fun isFileNestingAllowed(event: AnActionEvent): Boolean {
-    val project = event.project ?: return false
-
     if (!isProjectViewSplit()) {
-      val view = ProjectView.getInstance(project)
+      val view = ProjectView.getInstance(IdeFrameGuests.frameOwnerOf(event) ?: return false)
       return view.currentProjectViewPane?.isFileNestingEnabled ?: false
     }
+
+    val project = event.project ?: return false
 
     return ProjectViewActionSupport.getInstance(project).getActionState()?.fileNestingState?.isFileNestingAvailable == true
   }
 
   override fun actionPerformed(event: AnActionEvent) {
-    val project = event.project ?: return
-
     if (!isProjectViewSplit()) {
+      val project = IdeFrameGuests.frameOwnerOf(event) ?: return
       val dialog = FileNestingInProjectViewDialog(project)
       dialog.reset(ProjectViewState.getInstance(project).useFileNestingRules)
       if (dialog.showAndGet()) {
@@ -59,6 +59,7 @@ internal class ConfigureFilesNestingAction : DumbAwareAction(), ActionRemoteBeha
       return
     }
 
+    val project = event.project ?: return
     val projectViewActionSupport = ProjectViewActionSupport.getInstance(project)
     val model = FileNestingModel(projectViewActionSupport.getActionState()?.fileNestingState ?: return)
     val dialog = FileNestingInProjectViewDialog(project, model)

@@ -108,6 +108,7 @@ import com.intellij.openapi.fileEditor.workspace.impl.createRestoredTab
 import com.intellij.openapi.fileEditor.workspace.impl.fileEditorManager
 import com.intellij.openapi.fileEditor.workspace.impl.refreshTabPresentation
 import com.intellij.openapi.fileEditor.workspace.impl.showTab
+import com.intellij.openapi.fileEditor.workspace.impl.tabProjectName
 import com.intellij.openapi.fileEditor.workspace.impl.trimToTabLimit
 import com.intellij.openapi.fileEditor.workspace.inputEventTabPlace
 import com.intellij.openapi.fileTypes.FileTypeEvent
@@ -773,14 +774,17 @@ open class FileEditorManagerImpl(
     }
     else HtmlChunk.empty()
 
-    val tooltip = EditorTabPresentationUtil.getCustomEditorTabTooltipHtml(project, file)
-    if (tooltip != null) {
-      return prefix + tooltip
-    }
-
-    val filePathString = FileUtil.getLocationRelativeToUserHome(file.presentableUrl)
-    return prefix + HtmlChunk.text(filePathString)
+    val tooltip = EditorTabPresentationUtil.getCustomEditorTabTooltip(project, file)
+    val content = tooltip?.html ?: HtmlChunk.text(FileUtil.getLocationRelativeToUserHome(file.presentableUrl))
+    val projectName = tabProjectName(project) ?: return prefix + content
+    if (tooltip?.containsProjectName == true) return prefix + content
+    val projectTooltip = HtmlChunk.text(LangBundle.message("editor.tab.tooltip.project", projectName))
+      .wrapWith(HtmlChunk.div())
+    return prefix + content + projectTooltip
   }
+
+  internal final fun getFileTooltipHtml(file: VirtualFile, composite: EditorComposite?): HtmlChunk =
+    getFileTooltipText(file, composite).wrapWith(HtmlChunk.html())
 
   override fun updateFilePresentation(file: VirtualFile) {
     if (!isFileOpenWithRemotes(file)) {
@@ -2077,10 +2081,6 @@ open class FileEditorManagerImpl(
   @ApiStatus.Internal
   fun getSelectionHistoryList(): Collection<kotlin.Pair<VirtualFile, EditorWindow>> = workspaceManager.getSelectionHistoryList()
 
-  internal fun removeSelectionRecord(file: VirtualFile, window: EditorWindow) {
-    workspaceManager.removeSelectionRecord(file, window)
-  }
-
   override fun refreshIcons() {
     if (!initJob.isCompleted) {
       return
@@ -2557,7 +2557,7 @@ open class FileEditorManagerImpl(
       EditorTabPresentation(
         title = title,
         icon = decorateFileIcon(composite = composite, baseIcon = baseIcon, uiSettings = uiSettings),
-        tooltip = if (uiSettings.showTabsTooltips) getFileTooltipText(file, composite) else null,
+        tooltip = if (uiSettings.showTabsTooltips) getFileTooltipHtml(file, composite) else null,
         backgroundColor = backgroundColor,
         foregroundColor = foregroundColor,
         textAttributes = computeTabTextAttributes(

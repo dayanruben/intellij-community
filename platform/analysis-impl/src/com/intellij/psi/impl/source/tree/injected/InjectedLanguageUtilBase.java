@@ -1,6 +1,7 @@
 // Copyright 2000-2025 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package com.intellij.psi.impl.source.tree.injected;
 
+import com.intellij.concurrency.ConcurrentCollectionFactory;
 import com.intellij.injected.editor.DocumentWindow;
 import com.intellij.injected.editor.VirtualFileWindow;
 import com.intellij.lang.Language;
@@ -53,8 +54,10 @@ import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.Unmodifiable;
 
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Supplier;
 
 /**
@@ -437,7 +440,16 @@ public class InjectedLanguageUtilBase {
     if (injected == null) {
       injected = ((UserDataHolderEx)hostPsiFile).putUserDataIfAbsent(INJECTED_DOCS_KEY, ContainerUtil.createConcurrentList());
     }
+    reattachDetachedInjectedDocuments(hostPsiFile, injected);
     return (ConcurrentList<DocumentWindow>)injected;
+  }
+
+  /**
+   * Returns the cached injected documents of {@code hostPsiFile}, or an empty list. Unlike {@link #getCachedInjectedDocuments}, it creates no cache.
+   */
+  static @NotNull List<DocumentWindow> getCachedInjectedDocumentsIfAny(@NotNull PsiFile hostPsiFile) {
+    List<DocumentWindow> injected = hostPsiFile.getUserData(INJECTED_DOCS_KEY);
+    return injected == null ? List.of() : injected;
   }
 
   static @Unmodifiable @NotNull List<DocumentWindow> getCachedInjectedDocumentsInRange(@NotNull PsiFile hostPsiFile, @NotNull TextRange range) {
@@ -446,8 +458,130 @@ public class InjectedLanguageUtilBase {
     return ContainerUtil.filter(injected, inj-> Arrays.stream(inj.getHostRanges()).anyMatch(range::intersects));
   }
 
-  static void clearCachedInjectedFragmentsForFile(@NotNull PsiFile file) {
-    file.putUserData(INJECTED_DOCS_KEY, null);
+  private static final Key<Set<DocumentWindow>> REPLACED_DOCS_KEY = Key.create("REPLACED_DOCS_KEY");
+  private static final Key<Boolean> REPLACED_INJECTED_FILE_KEY = Key.create("REPLACED_INJECTED_FILE_KEY");
+
+  /**
+   * Keeps {@code documentWindow}, which a new overlapping injection replaced, valid until a clear under write access,
+   * or until the next commit of {@code hostPsiFile} that no other reader can see ({@link InjectedLanguageManagerImpl#clearInjectionsAtCommit}).
+   * Schedules a {@link ReplacedInjectedWindowCleanup}, so a host with no commit does not keep the window.
+   * The host file and the cleanup keep the window weakly, so the window stays only while other objects use it.
+   * Marks {@code injectedFile}, the file of the window, so that {@link #isReplacedInjectedFile} returns {@code true}.
+   * Call under {@link InjectedLanguageManagerImpl#ourInjectionPsiLock}.
+   */
+  static void addReplacedInjectedDocument(@NotNull PsiFile hostPsiFile, @NotNull DocumentWindow documentWindow, @NotNull PsiFile injectedFile) {
+    injectedFile.putUserData(REPLACED_INJECTED_FILE_KEY, Boolean.TRUE);
+    Set<DocumentWindow> replaced = hostPsiFile.getUserData(REPLACED_DOCS_KEY);
+    if (replaced == null) {
+      replaced = ((UserDataHolderEx)hostPsiFile).putUserDataIfAbsent(REPLACED_DOCS_KEY, createWeakIdentitySet());
+    }
+    replaced.add(documentWindow);
+    // a mock project of a parser test has no cleanup
+    ReplacedInjectedWindowCleanup cleanup = hostPsiFile.getProject().getService(ReplacedInjectedWindowCleanup.class);
+    if (cleanup != null) {
+      cleanup.schedule(documentWindow);
+    }
+  }
+
+  /**
+   * Removes {@code documentWindow}, whose reparse at a commit of {@code hostPsiFile} failed, from the cached injected documents,
+   * and keeps it as a replaced window (see {@link #addReplacedInjectedDocument}).
+   * So no lookup returns the stale tree of {@code injectedFile}, and the next lookup computes the injection again.
+   */
+  static void replaceFailedInjectedDocument(@NotNull PsiFile hostPsiFile, @NotNull DocumentWindow documentWindow, @NotNull PsiFile injectedFile) {
+    synchronized (InjectedLanguageManagerImpl.ourInjectionPsiLock) {
+      removeCachedInjectedDocument(hostPsiFile, documentWindow);
+      addReplacedInjectedDocument(hostPsiFile, documentWindow, injectedFile);
+    }
+  }
+
+  /**
+   * Removes {@code documentWindow} from the cached and the detached injected documents of {@code hostPsiFile}.
+   * Call under {@link InjectedLanguageManagerImpl#ourInjectionPsiLock}.
+   */
+  private static void removeCachedInjectedDocument(@NotNull PsiFile hostPsiFile, @NotNull DocumentWindow documentWindow) {
+    List<DocumentWindow> injected = getCachedInjectedDocumentsIfAny(hostPsiFile);
+    for (int i = injected.size() - 1; i >= 0; i--) {
+      if (injected.get(i) == documentWindow) {
+        injected.remove(i);
+      }
+    }
+    Set<DocumentWindow> detached = hostPsiFile.getUserData(DETACHED_DOCS_KEY);
+    if (detached != null) {
+      detached.remove(documentWindow);
+    }
+  }
+
+  /**
+   * Returns {@code true} when a new overlapping injection replaced {@code injectedFile}.
+   * Such a file stays valid for its current readers, but a new injection lookup must not return it.
+   */
+  static boolean isReplacedInjectedFile(@NotNull PsiFile injectedFile) {
+    return injectedFile.getUserData(REPLACED_INJECTED_FILE_KEY) == Boolean.TRUE;
+  }
+
+  /**
+   * Returns the windows that {@link #addReplacedInjectedDocument} keeps for {@code hostPsiFile} and that are still alive.
+   * Unlike {@link #takeReplacedInjectedDocuments}, it keeps them for the next commit.
+   */
+  static @NotNull List<DocumentWindow> getReplacedInjectedDocuments(@NotNull PsiFile hostPsiFile) {
+    Set<DocumentWindow> replaced = hostPsiFile.getUserData(REPLACED_DOCS_KEY);
+    return replaced == null ? List.of() : List.copyOf(replaced);
+  }
+
+  /**
+   * Removes and returns the windows that {@link #addReplacedInjectedDocument} keeps for {@code hostPsiFile} and that are still alive.
+   */
+  static @NotNull List<DocumentWindow> takeReplacedInjectedDocuments(@NotNull PsiFile hostPsiFile) {
+    Set<DocumentWindow> replaced = hostPsiFile.getUserData(REPLACED_DOCS_KEY);
+    if (replaced == null) return List.of();
+    synchronized (InjectedLanguageManagerImpl.ourInjectionPsiLock) {
+      List<DocumentWindow> result = List.copyOf(replaced);
+      replaced.clear();
+      return result;
+    }
+  }
+
+  private static final Key<Set<DocumentWindow>> DETACHED_DOCS_KEY = Key.create("DETACHED_DOCS_KEY");
+
+  /**
+   * Moves the cached injected documents of {@code file} into a weak set, so that the host file keeps only the windows that other objects use.
+   * The next {@link #getCachedInjectedDocuments} moves the windows that are still alive back.
+   * So the commit still reparses them, and a new overlapping injection still replaces them.
+   */
+  static void detachCachedInjectedDocuments(@NotNull PsiFile file) {
+    synchronized (InjectedLanguageManagerImpl.ourInjectionPsiLock) {
+      List<DocumentWindow> injected = file.getUserData(INJECTED_DOCS_KEY);
+      if (injected == null || injected.isEmpty()) return;
+      Set<DocumentWindow> detached = file.getUserData(DETACHED_DOCS_KEY);
+      if (detached == null) {
+        detached = ((UserDataHolderEx)file).putUserDataIfAbsent(DETACHED_DOCS_KEY, createWeakIdentitySet());
+      }
+      detached.addAll(injected);
+      file.putUserData(INJECTED_DOCS_KEY, null);
+    }
+  }
+
+  private static void reattachDetachedInjectedDocuments(@NotNull PsiFile hostPsiFile, @NotNull List<DocumentWindow> injected) {
+    Set<DocumentWindow> detached = hostPsiFile.getUserData(DETACHED_DOCS_KEY);
+    if (detached == null || detached.isEmpty()) return;
+    synchronized (InjectedLanguageManagerImpl.ourInjectionPsiLock) {
+      // a concurrent detachCachedInjectedDocuments can drop the list after the read of the caller, so keep the windows for the next read
+      if (hostPsiFile.getUserData(INJECTED_DOCS_KEY) != injected) return;
+      for (DocumentWindow window : List.copyOf(detached)) {
+        if (!ContainerUtil.exists(injected, cached -> cached == window)) {
+          injected.add(window);
+        }
+      }
+      detached.clear();
+    }
+  }
+
+  /**
+   * Creates a concurrent set of windows that compares them by identity and keeps them weakly.
+   */
+  static @NotNull Set<DocumentWindow> createWeakIdentitySet() {
+    return Collections.newSetFromMap(ConcurrentCollectionFactory.createConcurrentWeakIdentityMap());
   }
 
   @ApiStatus.Internal
@@ -466,19 +600,12 @@ public class InjectedLanguageUtilBase {
     VirtualFile delegate = virtualFile.getDelegate();
     if (!delegate.isValid()) return;
 
-    FileViewProvider viewProvider = psiManagerEx.getFileManager().findCachedViewProvider(delegate);
-    if (viewProvider == null) return;
-
     var documentWindow = virtualFile.getDocumentWindow();
-    for (PsiFile hostFile : ((AbstractFileViewProvider)viewProvider).getCachedPsiFiles()) {
-      // modification of cachedInjectedDocuments must be under InjectedLanguageManagerImpl.ourInjectionPsiLock
-      synchronized (InjectedLanguageManagerImpl.ourInjectionPsiLock) {
-        List<DocumentWindow> cachedInjectedDocuments = getCachedInjectedDocuments(hostFile);
-        for (int i = cachedInjectedDocuments.size() - 1; i >= 0; i--) {
-          DocumentWindow cachedInjectedDocument = cachedInjectedDocuments.get(i);
-          if (cachedInjectedDocument == documentWindow) {
-            cachedInjectedDocuments.remove(i);
-          }
+    for (FileViewProvider viewProvider : psiManagerEx.getFileManager().findCachedViewProviders(delegate)) {
+      for (PsiFile hostFile : ((AbstractFileViewProvider)viewProvider).getCachedPsiFiles()) {
+        // modification of cachedInjectedDocuments must be under InjectedLanguageManagerImpl.ourInjectionPsiLock
+        synchronized (InjectedLanguageManagerImpl.ourInjectionPsiLock) {
+          removeCachedInjectedDocument(hostFile, documentWindow);
         }
       }
     }

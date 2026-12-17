@@ -61,12 +61,12 @@ internal class DescriptorSplitModeCodeVisionProviderTest {
   }
 
   @Test
-  fun testLiteFrontendContentModule() {
+  fun testLightFrontendContentModule() {
     createDeclaringModule()
 
     testCodeVision(
       "test.module", "test.module.xml", """
-      <idea-plugin>/*<# [LiteFrontend content module] #>*/
+      <idea-plugin>/*<# [LightFrontend content module] #>*/
         <dependencies>
           <module name="intellij.platform.frontend"/>
         </dependencies>
@@ -74,11 +74,31 @@ internal class DescriptorSplitModeCodeVisionProviderTest {
       """.trimIndent(),
       expectedTooltip = expectedTooltip(
         descriptorKind = "content module",
-        compatibilityTarget = "lite frontend IDE",
+        compatibilityTarget = "light frontend IDE",
         reason = """
           Frontend dependency 'intellij.platform.frontend' from descriptor 'test.module.xml' in module 'test.module'
           No dependency on 'intellij.platform.rpc' was found
         """.trimIndent(),
+      ),
+    )
+  }
+
+  @Test
+  fun testLightBackendContentModule() {
+    createDeclaringModule()
+
+    testCodeVision(
+      "test.module", "test.module.xml", """
+      <idea-plugin>/*<# [LightBackend content module] #>*/
+        <dependencies>
+          <module name="intellij.platform.backend.baseline"/>
+        </dependencies>
+      </idea-plugin>
+      """.trimIndent(),
+      expectedTooltip = expectedTooltip(
+        descriptorKind = "content module",
+        compatibilityTarget = "backend IDE, monolith IDE, and local JetBrains Light",
+        reason = "Backend baseline dependency 'intellij.platform.backend.baseline' from descriptor 'test.module.xml' in module 'test.module'",
       ),
     )
   }
@@ -296,14 +316,69 @@ internal class DescriptorSplitModeCodeVisionProviderTest {
     codeInsightFixture.configureFromTempProjectFile("test.module/test.module.xml")
 
     assertEquals(
-      "LiteFrontend content module Can be installed into: lite frontend IDE " +
+      "LightFrontend content module Can be installed into: light frontend IDE " +
       "Frontend dependency: " +
       "test.module (current) " +
       "\u2193 depends on " +
       "intellij.platform.frontend " +
-      "No dependency on intellij.platform.rpc was found. The module can be installed only into a lite frontend.",
+      "No dependency on intellij.platform.rpc was found. The module can be installed only into a light frontend.",
       toPlainText(computeReasonHtml().html),
     )
+  }
+
+  @Test
+  fun testReasonPopupShowsBackendBaselineDependency() {
+    createDeclaringModule()
+    createModuleWithModuleDescriptor("test.module", "test.module.xml", """
+      <idea-plugin>
+        <dependencies>
+          <module name="intellij.platform.backend.baseline"/>
+        </dependencies>
+      </idea-plugin>
+      """.trimIndent()
+    )
+    codeInsightFixture.configureFromTempProjectFile("test.module/test.module.xml")
+
+    val reasonHtml = computeReasonHtml()
+    assertEquals(
+      "LightBackend content module Can be installed into: backend IDE, monolith IDE, and local JetBrains Light " +
+      "Backend baseline dependency: " +
+      "test.module (current) " +
+      "↓ depends on " +
+      "intellij.platform.backend.baseline",
+      toPlainText(reasonHtml.html),
+    )
+    assertEquals(setOf("descriptor", "backend"), reasonHtml.icons.keys)
+  }
+
+  @Test
+  fun testReasonPopupShowsRpcOfBackendMarkerModule() {
+    createDeclaringModule()
+    createModuleWithModuleDescriptor("test.module", "test.module.xml", """
+      <idea-plugin>
+        <dependencies>
+          <module name="intellij.platform.backend.baseline"/>
+          <module name="intellij.platform.rpc"/>
+        </dependencies>
+      </idea-plugin>
+      """.trimIndent()
+    )
+    codeInsightFixture.configureFromTempProjectFile("test.module/test.module.xml")
+
+    val reasonHtml = computeReasonHtml()
+    assertEquals(
+      "Backend content module Can be installed into: backend IDE " +
+      "Backend baseline dependency: " +
+      "test.module (current) " +
+      "↓ depends on " +
+      "intellij.platform.backend.baseline " +
+      "The dependency on intellij.platform.rpc excludes JetBrains Light, so this is a backend module: " +
+      "test.module (current) " +
+      "↓ depends on " +
+      "intellij.platform.rpc",
+      toPlainText(reasonHtml.html),
+    )
+    assertEquals(setOf("descriptor", "backend", "module"), reasonHtml.icons.keys)
   }
 
   @Test
@@ -323,12 +398,12 @@ internal class DescriptorSplitModeCodeVisionProviderTest {
 
     (val html, val icons) = computeReasonHtml()
     assertEquals(
-      "LiteFrontend content module Can be installed into: lite frontend IDE " +
+      "LightFrontend content module Can be installed into: light frontend IDE " +
       "Frontend dependency: " +
       "test.module (current) " +
       "\u2193 depends on " +
       "intellij.platform.frontend (predefined) " +
-      "No dependency on intellij.platform.rpc was found. The module can be installed only into a lite frontend.",
+      "No dependency on intellij.platform.rpc was found. The module can be installed only into a light frontend.",
       toPlainText(html),
     )
     assertEquals(setOf("descriptor", "frontend"), icons.keys)

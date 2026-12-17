@@ -55,6 +55,7 @@ import com.intellij.openapi.fileEditor.workspace.impl.fileEditorManager
 import com.intellij.openapi.fileEditor.workspace.impl.fileEditorManagerOf
 import com.intellij.openapi.fileEditor.workspace.impl.refreshTabPresentation
 import com.intellij.openapi.fileEditor.workspace.impl.setBaseTabTitle
+import com.intellij.openapi.fileEditor.workspace.impl.setTabTextAttributes
 import com.intellij.openapi.keymap.Keymap
 import com.intellij.openapi.keymap.KeymapManagerListener
 import com.intellij.openapi.keymap.KeymapUtil
@@ -234,9 +235,9 @@ open class EditorsSplitters internal constructor(
   internal val treeComponent: JComponent?
     get() = tree.component
 
-  /** Removes the record of [file] in [window] from the selection history of the tree. */
-  internal fun removeSelectionRecord(file: VirtualFile, window: EditorWindow) {
-    tree.removeSelectionRecord(file, window)
+  /** Removes the record of [composite] in [window] from the selection history of the tree. */
+  internal fun removeSelectionRecord(composite: EditorComposite, window: EditorWindow) {
+    tree.removeSelectionRecord(composite.project, composite.file, window)
   }
 
   /** The editor dock container of the main splitters of the tree. */
@@ -1914,7 +1915,7 @@ fun setupFileTab(
       compositeCoroutineScope.launch {
         StartupUiGate.awaitEditorsShown()
         val tooltipText = if (UISettings.getInstance().showTabsTooltips) {
-          readAction { fileEditorManager.getFileTooltipText(notFullyPreparedFile, tab.composite) }
+          readAction { fileEditorManager.getFileTooltipHtml(notFullyPreparedFile, tab.composite) }
         }
         else {
           null
@@ -1930,10 +1931,7 @@ fun setupFileTab(
         StartupUiGate.awaitEditorsShown()
         val (foregroundColor, attributes) = tabColorTask.await()
         withContext(Dispatchers.EDT) {
-          tab.setDefaultForegroundAndAttributes(
-            foregroundColor = foregroundColor,
-            attributes = attributes,
-          )
+          setTabTextAttributes(tab = tab, foregroundColor = foregroundColor, attributes = attributes)
         }
       }
 

@@ -578,16 +578,21 @@ open class HelpTooltip {
   fun isMultilineForTests(): Boolean = isMultiline
 
   private fun createTitleComponent(hasDescription: Boolean): JComponent {
-    val popupOwner = if (this.popupOwner == null) null else this.popupOwner!!.get()
+    val owner = popupOwner?.get()?.takeIf { it.isShowing }
+    val maxSize = owner?.let { ScreenUtil.getScreenRectangle(it) }?.let {
+      Dimension((it.width * 0.9).toInt(), (it.height * 0.9).toInt())
+    }
+    if (ICON_ELEMENT.containsMatchIn(nonNullTitle)) {
+      val font = deriveHeaderFont(UIUtil.getLabelFont())
+      val html = HtmlChunk.html().children(HtmlChunk.raw(XmlStringUtil.stripHtml(nonNullTitle)), HtmlChunk.raw(shortcutAsHTML))
+      val htmlPane = createHtmlPaneTitle(html.toString(), font, maxSize, wordWrap = false)
+      isMultiline = isMultiline || htmlPane.getPreferredSize().height > htmlPane.getFontMetrics(font).height * 3 / 2
+      return htmlPane
+    }
     val singleLineTitle = Header(hasDescription)
-    if (popupOwner != null && popupOwner.isShowing()) {
-      val screen = ScreenUtil.getScreenRectangle(popupOwner)
-      val maxWidth = (screen.width * 0.9).toInt()
-      val maxHeight = (screen.height * 0.9).toInt()
-      if (singleLineTitle.getPreferredSize().width > maxWidth) {
-        isMultiline = true
-        return createLongHtmlTextTitle(this.htmlTitle, singleLineTitle.getFont(), maxWidth, maxHeight)
-      }
+    if (maxSize != null && singleLineTitle.getPreferredSize().width > maxSize.width) {
+      isMultiline = true
+      return createHtmlPaneTitle(this.htmlTitle, singleLineTitle.getFont(), maxSize, wordWrap = true)
     }
     return singleLineTitle
   }
@@ -651,12 +656,7 @@ open class HelpTooltip {
                               PopupCornerType.RoundedTooltip
       val popupBuilder: ComponentPopupBuilder = initPopupBuilder(tipPanel, popupCornerType)
       myPopup = popupBuilder.createPopup()
-      myPopup!!.show(
-        RelativePoint(
-          owner,
-          alignment.getPointFor(owner, tipPanel.getPreferredSize(), e.getPoint())
-        )
-      )
+      myPopup!!.show(RelativePoint(owner, getPopupLocation(owner, tipPanel.getPreferredSize(), e.getPoint())))
 
       if (!neverHide) {
         val dismissDelay =
@@ -664,6 +664,14 @@ open class HelpTooltip {
         scheduleHide(true, dismissDelay)
       }
     })
+  }
+
+  /**
+   * The place of the popup in the coordinates of [owner]. The default is the place of the alignment, see [setLocation].
+   */
+  @ApiStatus.Internal
+  protected open fun getPopupLocation(owner: Component, popupSize: Dimension, mouseLocation: Point): Point {
+    return alignment.getPointFor(owner, popupSize, mouseLocation)
   }
 
   private fun scheduleHide(force: Boolean, delay: Int) {
@@ -843,6 +851,12 @@ open class HelpTooltip {
     private val CURSOR_OFFSET: JBValue = UIInteger("HelpTooltip.mouseCursorOffset", 20)
 
     private const val PARAGRAPH_SPLITTER = "<p/?>"
+
+    /**
+     * An `<icon>` element of an HTML title, see [ExtendableHTMLViewFactory.Extensions.icons].
+     * A [JLabel] cannot draw the element, so a [JBHtmlPane] draws the title. The title then keeps the width of its own HTML.
+     */
+    private val ICON_ELEMENT = Regex("<icon\\b", RegexOption.IGNORE_CASE)
     private const val TOOLTIP_PROPERTY = "JComponent.helpTooltip"
     private const val TOOLTIP_DISABLED_PROPERTY = "JComponent.helpTooltipDisabled"
 
@@ -860,29 +874,32 @@ open class HelpTooltip {
         .addUserData(cornerType)
     }
 
-    private fun createLongHtmlTextTitle(
+    /**
+     * Draws an HTML title that a [JLabel] cannot show. With [wordWrap], a word that is too long wraps.
+     * The title is [maxSize] at most. With no [maxSize], the title keeps its own size.
+     */
+    private fun createHtmlPaneTitle(
       @TooltipTitle htmlTitle: @TooltipTitle String,
       font: Font,
-      maxWidth: Int,
-      maxHeight: Int,
+      maxSize: Dimension?,
+      wordWrap: Boolean,
     ): JBHtmlPane {
-      val htmlPane: JBHtmlPane = configureHtmlPane(
-        JBHtmlPane(
-          JBHtmlPaneStyleConfiguration(),
-          builder()
-            .extensions(ExtendableHTMLViewFactory.Extensions.WORD_WRAP)
-            .build()
-        )
-      )
+      val configuration = builder()
+      if (wordWrap) {
+        configuration.extensions(ExtendableHTMLViewFactory.Extensions.WORD_WRAP)
+      }
+      val htmlPane: JBHtmlPane = configureHtmlPane(JBHtmlPane(JBHtmlPaneStyleConfiguration(), configuration.build()))
       htmlPane.setText(htmlTitle)
       htmlPane.setFont(font)
-      htmlPane.size = Dimension(maxWidth, maxHeight)
-      val wrapped = htmlPane.getPreferredSize()
-      htmlPane.preferredSize = Dimension(
-        min(wrapped.width, maxWidth),
-        min(wrapped.height, maxHeight),
-      )
-      htmlPane.maximumSize = Dimension(maxWidth, maxHeight)
+      if (maxSize != null) {
+        htmlPane.size = maxSize
+        val wrapped = htmlPane.getPreferredSize()
+        htmlPane.preferredSize = Dimension(
+          min(wrapped.width, maxSize.width),
+          min(wrapped.height, maxSize.height),
+        )
+        htmlPane.maximumSize = maxSize
+      }
       return htmlPane
     }
 

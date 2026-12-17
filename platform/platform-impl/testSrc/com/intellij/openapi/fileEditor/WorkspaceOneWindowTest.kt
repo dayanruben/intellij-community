@@ -14,9 +14,11 @@ import com.intellij.openapi.actionSystem.DataSnapshotProvider
 import com.intellij.openapi.actionSystem.UiDataProvider
 import com.intellij.openapi.actionSystem.impl.SimpleDataContext
 import com.intellij.openapi.application.UiWithModelAccess
+import com.intellij.openapi.extensions.LoadingOrder
 import com.intellij.openapi.fileEditor.ex.FileEditorManagerEx
 import com.intellij.openapi.fileEditor.history.IdeDocumentHistory
 import com.intellij.openapi.fileEditor.impl.EditorComposite
+import com.intellij.openapi.fileEditor.impl.EditorTabTitleProvider
 import com.intellij.openapi.fileEditor.impl.EditorWindow
 import com.intellij.openapi.fileEditor.workspace.EditorClosePurpose
 import com.intellij.openapi.fileEditor.workspace.EditorCloseRequest
@@ -27,6 +29,7 @@ import com.intellij.openapi.fileEditor.workspace.EditorTabPreview
 import com.intellij.openapi.fileEditor.workspace.impl.WorkspaceFileEditorManagerImpl
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.util.text.HtmlChunk
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.wm.ex.WindowManagerEx
 import com.intellij.testFramework.TestActionEvent
@@ -268,7 +271,7 @@ internal class WorkspaceOneWindowTest {
   }
 
   @Test
-  fun sameFileNameGetsTheQualifier(): Unit = timeoutRunBlocking(context = Dispatchers.UiWithModelAccess) {
+  fun sameFileNameQualifiesOnlyTheMemberProject(): Unit = timeoutRunBlocking(context = Dispatchers.UiWithModelAccess) {
     val setup = fixture.get()
     val a = setup.hostManager.open(EditorOpenRequest(setup.createFile(setup.hostProject, "Main.txt"), EditorTabActivation.SELECT)) as EditorComposite
     val other = setup.hostManager.open(EditorOpenRequest(setup.createFile(setup.hostProject, "Other.txt"), EditorTabActivation.SELECT)) as EditorComposite
@@ -276,13 +279,53 @@ internal class WorkspaceOneWindowTest {
     val window = setup.workspaceManager.windowOf(a)!!
     assertThat(window.composites().toList()).containsExactly(a, other, b)
 
-    val expectedA = LangBundle.message("editor.tab.title.qualified", setup.hostProject.name, "Main.txt")
+    val expectedA = "Main.txt"
     val expectedB = LangBundle.message("editor.tab.title.qualified", setup.memberProject.name, "Main.txt")
     waitUntil({ "The tab texts are ${tabTexts(window)}, not $expectedA and $expectedB" }) {
       tabText(window, a) == expectedA && tabText(window, b) == expectedB
     }
     assertThat(tabText(window, other)).isEqualTo("Other.txt")
   }
+
+  @Test
+  fun tooltipNamesOnlyMemberProjects(): Unit = timeoutRunBlocking(context = Dispatchers.UiWithModelAccess) {
+    val setup = fixture.get()
+    val (hostTab, memberTab) = openOneTabInEachProject(setup)
+
+    val hostTooltip = setup.hostManager.getFileTooltipHtml(hostTab.file, hostTab).toString()
+    assertThat(hostTooltip).startsWith("<html>").endsWith("</html>")
+    assertThat(hostTooltip).doesNotContain("Project: ${setup.hostProject.name}")
+
+    val memberTooltip = setup.memberManager.getFileTooltipHtml(memberTab.file, memberTab).toString()
+    assertThat(memberTooltip).startsWith("<html>").endsWith("</html>")
+    assertThat(memberTooltip)
+      .contains("<div>Project: ${setup.memberProject.name}</div>")
+      .doesNotContain("<br>")
+    assertThat(memberTooltip.indexOf("<html>")).isEqualTo(memberTooltip.lastIndexOf("<html>"))
+    assertThat(memberTooltip.indexOf("</html>")).isEqualTo(memberTooltip.lastIndexOf("</html>"))
+  }
+
+  @Test
+  fun tooltipDoesNotRepeatProjectNamedByProvider(@TestDisposable disposable: Disposable): Unit =
+    timeoutRunBlocking(context = Dispatchers.UiWithModelAccess) {
+      val setup = fixture.get()
+      val (_, memberTab) = openOneTabInEachProject(setup)
+      val provider = object : EditorTabTitleProvider {
+        override fun getEditorTabTitle(project: Project, file: VirtualFile): String? = null
+
+        override fun getEditorTabTooltipHtml(project: Project, virtualFile: VirtualFile): HtmlChunk? =
+          if (virtualFile === memberTab.file) HtmlChunk.text("Source project: source") else null
+
+        override fun hasProjectNameInEditorTabTooltip(project: Project, virtualFile: VirtualFile): Boolean =
+          virtualFile === memberTab.file
+      }
+      EditorTabTitleProvider.EP_NAME.point.registerExtension(provider, LoadingOrder.FIRST, disposable)
+
+      val tooltip = setup.memberManager.getFileTooltipHtml(memberTab.file, memberTab).toString()
+      assertThat(tooltip)
+        .contains("Source project: source")
+        .doesNotContain("Project: ${setup.memberProject.name}")
+    }
 
   @Test
   fun tabRowProjectIsTheProjectOfTheSelectedTab(): Unit = timeoutRunBlocking(context = Dispatchers.UiWithModelAccess) {

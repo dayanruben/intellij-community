@@ -4,11 +4,8 @@ package org.jetbrains.plugins.github.pullrequest.ui.diff
 import com.intellij.collaboration.async.collectScoped
 import com.intellij.collaboration.async.combineStateIn
 import com.intellij.collaboration.async.flatMapLatestEach
-import com.intellij.collaboration.async.launchNow
 import com.intellij.collaboration.async.mapState
-import com.intellij.collaboration.async.mapStateInNow
 import com.intellij.collaboration.async.mapStatefulToStateful
-import com.intellij.collaboration.async.stateFlowOf
 import com.intellij.collaboration.async.stateInNow
 import com.intellij.collaboration.ui.codereview.diff.DiffLineLocation
 import com.intellij.collaboration.ui.codereview.diff.UnifiedCodeReviewItemPosition
@@ -39,15 +36,17 @@ import com.intellij.platform.util.coroutines.childScope
 import com.intellij.util.cancelOnDispose
 import com.intellij.util.concurrency.annotations.RequiresEdt
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.withContext
-import org.jetbrains.plugins.github.ai.GHPRAICommentViewModel
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import org.jetbrains.plugins.github.pullrequest.GHPRStatisticsCollector
 import org.jetbrains.plugins.github.pullrequest.comment.GHSuggestedChange
 import org.jetbrains.plugins.github.pullrequest.ui.comment.GHPRCompactReviewThreadViewModel
@@ -79,30 +78,26 @@ internal class GHPRReviewDiffExtension : DiffExtension() {
 
     fun installInlays(reviewVm: GHPRDiffViewModel, change: RefComparisonChange, viewer: DiffViewerBase) {
       val settings = GithubSettings.getInstance()
-      cs.launchNow {
-        withContext(Dispatchers.EDT) {
-          reviewVm.getViewModelFor(change).collectScoped { changeVm ->
-            viewer.context.putUserData(GHPRDiffReviewViewModel.KEY, changeVm)
-            if (changeVm == null) return@collectScoped
+      cs.launch(Dispatchers.EDT, CoroutineStart.UNDISPATCHED) {
+        reviewVm.getViewModelFor(change).collectScoped { changeVm ->
+          viewer.context.putUserData(GHPRDiffReviewViewModel.KEY, changeVm)
+          if (changeVm == null) return@collectScoped
 
-            val userIcon = reviewVm.iconProvider.getIcon(reviewVm.currentUser.url, 16)
-
-            if (settings.isAutomaticallyMarkAsViewed) {
-              changeVm.setViewedState(isViewed = true)
-            }
-            viewer.showCodeReview { editor, _, locationToLine, lineToLocation, lineToUnified ->
-              coroutineScope {
-                val cs = this
-                val model = DiffEditorModel(cs, project, reviewVm, changeVm, locationToLine, lineToLocation) {
-                  val (leftLine, rightLine) = lineToUnified(it)
-                  UnifiedCodeReviewItemPosition(change, leftLine, rightLine)
-                }
-                val activeRangesTracker = CodeReviewActiveRangesTracker()
-                editor.showCodeReview(model) { inlayModel ->
-                  createRenderer(editor, inlayModel, userIcon, activeRangesTracker).also { inlayRenderer ->
-                    launchNow {
-                      CodeReviewEditorInlayRangeOutlineUtils.showInlayOutline(editor, model, inlayModel, inlayRenderer, activeRangesTracker)
-                    }
+          if (settings.isAutomaticallyMarkAsViewed) {
+            changeVm.setViewedState(isViewed = true)
+          }
+          viewer.showCodeReview { editor, _, locationToLine, lineToLocation, lineToUnified ->
+            coroutineScope {
+              val cs = this
+              val model = DiffEditorModel(cs, project, reviewVm, changeVm, locationToLine, lineToLocation) {
+                val (leftLine, rightLine) = lineToUnified(it)
+                UnifiedCodeReviewItemPosition(change, leftLine, rightLine)
+              }
+              val activeRangesTracker = CodeReviewActiveRangesTracker()
+              editor.showCodeReview(model) { inlayModel ->
+                createRenderer(editor, inlayModel, activeRangesTracker).also { inlayRenderer ->
+                  launch {
+                    CodeReviewEditorInlayRangeOutlineUtils.showInlayOutline(editor, model, inlayModel, inlayRenderer, activeRangesTracker)
                   }
                 }
               }
@@ -129,17 +124,16 @@ private class DiffEditorModel(
 ) : GHPRReviewDiffEditorModel {
   private val threads = diffVm.threads.mapStatefulToStateful { MappedThread(this, it) }.stateInNow(cs, emptyList())
   private val newComments = diffVm.newComments.mapStatefulToStateful { MappedNewComment(this, it) }.stateInNow(cs, emptyList())
-  private val aiComments = diffVm.aiComments.mapStatefulToStateful { MappedAIComment(it) }.stateInNow(cs, emptyList())
 
   override val inlays: StateFlow<Collection<GHPREditorMappedComponentModel>> =
-    combineStateIn(cs, threads, newComments, aiComments) { threads, new, ai -> threads + new + ai }
+    combineStateIn(cs, threads, newComments) { threads, new -> threads + new }
 
   @OptIn(ExperimentalCoroutinesApi::class)
   private val linesWithNewCommentsFlow: StateFlow<Set<Int>> =
     diffVm.newComments.flatMapLatestEach { vm ->
       vm.location.map { loc -> locationToLine(loc.lineLocation) }
     }.map { lines -> lines.filterNotNull().toSet() }
-      .stateInNow(cs, emptySet())
+      .stateIn(cs, SharingStarted.Eagerly, emptySet())
 
   override val gutterControlsState: StateFlow<CodeReviewEditorGutterControlsModel.ControlsState?> =
     combine(diffVm.locationsWithDiscussions, linesWithNewCommentsFlow) { locationsWithDiscussions, linesWithNewComments ->
@@ -148,7 +142,7 @@ private class DiffEditorModel(
         linesWithComments, linesWithNewComments,
         if (diffVm.canComment) transferRanges(diffVm.commentableRanges, diffVm.changedRanges) else emptyList()
       )
-    }.stateInNow(cs, null)
+    }.stateIn(cs, SharingStarted.Eagerly, null)
 
   private fun transferRanges(ranges: List<Range>, changedRanges: List<Range>): List<LineRange> {
     val leftRange = ranges.mapNotNull {
@@ -272,7 +266,7 @@ private class DiffEditorModel(
     override val range: StateFlow<LineRange?> = vm.position.mapState { it.location.toLineRange(locationToLine) }
     override val line: StateFlow<Int?> = range.mapState { it?.end }
     override val isVisible: StateFlow<Boolean> = MutableStateFlow(true)
-    override val adjustmentDisabledReason = vm.text.mapStateInNow(cs) {
+    override val adjustmentDisabledReason = vm.text.mapState(cs) {
       if (GHSuggestedChange.containsSuggestedChange(it)) {
         AdjustmentDisabledReason.SUGGESTED_CHANGE
       }
@@ -289,13 +283,6 @@ private class DiffEditorModel(
         vm.requestFocus()
       }
     }
-  }
-
-  private inner class MappedAIComment(vm: GHPRAICommentViewModel)
-    : GHPREditorMappedComponentModel.AIComment(vm) {
-    override val isVisible: StateFlow<Boolean> = vm.isVisible
-    override val line: StateFlow<Int?> = MutableStateFlow(vm.location?.let(locationToLine))
-    override val range: StateFlow<LineRange?> = stateFlowOf(null)
   }
 }
 

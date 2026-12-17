@@ -5,7 +5,6 @@ import com.intellij.collaboration.async.childScope
 import com.intellij.collaboration.async.combineStateIn
 import com.intellij.collaboration.async.mapScoped
 import com.intellij.collaboration.async.mapState
-import com.intellij.collaboration.async.mapStateInNow
 import com.intellij.collaboration.async.mapStatefulToStateful
 import com.intellij.collaboration.async.stateInNow
 import com.intellij.collaboration.ui.FocusableViewModel
@@ -20,11 +19,13 @@ import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.stateIn
 import org.jetbrains.plugins.gitlab.api.GitLabId
 import org.jetbrains.plugins.gitlab.api.dto.GitLabUserDTO
 import org.jetbrains.plugins.gitlab.mergerequest.data.GitLabMergeRequest
@@ -110,7 +111,7 @@ internal class GitLabMergeRequestDiscussionViewModelBase(
   override val position: StateFlow<GitLabNotePosition?> =
     discussion.notes.map(List<GitLabMergeRequestNote>::firstOrNull).flatMapLatest {
       it?.position ?: flowOf(null)
-    }.stateInNow(cs, discussion.notes.value.firstOrNull()?.position?.value)
+    }.stateIn(cs, SharingStarted.Eagerly, discussion.notes.value.firstOrNull()?.position?.value)
 
   override fun changeResolvedState() {
     taskLauncher.launch {
@@ -155,7 +156,7 @@ class GitLabMergeRequestStandaloneDraftNoteViewModelBase internal constructor(
   override val reactionsVm: GitLabReactionsViewModel? = null
 
   override val body: StateFlow<String> = note.body
-  override val bodyHtml: StateFlow<String> = body.mapStateInNow(cs) {
+  override val bodyHtml: StateFlow<String> = body.mapState(cs) {
     htmlConverter.convertToHtml(it)
   }
 

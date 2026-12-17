@@ -8,7 +8,6 @@ import com.intellij.collaboration.async.childScope
 import com.intellij.collaboration.async.computationStateFlow
 import com.intellij.collaboration.async.mapScoped
 import com.intellij.collaboration.async.modelFlow
-import com.intellij.collaboration.async.withInitial
 import com.intellij.collaboration.util.CodeReviewDomainEntity
 import com.intellij.collaboration.util.ComputedResult
 import com.intellij.collaboration.util.ResultUtil.runCatchingUser
@@ -18,6 +17,7 @@ import com.intellij.openapi.project.Project
 import git4idea.changes.GitBranchComparisonResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -28,10 +28,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
@@ -145,6 +145,7 @@ interface GitLabMergeRequest : GitLabMergeRequestDiscussionsContainer {
 internal fun GitLabMergeRequest.changesComputationState(): Flow<ComputedResult<GitBranchComparisonResult>> =
   computationStateFlow(changes) { it.getParsedChanges() }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 internal class LoadedGitLabMergeRequest(
   private val project: Project,
   parentCs: CoroutineScope,
@@ -237,8 +238,8 @@ internal class LoadedGitLabMergeRequest(
     }
 
     cs.launch {
-      localRepository.changes.withInitial(Unit).combine(details) { _, currentDetails ->
-        localRepository.isInSync(currentDetails)
+      details.distinctUntilChangedBy(SyncCheckFields::of).flatMapLatest { currentDetails ->
+        GitLabLocalRepositoryUtil.observe(localRepository) { isInSync(currentDetails) }
       }.distinctUntilChanged().filterNotNull().collectLatest {
         if (!it) {
           mergeRequestRefreshRequest.emit(Unit)
@@ -464,5 +465,20 @@ internal class LoadedGitLabMergeRequest(
 
   companion object {
     private val REQUEST_ATTEMPTS_LIMIT_NUMBER = GitLabRegistry.getRequestPollingAttempts()
+  }
+
+  /**
+   * The fields of the details that [GitLabLocalRepository.isInSync] reads.
+   * A reload of the details with the same fields does not start the check again.
+   */
+  private data class SyncCheckFields(
+    val sourceProject: GitLabMergeRequestFullDetails.ProjectDetails?,
+    val sourceBranch: String,
+    val headSha: String?,
+  ) {
+    companion object {
+      fun of(details: GitLabMergeRequestFullDetails): SyncCheckFields =
+        SyncCheckFields(details.sourceProject, details.sourceBranch, details.diffRefs?.headSha)
+    }
   }
 }

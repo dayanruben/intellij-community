@@ -1,6 +1,8 @@
 // Copyright 2000-2026 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package com.jetbrains.python.poetry.sdk.configuration
 
+import com.jetbrains.python.sdk.configuration.suggestToolInstallationFor
+import com.intellij.python.pytools.backend.PyTool
 import com.intellij.util.PathUtil
 import com.intellij.openapi.util.NlsSafe
 import kotlin.io.path.exists
@@ -16,9 +18,7 @@ import com.intellij.openapi.vfs.StandardFileSystems
 import com.intellij.openapi.vfs.findPsiFile
 import com.intellij.platform.ide.progress.withBackgroundProgress
 import com.intellij.platform.util.progress.reportRawProgress
-import com.intellij.python.community.common.tools.ToolId
 import com.intellij.python.community.impl.poetry.backend.PoetryPyTool
-import com.intellij.python.community.impl.poetry.common.POETRY_TOOL_ID
 import com.intellij.python.pytools.backend.PyExecutableCache
 import com.intellij.python.community.services.systemPython.SystemPythonService
 import com.intellij.python.pyproject.PY_PROJECT_TOML
@@ -36,11 +36,10 @@ import com.jetbrains.python.project.eelDescriptor
 import com.jetbrains.python.project.getEel
 import com.jetbrains.python.project.project
 import com.jetbrains.python.sdk.add.v2.PathHolder
-import com.jetbrains.python.sdk.configuration.CheckToml
 import com.jetbrains.python.sdk.configuration.CreateInterpreterInfo
 import com.jetbrains.python.sdk.configuration.EnvCheckerResult
 import com.jetbrains.python.sdk.configuration.EnvExists
-import com.jetbrains.python.sdk.configuration.PyProjectTomlConfigurationExtension
+import com.jetbrains.python.sdk.configuration.PyProjectSdkConfigurationExtension
 import com.jetbrains.python.sdk.configuration.findEnvOrNull
 import com.jetbrains.python.sdk.configuration.prepareSdkCreator
 import com.jetbrains.python.sdk.createSdk
@@ -63,27 +62,20 @@ import org.jetbrains.annotations.Nls
 import java.nio.file.Path
 import kotlin.io.path.pathString
 
-internal class PyPoetrySdkConfiguration : PyProjectTomlConfigurationExtension {
+internal class PyPoetrySdkConfiguration : PyProjectSdkConfigurationExtension {
 
   companion object {
     private val LOGGER = Logger.getInstance(PyPoetrySdkConfiguration::class.java)
   }
 
-  override val toolId: ToolId = POETRY_TOOL_ID
+  override val tool: PyTool get() = PoetryPyTool.getInstance()
 
   override val potentialDependencyFiles: Set<String> = setOf(PY_PROJECT_TOML, POETRY_TOML)
 
   override suspend fun checkEnvironmentAndPrepareSdkCreator(pyProject: PyProject, venvs: List<PythonBinary>): CreateInterpreterInfo? =
     prepareSdkCreator(
-      { checkManageableEnv(pyProject, true) },
+      { checkManageableEnv(pyProject) },
     ) { envExists -> { createPoetry(pyProject, envExists) } }
-
-  override suspend fun createSdkWithoutPyProjectTomlChecks(pyProject: PyProject, venvs: List<PythonBinary>): CreateInterpreterInfo? =
-    prepareSdkCreator(
-      { checkManageableEnv(pyProject, false) },
-    ) { envExists -> { createPoetry(pyProject, envExists) } }
-
-  override fun asPyProjectTomlSdkConfigurationExtension(): PyProjectTomlConfigurationExtension = this
 
   /**
    * The poetry environment that the entry names: the in-project `.venv`, or the cache environment of one Python version,
@@ -96,6 +88,8 @@ internal class PyPoetrySdkConfiguration : PyProjectTomlConfigurationExtension {
    */
   override suspend fun prepareSdkCreatorFor(pyProject: PyProject, key: PythonInterpreterKey): CreateInterpreterInfo? {
     if (key.ref.manager != PoetryPyTool.getInstance().fusId) return null
+    // A machine without the tool gets the offer to install it.
+    suggestToolInstallationFor(pyProject, key.ref)?.let { return it }
     when (key.ref.mode) {
       PyInterpreterRef.Mode.Native -> Unit
       is PyInterpreterRef.Mode.Target -> return null
@@ -119,19 +113,14 @@ internal class PyPoetrySdkConfiguration : PyProjectTomlConfigurationExtension {
     return prepareSdkCreator({ EnvCheckerResult.EnvNotFound(intentionName) }) { { createPoetry(pyProject, envExists = false, target) } }
   }
 
-  private suspend fun checkManageableEnv(
-    pyProject: PyProject, checkToml: CheckToml,
-  ): EnvCheckerResult = reportRawProgress {
+  private suspend fun checkManageableEnv(pyProject: PyProject): EnvCheckerResult = reportRawProgress {
     it.text(PySdkBundle.message("python.sdk.validating.environment"))
     val poetryLockExists = findPoetryLock(pyProject) != null
     val pyProjectToml = withContext(Dispatchers.IO) { PyProjectToml.findPyProjectTomlFile(pyProject) }
 
-    val isPoetryProject = if (checkToml) {
-      withContext(Dispatchers.IO) {
-        pyProjectToml?.let { toml -> getPyProjectTomlForPoetry(toml.virtualFile) } != null || poetryLockExists
-      }
+    val isPoetryProject = withContext(Dispatchers.IO) {
+      pyProjectToml?.let { toml -> getPyProjectTomlForPoetry(toml.virtualFile) } != null || poetryLockExists
     }
-    else true
 
     val canManage = isPoetryProject && pyProject.getEel().toFileSystem().resolveExecutable(PoetryPyTool.getInstance()) != null
     val intentionName = PyPoetryBundle.message("sdk.set.up.poetry.environment")
@@ -144,12 +133,8 @@ internal class PyPoetrySdkConfiguration : PyProjectTomlConfigurationExtension {
       val envPath = findPoetryEnvHome(basePath).getOr { return@reportRawProgress envNotFound }
       envPath?.resolvePythonBinary()?.findEnvOrNull(intentionName) ?: envNotFound
     }
-    /**
-     * We're confident that it's a poetry project in two cases:
-     * - File poetry.lock exists
-     * - We checked pyproject.toml and there's a specific mention of poetry tool
-     */
-    else if (poetryLockExists || (isPoetryProject && checkToml)) {
+    // A poetry.lock or a `tool.poetry` table says that the project is a poetry project.
+    else if (isPoetryProject) {
       // poetry was just installed; drop the detection cache so the next lookup finds it (don't persist).
       val pathPersister: (Path) -> Unit = { _ ->
         PyExecutableCache.getInstance().invalidate(pyProject.eelDescriptor, PoetryPyTool.getInstance())

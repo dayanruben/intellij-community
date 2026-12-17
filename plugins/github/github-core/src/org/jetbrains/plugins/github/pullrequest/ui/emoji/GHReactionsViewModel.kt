@@ -1,8 +1,7 @@
 // Copyright 2000-2024 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package org.jetbrains.plugins.github.pullrequest.ui.emoji
 
-import com.intellij.collaboration.async.launchNow
-import com.intellij.collaboration.async.stateInNow
+import com.intellij.collaboration.async.mapState
 import com.intellij.collaboration.ui.icon.IconsProvider
 import com.intellij.platform.util.coroutines.childScope
 import kotlinx.coroutines.CoroutineScope
@@ -36,18 +35,18 @@ internal class GHReactionViewModelImpl(
   private val reactionsState = MutableStateFlow(reactionsFlow.value)
 
   init {
-    cs.launchNow {
+    cs.launch {
       reactionsFlow.collect(reactionsState)
     }
   }
 
-  override val reactionsWithInfo: StateFlow<Map<GHReactionContent, ReactionInfo>> = reactionsState.map { data ->
+  override val reactionsWithInfo: StateFlow<Map<GHReactionContent, ReactionInfo>> = reactionsState.mapState(cs) { data ->
     val reactionToUsers = data.groupBy({ it.content }, { it.user })
     reactionToUsers.mapValues { (_, usersNullable) ->
       val users = usersNullable.filterNotNull()
       ReactionInfo(users, users.map(GHUser::id).contains(currentUser.id))
     }
-  }.stateInNow(cs, emptyMap())
+  }
 
   override fun toggle(reactionContent: GHReactionContent) {
     cs.launch {

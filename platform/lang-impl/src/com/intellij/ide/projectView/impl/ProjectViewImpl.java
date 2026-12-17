@@ -91,6 +91,7 @@ import com.intellij.openapi.wm.ex.ProjectFrameCapabilitiesService;
 import com.intellij.openapi.wm.ex.ProjectFrameCapability;
 import com.intellij.openapi.wm.ex.ToolWindowEx;
 import com.intellij.openapi.wm.ex.ToolWindowManagerListener;
+import com.intellij.openapi.wm.impl.IdeFrameGuests;
 import com.intellij.openapi.wm.impl.content.ToolWindowContentUi;
 import com.intellij.psi.PsiElement;
 import com.intellij.psi.search.scope.packageSet.NamedScope;
@@ -2293,7 +2294,7 @@ public class ProjectViewImpl extends ProjectView implements PersistentStateCompo
     private final Function<? super ProjectViewImpl, ? extends Option> optionSupplier;
 
     private Action(@NotNull Function<? super ProjectViewImpl, ? extends Option> optionSupplier) {
-      super(event -> getOption(optionSupplier, event.getProject()));
+      super(event -> getOption(optionSupplier, IdeFrameGuests.frameOwnerOf(event)));
       this.optionSupplier = optionSupplier;
     }
     
@@ -2480,7 +2481,7 @@ public class ProjectViewImpl extends ProjectView implements PersistentStateCompo
       }
 
       private static @Nullable ProjectViewImpl getProjectView(@NotNull AnActionEvent event) {
-        Project project = event.getProject();
+        Project project = IdeFrameGuests.frameOwnerOf(event);
         ProjectView view = project == null || project.isDisposed() ? null : getInstance(project);
         return view instanceof ProjectViewImpl ? (ProjectViewImpl) view : null;
       }

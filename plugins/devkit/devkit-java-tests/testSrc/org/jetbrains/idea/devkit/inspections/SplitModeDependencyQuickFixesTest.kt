@@ -357,6 +357,193 @@ internal class SplitModeDependencyQuickFixesTest {
     myFixture.findSingleIntention("Make module 'unique.module.name.quick.fix.7' work in 'monolith' only")
   }
 
+  @Test
+  fun testMakeModuleFrontendOnlyFixRemovesBackendBaselineMarker() {
+    val pluginXml = addModuleWithXmlDescriptor(
+      moduleName = "unique.module.name.quick.fix.baseline.1",
+      pluginXmlContent = """
+        <idea-plugin>
+          <dependencies>
+            <module name="intellij.platform.backend.baseline"/>
+          </dependencies>
+          <extensions defaultExtensionNs="com.intellij">
+            <toolWindow<caret>/>
+          </extensions>
+        </idea-plugin>
+      """.trimIndent()
+    )
+    myFixture.configureFromExistingVirtualFile(pluginXml.virtualFile)
+    addModuleDependencies(pluginXml, "intellij.platform.backend.baseline")
+
+    launchActionAndWait("Make module 'unique.module.name.quick.fix.baseline.1' work in 'frontend' only") {
+      val moduleDependencies = getModuleDependencyNames(pluginXml)
+      moduleDependencies.contains("intellij.platform.frontend") && !moduleDependencies.contains("intellij.platform.backend.baseline")
+    }
+
+    val result = runReadActionBlocking {
+      myFixture.file.text
+    }
+    assertTrue(result.contains("<module name=\"intellij.platform.frontend\"/>"))
+    assertFalse(result.contains("intellij.platform.backend.baseline"))
+  }
+
+  @Test
+  fun testMakeModuleFrontendOnlyFixRemovesBackendBaselineMarkerInMixedInspection() {
+    val pluginXml = addModuleWithXmlDescriptor(
+      moduleName = "unique.module.name.quick.fix.baseline.2",
+      pluginXmlContent = """
+        <idea-<caret>plugin>
+          <dependencies>
+            <module name="intellij.platform.backend.baseline"/>
+            <module name="intellij.platform.frontend"/>
+            <module name="intellij.platform.rpc"/>
+          </dependencies>
+        </idea-plugin>
+      """.trimIndent()
+    )
+    myFixture.configureFromExistingVirtualFile(pluginXml.virtualFile)
+    addModuleDependencies(pluginXml, "intellij.platform.backend.baseline", "intellij.platform.frontend", "intellij.platform.rpc")
+
+    launchActionAndWait("Make module 'unique.module.name.quick.fix.baseline.2' work in 'frontend' only") {
+      !getModuleDependencyNames(pluginXml).contains("intellij.platform.backend.baseline")
+    }
+
+    val result = runReadActionBlocking {
+      myFixture.file.text
+    }
+    assertTrue(result.contains("<module name=\"intellij.platform.frontend\"/>"))
+    assertTrue(result.contains("<module name=\"intellij.platform.rpc\"/>"))
+    assertFalse(result.contains("intellij.platform.backend.baseline"))
+  }
+
+  @Test
+  fun testMakeModuleBackendOnlyFixForLightBackendTarget() {
+    withProjectApiRestrictions(
+      """
+        [
+          {"apiName": "custom.backend.baseline.api", "extensionPointNames": ["com.intellij.localInspection"], "targetModules": ["lightBackend"], "restrictionKind": "genericPlatformApi"}
+        ]
+      """.trimIndent(),
+    ) {
+      val pluginXml = addModuleWithXmlDescriptor(
+        moduleName = "unique.module.name.quick.fix.baseline.3",
+        pluginXmlContent = """
+          <idea-plugin>
+            <dependencies>
+              <module name="intellij.platform.frontend"/>
+              <module name="intellij.platform.rpc"/>
+            </dependencies>
+            <extensions defaultExtensionNs="com.intellij">
+              <localInspection<caret>/>
+            </extensions>
+          </idea-plugin>
+        """.trimIndent()
+      )
+      myFixture.configureFromExistingVirtualFile(pluginXml.virtualFile)
+      addModuleDependencies(pluginXml, "intellij.platform.frontend", "intellij.platform.rpc")
+      myFixture.findSingleIntention("Make module 'unique.module.name.quick.fix.baseline.3' work in 'monolith' only")
+
+      launchActionAndWait("Make module 'unique.module.name.quick.fix.baseline.3' work in 'backend' only") {
+        val moduleDependencies = getModuleDependencyNames(pluginXml)
+        moduleDependencies.contains("intellij.platform.backend") && !moduleDependencies.contains("intellij.platform.frontend")
+      }
+    }
+  }
+
+  @Test
+  fun testMakeModuleFrontendOnlyFixRemovesLightBackendDependency() {
+    val baselineDependencyName = "unique.module.name.quick.fix.baseline.dependency.4"
+    addModuleWithXmlDescriptor(
+      moduleName = baselineDependencyName,
+      descriptorRelativePathToResourcesDirectory = "$baselineDependencyName.xml",
+      pluginXmlContent = """
+        <idea-plugin>
+          <dependencies>
+            <module name="intellij.platform.backend.baseline"/>
+          </dependencies>
+        </idea-plugin>
+      """.trimIndent()
+    )
+    val pluginXml = addModuleWithXmlDescriptor(
+      moduleName = "unique.module.name.quick.fix.baseline.4",
+      pluginXmlContent = """
+        <idea-<caret>plugin>
+          <dependencies>
+            <module name="intellij.platform.frontend"/>
+            <module name="intellij.platform.rpc"/>
+            <module name="$baselineDependencyName"/>
+          </dependencies>
+        </idea-plugin>
+      """.trimIndent()
+    )
+    myFixture.configureFromExistingVirtualFile(pluginXml.virtualFile)
+    addModuleDependencies(pluginXml, "intellij.platform.frontend", "intellij.platform.rpc", baselineDependencyName)
+
+    launchActionAndWait("Make module 'unique.module.name.quick.fix.baseline.4' work in 'frontend' only") {
+      !getModuleDependencyNames(pluginXml).contains(baselineDependencyName)
+    }
+
+    val result = runReadActionBlocking {
+      myFixture.file.text
+    }
+    assertTrue(result.contains("<module name=\"intellij.platform.frontend\"/>"))
+    assertTrue(result.contains("<module name=\"intellij.platform.rpc\"/>"))
+    assertFalse(result.contains(baselineDependencyName))
+  }
+
+  @Test
+  fun testMakeModuleBackendOnlyFixRemovesLightMonolithDependency() {
+    val lightMonolithDependencyName = "unique.module.name.quick.fix.baseline.dependency.5"
+    addModuleWithXmlDescriptor(
+      moduleName = lightMonolithDependencyName,
+      descriptorRelativePathToResourcesDirectory = "$lightMonolithDependencyName.xml",
+      pluginXmlContent = """
+        <idea-plugin>
+          <dependencies>
+            <module name="intellij.platform.backend.baseline"/>
+            <module name="intellij.platform.frontend"/>
+          </dependencies>
+        </idea-plugin>
+      """.trimIndent()
+    )
+    val pluginXml = addModuleWithXmlDescriptor(
+      moduleName = "unique.module.name.quick.fix.baseline.5",
+      pluginXmlContent = """
+        <idea-<caret>plugin>
+          <dependencies>
+            <module name="intellij.platform.backend"/>
+            <module name="$lightMonolithDependencyName"/>
+          </dependencies>
+        </idea-plugin>
+      """.trimIndent()
+    )
+    myFixture.configureFromExistingVirtualFile(pluginXml.virtualFile)
+    addModuleDependencies(pluginXml, "intellij.platform.backend", lightMonolithDependencyName)
+
+    launchActionAndWait("Make module 'unique.module.name.quick.fix.baseline.5' work in 'backend' only") {
+      !getModuleDependencyNames(pluginXml).contains(lightMonolithDependencyName)
+    }
+
+    val result = runReadActionBlocking {
+      myFixture.file.text
+    }
+    assertTrue(result.contains("<module name=\"intellij.platform.backend\"/>"))
+    assertFalse(result.contains(lightMonolithDependencyName))
+  }
+
+  private fun withProjectApiRestrictions(content: String, action: () -> Unit) {
+    val projectFile = createProjectResourceFile(project, API_RESTRICTIONS_PROJECT_RELATIVE_PATH, content)
+    val registryValue = RegistryManager.getInstance().get("devkit.split.mode.analysis.api.restrictions.source")
+    registryValue.setValue("project", myFixture.testRootDisposable)
+    try {
+      SplitModeApiRestrictionsService.getInstance(project).reloadRestrictionsForTest()
+      action()
+    }
+    finally {
+      deleteProjectResourceFile(project, projectFile)
+    }
+  }
+
   private fun addModuleDependencies(file: PsiFile, vararg dependencyNames: String) {
     val module = runReadActionBlocking { ModuleUtilCore.findModuleForPsiElement(file) } ?: return
     ModuleRootModificationUtil.updateModel(module) { model ->

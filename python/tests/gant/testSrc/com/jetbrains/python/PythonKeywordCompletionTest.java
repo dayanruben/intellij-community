@@ -551,105 +551,96 @@ public class PythonKeywordCompletionTest {
   // PY-88664
   @Test
   public void testLazyOnTopLevel() {
-    py.get().runWithLanguageLevel(LanguageLevel.PYTHON315, () ->
-      assertThat(doTestByText("<caret>")).contains(PyNames.LAZY));
+    assertThat(doTestByText("<caret>")).contains(PyNames.LAZY);
   }
 
   // PY-88664
   @Test
   public void testNoLazyInsideFunction() {
-    py.get().runWithLanguageLevel(LanguageLevel.PYTHON315, () ->
-      assertThat(doTestByText("""
-                                         def f():
-                                             <caret>
-                                         """)).doesNotContain(PyNames.LAZY));
+    assertThat(doTestByText("""
+                              def f():
+                                  <caret>
+                              """)).doesNotContain(PyNames.LAZY);
   }
 
   // PY-88664
   @Test
   public void testNoLazyInsideClass() {
-    py.get().runWithLanguageLevel(LanguageLevel.PYTHON315, () ->
-      assertThat(doTestByText("""
-                                         class C:
-                                             <caret>
-                                         """)).doesNotContain(PyNames.LAZY));
+    assertThat(doTestByText("""
+                              class C:
+                                  <caret>
+                              """)).doesNotContain(PyNames.LAZY);
   }
 
   // PY-88664
   @Test
   public void testNoLazyInsideTry() {
-    py.get().runWithLanguageLevel(LanguageLevel.PYTHON315, () ->
-      assertThat(doTestByText("""
-                                         try:
-                                             <caret>
-                                         except ImportError:
-                                             pass
-                                         """)).doesNotContain(PyNames.LAZY));
+    assertThat(doTestByText("""
+                              try:
+                                  <caret>
+                              except ImportError:
+                                  pass
+                              """)).doesNotContain(PyNames.LAZY);
   }
 
   // PY-88664
   @Test
   public void testNoLazyInsideExcept() {
-    py.get().runWithLanguageLevel(LanguageLevel.PYTHON315, () ->
-      assertThat(doTestByText("""
-                                         try:
-                                             pass
-                                         except ImportError:
-                                             <caret>
-                                         """)).doesNotContain(PyNames.LAZY));
+    assertThat(doTestByText("""
+                              try:
+                                  pass
+                              except ImportError:
+                                  <caret>
+                              """)).doesNotContain(PyNames.LAZY);
   }
 
   // PY-88664
   @Test
   public void testNoLazyInsideFinally() {
-    py.get().runWithLanguageLevel(LanguageLevel.PYTHON315, () ->
-      assertThat(doTestByText("""
-                                         try:
-                                             pass
-                                         finally:
-                                             <caret>
-                                         """)).doesNotContain(PyNames.LAZY));
+    assertThat(doTestByText("""
+                              try:
+                                  pass
+                              finally:
+                                  <caret>
+                              """)).doesNotContain(PyNames.LAZY);
   }
 
   @TestFor(issues = "PY-94600")
   @Test
   public void testLazyInsideMatch() {
-    py.get().runWithLanguageLevel(LanguageLevel.PYTHON315, () ->
-      assertThat(doTestByText("""
-                                         x = 1
-                                         match x:
-                                             case 1:
-                                                 <caret>
-                                         """)).contains(PyNames.LAZY));
+    assertThat(doTestByText("""
+                              x = 1
+                              match x:
+                                  case 1:
+                                      <caret>
+                              """)).contains(PyNames.LAZY);
   }
 
   @TestFor(issues = "PY-94600")
   @Test
   public void testNoLazyInTryWithinCase() {
-    py.get().runWithLanguageLevel(LanguageLevel.PYTHON315, () ->
-      assertThat(doTestByText("""
-                                         x = 1
-                                         match x:
-                                             case 1:
-                                                 try:
-                                                     <caret>
-                                                 except ImportError:
-                                                     pass
-                                         """)).doesNotContain(PyNames.LAZY));
+    assertThat(doTestByText("""
+                              x = 1
+                              match x:
+                                  case 1:
+                                      try:
+                                          <caret>
+                                      except ImportError:
+                                          pass
+                              """)).doesNotContain(PyNames.LAZY);
   }
 
   @TestFor(issues = "PY-94600")
   @Test
   public void testNoLazyInsideTryElse() {
-    py.get().runWithLanguageLevel(LanguageLevel.PYTHON315, () ->
-      assertThat(doTestByText("""
-                                         try:
-                                             pass
-                                         except ImportError:
-                                             pass
-                                         else:
-                                             <caret>
-                                         """)).doesNotContain(PyNames.LAZY));
+    assertThat(doTestByText("""
+                              try:
+                                  pass
+                              except ImportError:
+                                  pass
+                              else:
+                                  <caret>
+                              """)).doesNotContain(PyNames.LAZY);
   }
 
   // PY-88664
@@ -657,6 +648,94 @@ public class PythonKeywordCompletionTest {
   public void testNoLazyBefore315() {
     py.get().runWithLanguageLevel(LanguageLevel.PYTHON314, () ->
       assertThat(doTestByText("<caret>")).doesNotContain(PyNames.LAZY));
+  }
+
+  @TestFor(issues = "PY-91815")
+  @Test
+  public void testImportKeywordsCompletionAfterLazyKeyword() {
+    List<String> variants = doTestByText("""
+                                           some_variable = 42
+                                           lazy <caret>
+                                           """);
+    assertThat(variants).contains(PyNames.FROM, PyNames.IMPORT);
+    assertThat(variants).doesNotContain("some_variable");
+  }
+
+  @TestFor(issues = "PY-91815")
+  @Test
+  public void testCombinedLazyImportKeywordsCompletion() {
+    List<String> variants = doTestByText("""
+                                           some_variable = 42
+                                           la<caret>
+                                           """);
+    assertThat(variants).contains(
+      PyNames.LAZY + " " + PyNames.FROM,
+      PyNames.LAZY + " " + PyNames.IMPORT
+    );
+  }
+
+  @TestFor(issues = "PY-91815")
+  @Test
+  public void testNoCombinedLazyImportKeywordsCompletionBefore315() {
+    py.get().runWithLanguageLevel(LanguageLevel.PYTHON314, () -> {
+      List<String> variants = doTestByText("la<caret>");
+      assertThat(variants).doesNotContain(
+        PyNames.LAZY + " " + PyNames.FROM,
+        PyNames.LAZY + " " + PyNames.IMPORT
+      );
+    });
+  }
+
+  @TestFor(issues = "PY-91815")
+  @Test
+  public void testNoCombinedLazyImportKeywordsCompletionInsideFunction() {
+    List<String> variants = doTestByText("""
+                                           def f():
+                                               la<caret>
+                                           """);
+    assertThat(variants).doesNotContain(
+      PyNames.LAZY + " " + PyNames.FROM,
+      PyNames.LAZY + " " + PyNames.IMPORT
+    );
+  }
+
+  @TestFor(issues = "PY-91815")
+  @Test
+  public void testInKeywordStillCompletedAfterLazyLoopVariable() {
+    List<String> variants = doTestByText("for lazy <caret>");
+    assertThat(variants).contains(PyNames.IN);
+    assertThat(variants).doesNotContain(PyNames.FROM, PyNames.IMPORT);
+  }
+
+  @TestFor(issues = "PY-91815")
+  @Test
+  public void testOtherKeywordsStillAvailableWhenCaretIsOnLineAfterLazyVariable() {
+    List<String> variants = doTestByText("""
+                                           x = lazy
+                                           <caret>
+                                           """);
+    assertThat(variants).contains(PyNames.DEF, PyNames.CLASS, PyNames.IF, PyNames.FOR);
+  }
+
+  @TestFor(issues = "PY-91815")
+  @Test
+  public void testOtherKeywordsStillAvailableWhenCaretFollowsBodyThatUsesLazyAsParameter() {
+    List<String> variants = doTestByText("""
+                                           def f(lazy):
+                                               return lazy
+                                           <caret>
+                                           """);
+    assertThat(variants).contains(PyNames.DEF, PyNames.CLASS, PyNames.IF, PyNames.FOR);
+  }
+
+  @TestFor(issues = "PY-91815")
+  @Test
+  public void testNoImportKeywordsAfterLazyIdentifierInFunctionBody() {
+    List<String> variants = doTestByText("""
+                                           def f():
+                                               lazy <caret>
+                                           """);
+    assertThat(variants).doesNotContain(PyNames.FROM, PyNames.IMPORT);
   }
 
   @TestFor(issues = "PY-92672")

@@ -2,7 +2,6 @@
 package org.jetbrains.plugins.github.pullrequest.ui.editor
 
 import com.intellij.collaboration.async.collectScoped
-import com.intellij.collaboration.async.launchNow
 import com.intellij.collaboration.async.mapScoped
 import com.intellij.collaboration.ui.codereview.diff.DiscussionsViewOption
 import com.intellij.collaboration.ui.codereview.editor.CodeReviewActiveRangesTracker
@@ -32,6 +31,7 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
 import com.intellij.util.cancelOnDispose
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
@@ -73,7 +73,7 @@ internal class GHPRReviewInEditorController(private val project: Project, privat
       EditorUtil.disposeWithEditor(editor, it)
     }
 
-    cs.launchNow(Dispatchers.EDT) {
+    cs.launch(Dispatchers.EDT) {
       val settings = project.serviceAsync<GithubPullRequestsProjectUISettings>()
       project.serviceAsync<GHPRProjectViewModel>().connectedProjectVm
         .flatMapLatest { projectVm ->
@@ -84,7 +84,7 @@ internal class GHPRReviewInEditorController(private val project: Project, privat
         }.collectLatest { reviewVm ->
           reviewVm?.getViewModelFor(file)?.collectScoped { fileVm ->
             if (fileVm != null) supervisorScope {
-              launchNow {
+              launch {
                 ReviewInEditorUtil.showReviewToolbarWithActions(
                   reviewVm, editor,
                   actionManager.getAction("CodeReview.PreviousComment"),
@@ -92,7 +92,7 @@ internal class GHPRReviewInEditorController(private val project: Project, privat
                 )
               }
 
-              launchNow {
+              launch {
                 try {
                   editor.putUserData(GHPRReviewFileEditorViewModel.KEY, fileVm)
                   awaitCancellation()
@@ -131,21 +131,20 @@ private suspend fun showReview(
     val cs = this
     val model = createReviewModel(cs, commentNavigator, project, settings, fileVm, editor)
 
-    launchNow {
+    launch(Dispatchers.EDT, CoroutineStart.UNDISPATCHED) {
       ReviewInEditorUtil.trackDocumentDiffSync(reviewHeadContent, editor.document, model::setPostReviewChanges)
     }
 
-    launchNow {
+    launch(Dispatchers.EDT, CoroutineStart.UNDISPATCHED) {
       CodeReviewEditorGutterChangesRenderer.render(model, editor)
     }
-    launchNow {
+    launch(Dispatchers.EDT, CoroutineStart.UNDISPATCHED) {
       CodeReviewEditorGutterControlsRenderer.render(model, editor)
     }
-    launchNow {
+    launch(Dispatchers.EDT, CoroutineStart.UNDISPATCHED) {
       val activeRangesTracker = CodeReviewActiveRangesTracker()
-      val userIcon = fileVm.iconProvider.getIcon(fileVm.currentUser.url, 16)
       editor.renderInlays(model.inlays, HashingUtil.mappingStrategy(GHPREditorMappedComponentModel::key)) { inlayModel ->
-        createRenderer(editor, inlayModel, userIcon, activeRangesTracker).also { inlayRenderer ->
+        createRenderer(editor, inlayModel, activeRangesTracker).also { inlayRenderer ->
           launch {
             CodeReviewEditorInlayRangeOutlineUtils.showInlayOutline(editor, model, inlayModel, inlayRenderer, activeRangesTracker)
           }

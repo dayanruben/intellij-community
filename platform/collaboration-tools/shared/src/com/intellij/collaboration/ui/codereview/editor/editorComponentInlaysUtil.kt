@@ -4,12 +4,9 @@ package com.intellij.collaboration.ui.codereview.editor
 import com.intellij.collaboration.async.cancelAndJoin
 import com.intellij.collaboration.async.collectScoped
 import com.intellij.collaboration.async.combineStateIn
-import com.intellij.collaboration.async.launchNow
 import com.intellij.collaboration.ui.layout.SizeRestrictedSingleComponentLayout
 import com.intellij.collaboration.ui.util.DimensionRestrictions
-import com.intellij.collaboration.util.HashingUtil
 import com.intellij.diff.util.DiffUtil
-import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.EdtImmediate
 import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.application.asContextElement
@@ -32,6 +29,7 @@ import com.intellij.util.containers.CollectionFactory.createCustomHashingStrateg
 import com.intellij.util.containers.HashingStrategy
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -39,42 +37,21 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jetbrains.annotations.ApiStatus
 import javax.swing.JComponent
 import javax.swing.JPanel
 
 typealias RendererFactory<VM, C> = CoroutineScope.(VM) -> ComponentInlayRenderer<C>
-typealias CodeReviewRendererFactory<VM> = CoroutineScope.(VM) -> CodeReviewComponentInlayRenderer
-
-@Deprecated("Use EditorMappedViewModel instead for explicit flow guarantees")
-interface EditorMapped {
-  val line: Flow<Int?>
-  val isVisible: Flow<Boolean>
-}
 
 @ApiStatus.Experimental
-interface EditorMappedViewModel : EditorMapped {
-  override val line: StateFlow<Int?>
-  override val isVisible: StateFlow<Boolean>
+interface EditorMappedViewModel {
+  val line: StateFlow<Int?>
+  val isVisible: StateFlow<Boolean>
 }
 
 private val LOG = Logger.getInstance("codereview.editor.inlays")
-
-@Deprecated("Use the suspending function renderInlays for thread safety",
-            ReplaceWith("cs.launchNow(Dispatchers.EDT) {\n" +
-                        "  renderInlays(vmsFlow, HashingUtil.mappingStrategy(vmKeyExtractor), rendererFactory)\n" +
-                        "}"))
-fun <VM : EditorMapped> EditorEx.controlInlaysIn(
-  cs: CoroutineScope,
-  vmsFlow: Flow<Collection<VM>>,
-  vmKeyExtractor: (VM) -> Any,
-  rendererFactory: CodeReviewRendererFactory<VM>,
-): Job = cs.launchNow(Dispatchers.EDT) {
-  doRenderInlays(vmsFlow, HashingUtil.mappingStrategy(vmKeyExtractor), rendererFactory)
-}
 
 /**
  * Shows editor inlays constructed from view models in [vmsFlow] using [rendererFactory]
@@ -89,7 +66,7 @@ suspend fun <VM : EditorMappedViewModel> EditorEx.renderInlays(
   rendererFactory: RendererFactory<VM, JComponent>,
 ): Nothing = doRenderInlays(vmsFlow, vmHashingStrategy, rendererFactory)
 
-private suspend fun <VM : EditorMapped> EditorEx.doRenderInlays(
+private suspend fun <VM : EditorMappedViewModel> EditorEx.doRenderInlays(
   vmsFlow: Flow<Collection<VM>>,
   vmHashingStrategy: HashingStrategy<VM>,
   rendererFactory: RendererFactory<VM, JComponent>,
@@ -119,7 +96,7 @@ private suspend fun <VM : EditorMapped> EditorEx.doRenderInlays(
       //add new
       for (vm in list) {
         if (controllersByVmKey.containsKey(vm)) continue
-        controllersByVmKey[vm] = inlaysCs.launchNow {
+        controllersByVmKey[vm] = inlaysCs.launch(start = CoroutineStart.UNDISPATCHED) {
           controlInlay(vm, editor, rendererFactory)
         }
       }
@@ -135,7 +112,7 @@ private suspend fun <VM : EditorMapped> EditorEx.doRenderInlays(
   }
 }
 
-private suspend fun <VM : EditorMapped> controlInlay(vm: VM, editor: EditorEx, rendererFactory: RendererFactory<VM, JComponent>): Nothing {
+private suspend fun <VM : EditorMappedViewModel> controlInlay(vm: VM, editor: EditorEx, rendererFactory: RendererFactory<VM, JComponent>): Nothing {
   withContext(Dispatchers.EdtImmediate + CoroutineName("Scope for code review editor inlay for $vm")) {
     var scopeAndRenderer: Pair<CoroutineScope, ComponentInlayRenderer<JComponent>>? = null
 
@@ -146,15 +123,7 @@ private suspend fun <VM : EditorMapped> controlInlay(vm: VM, editor: EditorEx, r
       return renderer
     }
 
-    val lineFlow = vm.line
-    val visibleFlow = vm.isVisible
-    if (lineFlow is StateFlow && visibleFlow is StateFlow) {
-      // Can't do combine.stateIn bc combine doesn't handle UNDISPATCHED
-      combineStateIn(this, lineFlow, visibleFlow, ::Pair)
-    }
-    else {
-      combine(lineFlow, visibleFlow, ::Pair)
-    }.distinctUntilChanged().collectScoped { (line, isVisible) ->
+    combineStateIn(this, vm.line, vm.isVisible, ::Pair).collectScoped { (line, isVisible) ->
       if (line != null) {
         if (isVisible) {
           val renderer = scopeAndRenderer?.second ?: createRenderer()

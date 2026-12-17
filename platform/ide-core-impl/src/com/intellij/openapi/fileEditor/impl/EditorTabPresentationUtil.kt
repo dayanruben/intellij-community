@@ -2,6 +2,7 @@
 package com.intellij.openapi.fileEditor.impl
 
 import com.intellij.diagnostic.PluginException
+import com.intellij.diagnostic.rethrowControlFlowException
 import com.intellij.openapi.diagnostic.thisLogger
 import com.intellij.openapi.fileEditor.UniqueVFilePathBuilder
 import com.intellij.openapi.project.IndexNotReadyException
@@ -14,6 +15,9 @@ import org.jetbrains.annotations.ApiStatus.Experimental
 import org.jetbrains.annotations.ApiStatus.Internal
 import java.awt.Color
 import java.util.concurrent.CancellationException
+
+@Internal
+data class EditorTabTooltip(val html: HtmlChunk, val containsProjectName: Boolean)
 
 object EditorTabPresentationUtil {
   @JvmStatic
@@ -113,11 +117,16 @@ object EditorTabPresentationUtil {
   }
 
   @Internal
-  fun getCustomEditorTabTooltipHtml(project: Project, file: VirtualFile): HtmlChunk? {
+  fun getCustomEditorTabTooltipHtml(project: Project, file: VirtualFile): HtmlChunk? =
+    getCustomEditorTabTooltip(project, file)?.html
+
+  @Internal
+  fun getCustomEditorTabTooltip(project: Project, file: VirtualFile): EditorTabTooltip? {
     for (extension in EditorTabTitleProvider.EP_NAME.filterableLazySequence()) {
       val provider = extension.instance ?: continue
       val result = try {
-        provider.getEditorTabTooltipHtml(project, file) ?: continue
+        val html = provider.getEditorTabTooltipHtml(project, file) ?: continue
+        EditorTabTooltip(html, provider.hasProjectNameInEditorTabTooltip(project, file))
       }
       catch (_: IndexNotReadyException) {
         continue
@@ -133,6 +142,22 @@ object EditorTabPresentationUtil {
       return result
     }
     return null
+  }
+
+  /** Returns `true` when a provider asks for the tooltip below the tab, see [EditorTabTitleProvider.isEditorTabTooltipBelowTab]. */
+  @Internal
+  fun isEditorTabTooltipBelowTab(project: Project, file: VirtualFile): Boolean {
+    for (extension in EditorTabTitleProvider.EP_NAME.filterableLazySequence()) {
+      val provider = extension.instance ?: continue
+      try {
+        if (provider.isEditorTabTooltipBelowTab(project, file)) return true
+      }
+      catch (e: Throwable) {
+        rethrowControlFlowException(e)
+        thisLogger().error(PluginException(e, extension.pluginDescriptor.pluginId))
+      }
+    }
+    return false
   }
 
   @JvmStatic

@@ -9,6 +9,7 @@ scrambling require both component layouts in one process.
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@community//build:project_model_manifest.bzl", "write_project_model_manifest")
 load("//build:host_platforms.bzl", "platform_parts")
+load("//platform/build-scripts/bazel-rules/ij-ide-build-settings:defs.bzl", "INSTALLER_STAMPS_ATTRS", "installer_stamps_execution_requirements")
 load(":dist_archive_tree.bzl", "DistArchiveTreeInfo")
 load(":dist_content.bzl", "DistPlatformPayloadInfo")
 load(":dist_plugin_descriptor.bzl", "dist_stamp_class_consumer_transition")
@@ -753,8 +754,8 @@ def _replacements(ctx):
 def _check_class_files(ctx, home):
     """The validation outputs of the class file check of the export `home`: one file, or none without rule files.
 
-    The check runs `dist check-class-files` of the ultimate distribution tools over the home below `home_prefix`, with
-    the rule files of `class_file_rules`. `readClassFileRules` of the build scripts documents the rule files.
+    The check runs `check-class-files` of the community installer tool over the home below `home_prefix`, with the rule
+    files of `class_file_rules`. `community/build/dist-tools/bins/dist-installer/API.md` documents the rule files.
     """
     rules = ctx.files.class_file_rules
     if not rules:
@@ -778,6 +779,8 @@ def _check_class_files(ctx, home):
         outputs = [checked],
         mnemonic = "DistCheckClassFiles",
         progress_message = "Checking the class files of %{label}",
+        # The home holds the identity files of the product, and they state the installer stamps.
+        execution_requirements = installer_stamps_execution_requirements(ctx),
     )
     return [checked]
 
@@ -979,7 +982,7 @@ every product of one stamp class.""",
             allow_files = [".json"],
             doc = "The class file rule files of the export, read in order. With them, a validation action checks the class " +
                   "files of the home as `checkClassFiles` of the build scripts does: their versions and their forbidden " +
-                  "sub-paths. `readClassFileRules` of the build scripts documents the rule files. A local launch refuses " +
+                  "sub-paths. `community/build/dist-tools/bins/dist-installer/API.md` documents the rule files. A local launch refuses " +
                   "the attribute.",
         ),
         "class_file_checker": attr.label(
@@ -994,5 +997,5 @@ every product of one stamp class.""",
                   "A tree can be empty, and a link in a tree fails. A destination can have one replacement only. A local " +
                   "launch refuses the attribute.",
         ),
-    } | _TRACE_SPANS_ATTR,
+    } | _TRACE_SPANS_ATTR | INSTALLER_STAMPS_ATTRS,
 )

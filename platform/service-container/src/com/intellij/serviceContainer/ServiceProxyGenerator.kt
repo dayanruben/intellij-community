@@ -4,6 +4,7 @@ package com.intellij.serviceContainer
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.util.io.toByteArray
 import com.intellij.util.lang.ClassPath.ClassDataConsumer
+import org.jetbrains.annotations.VisibleForTesting
 import org.jetbrains.org.objectweb.asm.ClassWriter
 import org.jetbrains.org.objectweb.asm.Label
 import org.jetbrains.org.objectweb.asm.MethodVisitor
@@ -58,6 +59,8 @@ private const val FIELD_NAME_ORIGINAL_DELEGATE = "originalDelegate"
  * @see com.intellij.serviceContainer.isProxiedOpenService
  */
 internal object ServiceProxyGenerator {
+  private val defineLock = Any()
+
   fun <T> createInstance(
     superClass: Class<T>,
     delegate: Any,
@@ -86,22 +89,43 @@ internal object ServiceProxyGenerator {
     }
   }
 
-  private fun <T, CL> createInstance(
+  @VisibleForTesting
+  internal fun <T, CL> createInstance(
     superClass: Class<T>,
     loader: CL,
     delegate: Any,
   ): T where CL : ClassDataConsumer, CL : ClassLoader {
     val proxyClassName = buildProxyClassName(superClass)
-    val proxyClass = try {
-      loader.loadClass(proxyClassName)
-    }
-    catch (_: ClassNotFoundException) {
-      val bytes = generateProxyBytes(proxyClassName, superClass)
-      loader.consumeClassData(proxyClassName, bytes)
-    }
+    val proxyClass = loadOrGenerateProxyClass(loader, proxyClassName, superClass)
 
     val instance = proxyClass.getConstructor(Any::class.java).newInstance(delegate)
     return instance as T
+  }
+
+  private fun <CL, T> loadOrGenerateProxyClass(
+    loader: CL,
+    proxyClassName: String,
+    superClass: Class<T>,
+  ): Class<*> where CL : ClassDataConsumer, CL : ClassLoader {
+    val proxyClass = loadProxyClass(loader, proxyClassName)
+    if (proxyClass != null) return proxyClass
+
+    val bytes = generateProxyBytes(proxyClassName, superClass)
+
+    // guards against "LinkageError: attempted duplicate class definition"
+    synchronized(defineLock) {
+      return loadProxyClass(loader, proxyClassName)
+             ?: loader.consumeClassData(proxyClassName, bytes)
+    }
+  }
+
+  private fun loadProxyClass(loader: ClassLoader, proxyClassName: String): Class<*>? {
+    return try {
+      loader.loadClass(proxyClassName)
+    }
+    catch (_: ClassNotFoundException) {
+      null
+    }
   }
 
   private fun buildProxyClassName(superClass: Class<*>): String {

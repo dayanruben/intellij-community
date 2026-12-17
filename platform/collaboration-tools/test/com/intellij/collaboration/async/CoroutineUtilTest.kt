@@ -9,6 +9,7 @@ import com.intellij.testFramework.common.timeoutRunBlocking
 import com.intellij.util.containers.HashingStrategy
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
@@ -25,6 +26,7 @@ import kotlinx.coroutines.flow.last
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import org.assertj.core.api.Assertions.assertThat
@@ -94,7 +96,7 @@ class CoroutineUtilTest {
     val mutActions = actions.toMutableList()
     val results = mutableListOf<R>()
 
-    val job = cs.launchNow {
+    val job = cs.launch {
       flow {
         var prevSize = mutActions.size + 1
         while (mutActions.isNotEmpty()) {
@@ -104,7 +106,7 @@ class CoroutineUtilTest {
 
           if (mutActions.isEmpty()) {
             currentCoroutineContext().cancel()
-            this@launchNow.ensureActive()
+            this@launch.ensureActive()
             return@flow
           }
 
@@ -492,6 +494,20 @@ class CoroutineUtilTest {
 
       expectNoEvents()
     }
+  }
+
+  @Test
+  fun `changesFlow sends the initial value before the collector suspends`() = timeoutRunBlocking {
+    val underlying = MutableStateFlow(listOf(1, 2, 3))
+
+    var firstChanges: List<ComputedListChange<Int>>? = null
+    val job = launch(start = CoroutineStart.UNDISPATCHED) {
+      underlying.changesFlow().collect {
+        if (firstChanges == null) firstChanges = it
+      }
+    }
+    assertThat(firstChanges).isEqualTo(listOf(Insert(0, listOf(1, 2, 3))))
+    job.cancel()
   }
 
   @Test

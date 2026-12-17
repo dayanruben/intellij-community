@@ -26,7 +26,7 @@ states no package of such a crate.
 
 | Crate | Content | Bazel test target |
 |---|---|---|
-| `crates/appinfo` | The application info: the descriptor XML round trip, the markers, the frontend merge, and the reader of the facts that `product-info.json` states. | `@community//build/dist-tools/crates/appinfo:appinfo_test` |
+| `crates/appinfo` | The application info: the descriptor XML round trip, the markers, the frontend merge, the reader of the facts that `product-info.json` states, and the version stamps of a published plugin. | `@community//build/dist-tools/crates/appinfo:appinfo_test` |
 | `crates/checkout-files` | Shared, not a distribution tool. The files of a git checkout, as `git ls-files --cached --others --exclude-standard` lists them, without the `git` executable: the index reader and the walk. BT links it. Its `Cargo.toml` spells the `[package]` values inline, so a crate of another workspace can link it by path. | `@community//build/dist-tools/crates/checkout-files:checkout-files_test` |
 | `crates/cli` | The command line of every tool: the options `--key=value` and `--flag`, the positional arguments, the refusal of every other form, and the `ERROR:` line of a failure. | `@community//build/dist-tools/crates/cli:cli_test` |
 | `crates/component` | The component contract of the collector and the composer: the manifest, the types and the reader of the local layout, the core classpath order, and the host paths. | `@community//build/dist-tools/crates/component:component_test` |
@@ -48,6 +48,7 @@ states no package of such a crate.
 | `bins/checkout-files` | The command line of `crates/checkout-files`: it writes the files under the roots to stdout, each followed by a NUL byte. A test that reads the checkout runs it. | `@community//build/dist-tools/bins/checkout-files:checkout-files_test` and `:checkout-files_cli_test` |
 | `bins/content-module-packer` | The packer and the inventory of each packed jar. | `@community//build/dist-tools/bins/content-module-packer:content-module-packer_test` |
 | `bins/dist-collector` | The collector: the inventory of a component and the plugin classpath record. | `@community//build/dist-tools/bins/dist-collector:dist-collector_test` |
+| `bins/dist-installer` | The junk-file and class-file checks of installer exports and JPS homes. See [API.md](bins/dist-installer/API.md). | `@community//build/dist-tools/bins/dist-installer:dist-installer_test` |
 | `bins/dev-home` | The generation of a launch target: the home of real files outside the output base, the content-addressed store, and the garbage collection. The stub of a launch target and the IDE run handlers run it before the native launcher. | `@community//build/dist-tools/bins/dev-home:dev-home_test` |
 | `bins/dist-composer` | The composer: the composition spec, the composition and its copy step, and the local layout writer. It also writes the plugin classpath file and the fingerprint. It checks the home placement, and it writes the executable list of a context plugin pool. | `@community//build/dist-tools/bins/dist-composer:dist-composer_test` |
 | `bins/native-files` | The native files tool: the native files of one library jar for one platform, as a tree with its inventory for `content_module_jar`, or as an uncompressed ustar archive for `ij_plugin`, and the check of the skip rules of an `ij_plugin` library. With the signing options, it signs the macOS and the Windows files with the signing client first, and its second form checks the signer certificates of signed outputs against their pins. | `@community//build/dist-tools/bins/native-files:native-files_test` and `:native-files_cli_test` |
@@ -59,7 +60,7 @@ states no package of such a crate.
 | `bins/runtime-layout` | The runtime layout tool. | `@community//build/dist-tools/bins/runtime-layout:runtime-layout_test` |
 | `bins/test-plan` | The plan tool of `jps_test` in `community/build/tests-options.bzl`: it reads the jars of a test target and writes its test plan. Its `testdata/fixtures.jar` is javac and kotlinc output of `fixtures/src`, and `fixtures/BUILD.bazel` states how to rebuild it. | `@community//build/dist-tools/bins/test-plan:test-plan_test` and `:test-plan_cli_test` |
 | `bins/tool-identity` | The identity writer: the identity file of each distribution tool, from the facts, the files and the locked packages that `dist_tool` states. A `Cargo.lock` package that the tool does not link leaves the identity unchanged. | `@community//build/dist-tools/bins/tool-identity:tool-identity_test` |
-| `build/dist-tools/bins/dist` | The binary of `./build/dist.cmd`, in the ultimate root. | `//build/dist-tools/bins/dist:dist_test` |
+| `build/dist-tools/bins/dist` | The binary of `./build/dist.cmd`, in the ultimate root. It no longer provides installer junk-file or class-file checks. | `//build/dist-tools/bins/dist:dist_test` |
 
 The `API.md` of a crate states its supported subset and the input that it refuses. Rustdoc states the public items.
 
@@ -165,7 +166,7 @@ root. A plan author who needs a new shape changes the contract, the record and t
   `#[expect(lint, reason = "...")]`.
 - A module `<module>.rs` ends with `#[cfg(test)] mod tests;`, and its tests are in `<module>/tests.rs`. The tests of
   `lib.rs` or `main.rs` are in `src/tests.rs`. The tests that run a binary as a process are in `tests/cli.rs`. A test
-  file has at most 1000 lines, and a larger one splits by topic, see the tests section of the Rust code style skill.
+  file has at most 1500 lines, and a larger one splits by topic, see the tests section of the Rust code style skill.
 - A fixture of one crate, such as the jar writers and the frozen digests of `jarpack`, is a submodule of `src/tests.rs`
   in `src/tests/<fixture>.rs`. A `src/test_support.rs` holds the fakes of the types of one crate, such as its
   manifests, its requests or its source bindings. The helpers that the tests of several crates share are in

@@ -2,7 +2,6 @@
 package org.jetbrains.plugins.gitlab.mergerequest.ui.editor
 
 import com.intellij.collaboration.async.combineStates
-import com.intellij.collaboration.async.launchNow
 import com.intellij.collaboration.async.mapScoped
 import com.intellij.collaboration.async.mapState
 import com.intellij.collaboration.async.stateInNow
@@ -51,6 +50,7 @@ import org.jetbrains.plugins.gitlab.api.dto.GitLabUserDTO
 import org.jetbrains.plugins.gitlab.data.GitLabImageLoader
 import org.jetbrains.plugins.gitlab.mergerequest.GitLabReviewSettings
 import org.jetbrains.plugins.gitlab.mergerequest.data.GitLabLocalRepository
+import org.jetbrains.plugins.gitlab.mergerequest.data.GitLabLocalRepositoryUtil
 import org.jetbrains.plugins.gitlab.mergerequest.data.GitLabMergeRequest
 import org.jetbrains.plugins.gitlab.mergerequest.data.GitLabMergeRequestParsedChanges
 import org.jetbrains.plugins.gitlab.mergerequest.ui.GitLabInlayDiffDataUtil
@@ -90,7 +90,7 @@ class GitLabMergeRequestEditorReviewViewModel(
     (it as? ChangesState.Loaded)?.changes
   }.distinctUntilChangedBy {
     it.baseSha + it.headSha + it.mergeBaseSha
-  }.stateInNow(cs, null)
+  }.stateIn(cs, SharingStarted.Eagerly, null)
   private val patchesByChangeFlow = actualChanges.mapState { changesOrNull ->
     val changes = changesOrNull ?: return@mapState null
     val allChanges = changes.changes.toSet()
@@ -109,7 +109,7 @@ class GitLabMergeRequestEditorReviewViewModel(
           GitLabMergeRequestEditorDiscussionViewModel(discussion, diffDataFlow, discussionsViewOption)
         }
       }
-    }.stateInNow(cs, ComputedResult.loading())
+    }.stateIn(cs, SharingStarted.Eagerly, ComputedResult.loading())
   internal val draftNotes: StateFlow<ComputedResult<Collection<GitLabMergeRequestEditorDraftNoteViewModel>>> =
     discussionsVms.draftNotes.transformConsecutiveSuccesses {
       map { draftNotes ->
@@ -118,7 +118,7 @@ class GitLabMergeRequestEditorReviewViewModel(
           GitLabMergeRequestEditorDraftNoteViewModel(draftNote, diffDataFlow, discussionsViewOption)
         }
       }
-    }.stateInNow(cs, ComputedResult.loading())
+    }.stateIn(cs, SharingStarted.Eagerly, ComputedResult.loading())
   internal val newDiscussions: StateFlow<Collection<GitLabMergeRequestEditorNewDiscussionViewModel>> =
     discussionsVms.newDiscussions.map { newDiscussions ->
       newDiscussions.map { vm ->
@@ -148,14 +148,14 @@ class GitLabMergeRequestEditorReviewViewModel(
       (it as? ChangesState.Loaded)?.changes?.commits?.map { it.sha }
     }.distinctUntilChanged().transformLatest {
       if (it == null) emit(null)
-      else localRepository.hasIncomingCommits(it).collect(this)
+      else GitLabLocalRepositoryUtil.observe(localRepository) { ComputedResult.compute { hasIncomingCommits(it) } }.collect(this)
     }.stateIn(cs, SharingStarted.Eagerly, null)
   }
 
   override val updateRequired: StateFlow<Boolean> = hasIncomingCommits.mapState { it?.getOrNull() == true }
 
   init {
-    cs.launchNow {
+    cs.launch {
       mergeRequest.changes.collectLatest { changes ->
         _actualChangesState.value = ChangesState.NotLoaded
         changesRequest.distinctUntilChanged().collectLatest {
@@ -185,7 +185,7 @@ class GitLabMergeRequestEditorReviewViewModel(
   override fun updateBranch() {
     cs.launch {
       val details = mergeRequest.refreshDataNow()
-      localRepository.checkoutBranch(details)
+      localRepository.fetchAndCheckoutBranch(details)
     }
   }
 
@@ -284,7 +284,7 @@ class GitLabMergeRequestEditorReviewViewModel(
       discussionsVms, this@GitLabMergeRequestEditorReviewViewModel,
       discussionsViewOption, avatarIconsProvider, imageLoader
     ).also { vm ->
-      launchNow {
+      launch {
         vm.showDiffRequests.collect { line ->
           diffRequestsMulticaster.multicaster.onChangesSelectionChanged(changes, line?.let { DiffLineLocation(Side.RIGHT, it) })
           openMergeRequestDiff(mergeRequestIid, true)

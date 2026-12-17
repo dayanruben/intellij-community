@@ -19,7 +19,6 @@ import com.intellij.python.pyproject.model.api.InterpreterConfigurationResult
 import com.intellij.python.pyproject.model.api.SdkForModuleConfigInstruction
 import com.intellij.python.pyproject.model.api.configureSdkIfNeeded
 import com.intellij.python.pyproject.model.api.getModuleSdkState
-import com.intellij.python.pyproject.model.api.getPyProjectManager
 import com.intellij.python.pyproject.model.evolution.getInterpreter
 import com.intellij.python.sdk.backend.PythonInterpreter
 import com.jetbrains.python.project.name
@@ -100,7 +99,7 @@ class PythonEnvironmentMcpToolset : McpToolset {
           is CreateInterpreterInfo.ExistingEnv ->
             "PyCharm can attach the existing virtual environment detected for this module — $CONFIGURE_PYTHON_INTERPRETER_SUFFIX"
           is CreateInterpreterInfo.WillCreateEnv ->
-            "PyCharm can create a new ${r.toolId.id} environment — $CONFIGURE_PYTHON_INTERPRETER_SUFFIX"
+            "PyCharm can create a new ${r.tool.value} environment — $CONFIGURE_PYTHON_INTERPRETER_SUFFIX"
           is CreateInterpreterInfo.WillInstallTool ->
             "PyCharm expects this project to use ${createSdkInfo.toolToInstall}, but ${createSdkInfo.toolToInstall} is not installed."
         }
@@ -175,8 +174,8 @@ class PythonEnvironmentMcpToolset : McpToolset {
     val environmentType = env.kindId ?: "unknown"
     val environmentPath = interpreter.detectedHomePath
 
-
-    val packageManager = interpreter.getPyProjectManager().id.id
+    // The tool that manages the environment, as the key of the interpreter names it.
+    val packageManager = interpreter.ref.manager.value
 
     return GetPythonEnvironmentResult(
       pythonVersion = interpreter.getPythonInfo().successOrNull?.languageLevel?.toString()?.let { "Python $it" } ?: "unknown",

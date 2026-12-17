@@ -3,7 +3,6 @@ package com.jetbrains.python.venv.sdk.evolution
 
 import com.intellij.python.sdk.common.PyInterpreterRef
 import com.intellij.python.sdk.backend.evolution.ownedEnvDirOf
-import com.intellij.python.community.common.tools.ToolId
 import com.intellij.python.community.services.systemPython.createVenvFromSystemPython
 import com.intellij.python.pytools.backend.PyTool
 import com.intellij.python.sdk.backend.PySdkBundle
@@ -23,14 +22,13 @@ import com.intellij.python.sdk.common.evolution.EvoLeafDto
 import com.intellij.python.sdk.common.evolution.EvoLoadResultDto
 import com.intellij.python.sdk.common.evolution.EvoRecreateDto
 import com.intellij.python.sdk.common.evolution.EvoSectionDto
-import com.intellij.python.venv.PipPyTool
+import com.intellij.python.pytools.backend.PipPyTool
 import com.intellij.python.venv.createVenv
 import com.intellij.python.venv.common.icons.PythonVenvCommonIcons
 import com.jetbrains.python.errorProcessing.PyResult
 import com.jetbrains.python.sdk.ModuleOrProject
 import com.jetbrains.python.sdk.add.v2.FileSystem
 import com.jetbrains.python.sdk.add.v2.PathHolder
-import com.jetbrains.python.sdk.configuration.VENV_TOOL_ID
 import com.jetbrains.python.sdk.createSdkGuessingTypeByPath
 import com.jetbrains.python.sdk.evolution.deleteEnvDir
 import java.nio.file.Path
@@ -50,7 +48,6 @@ import kotlin.io.path.pathString
 internal class VenvEvoEnvironmentProvider : PyEvoEnvironmentProvider {
   override val tool: PyTool get() = PipPyTool.getInstance()
 
-  override val toolId: ToolId get() = VENV_TOOL_ID
 
   override val label: String get() = PySdkBundle.message("evolution.node.label.pip")
   override val icon: Icon get() = PythonVenvCommonIcons.VirtualEnv

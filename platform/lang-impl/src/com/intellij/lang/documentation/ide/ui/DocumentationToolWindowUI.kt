@@ -28,6 +28,7 @@ internal class DocumentationToolWindowUI(
   project: Project,
   val ui: DocumentationUI,
   private val content: Content,
+  private val refreshTitleActions: () -> Unit = {},
 ) : Disposable {
 
   val browser: DocumentationBrowser get() = ui.browser
@@ -76,6 +77,11 @@ internal class DocumentationToolWindowUI(
       Disposer.register(this, it)
     }
     Disposer.register(this, DocumentationSearchHandler(this))
+    cs.launch(Dispatchers.EDT + CoroutineName("DocumentationToolWindowUI title actions update")) {
+      browser.pageFlow.collect {
+        refreshTitleActions()
+      }
+    }
   }
 
   override fun dispose() {

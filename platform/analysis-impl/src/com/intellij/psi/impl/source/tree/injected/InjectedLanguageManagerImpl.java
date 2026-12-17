@@ -23,6 +23,7 @@ import com.intellij.openapi.util.Pair;
 import com.intellij.openapi.util.Segment;
 import com.intellij.openapi.util.TextRange;
 import com.intellij.openapi.vfs.VirtualFile;
+import com.intellij.psi.AbstractFileViewProvider;
 import com.intellij.psi.FileViewProvider;
 import com.intellij.psi.InjectedLanguagePlaces;
 import com.intellij.psi.LanguageInjector;
@@ -32,11 +33,13 @@ import com.intellij.psi.PsiFile;
 import com.intellij.psi.PsiLanguageInjectionHost;
 import com.intellij.psi.PsiManager;
 import com.intellij.psi.PsiRecursiveElementWalkingVisitor;
+import com.intellij.psi.impl.DocumentCommitKind;
 import com.intellij.psi.impl.PsiDocumentManagerEx;
 import com.intellij.psi.impl.PsiManagerEx;
 import com.intellij.psi.impl.source.resolve.FileContextUtil;
 import com.intellij.psi.util.PsiUtilCore;
 import com.intellij.util.ArrayUtil;
+import com.intellij.util.concurrency.annotations.RequiresWriteLock;
 import com.intellij.util.ObjectUtils;
 import com.intellij.util.Processor;
 import com.intellij.util.SmartList;
@@ -107,10 +110,58 @@ public final class InjectedLanguageManagerImpl extends InjectedLanguageManager i
     disposeInvalidEditors();
   }
 
-  public static void clearInvalidInjections(@NotNull PsiFile hostFile) {
-    List<DocumentWindow> invalid = ContainerUtil.findAll(InjectedLanguageUtilBase.getCachedInjectedDocuments(hostFile), doc -> !doc.isValid());
+  /**
+   * Clears the injected windows at the end of a commit of {@code commitKind} of a document with {@code viewProviders}.
+   * For each cached PSI file of {@code viewProviders}, it clears the invalid windows, and the replaced windows that no other reader can use.
+   * Under write access, it also clears each replaced window of {@code project} that a {@link ReplacedInjectedWindowCleanup} waits for.
+   * Call {@link #disposeInvalidEditors} after it.
+   */
+  public static void clearInjectionsAtCommit(@NotNull Project project,
+                                             @NotNull List<? extends FileViewProvider> viewProviders,
+                                             @NotNull DocumentCommitKind commitKind) {
+    for (FileViewProvider viewProvider : viewProviders) {
+      for (PsiFile file : ((AbstractFileViewProvider)viewProvider).getCachedPsiFiles()) {
+        clearInvalidInjections(file, commitKind);
+      }
+    }
+    // can be false for non-physical PSI
+    if (ApplicationManager.getApplication().isWriteAccessAllowed()) {
+      clearReplacedInjections(project);
+    }
+  }
+
+  /**
+   * Clears the invalid injected windows of {@code hostFile} at the end of a commit of {@code commitKind}.
+   * Clears the replaced windows too, when no other reader can use them.
+   */
+  private static void clearInvalidInjections(@NotNull PsiFile hostFile, @NotNull DocumentCommitKind commitKind) {
+    List<DocumentWindow> invalid = ContainerUtil.findAll(InjectedLanguageUtilBase.getCachedInjectedDocumentsIfAny(hostFile), doc -> !doc.isValid());
     for (DocumentWindow window : invalid) {
       InjectedLanguageUtilBase.clearCaches(hostFile.getProject(), window);
+    }
+    // a lightweight commit runs in a read action, so another reader can still use a replaced window.
+    // the thread that commits a host with no PSI events, such as a completion copy, is the only reader of the host.
+    boolean noOtherReader = ApplicationManager.getApplication().isWriteAccessAllowed() ||
+                            !commitKind.isLightweight() && !hostFile.getViewProvider().isEventSystemEnabled();
+    if (!noOtherReader) return;
+    List<DocumentWindow> replaced = InjectedLanguageUtilBase.takeReplacedInjectedDocuments(hostFile);
+    for (DocumentWindow window : replaced) {
+      InjectedLanguageUtilBase.clearCaches(hostFile.getProject(), window);
+    }
+    ReplacedInjectedWindowCleanup cleanup = hostFile.getProject().getServiceIfCreated(ReplacedInjectedWindowCleanup.class);
+    if (cleanup != null) {
+      cleanup.forget(replaced);
+    }
+  }
+
+  /**
+   * Clears each replaced injected window of {@code project} that a {@link ReplacedInjectedWindowCleanup} waits for.
+   */
+  @RequiresWriteLock
+  private static void clearReplacedInjections(@NotNull Project project) {
+    ReplacedInjectedWindowCleanup cleanup = project.getServiceIfCreated(ReplacedInjectedWindowCleanup.class);
+    if (cleanup != null) {
+      cleanup.clearPending();
     }
   }
 
@@ -230,6 +281,9 @@ public final class InjectedLanguageManagerImpl extends InjectedLanguageManager i
         InjectedEditorWindowTracker tracker = InjectedEditorWindowTracker.getInstance();
         for (PsiFile psiFile : provider.getAllFiles()) {
           for (DocumentWindow document : InjectedLanguageUtilBase.getCachedInjectedDocuments(psiFile)) {
+            tracker.disposeEditorFor(document);
+          }
+          for (DocumentWindow document : InjectedLanguageUtilBase.getReplacedInjectedDocuments(psiFile)) {
             tracker.disposeEditorFor(document);
           }
           dropFileCaches(psiFile);
@@ -402,7 +456,7 @@ public final class InjectedLanguageManagerImpl extends InjectedLanguageManager i
 
   @Override
   public void dropFileCaches(@NotNull PsiFile file) {
-    InjectedLanguageUtilBase.clearCachedInjectedFragmentsForFile(file);
+    InjectedLanguageUtilBase.detachCachedInjectedDocuments(file);
   }
 
   @Override
@@ -592,6 +646,45 @@ public final class InjectedLanguageManagerImpl extends InjectedLanguageManager i
       }
     }
     return null;
+  }
+
+  /**
+   * Runs the injectors at {@code element} and returns the injected files.
+   * It reads and writes no result cache, so it acts as a concurrent lookup that replaces the injection.
+   */
+  @TestOnly
+  @ApiStatus.Internal
+  public @Nullable List<? extends PsiFile> injectInPlaceForTest(@NotNull PsiFile hostPsiFile, @NotNull PsiElement element) {
+    InjectionResult result = processInPlaceInjectorsFor(hostPsiFile, element);
+    return result == null ? null : result.files;
+  }
+
+  /**
+   * Returns a copy of the cached injected documents of {@code hostFile}. Unlike {@link #getCachedInjectedDocumentsInRange},
+   * it does not move the detached windows back.
+   */
+  @TestOnly
+  @ApiStatus.Internal
+  public static @NotNull List<DocumentWindow> getCachedInjectedDocumentsForTest(@NotNull PsiFile hostFile) {
+    return List.copyOf(InjectedLanguageUtilBase.getCachedInjectedDocumentsIfAny(hostFile));
+  }
+
+  /**
+   * Returns the replaced windows of {@code hostFile} that are still alive.
+   */
+  @TestOnly
+  @ApiStatus.Internal
+  public static @NotNull List<DocumentWindow> getReplacedInjectedDocumentsForTest(@NotNull PsiFile hostFile) {
+    return InjectedLanguageUtilBase.getReplacedInjectedDocuments(hostFile);
+  }
+
+  /**
+   * Returns {@code true} when a new overlapping injection replaced {@code injectedFile}.
+   */
+  @TestOnly
+  @ApiStatus.Internal
+  public static boolean isReplacedInjectedFileForTest(@NotNull PsiFile injectedFile) {
+    return InjectedLanguageUtilBase.isReplacedInjectedFile(injectedFile);
   }
 
   @Override

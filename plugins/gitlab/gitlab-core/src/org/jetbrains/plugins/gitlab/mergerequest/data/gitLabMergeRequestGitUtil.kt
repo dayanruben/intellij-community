@@ -5,15 +5,7 @@ import git4idea.GitRemoteBranch
 import git4idea.push.GitSpecialRefRemoteBranch
 import git4idea.remote.GitRemoteUrlCoordinates
 import git4idea.remote.hosting.HostedGitRepositoryRemote
-import git4idea.remote.hosting.createHostedGitRepositoryRemote
 import git4idea.repo.GitRemote
-
-/**
- * Creates the descriptor of the remote for this project.
- * The descriptor uses the host of [defaultCoordinates], so it also matches a remote with an SSH alias.
- */
-fun GitLabMergeRequestFullDetails.ProjectDetails.getRemoteDescriptor(defaultCoordinates: GitRemoteUrlCoordinates): HostedGitRepositoryRemote =
-  createHostedGitRepositoryRemote(path.owner, path.fullPath(), httpUrlToRepo, sshUrlToRepo, defaultCoordinates)
 
 fun GitLabMergeRequestFullDetails.getSourceRemoteDescriptor(defaultCoordinates: GitRemoteUrlCoordinates): HostedGitRepositoryRemote? =
   sourceProject?.getRemoteDescriptor(defaultCoordinates)

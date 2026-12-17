@@ -3,9 +3,7 @@ package org.jetbrains.plugins.github.pullrequest.ui.diff
 
 import com.intellij.collaboration.async.MappingScopedItemsContainer
 import com.intellij.collaboration.async.flatMapLatestEach
-import com.intellij.collaboration.async.launchNow
 import com.intellij.collaboration.async.mapState
-import com.intellij.collaboration.async.stateInNow
 import com.intellij.collaboration.ui.codereview.diff.DiffLineLocation
 import com.intellij.collaboration.util.ComputedResult
 import com.intellij.collaboration.util.RefComparisonChange
@@ -14,23 +12,19 @@ import com.intellij.collaboration.util.getOrNull
 import com.intellij.diff.util.Range
 import com.intellij.diff.util.Side
 import com.intellij.openapi.diff.impl.patch.PatchHunkUtil
-import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Key
 import com.intellij.platform.util.coroutines.childScope
 import com.intellij.vcsUtil.VcsFileUtil.relativePath
 import git4idea.changes.GitTextFilePatchWithHistory
 import git4idea.repo.GitRepository
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import org.jetbrains.plugins.github.ai.GHPRAICommentViewModel
-import org.jetbrains.plugins.github.ai.GHPRAIReviewExtension
 import org.jetbrains.plugins.github.api.data.pullrequest.isViewed
 import org.jetbrains.plugins.github.pullrequest.data.GHPRDataContext
 import org.jetbrains.plugins.github.pullrequest.data.provider.GHPRDataProvider
@@ -51,7 +45,6 @@ interface GHPRDiffReviewViewModel {
 
   val threads: StateFlow<Collection<GHPRReviewThreadDiffViewModel>>
   val newComments: StateFlow<Collection<GHPRNewCommentDiffViewModel>>
-  val aiComments: StateFlow<Collection<GHPRAICommentViewModel>>
 
   val locationsWithDiscussions: StateFlow<Set<DiffLineLocation>>
 
@@ -67,7 +60,6 @@ interface GHPRDiffReviewViewModel {
 }
 
 internal class GHPRDiffReviewViewModelImpl(
-  private val project: Project,
   parentCs: CoroutineScope,
   private val dataContext: GHPRDataContext,
   private val dataProvider: GHPRDataProvider,
@@ -93,7 +85,7 @@ internal class GHPRDiffReviewViewModelImpl(
     allThreads.flatMapLatestEach { thread ->
       thread.mapping.mapState { mapping -> thread.takeIf { mapping.change == this@GHPRDiffReviewViewModelImpl.change } }
     }.map { it.filterNotNull() }
-      .stateInNow(cs, emptyList())
+      .stateIn(cs, SharingStarted.Eagerly, emptyList())
 
   @OptIn(ExperimentalCoroutinesApi::class)
   override val locationsWithDiscussions: StateFlow<Set<DiffLineLocation>> =
@@ -103,7 +95,7 @@ internal class GHPRDiffReviewViewModelImpl(
         it.location?.lineLocation
       }
     }.map { it.filterNotNull().toSet() }
-      .stateInNow(cs, emptySet())
+      .stateIn(cs, SharingStarted.Eagerly, emptySet())
 
   private val newCommentsContainer =
     MappingScopedItemsContainer.byIdentity<GHPRReviewNewCommentEditorViewModel, GHPRNewCommentDiffViewModelImpl>(cs) {
@@ -112,14 +104,8 @@ internal class GHPRDiffReviewViewModelImpl(
   override val newComments: StateFlow<Collection<GHPRNewCommentDiffViewModel>> =
     newCommentsContainer.mappedState
 
-  @OptIn(ExperimentalCoroutinesApi::class)
-  override val aiComments: StateFlow<Collection<GHPRAICommentViewModel>> =
-    GHPRAIReviewExtension.singleFlow
-      .flatMapLatest { it?.provideCommentVms(project, dataProvider, change, diffData) ?: flowOf(listOf()) }
-      .stateIn(cs, SharingStarted.Eagerly, emptyList())
-
   init {
-    cs.launchNow {
+    cs.launch {
       threadsVms.newComments.collect {
         val commentForChange = it.filter { it.position.value.change == change }
         newCommentsContainer.update(commentForChange)
@@ -131,7 +117,7 @@ internal class GHPRDiffReviewViewModelImpl(
     val position = GHPRReviewCommentPosition(change, location)
     val sharedVm = threadsVms.requestNewComment(position)
     if (focus) {
-      cs.launchNow {
+      cs.launch(start = CoroutineStart.UNDISPATCHED) {
         newCommentsContainer.addIfAbsent(sharedVm).requestFocus()
       }
     }
@@ -148,7 +134,7 @@ internal class GHPRDiffReviewViewModelImpl(
           else -> ComputedResult.success(isViewed)
         }
       }
-      .stateInNow(cs, ComputedResult.loading())
+      .stateIn(cs, SharingStarted.Eagerly, ComputedResult.loading())
 
   override fun setViewedState(isViewed: Boolean) {
     if (!diffData.isCumulative) return

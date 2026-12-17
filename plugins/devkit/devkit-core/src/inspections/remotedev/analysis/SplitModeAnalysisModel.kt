@@ -46,20 +46,24 @@ internal data class DependencyInfo(
 
 /**
  * @property rpcEvidence a dependency path to `intellij.platform.rpc`.
- * Without it, a frontend module resolves to [SplitModeApiRestrictionsService.ModuleKind.LITE_FRONTEND].
+ * Without it, a frontend module resolves to [SplitModeApiRestrictionsService.ModuleKind.LIGHT_FRONTEND].
+ * @property backendBaselineEvidence a dependency path to `intellij.platform.backend.baseline`.
  */
 internal data class DependencyFacts(
   val frontendEvidence: DependencyInfo? = null,
   val backendEvidence: DependencyInfo? = null,
   val monolithEvidence: DependencyInfo? = null,
   val rpcEvidence: DependencyInfo? = null,
+  val backendBaselineEvidence: DependencyInfo? = null,
 ) {
   fun evidence(kind: SplitModeApiRestrictionsService.ModuleKind): DependencyInfo? {
     return when (kind) {
       SplitModeApiRestrictionsService.ModuleKind.FRONTEND -> frontendEvidence
       SplitModeApiRestrictionsService.ModuleKind.BACKEND -> backendEvidence
       SplitModeApiRestrictionsService.ModuleKind.MONOLITH -> monolithEvidence
-      SplitModeApiRestrictionsService.ModuleKind.LITE_FRONTEND,
+      SplitModeApiRestrictionsService.ModuleKind.LIGHT_BACKEND -> backendBaselineEvidence
+      SplitModeApiRestrictionsService.ModuleKind.LIGHT_FRONTEND,
+      SplitModeApiRestrictionsService.ModuleKind.LIGHT_MONOLITH,
       SplitModeApiRestrictionsService.ModuleKind.MIXED,
       SplitModeApiRestrictionsService.ModuleKind.SHARED,
       is SplitModeApiRestrictionsService.ModuleKind.Composite,
@@ -68,6 +72,6 @@ internal data class DependencyFacts(
   }
 
   fun representativeDependencies(): List<DependencyInfo> {
-    return listOfNotNull(monolithEvidence, frontendEvidence, backendEvidence, rpcEvidence)
+    return listOfNotNull(monolithEvidence, frontendEvidence, backendEvidence, rpcEvidence, backendBaselineEvidence)
   }
 }

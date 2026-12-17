@@ -1,7 +1,6 @@
 // Copyright 2000-2023 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package com.intellij.collaboration.ui.codereview.diff.viewer
 
-import com.intellij.collaboration.async.launchNow
 import com.intellij.collaboration.async.withInitial
 import com.intellij.collaboration.ui.codereview.diff.DiffLineLocation
 import com.intellij.collaboration.ui.codereview.editor.CodeReviewCommentableEditorModel
@@ -9,11 +8,8 @@ import com.intellij.collaboration.ui.codereview.editor.CodeReviewEditorGutterCon
 import com.intellij.collaboration.ui.codereview.editor.CodeReviewEditorModel
 import com.intellij.collaboration.ui.codereview.editor.CodeReviewInlayModel
 import com.intellij.collaboration.ui.codereview.editor.CodeReviewNavigableEditorViewModel
-import com.intellij.collaboration.ui.codereview.editor.CodeReviewRendererFactory
-import com.intellij.collaboration.ui.codereview.editor.EditorMapped
 import com.intellij.collaboration.ui.codereview.editor.RendererFactory
 import com.intellij.collaboration.ui.codereview.editor.ReviewInEditorUtil
-import com.intellij.collaboration.ui.codereview.editor.controlInlaysIn
 import com.intellij.collaboration.ui.codereview.editor.renderInlays
 import com.intellij.collaboration.util.HashingUtil
 import com.intellij.diff.tools.fragmented.UnifiedDiffViewer
@@ -24,12 +20,15 @@ import com.intellij.diff.tools.util.side.TwosideTextDiffViewer
 import com.intellij.diff.util.LineCol
 import com.intellij.diff.util.Side
 import com.intellij.openapi.application.EDT
+import com.intellij.openapi.application.EdtImmediate
 import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.editor.ex.EditorEx
 import com.intellij.openapi.util.component1
 import com.intellij.openapi.util.component2
+import com.intellij.util.concurrency.annotations.RequiresEdt
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
@@ -37,106 +36,17 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.callbackFlow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import org.jetbrains.annotations.ApiStatus
 import javax.swing.JComponent
-
-/**
- * Subscribe to [vmsFlow] and show inlays with renderers from [rendererFactory] on proper lines in viewer editors
- *
- * @param VM - inlay viemodel
- */
-@ApiStatus.Experimental
-fun <VM : DiffMapped> DiffViewerBase.controlInlaysIn(
-  cs: CoroutineScope,
-  vmsFlow: Flow<Collection<VM>>,
-  vmKeyExtractor: (VM) -> Any,
-  rendererFactory: CodeReviewRendererFactory<VM>,
-) {
-  when (this) {
-    is SimpleOnesideDiffViewer -> controlInlaysIn(cs, vmsFlow, vmKeyExtractor, rendererFactory)
-    is UnifiedDiffViewer -> controlInlaysIn(cs, vmsFlow, vmKeyExtractor, rendererFactory)
-    is TwosideTextDiffViewer -> controlInlaysIn(cs, vmsFlow, vmKeyExtractor, rendererFactory)
-    else -> return
-  }
-}
-
-
-@ApiStatus.Experimental
-private fun <VM : DiffMapped> SimpleOnesideDiffViewer.controlInlaysIn(
-  cs: CoroutineScope,
-  vmsFlow: Flow<Collection<VM>>,
-  vmKeyExtractor: (VM) -> Any,
-  rendererFactory: CodeReviewRendererFactory<VM>,
-) {
-  val viewerReady = viewerReadyFlow()
-  val vmsForEditor = combine(viewerReady, vmsFlow) { ready, vms ->
-    if (ready) vms else emptyList()
-  }.map { vms ->
-    vms.map { vm ->
-      Wrapper(vm) { loc ->
-        loc.takeIf { it.first == side }?.second
-      }
-    }
-  }
-  editor.controlInlaysIn(cs, vmsForEditor, { vmKeyExtractor(it.vm) }, { rendererFactory(it.vm) })
-}
-
-private fun <VM : DiffMapped> UnifiedDiffViewer.controlInlaysIn(
-  cs: CoroutineScope,
-  vmsFlow: Flow<Collection<VM>>,
-  vmKeyExtractor: (VM) -> Any,
-  rendererFactory: CodeReviewRendererFactory<VM>,
-) {
-  val viewerReady = viewerReadyFlow()
-  val vmsForEditor = combine(viewerReady, vmsFlow) { ready, vms ->
-    if (ready) vms else emptyList()
-  }.map { vms ->
-    vms.map { vm ->
-      Wrapper(vm) { loc ->
-        transferLineToOneside(loc.first, loc.second).takeIf { it >= 0 }
-      }
-    }
-  }
-  editor.controlInlaysIn(cs, vmsForEditor, { vmKeyExtractor(it.vm) }, { rendererFactory(it.vm) })
-}
-
-private fun <VM : DiffMapped> TwosideTextDiffViewer.controlInlaysIn(
-  cs: CoroutineScope,
-  vmsFlow: Flow<Collection<VM>>,
-  vmKeyExtractor: (VM) -> Any,
-  rendererFactory: CodeReviewRendererFactory<VM>,
-) {
-  val viewerReady = viewerReadyFlow()
-
-  val vmsForEditor1 = combine(viewerReady, vmsFlow) { ready, vms ->
-    if (ready) vms else emptyList()
-  }.map { vms ->
-    vms.map { vm ->
-      Wrapper(vm) { loc ->
-        loc.takeIf { it.first == Side.LEFT }?.second
-      }
-    }
-  }
-  editor1.controlInlaysIn(cs, vmsForEditor1, { vmKeyExtractor(it.vm) }, { rendererFactory(it.vm) })
-
-  val vmsForEditor2 = combine(viewerReady, vmsFlow) { ready, vms ->
-    if (ready) vms else emptyList()
-  }.map { vms ->
-    vms.map { vm ->
-      Wrapper(vm) { loc ->
-        loc.takeIf { it.first == Side.RIGHT }?.second
-      }
-    }
-  }
-  editor2.controlInlaysIn(cs, vmsForEditor2, { vmKeyExtractor(it.vm) }, { rendererFactory(it.vm) })
-}
 
 /**
  * Create editor models for diff editors via [modelFactory] and show inlays and gutter controls
@@ -196,16 +106,18 @@ typealias EditorCodeReviewRenderer = suspend (
 
 suspend fun DiffViewerBase.showCodeReview(editorRenderer: EditorCodeReviewRenderer): Nothing {
   val viewer = this
-  withContext(Dispatchers.EDT + CoroutineName("Code review diff UI")) {
+  // an immediate dispatcher so that the renderers are rendered immediately after rediff when possible
+  withContext(Dispatchers.EdtImmediate + CoroutineName("Code review diff UI")) {
     supervisorScope {
+      val viewerCs = this
       var prevJob: Job? = null
-      viewerReadyFlow().collect {
+      viewerReadyStateFlowIn(viewerCs).collect {
         prevJob?.cancelAndJoin()
         if (!it) return@collect
 
         when (viewer) {
           is SimpleOnesideDiffViewer -> {
-            prevJob = launchNow {
+            prevJob = viewerCs.launch {
               editorRenderer(
                 viewer.editor,
                 viewer.side,
@@ -221,7 +133,7 @@ suspend fun DiffViewerBase.showCodeReview(editorRenderer: EditorCodeReviewRender
             }
           }
           is UnifiedDiffViewer -> {
-            prevJob = launchNow {
+            prevJob = viewerCs.launch {
               editorRenderer(
                 viewer.editor,
                 null,
@@ -241,8 +153,8 @@ suspend fun DiffViewerBase.showCodeReview(editorRenderer: EditorCodeReviewRender
             }
           }
           is TwosideTextDiffViewer -> {
-            prevJob = launchNow {
-              launchNow {
+            prevJob = viewerCs.launch {
+              launch {
                 editorRenderer(
                   viewer.editor1,
                   Side.LEFT,
@@ -256,7 +168,7 @@ suspend fun DiffViewerBase.showCodeReview(editorRenderer: EditorCodeReviewRender
                   { line -> line to viewer.transferPosition(Side.RIGHT, LineCol(line, 0)).line }
                 )
               }
-              launchNow {
+              launch {
                 editorRenderer(
                   viewer.editor2,
                   Side.RIGHT,
@@ -275,19 +187,19 @@ suspend fun DiffViewerBase.showCodeReview(editorRenderer: EditorCodeReviewRender
         }
       }
     }
-    awaitCancellation()
   }
 }
 
 suspend fun <I, M> EditorEx.showCodeReview(model: M, rendererFactory: RendererFactory<I, JComponent>): Nothing
   where I : CodeReviewInlayModel, M : CodeReviewEditorModel<I> {
   val editor = this
-  coroutineScope {
-    launchNow {
+  // an immediate dispatcher so that the renderers are rendered immediately after rediff when possible
+  withContext(Dispatchers.EdtImmediate + CoroutineName("Code review editor UI")) {
+    launch {
       CodeReviewEditorGutterControlsRenderer.render(model, editor)
     }
 
-    launchNow {
+    launch {
       renderInlays(model.inlays, HashingUtil.mappingStrategy(CodeReviewInlayModel::key)) { rendererFactory(it) }
     }
 
@@ -330,12 +242,30 @@ fun <V : DiffViewerBase> V.viewerReadyFlow(): Flow<Boolean> {
   }.withInitial(isViewerGood()).flowOn(Dispatchers.EDT).distinctUntilChanged()
 }
 
-interface DiffMapped {
-  val location: Flow<DiffLineLocation?>
-  val isVisible: Flow<Boolean>
-}
+// not viewerReadyFlow to avoid a redispatch
+@RequiresEdt
+private fun <V : DiffViewerBase> V.viewerReadyStateFlowIn(cs: CoroutineScope): StateFlow<Boolean> {
+  val isViewerGood: V.() -> Boolean = { !hasPendingRediff() }
+  val state = MutableStateFlow(isViewerGood())
+  val listener = object : DiffViewerListener() {
+    // for now this utility is only used for constant diffs
+    // uncomment if diff can actually be changed on rediff
+    /*override fun onBeforeRediff() {
+    state.value = false
+  }*/
 
-private class Wrapper<VM : DiffMapped>(val vm: VM, val mapper: (DiffLineLocation) -> Int?) : EditorMapped {
-  override val line: Flow<Int?> = vm.location.map { it?.let(mapper) }
-  override val isVisible: Flow<Boolean> = vm.isVisible
+    override fun onAfterRediff() {
+      state.value = isViewerGood()
+    }
+  }
+  addListener(listener)
+  cs.launch(Dispatchers.EDT, CoroutineStart.UNDISPATCHED) {
+    try {
+      awaitCancellation()
+    }
+    finally {
+      removeListener(listener)
+    }
+  }
+  return state.asStateFlow()
 }

@@ -9,7 +9,6 @@ import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.roots.ProjectFileIndex
 import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.platform.lsp.api.LspBulkIntegrationProvider
@@ -100,7 +99,7 @@ internal class LspOpenedFilesService(private val project: Project) {
             }
           }
 
-          if (!fileWithinServerRootsAndSupported /*&& ProjectFileIndex.getInstance(project).isInContent(openedFile)*/ ||
+          if (!fileWithinServerRootsAndSupported ||
               // a bulk provider may want one more client for a file that its other clients support
               provider is LspBulkIntegrationProvider) {
             val starter = LspClientManagerImpl.LspStarterImpl(provider)
@@ -134,8 +133,7 @@ internal class LspOpenedFilesService(private val project: Project) {
   }
 
   /**
-   * For every running LSP server, sends `didClose` for files that are no longer open in the editor and are saved,
-   * and for files that became excluded from the project.
+   * For every running LSP server, sends `didClose` for files that are no longer open in the editor and are saved.
    * The work is coalesced across calls, so it's cheap to invoke after any event that might have made some files irrelevant.
    */
   fun scheduleClosingFilesThatAreNotOfInterest() {

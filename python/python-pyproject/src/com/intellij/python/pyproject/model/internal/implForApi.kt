@@ -48,7 +48,7 @@ internal suspend fun suggestSdkImpl(module: Module): SuggestedSdk? = withContext
     SuggestedSdk.SameAs(workspaceRootModule, tool)
   }
   else {
-    val tools = pyProjectEntity.participatedTools.keys
+    val tools = pyProjectEntity.participatedTools.keys.toSet()
     val dirWithToml = pyProjectEntity.dirWithToml.toPath()
     SuggestedSdk.PyProjectIndependent(preferTools = tools, moduleDir = dirWithToml)
   }

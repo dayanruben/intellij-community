@@ -41,6 +41,7 @@
     <module name="intellij.platform.lang.core"/>
     <module name="intellij.platform.lang.impl"/>
     <module name="intellij.platform.markdown.utils"/>
+    <module name="intellij.platform.productMode"/>
     <module name="intellij.platform.projectModel"/>
     <module name="intellij.platform.refactoring"/>
     <module name="intellij.platform.statistics"/>
@@ -96,6 +97,7 @@
                             order="after CodeStyleStatusBarWidget, before ReadOnlyAttribute"/>
     <editorNotificationProvider implementation="com.jetbrains.jsonSchema.remote.JsonSchemaCatalogNotificationProvider"/>
     <fileBasedIndex implementation="com.jetbrains.jsonSchema.impl.JsonSchemaFileValuesIndex" />
+    <json.schemaFileValuesIndexReader implementation="com.intellij.json.backend.JsonSchemaFileValuesIndexReaderImpl"/>
 
     <!-- Codeinsight -->
     <colorProvider implementation="com.intellij.json.codeinsight.JsonColorProvider"/>
@@ -234,5 +236,7 @@
                     interface="com.intellij.json.structureView.JsonCustomStructureViewFactory" dynamic="true"/>
     <extensionPoint qualifiedName="com.intellij.json.shorthandValueHandler"
                     interface="com.jetbrains.jsonSchema.extension.JsonSchemaShorthandValueHandler" dynamic="true"/>
+    <extensionPoint qualifiedName="com.intellij.json.schemaFileValuesIndexReader"
+                    interface="com.jetbrains.jsonSchema.impl.JsonSchemaFileValuesIndexReader" dynamic="true"/>
   </extensionPoints>
 </idea-plugin>

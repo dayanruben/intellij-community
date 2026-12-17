@@ -4,10 +4,8 @@ package org.jetbrains.plugins.github.pullrequest.ui.toolwindow.create
 import com.intellij.collaboration.async.collectScoped
 import com.intellij.collaboration.async.computationStateFlow
 import com.intellij.collaboration.async.extensionListFlow
-import com.intellij.collaboration.async.launchNow
 import com.intellij.collaboration.async.mapNullableScoped
 import com.intellij.collaboration.async.mapState
-import com.intellij.collaboration.async.stateInNow
 import com.intellij.collaboration.async.withInitial
 import com.intellij.collaboration.ui.codereview.create.CodeReviewTitleDescriptionViewModel
 import com.intellij.collaboration.ui.util.selectedItem
@@ -17,8 +15,6 @@ import com.intellij.collaboration.util.IncrementallyComputedValue
 import com.intellij.collaboration.util.collectIncrementallyTo
 import com.intellij.collaboration.util.computeEmitting
 import com.intellij.collaboration.util.getOrNull
-import com.intellij.dvcs.DvcsUtil
-import com.intellij.dvcs.push.PushSpec
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.ListSelection
 import com.intellij.openapi.components.serviceAsync
@@ -33,12 +29,7 @@ import git4idea.GitLocalBranch
 import git4idea.GitPushUtil
 import git4idea.GitRemoteBranch
 import git4idea.GitStandardRemoteBranch
-import git4idea.GitVcs
 import git4idea.history.GitLogUtil
-import git4idea.i18n.GitBundle
-import git4idea.push.GitPushOperation
-import git4idea.push.GitPushSource
-import git4idea.push.GitPushSupport
 import git4idea.push.GitPushTarget
 import git4idea.remote.hosting.infoStateIn
 import git4idea.remote.hosting.knownRepositories
@@ -78,7 +69,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.jetbrains.annotations.ApiStatus
 import org.jetbrains.plugins.github.api.data.GHLabel
 import org.jetbrains.plugins.github.api.data.GHUser
@@ -183,8 +173,7 @@ internal class GHPRCreateViewModelImpl(
     get() = repositoryManager.knownRepositories
 
   private val branchesWithProgress = MutableStateFlow(BranchesStateWithProgress(getDefaultBranches()))
-  override val branches: StateFlow<BranchesState> = branchesWithProgress.map { it.branches }
-    .stateInNow(cs, branchesWithProgress.value.branches)
+  override val branches: StateFlow<BranchesState> = branchesWithProgress.mapState(cs) { it.branches }
 
   @OptIn(ExperimentalCoroutinesApi::class)
   override val changesVm: StateFlow<ComputedResult<GHPRCreateChangesViewModel?>?> = branchesWithProgress.flatMapLatest { branches ->
@@ -218,7 +207,7 @@ internal class GHPRCreateViewModelImpl(
         }
       }
     }
-  }.stateInNow(cs, null)
+  }.stateIn(cs, SharingStarted.Eagerly, null)
   override val diffVm = GHPRCreateDiffViewModel(project, cs)
 
   override val titleText: MutableStateFlow<String> = MutableStateFlow("")
@@ -282,12 +271,12 @@ internal class GHPRCreateViewModelImpl(
   override var remoteBranchNameCallback: NewBranchNameCallback? = null
 
   init {
-    cs.launchNow {
+    cs.launch {
       val template = templateLoadingState.mapNotNull { it.result }.map { it.getOrNull() }.first()
       descriptionText.value = template.orEmpty()
     }
 
-    autoTitleJob = cs.launchNow {
+    autoTitleJob = cs.launch {
       branchesWithProgress.collectScoped {
         val headBranch = it.branches.headBranch ?: return@collectScoped
         it.commitsRequest.collectScoped { commitsRequest ->
@@ -296,7 +285,7 @@ internal class GHPRCreateViewModelImpl(
       }
     }
 
-    cs.launchNow {
+    cs.launch {
       changesVm.flatMapLatest {
         it?.getOrNull()?.commitChangesVm ?: flowOf(null)
       }.flatMapLatest {
@@ -312,7 +301,7 @@ internal class GHPRCreateViewModelImpl(
       }
     }
 
-    cs.launchNow {
+    cs.launch {
       diffVm.handleSelection {
         val change = it?.selectedItem ?: return@handleSelection
         val changesVm = changesVm.value?.getOrNull()
@@ -421,7 +410,7 @@ internal class GHPRCreateViewModelImpl(
             val needToPush = with(headRepo.gitRepository.branches) { getHash(headBranch) != getHash(pushTarget.branch) }
             if (needToPush) {
               _creationProgress.value = CreationState.Pushing
-              pushBranch(headRepo, headBranch, pushTarget)
+              GitPushUtil.pushBranch(headRepo.gitRepository, headBranch, pushTarget)
             }
             pushTarget.branch
           }
@@ -462,20 +451,6 @@ internal class GHPRCreateViewModelImpl(
     } ?: error("Missing branch name supplier")
     val remoteBranch = GitStandardRemoteBranch(remote, branchName)
     return GitPushTarget(remoteBranch, true)
-  }
-
-  private suspend fun pushBranch(headRepo: GHGitRepositoryMapping, localBranch: GitLocalBranch, pushTarget: GitPushTarget) {
-    val pushSupport = DvcsUtil.getPushSupport(GitVcs.getInstance(project)) as GitPushSupport
-    val pushSpec = PushSpec(GitPushSource.create(localBranch), pushTarget)
-    val pushOperation = GitPushOperation(project, pushSupport, mapOf(headRepo.gitRepository to pushSpec), null, false, false)
-    val pushResult = withContext(Dispatchers.IO) {
-      coroutineToIndicator {
-        pushOperation.execute().results[headRepo.gitRepository] ?: error("Missing push result")
-      }
-    }
-    check(pushResult.error == null) {
-      GitBundle.message("push.failed.error.message", pushResult.error.orEmpty())
-    }
   }
 
   private suspend fun FlowCollector<ComputedResult<BranchesCheckResult>?>.checkBranchesEmitting(branchesWithProgress: BranchesStateWithProgress) {
@@ -556,7 +531,7 @@ internal class GHPRCreateViewModelImpl(
       val baseBranch = branches.baseBranch ?: return
       val headBranch = branches.headBranch ?: return
 
-      cs.launchNow {
+      cs.launch {
         repository.infoStateIn(this).distinctUntilChangedBy {
           it.remoteBranchesWithHashes[baseBranch] to
             when (headBranch) {

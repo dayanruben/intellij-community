@@ -1,10 +1,13 @@
 // Copyright 2000-2026 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package com.intellij.collaboration.ui.html
 
+import com.intellij.collaboration.ui.HtmlEditorPaneUtil
 import com.intellij.collaboration.ui.SimpleHtmlPane
+import com.intellij.icons.AllIcons
 import com.intellij.openapi.application.UI
 import com.intellij.testFramework.common.timeoutRunBlocking
 import com.intellij.testFramework.junit5.TestApplication
+import com.intellij.util.ui.HTMLEditorKitBuilder
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -16,13 +19,17 @@ import java.awt.Rectangle
 import java.awt.Shape
 import java.awt.Toolkit
 import java.awt.image.BufferedImage
+import java.awt.image.ColorModel
 import java.awt.image.ImageConsumer
 import java.awt.image.ImageObserver
 import java.awt.image.ImageProducer
 import java.awt.image.MemoryImageSource
 import java.util.Hashtable
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import javax.swing.JComponent
 import javax.swing.JEditorPane
+import javax.swing.JPanel
 import javax.swing.RepaintManager
 import javax.swing.text.GlyphView
 import javax.swing.text.SimpleAttributeSet
@@ -66,6 +73,23 @@ internal class ResizingHtmlImageViewTest {
 
     assertThat(afterText.image.size).isEqualTo(first.image.size)
     assertThat(afterText.image.y).isGreaterThan(afterText.textTops.first())
+  }
+
+  @Test
+  fun `wide image fits the paragraph after the pane becomes narrower`(): Unit = timeoutRunBlocking {
+    val layout = renderImage(Dimension(1600, 200), paneWidth = 2000, afterFirstLayout = { it.size = Dimension(300, 1000) })
+
+    assertThat(layout.image.width).isBetween(1, 300)
+    assertThat(layout.image.width).isBetween(layout.image.height * 8 - 8, layout.image.height * 8 + 8)
+  }
+
+  @Test
+  fun `wide image fits the paragraph after the pane without word wrap becomes narrower`(): Unit = timeoutRunBlocking {
+    val layout = renderImage(Dimension(1600, 200), paneWidth = 2000, afterFirstLayout = { it.size = Dimension(300, 1000) },
+                             createPane = ::createPaneWithoutWordWrap)
+
+    assertThat(layout.image.width).isBetween(1, 300)
+    assertThat(layout.image.width).isBetween(layout.image.height * 8 - 8, layout.image.height * 8 + 8)
   }
 
   @Test
@@ -174,23 +198,77 @@ internal class ResizingHtmlImageViewTest {
   }
 
   @Test
-  fun `loading image reserves its size in image coordinates`(): Unit = timeoutRunBlocking {
-    for (scale in listOf(1.0, 1.5, 2.0)) {
-      // The producer sends no pixels, so the image stays in the loading state.
-      val producer = object : ImageProducer {
-        override fun addConsumer(ic: ImageConsumer) {}
-        override fun isConsumer(ic: ImageConsumer): Boolean = false
-        override fun removeConsumer(ic: ImageConsumer) {}
-        override fun requestTopDownLeftRightResend(ic: ImageConsumer) {}
-        override fun startProduction(ic: ImageConsumer) {
-          ic.setProperties(Hashtable<String, Any>().apply { put("JBImageToolkit.scale", scale) })
-          ic.setDimensions((17 * scale).roundToInt(), (13 * scale).roundToInt())
-        }
-      }
-      val layout = renderImage(Dimension(17, 13), image = Toolkit.getDefaultToolkit().createImage(producer))
+  fun `toolkit image that is already loaded takes its size`(): Unit = timeoutRunBlocking {
+    val image = Toolkit.getDefaultToolkit().createImage(MemoryImageSource(40, 30, IntArray(40 * 30), 0, 40))
+    assertThat(Toolkit.getDefaultToolkit().prepareImage(image, -1, -1, null)).isTrue()
 
-      assertThat(layout.image.size).describedAs("scale %s", scale).isEqualTo(Dimension(17, 13))
+    val layout = renderImage(Dimension(40, 30), image = image)
+
+    assertThat(layout.image.size).isEqualTo(Dimension(40, 30))
+  }
+
+  @Test
+  fun `loading image with a known size takes the size of the loading icon`(): Unit = timeoutRunBlocking {
+    // The producer sends no pixels, so the image stays in the loading state.
+    val producer = object : ImageProducer {
+      override fun addConsumer(ic: ImageConsumer) {}
+      override fun isConsumer(ic: ImageConsumer): Boolean = false
+      override fun removeConsumer(ic: ImageConsumer) {}
+      override fun requestTopDownLeftRightResend(ic: ImageConsumer) {}
+      override fun startProduction(ic: ImageConsumer) {
+        ic.setDimensions(1600, 200)
+      }
     }
+    val layout = renderImage(Dimension(1600, 200), image = Toolkit.getDefaultToolkit().createImage(producer))
+
+    val loadingIcon = AllIcons.Process.Step_passive
+    assertThat(layout.image.size).isEqualTo(Dimension(loadingIcon.iconWidth, loadingIcon.iconHeight))
+  }
+
+  @Test
+  fun `toolkit image lays out the document once when all its rows arrive`(): Unit = timeoutRunBlocking {
+    val consumer = CompletableDeferred<ImageConsumer>()
+    val producer = object : ImageProducer {
+      override fun addConsumer(ic: ImageConsumer) {}
+      override fun isConsumer(ic: ImageConsumer): Boolean = false
+      override fun removeConsumer(ic: ImageConsumer) {}
+      override fun requestTopDownLeftRightResend(ic: ImageConsumer) {}
+      override fun startProduction(ic: ImageConsumer) {
+        consumer.complete(ic)
+      }
+    }
+    var pane: JEditorPane? = null
+    renderImage(Dimension(16, 200), image = Toolkit.getDefaultToolkit().createImage(producer), createPane = { loader ->
+      // A component without a parent ignores revalidation
+      createSimpleHtmlPane(loader).also { pane = it; JPanel().add(it) }
+    })
+
+    val invalidations = AtomicInteger()
+    val originalManager = withContext(Dispatchers.UI) {
+      RepaintManager.currentManager(pane).also {
+        RepaintManager.setCurrentManager(object : RepaintManager() {
+          override fun addInvalidComponent(invalidComponent: JComponent) {
+            if (invalidComponent === pane) invalidations.incrementAndGet()
+          }
+        })
+      }
+    }
+    try {
+      // The updates block until the view handles them on the EDT.
+      withContext(Dispatchers.Default) {
+        val ic = consumer.await()
+        val colorModel = ColorModel.getRGBdefault()
+        ic.setDimensions(16, 200)
+        ic.setColorModel(colorModel)
+        repeat(200) { row -> ic.setPixels(0, row, 16, 1, colorModel, IntArray(16), 0, 16) }
+        ic.imageComplete(ImageConsumer.STATICIMAGEDONE)
+      }
+    }
+    finally {
+      withContext(Dispatchers.UI) { RepaintManager.setCurrentManager(originalManager) }
+    }
+
+    assertThat(invalidations.get()).isEqualTo(1)
   }
 
   @Test
@@ -223,6 +301,40 @@ internal class ResizingHtmlImageViewTest {
     assertThat(regions).containsExactly(layout.image)
   }
 
+  @Test
+  fun `animation of an image stops when the image leaves the pane`(): Unit = timeoutRunBlocking {
+    val source = AnimatedImageSource(16, 16)
+    val layout = renderImage(Dimension(16, 16), image = Toolkit.getDefaultToolkit().createImage(source))
+
+    withContext(Dispatchers.UI) { layout.pane.text = "<html><body>no image</body></html>" }
+    // The frame updates block until the view handles them on the EDT.
+    withContext(Dispatchers.Default) { source.newPixels() }
+
+    assertThat(source.consumers).isEmpty()
+  }
+
+  @Test
+  fun `resized fragment of an image that left the pane does not restart the animation`(): Unit = timeoutRunBlocking {
+    val source = AnimatedImageSource(400, 200)
+    val layout = renderImage(Dimension(400, 200), paneWidth = 120, image = Toolkit.getDefaultToolkit().createImage(source))
+    assertThat(layout.imageView).isNotInstanceOf(ResizingHtmlImageView::class.java)
+    withContext(Dispatchers.UI) { layout.pane.text = "<html><body>no image</body></html>" }
+    withContext(Dispatchers.Default) { source.newPixels() }
+    assertThat(source.consumers).isEmpty()
+
+    withContext(Dispatchers.UI) {
+      val graphics = BufferedImage(layout.pane.width, layout.pane.height, BufferedImage.TYPE_INT_ARGB).createGraphics()
+      try {
+        layout.imageView.paint(graphics, layout.image)
+      }
+      finally {
+        graphics.dispose()
+      }
+    }
+
+    assertThat(source.consumers).isEmpty()
+  }
+
   private suspend fun awaitFirstFrame(image: Image) {
     val frame = CompletableDeferred<Unit>()
     val toolkit = Toolkit.getDefaultToolkit()
@@ -239,17 +351,15 @@ internal class ResizingHtmlImageViewTest {
     imageSize: Dimension, paneWidth: Int = 400, attributes: String = "", image: Image? = null,
     afterFirstLayout: ((JEditorPane) -> Unit)? = null,
     body: (String) -> String = { "<p>before $it after</p>" },
+    createPane: (AsyncHtmlImageLoader) -> JEditorPane = ::createSimpleHtmlPane,
   ): Layout {
     val requested = CompletableDeferred<Unit>()
+    val imageLoader = AsyncHtmlImageLoader { _, _ ->
+      requested.complete(Unit)
+      image ?: BufferedImage(imageSize.width, imageSize.height, BufferedImage.TYPE_INT_ARGB)
+    }
     val pane = withContext(Dispatchers.UI) {
-      SimpleHtmlPane(
-        additionalStyleSheet = StyleSheet().apply { addRule("img.badge { vertical-align: middle; }") },
-        addBrowserListener = false,
-        customImageLoader = AsyncHtmlImageLoader { _, _ ->
-          requested.complete(Unit)
-          image ?: BufferedImage(imageSize.width, imageSize.height, BufferedImage.TYPE_INT_ARGB)
-        },
-      ).apply {
+      createPane(imageLoader).apply {
         text = "<html><body>${body("<img src='https://example.invalid/image.png' $attributes>")}</body></html>"
         size = Dimension(paneWidth, 1000)
         render()
@@ -263,12 +373,14 @@ internal class ResizingHtmlImageViewTest {
         it(pane)
         pane.render()
       }
+      var imageView: View? = null
       var imageBounds: Rectangle? = null
       var imageRowTop = 0
       val baselines = ArrayList<Int>()
       val textTops = ArrayList<Int>()
       fun visit(view: View, allocation: Shape, parentTop: Int) {
         if (view.element.name == "img") {
+          imageView = view
           imageBounds = allocation.bounds
           imageRowTop = parentTop
         }
@@ -284,9 +396,22 @@ internal class ResizingHtmlImageViewTest {
         }
       }
       visit(pane.ui.getRootView(pane), Rectangle(pane.width, pane.height), 0)
-      Layout(pane, checkNotNull(imageBounds), imageRowTop, baselines, textTops)
+      Layout(pane, checkNotNull(imageView), checkNotNull(imageBounds), imageRowTop, baselines, textTops)
     }
   }
+
+  private fun createSimpleHtmlPane(imageLoader: AsyncHtmlImageLoader): JEditorPane =
+    SimpleHtmlPane(
+      additionalStyleSheet = StyleSheet().apply { addRule("img.badge { vertical-align: middle; }") },
+      addBrowserListener = false,
+      customImageLoader = imageLoader,
+    )
+
+  private fun createPaneWithoutWordWrap(imageLoader: AsyncHtmlImageLoader): JEditorPane =
+    JEditorPane().apply {
+      editorKit = HTMLEditorKitBuilder().withViewFactoryExtensions(HtmlEditorPaneUtil.IMAGES_EXTENSION).build()
+      document.putProperty(AsyncHtmlImageLoader.KEY, imageLoader)
+    }
 
   private fun JEditorPane.render() {
     val graphics = BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB).createGraphics()
@@ -300,6 +425,28 @@ internal class ResizingHtmlImageViewTest {
   }
 
   private data class Layout(
-    val pane: JEditorPane, val image: Rectangle, val imageRowTop: Int, val textBaselines: List<Int>, val textTops: List<Int>,
+    val pane: JEditorPane, val imageView: View, val image: Rectangle, val imageRowTop: Int, val textBaselines: List<Int>,
+    val textTops: List<Int>,
   )
+
+  /**
+   * An image animates while it consumes the frames of its source
+   */
+  private class AnimatedImageSource(width: Int, height: Int) : MemoryImageSource(width, height, IntArray(width * height), 0, width) {
+    val consumers: MutableSet<ImageConsumer> = ConcurrentHashMap.newKeySet()
+
+    init {
+      setAnimated(true)
+    }
+
+    override fun addConsumer(ic: ImageConsumer) {
+      consumers.add(ic)
+      super.addConsumer(ic)
+    }
+
+    override fun removeConsumer(ic: ImageConsumer) {
+      super.removeConsumer(ic)
+      consumers.remove(ic)
+    }
+  }
 }

@@ -2,7 +2,6 @@
 package org.jetbrains.plugins.github.pullrequest.ui
 
 import com.intellij.collaboration.async.collectScoped
-import com.intellij.collaboration.async.launchNow
 import com.intellij.collaboration.async.mapScoped
 import com.intellij.collaboration.ui.codereview.details.model.CodeReviewChangeListViewModelBase
 import com.intellij.collaboration.ui.util.selectedItem
@@ -11,6 +10,7 @@ import com.intellij.collaboration.util.getOrNull
 import com.intellij.openapi.project.Project
 import com.intellij.platform.util.coroutines.childScope
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -22,8 +22,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import org.jetbrains.annotations.ApiStatus
-import org.jetbrains.plugins.github.ai.GHPRAIReviewExtension
-import org.jetbrains.plugins.github.ai.GHPRAIReviewViewModel
 import org.jetbrains.plugins.github.ai.GHPRAISummaryExtension
 import org.jetbrains.plugins.github.ai.GHPRAISummaryViewModel
 import org.jetbrains.plugins.github.pullrequest.config.GithubPullRequestsProjectUISettings
@@ -46,7 +44,6 @@ import org.jetbrains.plugins.github.pullrequest.ui.toolwindow.model.GHPRInfoView
 
 @ApiStatus.Internal
 internal interface GHPRViewModelContainer {
-  val aiReviewVm: StateFlow<GHPRAIReviewViewModel?>
   val aiSummaryVm: StateFlow<GHPRAISummaryViewModel?>
 
   val infoVm: GHPRInfoViewModel
@@ -81,10 +78,6 @@ internal class GHPRViewModelContainerImpl(
   override val infoVm: GHPRInfoViewModel by lazyInfoVm
   private val reviewVmHelper: GHPRReviewViewModelHelper by lazy { GHPRReviewViewModelHelper(cs, project, dataProvider) }
 
-  override val aiReviewVm: StateFlow<GHPRAIReviewViewModel?> =
-    GHPRAIReviewExtension.singleFlow
-      .mapScoped { it?.provideReviewVm(project, this, dataContext, dataProvider) }
-      .stateIn(cs, SharingStarted.Eagerly, null)
   override val aiSummaryVm: StateFlow<GHPRAISummaryViewModel?> =
     GHPRAISummaryExtension.singleFlow
       .mapScoped { extension ->
@@ -131,7 +124,7 @@ internal class GHPRViewModelContainerImpl(
   }
 
   init {
-    cs.launchNow {
+    cs.launch {
       dataProvider.detailsData.stateChangeSignal.collectLatest {
         refreshPrOnCurrentBranch()
       }
@@ -139,7 +132,7 @@ internal class GHPRViewModelContainerImpl(
   }
 
   private fun GHPRInfoViewModel.setup() {
-    cs.launchNow {
+    cs.launch {
       detailsVm.flatMapLatest { detailsVmResult ->
         detailsVmResult.getOrNull()?.changesVm?.changeListVm ?: flowOf(null)
       }.map {
@@ -155,13 +148,13 @@ internal class GHPRViewModelContainerImpl(
   }
 
   private fun GHPRDiffViewModelImpl.setup() {
-    cs.launchNow {
+    cs.launch(start = CoroutineStart.UNDISPATCHED) {
       diffSelectionRequests.collect {
         showDiffFor(it)
       }
     }
 
-    cs.launchNow {
+    cs.launch {
       handleSelection {
         val change = it?.selectedItem ?: return@handleSelection
         if (lazyInfoVm.isInitialized()) {
@@ -172,13 +165,13 @@ internal class GHPRViewModelContainerImpl(
   }
 
   private fun GHPRTimelineViewModelImpl.setup() {
-    cs.launchNow {
+    cs.launch {
       showCommitRequests.collect {
         viewPullRequestOnCommit(pullRequestId, it)
       }
     }
 
-    cs.launchNow {
+    cs.launch {
       showDiffRequests.collect {
         diffVm.showDiffFor(it)
         openPullRequestDiff(pullRequestId, true)

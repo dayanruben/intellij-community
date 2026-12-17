@@ -2,7 +2,6 @@
 package org.jetbrains.plugins.github.pullrequest.ui.editor
 
 import com.intellij.collaboration.async.MappingScopedItemsContainer
-import com.intellij.collaboration.async.launchNow
 import com.intellij.collaboration.async.mapState
 import com.intellij.collaboration.async.mapStatefulToStateful
 import com.intellij.collaboration.async.stateInNow
@@ -29,6 +28,7 @@ import com.intellij.vcsUtil.VcsFileUtil
 import git4idea.changes.GitTextFilePatchWithHistory
 import git4idea.changes.createVcsChange
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -148,9 +148,9 @@ internal class GHPRReviewFileEditorViewModelImpl(
     }.stateInNow(cs, emptyList())
 
   override val linesWithComments: StateFlow<Set<Int>> =
-    mappedThreads.map {
+    mappedThreads.mapState(cs) {
       it.values.mapNotNullTo(mutableSetOf()) { (isVisible, _, location) -> location?.last.takeIf { isVisible } }
-    }.stateInNow(cs, emptySet())
+    }
 
   private val newCommentsContainer =
     MappingScopedItemsContainer.byIdentity<GHPRReviewNewCommentEditorViewModel, GHPRReviewFileEditorNewCommentViewModel>(cs) {
@@ -160,7 +160,7 @@ internal class GHPRReviewFileEditorViewModelImpl(
     newCommentsContainer.mappedState
 
   init {
-    cs.launchNow {
+    cs.launch {
       threadsVm.newComments.collect { comments ->
         val commentsForChange = comments.filter { it.position.value.change == change && it.position.value.location.side == Side.RIGHT }
         newCommentsContainer.update(commentsForChange)
@@ -217,7 +217,7 @@ internal class GHPRReviewFileEditorViewModelImpl(
     val position = GHPRReviewCommentPosition(change, GHPRReviewCommentLocation.SingleLine(Side.RIGHT, lineIdx))
     val sharedVm = threadsVm.requestNewComment(position)
     if (focus) {
-      cs.launchNow {
+      cs.launch(start = CoroutineStart.UNDISPATCHED) {
         newCommentsContainer.addIfAbsent(sharedVm).requestFocus()
       }
     }
@@ -227,7 +227,7 @@ internal class GHPRReviewFileEditorViewModelImpl(
     val position = GHPRReviewCommentPosition(change, GHPRReviewCommentLocation.MultiLine(Side.RIGHT, lineRange.start, Side.RIGHT, lineRange.end))
     val sharedVm = threadsVm.requestNewComment(position)
     if (focus) {
-      cs.launchNow {
+      cs.launch(start = CoroutineStart.UNDISPATCHED) {
         newCommentsContainer.addIfAbsent(sharedVm).requestFocus()
       }
     }
@@ -249,7 +249,7 @@ internal class GHPRReviewFileEditorViewModelImpl(
           else -> ComputedResult.success(isViewed)
         }
       }
-      .stateInNow(cs, ComputedResult.loading())
+      .stateIn(cs, SharingStarted.Eagerly, ComputedResult.loading())
 
   override fun setViewedState(isViewed: Boolean) {
     if (!diffData.isCumulative) return

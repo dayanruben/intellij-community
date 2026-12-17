@@ -32,13 +32,13 @@ import kotlin.time.Duration.Companion.minutes
 
 /**
  * Returns the mock library of the parameter info tests of [testClass], or `null`.
- * When the test data root of [testClass] contains `Lib`, the library is compiled from its `sharedLib` directory.
- * The check reads the absolute path of the root.
+ * When the name of the test data root of [testClass] contains `Lib`, the library is compiled from its `sharedLib` directory.
+ * The check reads only the name, because the absolute path can contain `Lib` too, as in `~/Library` on macOS.
  */
 @TestOnly
 fun parameterInfoMockLibraryFacility(testClass: Class<*>): MockLibraryFacility? {
     val root = KotlinTestUtils.getTestsRoot(testClass)
-    return if (root.contains("Lib")) MockLibraryFacility(source = File("$root/sharedLib")) else null
+    return if (File(root).name.contains("Lib")) MockLibraryFacility(source = File("$root/sharedLib")) else null
 }
 
 /**
@@ -83,7 +83,8 @@ private fun doActualTest(fixture: JavaCodeInsightTestFixture, fileName: String, 
     withCustomCompilerOptions(originalFileText, project, fixture.module) {
         withRegistry("kotlin.multiline.function.parameters.info", isMultiline, disposable) {
             timeoutRunBlocking(timeout = 1.minutes) {
-                lateinit var handler: ParameterInfoHandler<PsiElement, Any>
+                // No handler finds the parameter owner when the call has no candidates.
+                var handler: ParameterInfoHandler<PsiElement, Any>? = null
                 lateinit var mockCreateParameterInfoContext: MockCreateParameterInfoContext
                 lateinit var parameterOwner: PsiElement
                 readActionBlocking {
@@ -94,18 +95,16 @@ private fun doActualTest(fixture: JavaCodeInsightTestFixture, fileName: String, 
                         @Suppress("UNCHECKED_CAST")
                         handler =
                             handlers.firstOrNull { it.findElementForParameterInfo(context) != null } as? ParameterInfoHandler<PsiElement, Any>
-                                ?: error("Could not find parameter info handler")
                     } else {
                         val handlers =
                             ShowParameterInfoHandler.getHandlers(project, JavaLanguage.INSTANCE)
                         @Suppress("UNCHECKED_CAST")
                         handler =
                             handlers.firstOrNull { it.findElementForParameterInfo(context) != null } as? ParameterInfoHandler<PsiElement, Any>
-                                ?: error("Could not find parameter info handler")
                     }
 
                     mockCreateParameterInfoContext = MockCreateParameterInfoContext(file, fixture)
-                    parameterOwner = handler.findElementForParameterInfo(mockCreateParameterInfoContext) as PsiElement
+                    handler?.let { parameterOwner = it.findElementForParameterInfo(mockCreateParameterInfoContext) as PsiElement }
                 }
 
                 val textToType = InTextDirectivesUtils.findStringWithPrefixes(originalFileText, "// TYPE:")
@@ -116,21 +115,22 @@ private fun doActualTest(fixture: JavaCodeInsightTestFixture, fileName: String, 
                     }
                 }
 
-                val actual = readActionBlocking {
+                val actual = handler?.let { foundHandler -> readActionBlocking {
                     //to update current parameter index
                     val updateContext = MockUpdateParameterInfoContext(file, fixture, mockCreateParameterInfoContext)
-                    val elementForUpdating = handler.findElementForUpdatingParameterInfo(updateContext)
+                    val elementForUpdating = foundHandler.findElementForUpdatingParameterInfo(updateContext)
                     if (elementForUpdating != null) {
-                        handler.updateParameterInfo(elementForUpdating, updateContext)
+                        foundHandler.updateParameterInfo(elementForUpdating, updateContext)
                     }
                     val parameterInfoUIContext = MockParameterInfoUIContext(parameterOwner, updateContext.currentParameter)
 
-                    mockCreateParameterInfoContext.itemsToShow?.forEach {
-                        handler.updateUI(it, parameterInfoUIContext)
+                    mockCreateParameterInfoContext.itemsToShow?.forEachIndexed { index, item ->
+                        parameterInfoUIContext.setItemState(updateContext.isUIComponentEnabled(index), updateContext.highlightedParameter === item)
+                        foundHandler.updateUI(item, parameterInfoUIContext)
                     }
 
                     parameterInfoUIContext.resultText
-                }
+                } } ?: "NO_CANDIDATES"
 
                 val expectedFile = run {
                     val extension = when {

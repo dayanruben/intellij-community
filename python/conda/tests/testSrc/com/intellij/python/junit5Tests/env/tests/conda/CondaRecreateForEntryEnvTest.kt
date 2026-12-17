@@ -4,7 +4,6 @@ package com.intellij.python.junit5Tests.env.tests.conda
 import com.intellij.python.sdk.backend.PythonInterpreterKey
 import com.intellij.python.sdk.backend.PythonInterpreter
 import com.intellij.python.community.impl.conda.CondaPyTool
-import com.intellij.python.community.junit5Tests.framework.conda.CondaEnv
 import com.intellij.python.community.junit5Tests.framework.conda.PyEnvTestCaseWithConda
 import com.intellij.python.junit5Tests.framework.entryKeyOf
 import com.intellij.python.junit5Tests.framework.pyProjectFixture
@@ -16,10 +15,6 @@ import com.intellij.testFramework.junit5.fixture.tempPathFixture
 import com.jetbrains.python.allure.Components
 import com.jetbrains.python.allure.Layers
 import com.jetbrains.python.allure.Subsystems
-import com.jetbrains.python.conda.savePythonCondaPath
-import com.jetbrains.python.sdk.configuration.CONDA_TOOL_ID
-import com.jetbrains.python.sdk.flavors.conda.PyCondaEnv
-import java.nio.file.Path
 import kotlin.io.path.pathString
 import kotlin.io.path.writeText
 import kotlin.time.Duration.Companion.minutes
@@ -41,8 +36,7 @@ internal class CondaRecreateForEntryEnvTest {
   private val pyProject by projectFixture().pyProjectFixture(modulePathFixture)
 
   @Test
-  fun `a gone conda prefix environment is made again at the prefix of the entry`(@CondaEnv condaEnv: PyCondaEnv): Unit = timeoutRunBlocking(10.minutes) {
-    savePythonCondaPath(Path.of(condaEnv.fullCondaPathOnTarget))
+  fun `a gone conda prefix environment is made again at the prefix of the entry`(): Unit = timeoutRunBlocking(10.minutes) {
     val baseDir = pyProject.baseDir
     withContext(Dispatchers.IO) {
       baseDir.resolve("environment.yml").writeText("""
@@ -54,7 +48,7 @@ internal class CondaRecreateForEntryEnvTest {
     val prefix = baseDir.resolve(".conda-env")
     val key = entryKeyOf(pyProject, CondaPyTool.getInstance().fusId, prefix.pathString)
 
-    val interpreter = recreateEnvironmentFor(CONDA_TOOL_ID, pyProject, key)
+    val interpreter = recreateEnvironmentFor(CondaPyTool.getInstance(), pyProject, key)
     try {
       assertNamedByEntry(interpreter, key)
       assertThat(prefix).isDirectory()

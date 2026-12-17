@@ -233,7 +233,7 @@ internal class DescriptorsIncludingContentModuleCodeVisionProviderTest {
   }
 
   @Test
-  fun testLiteFrontendContentModule() {
+  fun testLightFrontendContentModule() {
     createModuleWithModuleDescriptor("declaring.module", "declaring.module.xml", """
       <idea-plugin>
         <content>
@@ -247,6 +247,28 @@ internal class DescriptorsIncludingContentModuleCodeVisionProviderTest {
       <idea-plugin>/*<# [Included in 1 descriptor] #>*/
         <dependencies>
           <module name="intellij.platform.frontend"/>
+        </dependencies>
+      </idea-plugin>
+      """.trimIndent(),
+      expectedTooltip = "Content module test.module is included in 1 plugin XML descriptor",
+    )
+  }
+
+  @Test
+  fun testLightBackendContentModule() {
+    createModuleWithModuleDescriptor("declaring.module", "declaring.module.xml", """
+      <idea-plugin>
+        <content>
+          <module name="test.module"/>
+        </content>
+      </idea-plugin>
+      """.trimIndent()
+    )
+
+    testCodeVision("""
+      <idea-plugin>/*<# [Included in 1 descriptor] #>*/
+        <dependencies>
+          <module name="intellij.platform.backend.baseline"/>
         </dependencies>
       </idea-plugin>
       """.trimIndent(),

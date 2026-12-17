@@ -154,8 +154,25 @@ class ExecutionTestOptions {
    * It replaces an override of [ExecutionTestCase.getModuleOutputDir].
    * The fixture compiles the project once for each directory in the JVM, so a test that compiles the test app against other
    * libraries needs its own directory. When it is `null`, the directory is the name of the test app directory.
+   * An absolute path is used as it is, for example a directory in a WSL distribution.
    */
   var moduleOutputDirByTest: Function<String, String>? = null
+    private set
+
+  /**
+   * Gives the project directory for the name of the test method. It replaces an override of `getProjectDirOrFile`.
+   * The fixture opens the new project in this directory and puts the main module file in it.
+   * The fixture does not delete the directory after the test.
+   * When it is `null`, the fixture opens the project in a new temp directory. It has no effect with [projectFileName].
+   */
+  var projectDirByTest: Function<String, Path>? = null
+    private set
+
+  /**
+   * When `false`, the setup only creates [ExecutionTestFixture.moduleOutputDir] and does not compile the test app.
+   * Use it when the test compiles its sources itself, as a JUnit 3 subclass did when it created the output directory in `setUpProject`.
+   */
+  var compileProject: Boolean = true
     private set
 
   fun withTestProjectJdk(jdk: Supplier<Sdk>): ExecutionTestOptions = apply { testProjectJdk = jdk }
@@ -180,6 +197,10 @@ class ExecutionTestOptions {
 
   fun withModuleOutputDirByTest(name: Function<String, String>?): ExecutionTestOptions = apply { moduleOutputDirByTest = name }
 
+  fun withProjectDirByTest(dir: Function<String, Path>?): ExecutionTestOptions = apply { projectDirByTest = dir }
+
+  fun withCompileProject(value: Boolean): ExecutionTestOptions = apply { compileProject = value }
+
   /** The test app directory of the test method [methodName]: [testAppPathByTest], or [defaultPath]. */
   internal fun testAppPath(defaultPath: String, methodName: String): String = testAppPathByTest?.apply(methodName) ?: defaultPath
 }
@@ -197,6 +218,7 @@ class ExecutionTestOptions {
  *    All of this runs in one write action on the EDT, as in the JUnit 3 base.
  *    Then it sets the project language level to [ExecutionTestOptions.projectLanguageLevel].
  * 3. It compiles the project with [CompilerTester] when the output directory of the test app does not exist yet.
+ *    With [ExecutionTestOptions.compileProject] set to `false`, it only creates the output directory.
  *    The output root is shared by the JVM, so the compile runs once for each output directory in the JVM.
  *    The output directory is the name of the test app directory, or [ExecutionTestOptions.moduleOutputDirByTest].
  * 4. It calls [OutputChecker.init] with [ExecutionTestFixture.testName].
@@ -245,7 +267,9 @@ internal fun executionTestFixture(
   val appPath = options.testAppPath(testAppPath, methodName)
   val projectFileName = options.projectFileName
   val projectFixture = if (projectFileName == null) {
-    projectFixture(tempPathFixture(), OpenProjectTask { projectName = name }, openAfterCreation = true)
+    val projectDir = options.projectDirByTest?.apply(methodName)
+    val pathFixture = if (projectDir == null) tempPathFixture() else existingPathFixture(projectDir)
+    projectFixture(pathFixture, OpenProjectTask { projectName = name }, openAfterCreation = true)
   }
   else {
     projectFixture(projectCopyFixture(appPath, projectFileName))
@@ -295,6 +319,11 @@ private fun projectCopyFixture(projectDir: String, projectFileName: String): Tes
   val projectFile = copy.resolve(projectFileName)
   assertTrue(Files.isRegularFile(projectFile), "No project file: $projectFile")
   initialized(projectFile) {}
+}
+
+/** Gives [path] as it is. The owner of the directory deletes it. */
+private fun existingPathFixture(path: Path): TestFixture<Path> = testFixture("existingPathFixture") {
+  initialized(path) {}
 }
 
 /**
@@ -378,7 +407,12 @@ class ExecutionTestFixture internal constructor(
     }
     IdeaTestUtil.setProjectLanguageLevel(project, options.projectLanguageLevel)
     IndexingTestUtil.suspendUntilIndexesAreReady(project)
-    compileProjectOncePerJvm()
+    if (options.compileProject) {
+      compileProjectOncePerJvm()
+    }
+    else {
+      Files.createDirectories(moduleOutputDir)
+    }
     checker.init(testName)
   }
 

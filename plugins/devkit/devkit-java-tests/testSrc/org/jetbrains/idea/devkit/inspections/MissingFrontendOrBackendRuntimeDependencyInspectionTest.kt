@@ -74,11 +74,24 @@ internal class MissingFrontendOrBackendRuntimeDependencyInspectionTest {
   fun testShouldNotCrashOnCyclicDependencyInBackend() = testShouldNotCrashOnCyclicDependency("backend")
 
   @Test
-  fun testShouldNotReportInLiteFrontendModuleWithBackendSuffix() {
+  fun testShouldNotReportInLightFrontendModuleWithBackendSuffix() {
     val testedFile = myFixture.addXmlFile("intellij.test.feature.backend.xml", """
       <idea-plugin>
         <dependencies>
           <module name="intellij.platform.frontend"/>
+        </dependencies>
+      </idea-plugin>
+      """.trimIndent()
+    )
+    testHighlighting(testedFile)
+  }
+
+  @Test
+  fun testShouldNotReportInLightBackendModuleWithOnlyMarker() {
+    val testedFile = myFixture.addXmlFile("intellij.test.feature.backend.baseline.xml", """
+      <idea-plugin>
+        <dependencies>
+          <module name="intellij.platform.backend.baseline"/>
         </dependencies>
       </idea-plugin>
       """.trimIndent()

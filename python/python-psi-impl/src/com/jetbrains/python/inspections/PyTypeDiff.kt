@@ -143,12 +143,19 @@ internal object PyTypeDiff {
 
   /**
    * Builds the diff tooltip for an `expected`/`actual` pair of types, showing [headline] (an inspection's own
-   * message) above the diff. Returns `null` when there is no shared structure worth aligning.
+   * message) above the diff and [footer] below it. Returns `null` when there is no shared structure worth aligning.
    */
   @JvmStatic
   @JvmOverloads
   @NlsContexts.Tooltip
-  fun diffTooltip(expected: PyType?, actual: PyType?, headline: HtmlChunk, context: TypeEvalContext, exact: Boolean = false): @NlsContexts.Tooltip String? {
+  fun diffTooltip(
+    expected: PyType?,
+    actual: PyType?,
+    headline: HtmlChunk,
+    context: TypeEvalContext,
+    exact: Boolean = false,
+    footer: HtmlChunk = HtmlChunk.empty(),
+  ): @NlsContexts.Tooltip String? {
     if (!diffTooltipsEnabled()) return null
     // `exact` (assert_type) requires the two types to be identical, so compare invariantly — any structural
     // difference shows, even one where a side would merely be assignable to the other.
@@ -156,7 +163,7 @@ internal object PyTypeDiff {
     val columns = recursionSafe { structuredColumns(expected, actual, context, variance) } ?: return null
     // A diff that finds no differing part does not explain the mismatch, so the caller keeps its plain message.
     if (columns.none { PyTypeDiffGrid.hasMismatch(it.actual) || PyTypeDiffGrid.hasMismatch(it.expected) }) return null
-    return render(columns, headline)
+    return render(columns, headline, footer)
   }
 
   /**
@@ -263,7 +270,7 @@ internal object PyTypeDiff {
     headline.wrapWith("html").toString()
 
   @NlsContexts.Tooltip
-  private fun render(columns: List<Col>, headline: HtmlChunk): @NlsContexts.Tooltip String {
+  private fun render(columns: List<Col>, headline: HtmlChunk, footer: HtmlChunk = HtmlChunk.empty()): @NlsContexts.Tooltip String {
     // The expected signature is shown on top and the provided (actual) one below, each clearly labeled. Like an
     // editor diff, the incompatible parts of the expected type are highlighted in green and those of the provided
     // value in red.
@@ -271,7 +278,7 @@ internal object PyTypeDiff {
       PyTypeDiffGrid.Row(PyPsiBundle.message("INSP.type.checker.diff.expected.label"), columns.map { it.expected }, PyTypeDiffGrid.Side.EXPECTED),
       PyTypeDiffGrid.Row(PyPsiBundle.message("INSP.type.checker.diff.actual.label"), columns.map { it.actual }, PyTypeDiffGrid.Side.PROVIDED),
     )
-    return PyTypeDiffGrid.tooltip(headline, rows, slotRanges(columns))
+    return PyTypeDiffGrid.tooltip(headline, rows, slotRanges(columns), footer)
   }
 
   // ---- Structural decomposition -------------------------------------------------------------------------------
@@ -484,11 +491,19 @@ internal object PyTypeDiff {
       }
     }
     pairBy { e, a -> equivalentTypes(e, a, context) }                              // identical members first,
-    pairBy { e, a -> structuredColumns(e, a, context, depth = depth + 1) != null } // then partial (same-shape) matches
+    pairBy { e, a -> relatedOrigins(e, a, context) && structuredColumns(e, a, context, depth = depth + 1) != null } // then same-shape related ones,
+    pairBy { e, a -> structuredColumns(e, a, context, depth = depth + 1) != null } // then any partial (same-shape) matches
     val slots = mutableListOf<CompositeSlot>()
     for (i in expected.indices) slots.add(CompositeSlot(pairing[i].takeIf { it >= 0 }?.let { actual[it] }, expected[i]))
     actual.indices.filter { !usedActual[it] }.forEach { slots.add(CompositeSlot(actual[it], null)) }
     return slots
+  }
+
+  /** Whether two class types have related origins (one a subclass of the other), so `set[int]` pairs with `set[str]`
+   *  before `list[int]`. Anything other than two class types counts as related. */
+  private fun relatedOrigins(a: PyType?, b: PyType?, context: TypeEvalContext): Boolean {
+    if (a !is PyClassType || b !is PyClassType) return true
+    return a.pyClass.isSubclass(b.pyClass, context) || b.pyClass.isSubclass(a.pyClass, context)
   }
 
   private fun equivalentTypes(a: PyType?, b: PyType?, context: TypeEvalContext): Boolean =
@@ -626,11 +641,13 @@ internal object PyTypeDiff {
     val expectedArgs = expectedClass.typeArguments
     val actualArgs = actualClass.typeArguments
     if (expectedArgs.isEmpty() && actualArgs.isEmpty()) return null
-    // Only align type arguments when the two origins are related — the same class, or one a subclass of the other
-    // (either direction; the per-argument variance below decides what is actually incompatible). Otherwise they
-    // are unrelated and shown as a single red leaf pair.
-    if (!actualClass.pyClass.isSubclass(expectedClass.pyClass, context) &&
-        !expectedClass.pyClass.isSubclass(actualClass.pyClass, context)) return null
+    // The type arguments of related origins — the same class, or one a subclass of the other (either direction; the
+    // per-argument variance below decides what is actually incompatible) — are aligned. Unrelated origins are aligned
+    // only position by position with the same arity (a `list[int]` where a `set[int]` is expected), so the diff shows
+    // the differing container; otherwise they are a single red leaf pair.
+    val related = actualClass.pyClass.isSubclass(expectedClass.pyClass, context) ||
+                  expectedClass.pyClass.isSubclass(actualClass.pyClass, context)
+    if (!related && expectedArgs.size != actualArgs.size) return null
     val expectedName = expectedClass.pyClass.name ?: return null
     val actualName = actualClass.pyClass.name ?: return null
     // The container kinds themselves are incompatible when the actual class isn't a subclass of the expected one
@@ -642,6 +659,7 @@ internal object PyTypeDiff {
     // exactly like a callable's parameters (parens, aligned names, per-type decomposition) rather than as plain
     // type arguments. `P` is invariant in the class, so the parameters are compared invariantly.
     if (definition?.typeArguments?.any { it is PyParamSpecType } == true) {
+      if (!related) return null
       val paramColumns = parameterListColumns(paramSpecParameters(expectedArgs), paramSpecParameters(actualArgs), context, Variance.INVARIANT, depth)
       return bracketed(actualName, expectedName, paramColumns, baseMismatch, actualClass, expectedClass)
     }

@@ -132,12 +132,27 @@ fun CoroutineScope.cancelledWith(disposable: Disposable): CoroutineScope = apply
   job.cancelOnDispose(disposable)
 }
 
+/**
+ * Starts the coroutine with [CoroutineStart.UNDISPATCHED].
+ * The block runs on the calling thread until it suspends for the first time.
+ * Until then, the dispatcher in [context] has no effect.
+ */
+@Deprecated(
+  "The name hides the start mode. Use launch. For UI code that must start in place, use an immediate UI dispatcher. " +
+  "Use an explicit CoroutineStart.UNDISPATCHED only for non-UI code that must start in place.",
+  ReplaceWith("launch(context, CoroutineStart.UNDISPATCHED, block)", "kotlinx.coroutines.launch", "kotlinx.coroutines.CoroutineStart")
+)
 fun CoroutineScope.launchNow(context: CoroutineContext = EmptyCoroutineContext, block: suspend CoroutineScope.() -> Unit): Job =
   launch(context, CoroutineStart.UNDISPATCHED, block)
 
 /**
  * Similar to [launchIn], but starts the collection with [CoroutineStart.UNDISPATCHED] and allows overriding context
  */
+@Deprecated(
+  "The name hides the start mode. Use launchIn. For UI code that must start in place, use an immediate UI dispatcher. " +
+  "Use an explicit CoroutineStart.UNDISPATCHED only for non-UI code that must start in place.",
+  ReplaceWith("scope.launch(context, CoroutineStart.UNDISPATCHED) { collect() }", "kotlinx.coroutines.launch", "kotlinx.coroutines.CoroutineStart")
+)
 fun <T> Flow<T>.launchNowIn(scope: CoroutineScope, context: CoroutineContext = EmptyCoroutineContext): Job =
   scope.launch(context, CoroutineStart.UNDISPATCHED) {
     collect()
@@ -200,12 +215,6 @@ fun <T, M> StateFlow<T>.mapState(
   scope: CoroutineScope,
   mapper: (value: T) -> M,
 ): StateFlow<M> = map { mapper(it) }.stateIn(scope, SharingStarted.Eagerly, mapper(value))
-
-@ApiStatus.Internal
-fun <T, M> StateFlow<T>.mapStateInNow(
-  scope: CoroutineScope,
-  mapper: (value: T) -> M,
-): StateFlow<M> = map { mapper(it) }.stateInNow(scope, mapper(value))
 
 @ApiStatus.Experimental
 fun <T, M> StateFlow<T>.mapState(mapper: (value: T) -> M): StateFlow<M> = MappedStateFlow(this) { mapper(value) }
@@ -303,19 +312,22 @@ fun <T, R> Flow<T>.mapScoped(mapper: CoroutineScope.(T) -> R): Flow<R> = mapScop
 private fun <T, R> Flow<T>.mapScoped2(supervisor: Boolean, mapper: suspend CoroutineScope.(T) -> R): Flow<R> =
   flow {
     coroutineScope {
-      var lastScope: Job? = null
       // need a breaker to allow re-emitting in the same coroutine that started the flow
       val breaker = Channel<R>()
-      launchNow {
+      launch(start = CoroutineStart.UNDISPATCHED) {
         try {
-          collect { state ->
-            lastScope?.cancelAndJoin()
-            lastScope = launchNow {
-              val scopeBody: suspend CoroutineScope.() -> Unit = {
-                val result = mapper(state)
-                breaker.send(result)
+          coroutineScope {
+            val mapperCs = this
+            var lastScope: Job? = null
+            collect { state ->
+              lastScope?.cancelAndJoin()
+              lastScope = mapperCs.launch(start = CoroutineStart.UNDISPATCHED) {
+                val scopeBody: suspend CoroutineScope.() -> Unit = {
+                  val result = mapper(state)
+                  breaker.send(result)
+                }
+                if (supervisor) supervisorScope(scopeBody) else coroutineScope(scopeBody)
               }
-              if (supervisor) supervisorScope(scopeBody) else coroutineScope(scopeBody)
             }
           }
         }
@@ -357,7 +369,7 @@ fun <T> Flow<T>.withInitial(initial: T): Flow<T> = flow {
  */
 fun <T> Flow<T>.stateInNow(cs: CoroutineScope, defaultValue: T): StateFlow<T> {
   val result = MutableStateFlow(defaultValue)
-  cs.launchNow {
+  cs.launch(start = CoroutineStart.UNDISPATCHED) {
     collect(result)
   }
   return result.asStateFlow()
@@ -455,7 +467,7 @@ fun <T, R> Flow<Result<T>>.transformConsecutiveSuccesses(
   channelFlow {
     val successFlows = MutableStateFlow(ReferentiallyComparedValue(MutableSharedFlow<T>(1)))
 
-    launchNow {
+    launch {
       successFlows
         .collectLatest { successes ->
           successes.value
@@ -492,7 +504,7 @@ fun <T, R> Flow<ComputedResult<T>>.transformConsecutiveSuccesses(
   channelFlow {
     val successFlows = MutableStateFlow(ReferentiallyComparedValue(MutableSharedFlow<T>(1)))
 
-    launchNow {
+    launch {
       successFlows
         .collectLatest { successes ->
           successes.value
@@ -658,20 +670,28 @@ sealed interface ComputedListChange<out V> {
 
 /**
  * Performs a simple array-based diff over different states for the list flow and emits changes.
- * At first, it emits an initial value for the list as a sort of baseline. Afterwards, only changes
+ * At first, it emits the current value of the list as a sort of baseline. Afterwards, only changes
  * are emitted. To maintain consistency of the list, every single change of this flow MUST be consumed.
  * This flow may skip list updates and conflate them into a single bigger update if collection is not
- * done before a new list update is sent.
+ * done before a new list update is sent. An update that does not change the list emits nothing.
+ *
+ * The baseline is emitted in the collecting coroutine without suspension, so a collector that starts in place
+ * shows the current list before it suspends.
  *
  * Changes can only be reported for immutable items, as we do not store a deep copy previous state.
  */
 @ApiStatus.Internal
-fun <T> StateFlow<Iterable<T>>.changesFlow(): Flow<List<ComputedListChange<T>>> =
-  channelFlow {
-    val stateFlow = this@changesFlow
+fun <T> StateFlow<Iterable<T>>.changesFlow(): Flow<List<ComputedListChange<T>>> = flow {
+  val baseline = value.toList()
+  emit(if (baseline.isEmpty()) emptyList() else listOf(ComputedListChange.Insert(0, baseline)))
+  emitAll(changesAfter(baseline))
+}
 
-    // Send an initial state
-    var list = emptyList<T>()
+private fun <T> StateFlow<Iterable<T>>.changesAfter(baseline: List<T>): Flow<List<ComputedListChange<T>>> =
+  channelFlow {
+    val stateFlow = this@changesAfter
+
+    var list = baseline
     stateFlow.collectLatest {
       val newList = it.toList()
 
@@ -697,6 +717,9 @@ fun <T> StateFlow<Iterable<T>>.changesFlow(): Flow<List<ComputedListChange<T>>> 
           }
         }
       }
+
+      // the consumer already shows this list
+      if (computedChanges.isEmpty()) return@collectLatest
 
       // Update the inner state and outer state in a single non-cancellable block
       withContext(NonCancellable) {

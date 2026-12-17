@@ -12,17 +12,20 @@ import com.intellij.openapi.vfs.newvfs.events.VFileEvent;
 import com.intellij.openapi.vfs.newvfs.persistent.FSRecords;
 import com.intellij.openapi.vfs.newvfs.persistent.FSRecordsImpl;
 import com.intellij.openapi.vfs.newvfs.persistent.PersistentFSImpl;
+import com.intellij.platform.ide.productMode.IdeProductMode;
+import com.intellij.psi.search.impl.VirtualFileEnumeration;
 import com.intellij.util.concurrency.annotations.RequiresWriteLock;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.ints.IntSet;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.ArrayDeque;
+import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
-import java.util.Queue;
 
 @ApiStatus.Internal
 public class PlatformVirtualFileManager extends VirtualFileManagerImpl {
@@ -71,22 +74,49 @@ public class PlatformVirtualFileManager extends VirtualFileManagerImpl {
   }
 
   @Override
-  public final int[] listAllChildIds(int id) {
+  public final @Nullable VirtualFileEnumeration filesUnderRoots(@NotNull Collection<? extends VirtualFile> roots) {
+    if (IdeProductMode.isMonolithLight()) {
+      return null; // the file ids are the records of the persistent VFS, and Light has none (until upgrade to monolith)
+    }
     IntSet result = new IntOpenHashSet();
-    Queue<Integer> queue = new ArrayDeque<>();
-    queue.add(id);
+    //a stack, not a queue: the traversal order does not matter
+    IntArrayList stack = new IntArrayList();
+    for (VirtualFile root : roots) {
+      if (root instanceof VirtualFileWithId withId) {
+        stack.push(withId.getId());
+      }
+    }
     FSRecordsImpl vfsPeer = FSRecords.getInstance();
-    while (!queue.isEmpty()) {
-      int recordId = queue.poll();
+    while (!stack.isEmpty()) {
+      int recordId = stack.popInt();
       if (result.add(recordId)) {
         ProgressManager.checkCanceled();
         vfsPeer.forEachChildOf(recordId, childId -> {
-          queue.add(childId);
+          stack.push(childId);
           return false;
         });
       }
     }
-    return result.toIntArray();
+    return new FileIdsEnumeration(result);
+  }
+
+  /// The ids of the files under the roots
+  //record: the scopes compare the cached enumerations by the ids
+  private record FileIdsEnumeration(@NotNull IntSet ids) implements VirtualFileEnumeration {
+    @Override
+    public boolean contains(int fileId) {
+      return ids.contains(fileId);
+    }
+
+    @Override
+    public int @NotNull [] asArray() {
+      return ids.toIntArray();
+    }
+
+    @Override
+    public @NotNull String toString() {
+      return Arrays.toString(ids.toIntArray());
+    }
   }
 
   @Override

@@ -1,12 +1,12 @@
 // Copyright 2000-2026 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package com.jetbrains.python.venv.sdk.configuration
 
+import com.intellij.python.pytools.backend.PipPyTool
+import com.intellij.python.pytools.backend.PyTool
 import com.intellij.openapi.application.readAction
 import com.intellij.openapi.diagnostic.thisLogger
-import com.intellij.python.community.common.tools.ToolId
 import com.intellij.python.sdk.backend.PythonInterpreter
 import com.intellij.python.sdk.backend.writeRequirementsPath
-import com.intellij.python.venv.PY_REQ_TOOL_ID
 import com.jetbrains.python.PyBundle
 import com.jetbrains.python.PyNames.SETUP_DOT_PY
 import com.jetbrains.python.PythonBinary
@@ -21,14 +21,13 @@ import com.jetbrains.python.sdk.PythonSdkAdditionalData
 import com.jetbrains.python.sdk.configuration.CreateInterpreterInfo
 import com.jetbrains.python.sdk.configuration.EnvCheckerResult
 import com.jetbrains.python.sdk.configuration.PyProjectSdkConfigurationExtension
-import com.jetbrains.python.sdk.configuration.PyProjectTomlConfigurationExtension
 import com.jetbrains.python.sdk.configuration.PySdkConfigurationCollector
 import com.jetbrains.python.sdk.configuration.PySdkConfigurationCollector.VirtualEnvResult
 import com.jetbrains.python.sdk.configuration.prepareSdkCreator
 
 internal class PyRequirementsTxtOrSetupPySdkConfiguration : PyProjectSdkConfigurationExtension {
 
-  override val toolId: ToolId = PY_REQ_TOOL_ID // This is nonsense, but will be dropped soon
+  override val tool: PyTool get() = PipPyTool.getInstance()
 
   override val potentialDependencyFiles: Set<String> = setOf(PythonSdkAdditionalData.REQUIREMENT_TXT_DEFAULT.fileName.toString(), SETUP_DOT_PY)
 
@@ -36,8 +35,6 @@ internal class PyRequirementsTxtOrSetupPySdkConfiguration : PyProjectSdkConfigur
     prepareSdkCreator(
       { checkManageableEnv(pyProject) },
     ) { { createAndAddSdk(pyProject) } }
-
-  override fun asPyProjectTomlSdkConfigurationExtension(): PyProjectTomlConfigurationExtension? = null
 
   private suspend fun checkManageableEnv(pyProject: PyProject): EnvCheckerResult {
     val configFile = readAction { getRequirementsTxtOrSetupPy(pyProject) } ?: return EnvCheckerResult.CannotConfigure

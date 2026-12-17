@@ -102,10 +102,7 @@ public final class PsiDocumentManagerImpl extends PsiDocumentManagerBase {
                                                @NotNull List<? extends BooleanRunnable> reparseInjectedProcessors,
                                                @NotNull DocumentCommitKind commitKind) {
     boolean success = super.finishCommitWithPublishing(document, finishProcessors, reparseInjectedProcessors, commitKind);
-    PsiFile file = getCachedPsiFile(document);
-    if (file != null) {
-      InjectedLanguageManagerImpl.clearInvalidInjections(file);
-    }
+    InjectedLanguageManagerImpl.clearInjectionsAtCommit(myProject, getCachedViewProviders(document), commitKind);
     if (ApplicationManager.getApplication().isWriteAccessAllowed()) { // can be false for non-physical PSI
       InjectedLanguageManagerImpl.disposeInvalidEditors();
     }
@@ -177,8 +174,7 @@ public final class PsiDocumentManagerImpl extends PsiDocumentManagerBase {
         PsiFile injectedPsiFile = getCachedPsiFile(document);
         if (injectedPsiFile  == null || !injectedPsiFile.isValid()) continue;
 
-        BooleanRunnable runnable = InjectedLanguageUtil.reparse(injectedPsiFile, document, hostPsiFile, hostDocument, hostViewProvider, indicator, oldRoot, newRoot, this);
-        ContainerUtil.addIfNotNull(result, runnable);
+        result.add(InjectedLanguageUtil.reparse(injectedPsiFile, document, hostPsiFile, hostDocument, hostViewProvider, indicator, oldRoot, newRoot, this));
       }
     }
 

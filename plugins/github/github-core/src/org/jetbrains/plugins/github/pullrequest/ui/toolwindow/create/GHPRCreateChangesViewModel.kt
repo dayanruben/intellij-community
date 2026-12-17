@@ -2,10 +2,8 @@
 package org.jetbrains.plugins.github.pullrequest.ui.toolwindow.create
 
 import com.intellij.collaboration.async.computationStateFlow
-import com.intellij.collaboration.async.launchNow
 import com.intellij.collaboration.async.mapScoped
 import com.intellij.collaboration.async.mapState
-import com.intellij.collaboration.async.stateInNow
 import com.intellij.collaboration.ui.codereview.details.model.CodeReviewChangeList
 import com.intellij.collaboration.ui.codereview.details.model.CodeReviewChangeListViewModel
 import com.intellij.collaboration.ui.codereview.details.model.CodeReviewChangeListViewModelBase
@@ -20,10 +18,13 @@ import com.intellij.vcs.log.VcsCommitMetadata
 import git4idea.GitBranch
 import git4idea.GitRemoteBranch
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import org.jetbrains.annotations.ApiStatus
 import org.jetbrains.plugins.github.pullrequest.config.GithubPullRequestsProjectUISettings
@@ -79,11 +80,11 @@ class GHPRCreateChangesViewModel internal constructor(
       result.map {
         createChangesVm(commit, it)
       }
-    }.stateInNow(cs, ComputedResult.loading())
+    }.stateIn(cs, SharingStarted.Eagerly, ComputedResult.loading())
 
     private fun CoroutineScope.createChangesVm(commit: VcsCommitMetadata?, changes: Collection<RefComparisonChange>) =
       GHPRCreateChangeListViewModel(this, commit, changes.toList()).also { vm ->
-        launchNow {
+        launch(start = CoroutineStart.UNDISPATCHED) {
           changeSelectionRequests.collect {
             vm.selectChange(it)
           }

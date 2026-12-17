@@ -1,6 +1,7 @@
 // Copyright 2000-2023 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package com.intellij.ide.project
 
+import com.intellij.openapi.application.WriteAction
 import com.intellij.openapi.project.BaseProjectDirectories
 import com.intellij.openapi.project.BaseProjectDirectories.Companion.getBaseDirectories
 import com.intellij.openapi.project.BaseProjectDirectoriesDiff
@@ -24,6 +25,7 @@ import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.RegisterExtension
+import java.io.IOException
 
 @TestApplication
 class BaseProjectDirectoriesTest {
@@ -175,6 +177,108 @@ class BaseProjectDirectoriesTest {
 
     PsiTestUtil.removeContentEntry(module1, root)
     checkBaseDirectories()
+  }
+
+  @Test
+  fun `rename content root`() {
+    val module = projectModel.createModule()
+    val listener = Listener(module)
+    val root = projectModel.baseProjectDir.newVirtualDirectory("root")
+    ModuleRootModificationUtil.addContentRoot(module, root)
+    checkBaseDirectories(root)
+    listener.checkDiff(setOf(), setOf(root))
+
+    renameDirectory(root, "root_56")
+    checkBaseDirectories(root)
+    listener.assertNoEventsAfterLastChecking()
+
+    PsiTestUtil.removeContentEntry(module, root)
+    checkBaseDirectories()
+    listener.checkDiff(setOf(root), setOf())
+  }
+
+  @Test
+  fun `rename parent directory of content root`() {
+    val module = projectModel.createModule()
+    val parent = projectModel.baseProjectDir.newVirtualDirectory("parent")
+    val root = projectModel.baseProjectDir.newVirtualDirectory("parent/root")
+    ModuleRootModificationUtil.addContentRoot(module, root)
+    checkBaseDirectories(root)
+
+    renameDirectory(parent, "parent_56")
+    checkBaseDirectories(root)
+
+    PsiTestUtil.removeContentEntry(module, root)
+    checkBaseDirectories()
+  }
+
+  @Test
+  fun `move content root`() {
+    val module = projectModel.createModule()
+    val root = projectModel.baseProjectDir.newVirtualDirectory("source/root")
+    val target = projectModel.baseProjectDir.newVirtualDirectory("target")
+    ModuleRootModificationUtil.addContentRoot(module, root)
+    checkBaseDirectories(root)
+
+    moveDirectory(root, target)
+    checkBaseDirectories(root)
+
+    PsiTestUtil.removeContentEntry(module, root)
+    checkBaseDirectories()
+  }
+
+  @Test
+  fun `move content root into another content root`() {
+    val module1 = projectModel.createModule(name = "module1")
+    val module2 = projectModel.createModule(name = "module2")
+    val root1 = projectModel.baseProjectDir.newVirtualDirectory("root1")
+    val root2 = projectModel.baseProjectDir.newVirtualDirectory("root2")
+    ModuleRootModificationUtil.addContentRoot(module1, root1)
+    ModuleRootModificationUtil.addContentRoot(module2, root2)
+    checkBaseDirectories(root1, root2)
+
+    moveDirectory(root2, root1)
+    checkBaseDirectories(root1)
+  }
+
+  @Test
+  fun `rename content root after another content root is deleted`() {
+    val module = projectModel.createModule()
+    val root1 = projectModel.baseProjectDir.newVirtualDirectory("root1")
+    val root2 = projectModel.baseProjectDir.newVirtualDirectory("root2")
+    ModuleRootModificationUtil.addContentRoot(module, root1)
+    ModuleRootModificationUtil.addContentRoot(module, root2)
+    checkBaseDirectories(root1, root2)
+
+    VfsTestUtil.deleteFile(root1)
+    renameDirectory(root2, "root2_56")
+    waitUntilChangesAreApplied(projectModel.project)
+
+    assertTrue(root2 in projectModel.project.getBaseDirectories())
+  }
+
+  @Test
+  fun `remove content root and delete its directory in one write action`() {
+    val module = projectModel.createModule()
+    val root = projectModel.baseProjectDir.newVirtualDirectory("root")
+    ModuleRootModificationUtil.addContentRoot(module, root)
+    checkBaseDirectories(root)
+
+    WriteAction.runAndWait<IOException> {
+      ModuleRootModificationUtil.updateModel(module) { model ->
+        model.removeContentEntry(model.contentEntries.single { it.file == root })
+      }
+      root.delete(this)
+    }
+    checkBaseDirectories()
+  }
+
+  private fun renameDirectory(dir: VirtualFile, newName: String) {
+    WriteAction.runAndWait<IOException> { dir.rename(this, newName) }
+  }
+
+  private fun moveDirectory(dir: VirtualFile, newParent: VirtualFile) {
+    WriteAction.runAndWait<IOException> { dir.move(this, newParent) }
   }
 
   private fun checkBaseDirectories(vararg files: VirtualFile) {

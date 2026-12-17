@@ -47,22 +47,13 @@ import com.intellij.platform.workspace.storage.impl.url.toVirtualFileUrl
 import com.intellij.platform.workspace.storage.url.VirtualFileUrl
 import com.intellij.platform.workspace.storage.url.VirtualFileUrlManager
 import com.intellij.project.stateStore
-import com.intellij.python.community.common.tools.ToolId
-import com.intellij.python.pyproject.PyProjectToml
+import com.intellij.python.pytools.common.FusId
+import com.intellij.python.pyproject.PY_PROJECT_TOML
 import com.intellij.python.pyproject.model.internal.PY_PROJECT_SYSTEM_ID
 import com.intellij.python.pyproject.model.internal.PyProjectTomlBundle
-import com.intellij.python.pyproject.model.internal.modulesWithOtherTools
-import com.intellij.python.pyproject.model.internal.notifyModelRebuilt
-import com.intellij.python.pyproject.model.internal.toolsByModule
-import com.intellij.python.pyproject.model.internal.pyProjectToml.FSWalkInfoWithToml
-import com.intellij.python.pyproject.model.internal.pyProjectToml.getDependenciesFromToml
+import com.intellij.python.pyproject.model.internal.discovery.DiscoveredPyProject
+import com.intellij.python.pyproject.model.internal.discovery.nextUnusedName
 import com.intellij.python.pyproject.model.spi.ProjectName
-import com.intellij.python.pyproject.model.spi.PyProjectManager
-import com.intellij.python.pyproject.model.spi.PyProjectTomlProject
-import com.intellij.python.pyproject.model.spi.WorkspaceName
-import com.intellij.python.pyproject.model.spi.plus
-import com.intellij.python.pyproject.model.spi.resolveSrcRoots
-import com.intellij.python.pyproject.safeGet
 import com.intellij.workspaceModel.ide.legacyBridge.LegacyBridgeJpsEntitySourceFactory
 import com.intellij.workspaceModel.ide.toPath
 import com.jetbrains.python.project.PyProject
@@ -70,6 +61,7 @@ import com.jetbrains.python.project.PyProject.Companion.getPyProjects
 import com.jetbrains.python.project.project
 import com.jetbrains.python.sdk.internal.PYTHON_MODULE_ID
 import com.jetbrains.python.venvReader.Directory
+import com.intellij.platform.workspace.storage.EntityStorage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -90,43 +82,33 @@ private val logger = fileLogger()
  * ignores a url that one change removes and another adds, because the union then stays equal. A result per
  * content root would break that reasoning.
  */
-internal fun collectExcludedPaths(project: Project): Set<Path> {
-  return project.workspaceModel.currentSnapshot.entities<ContentRootEntity>()
+internal fun collectExcludedPaths(storage: EntityStorage): Set<Path> {
+  return storage.entities<ContentRootEntity>()
     .flatMap { cr -> cr.excludedUrls.asSequence().map { it.url.toPath() } }.toSet()
 }
 
 /** Collect the paths of all source roots of every type, such as sources, tests, resources and test resources. */
-internal fun collectSourceRootPaths(project: Project): Set<Path> {
-  return project.workspaceModel.currentSnapshot.entities<SourceRootEntity>().map { it.url.toPath() }.toSet()
+internal fun collectSourceRootPaths(storage: EntityStorage): Set<Path> {
+  return storage.entities<SourceRootEntity>().map { it.url.toPath() }.toSet()
 }
 
-internal suspend fun rebuildProjectModel(project: Project, files: FSWalkInfoWithToml) {
+internal suspend fun rebuildProjectModel(project: Project, projects: List<DiscoveredPyProject>) {
   logger.debug {
     buildString {
-      appendLine("Build request for files count ${files.tomlFiles.size}")
-      for (file in files.tomlFiles.keys) {
-        appendLine("Building model for file $file")
+      appendLine("Build request for ${projects.size} projects")
+      for (discovered in projects) {
+        appendLine("Building model for the project at ${discovered.root}")
       }
     }
   }
   changeWorkspaceMutex.withLock {
-    for (attempt in 1..MODEL_UPDATE_ATTEMPTS) {
-      val lastAttempt = attempt == MODEL_UPDATE_ATTEMPTS
-      val outcome = tryRebuildProjectModel(project, files, lastAttempt)
-      if (outcome != BuildOutcome.NOT_APPLIED) {
-        saveProjectSettings(project)
-        if (outcome == BuildOutcome.SUFFIX_TO_DROP) {
-          // The platform has renamed the .iml files of this build by now, so the freed names are safe to take.
-          logger.debug { "A module keeps a suffix that the next build drops. One more build settles the names." }
-          tryRebuildProjectModel(project, files, lastAttempt = true)
-          saveProjectSettings(project)
-        }
-        return@withLock
-      }
-      // The last attempt writes the model whatever the module set holds, so it never asks for a repeat.
-      // A repeat here would leave the loop with no model, no saved settings and no report of either.
-      check(!lastAttempt) { "The last attempt of the model build has to write the model" }
-      logger.debug { "The module set changed during the build. Attempt $attempt of $MODEL_UPDATE_ATTEMPTS." }
+    val outcome = writeProjectModel(project, projects)
+    saveProjectSettings(project)
+    if (outcome == BuildOutcome.SUFFIX_TO_DROP) {
+      // The platform has renamed the .iml files of this build by now, so the freed names are safe to take.
+      logger.debug { "A module keeps a suffix that the next build drops. One more build settles the names." }
+      writeProjectModel(project, projects)
+      saveProjectSettings(project)
     }
   }
 }
@@ -137,11 +119,8 @@ private suspend fun saveProjectSettings(project: Project) {
   logger.debug { "Saved the project settings in $saved" }
 }
 
-/** What one build of [tryRebuildProjectModel] did. */
+/** What one build of [writeProjectModel] did. */
 private enum class BuildOutcome {
-  /** The platform changed the module set in the meantime, and the build wrote nothing. */
-  NOT_APPLIED,
-
   /** The build wrote the model, and its names are final. */
   APPLIED,
 
@@ -163,7 +142,6 @@ internal suspend fun cleanupPyProjectBasedModulesImpl(project: Project) {
   changeWorkspaceMutex.withLock {
     // Probe .exists() on IO before the non-suspend `workspaceModel.update` callback (PY-93016).
     val existingUrls = probeExistingUrlsForPyProjectModules(project)
-    val toolsBefore = toolsByModule(project)
 
     project.workspaceModel.update(PyProjectTomlBundle.message("action.PyProjectTomlSyncAction.description")) { projectStorage ->
       if (!modelOwnsModules()) {
@@ -227,8 +205,6 @@ internal suspend fun cleanupPyProjectBasedModulesImpl(project: Project) {
       for (module in toDelete) projectStorage.removeEntity(module)
     }
     saveSettings(project)
-    // Trigger SDK auto-configuration on survivors (uv pins interpreter on sub-module).
-    notifyModelRebuilt(project, modulesWithOtherTools(project, toolsBefore))
   }
 }
 
@@ -304,57 +280,24 @@ internal suspend fun PyProject.getPythonDependenciesImpl(): Set<PyProject> {
 }
 
 /**
- * Builds the model once, and returns false when the platform changed the module set in the meantime.
+ * Builds the model once, in one `WorkspaceModel.update`.
  *
- * The mutex serializes one pyproject build against another, and against nothing else. The platform loads the
- * JPS files on its own, so a new `.iml` can add a module while this method runs. The name dedup reads the
- * module names, hence a stale read can produce a name that the new module already holds.
- *
- * [generatePyProjectTomlEntries] suspends, and the block of `WorkspaceModel.update` does not, so the read and
- * the write cannot share one lock. The method compares the names again inside the update instead, and it asks
- * the caller for one more attempt when they differ.
- *
- * On [lastAttempt] the model is written with the names of that attempt, so the method never returns
- * [BuildOutcome.NOT_APPLIED]. A model that lags one JPS change is better than no model at all, and the next VFS event
- * starts a new build.
- *
- * A contract of Kotlin cannot hold that rule. `implies` reads the return of a method and states a fact about
- * an argument, and this rule reads an argument and states a fact about the return. The caller therefore
- * checks the rule.
+ * The platform loads the JPS files on its own, so a new `.iml` can add a module at any time. [assignNames] therefore
+ * reads the module names from the storage that the update writes. No other write can come between the read and the write.
  */
-private suspend fun tryRebuildProjectModel(project: Project, files: FSWalkInfoWithToml, lastAttempt: Boolean): BuildOutcome {
-  val currentSnapshot = project.workspaceModel.currentSnapshot
-
-  // All module names (Python and non-Python) — module names must be unique across the project.
-  // A stale registration does not reserve its name. `applyProjectModel` removes it (PY-91133).
-  val allModuleNames: Set<String> = currentSnapshot.entities<ModuleEntity>()
-    .filterNot { it.isStaleRegistration() }
-    .map { it.name }.toSet()
-
-  // Existing module names keyed by their content root directory. In PyCharm each module is a Python module, and in another
-  // IDE the model keeps the module at the directory of an entry, see applyKeepingModules.
-  val existingPythonNames: Map<Path, String> =
-    currentSnapshot.entities<ModuleEntity>().mapNotNull { module ->
-      val moduleRootPath = module.contentRoots.singleOrNull()?.url?.toPath()
-      moduleRootPath?.let { it to module.name }
-    }.toMap()
-
-  val (entries, entriesTime) = measureTimedValue {
-    generatePyProjectTomlEntries(files, existingPythonNames, allModuleNames)
-  }
-
+private suspend fun writeProjectModel(project: Project, projects: List<DiscoveredPyProject>): BuildOutcome {
   var outcome = BuildOutcome.APPLIED
+  var entryCount = 0
+  var namesTime = Duration.ZERO
   var applyTime = Duration.ZERO
   var clashTime = Duration.ZERO
   val updateTime = measureTime {
     project.workspaceModel.update(PyProjectTomlBundle.message("action.PyProjectTomlSyncAction.description")) { projectStorage ->
-      val namesNow = projectStorage.entities<ModuleEntity>()
-        .filterNot { it.isStaleRegistration() }
-        .map { it.name }.toSet()
-      if (namesNow != allModuleNames && !lastAttempt) {
-        outcome = BuildOutcome.NOT_APPLIED
-        return@update
+      val (entries, assignTime) = measureTimedValue {
+        assignNames(projects, existingModuleNamesByRoot(projectStorage), reservedModuleNames(projectStorage))
       }
+      entryCount = entries.size
+      namesTime = assignTime
       preserveRootModule(project, projectStorage) {
         applyTime = measureTime { applyProjectModel(entries, project, projectStorage) }
         clashTime = measureTime { ensureNoSrcIntersectsWithOtherRoots(projectStorage) }
@@ -366,11 +309,26 @@ private suspend fun tryRebuildProjectModel(project: Project, files: FSWalkInfoWi
   }
   // The split answers "where does the apply spend its time?" (PY-91841).
   logger.debug {
-    "Model apply: ${entries.size} entries in $entriesTime, " +
-    "workspace update $updateTime (entities $applyTime, clash check $clashTime)"
+    "Model apply: $entryCount entries, workspace update $updateTime (names $namesTime, entities $applyTime, clash check $clashTime)"
   }
   return outcome
 }
+
+/**
+ * All module names, of Python and other modules, because a module name must be unique in the project. A stale registration
+ * reserves no name: `applyProjectModel` removes it (PY-91133).
+ */
+private fun reservedModuleNames(storage: EntityStorage): Set<String> =
+  storage.entities<ModuleEntity>().filterNot { it.isStaleRegistration() }.mapTo(HashSet()) { it.name }
+
+/**
+ * The module names by their only content root. In PyCharm each module is a Python module. In another IDE the model keeps
+ * the module at the directory of an entry, see `applyKeepingModules`.
+ */
+private fun existingModuleNamesByRoot(storage: EntityStorage): Map<Path, String> =
+  storage.entities<ModuleEntity>().mapNotNull { module ->
+    module.contentRoots.singleOrNull()?.url?.toPath()?.let { it to module.name }
+  }.toMap()
 
 /**
  * Whether the next build renames the module of one of [entries], see [assignNames]: the entry has a suffix, and its
@@ -378,9 +336,9 @@ private suspend fun tryRebuildProjectModel(project: Project, files: FSWalkInfoWi
  * them, see [modelOwnsModules].
  */
 private fun hasSuffixToDrop(entries: Set<PyProjectTomlBasedEntryImpl>, moduleNames: Set<String>): Boolean {
-  val naturalNameCounts = entries.groupingBy { it.pyProjectToml.project.name }.eachCount()
+  val naturalNameCounts = entries.groupingBy { it.naturalName }.eachCount()
   return entries.any { entry ->
-    val naturalName = entry.pyProjectToml.project.name
+    val naturalName = entry.naturalName
     entry.name.name != naturalName && naturalName !in moduleNames && naturalNameCounts[naturalName] == 1
   }
 }
@@ -402,9 +360,6 @@ internal fun <T : Any> findInnermost(path: Path, byPath: Map<Path, T>): T? {
   return null
 }
 
-
-/** How often a build may repeat when the platform changes the module set at the same time. */
-private const val MODEL_UPDATE_ATTEMPTS = 3
 
 /**
  * Apply the desired project model described by [entries] directly to [projectStorage].
@@ -680,18 +635,8 @@ private fun addNewModule(
   }
 }
 
-internal fun buildParticipatedToolsMap(entry: PyProjectTomlBasedEntryImpl): Map<ToolId, ModuleId?> {
-  val participatedTools: MutableMap<ToolId, ModuleId?> = entry.relationsWithTools.associate { Pair(it.toolId, null) }.toMutableMap()
-  for (relation in entry.relationsWithTools) {
-    when (relation) {
-      is PyProjectTomlToolRelation.SimpleRelation -> Unit
-      is PyProjectTomlToolRelation.WorkspaceMember -> {
-        participatedTools[relation.toolId] = ModuleId(relation.workspace.name)
-      }
-    }
-  }
-  return participatedTools
-}
+internal fun buildParticipatedToolsMap(entry: PyProjectTomlBasedEntryImpl): Map<FusId, ModuleId?> =
+  entry.workspaceRoots.mapValues { (_, workspaceRoot) -> workspaceRoot?.let { ModuleId(it.name) } }
 
 
 private fun logIfNeeded(projectStorage: MutableEntityStorage, title: String) {
@@ -895,162 +840,63 @@ private class ContentRootIndex(contentRoots: List<ContentRootEntity>) {
   fun deepestContaining(path: Path): ContentRootEntity? = findInnermost(path, byPath)
 }
 
-private suspend fun generatePyProjectTomlEntries(
-  fsInfo: FSWalkInfoWithToml,
-  existingPythonNames: Map<Path, String>,
-  allModuleNames: Set<String>,
-): Set<PyProjectTomlBasedEntryImpl> = withContext(Dispatchers.Default) {
-  val pyProjectManagers = PyProjectManager.EP.extensionList
-  val rawEntries = parseRawEntries(fsInfo, pyProjectManagers)
-  val entries = assignNames(rawEntries, existingPythonNames, allModuleNames)
-  resolveDependencies(entries, pyProjectManagers)
-  return@withContext entries.toSet()
-}
-
-private data class RawEntry(
-  val tomlFile: Path,
-  val root: Directory,
-  val naturalName: String,
-  val participatedTools: MutableSet<ToolId>,
-  val toml: PyProjectToml,
-  val sourceRoots: Set<Directory>,
-  val relationsWithTools: MutableSet<PyProjectTomlToolRelation>,
-)
-
-/** Parse pyproject.toml files into raw entries with natural names (no dedup). */
-private suspend fun parseRawEntries(fsInfo: FSWalkInfoWithToml, pyProjectManagers: List<PyProjectManager>): List<RawEntry> {
-  val rawEntries = ArrayList<RawEntry>()
-  for ((tomlFile, toml) in fsInfo.tomlFiles.entries.sortedBy { it.key }) {
-    val participatedManagers = mutableSetOf<ToolId>()
-    val root = tomlFile.parent
-    val sourceRootsAndTools = pyProjectManagers.flatMap { tool -> tool.getSrcRoots(toml.toml, root).map { Pair(tool, it) } }.toSet()
-    // `resolveSrcRoots` normalizes the path, the same way it does for a directory a build backend declares.
-    // `toVirtualFileUrl` only makes a path absolute, so a path that is not normal gives a second url for one directory.
-    val sourceRoots = sourceRootsAndTools.map { it.second }.toSet() + resolveSrcRoots(root, listOf("src"))
-    participatedManagers.addAll(sourceRootsAndTools.map { it.first.id })
-    if (participatedManagers.isEmpty()) {
-      for (tool in pyProjectManagers) {
-        if (toml.toml.contains("tool.${tool.id.id}")) {
-          participatedManagers.add(tool.id)
-        }
-      }
-    }
-    if (participatedManagers.isEmpty()) {
-      // PY-91089: safeGet instead of getString, which throws when `build-system.build-backend` is not a string.
-      toml.toml.safeGet<String>("build-system.build-backend", unquotedDottedKey = true).successOrNull?.let { buildBackend ->
-        pyProjectManagers.firstOrNull { it.id.id in buildBackend }?.let { buildTool ->
-          participatedManagers.add(buildTool.id)
-        }
-      }
-    }
-
-    val relationsWithTools: MutableSet<PyProjectTomlToolRelation> = participatedManagers.mapTo(mutableSetOf()) {
-      PyProjectTomlToolRelation.SimpleRelation(it)
-    }
-    rawEntries.add(RawEntry(tomlFile, root, toml.project.name, participatedManagers, toml, sourceRoots, relationsWithTools))
-  }
-  return rawEntries
-}
-
 /**
- * Assign final module names to raw entries.
+ * Give each of [projects] its module name, and map its dependencies and workspace roots from the keys to the module names.
+ * The entry merges the dependencies and the source roots of all tools, because the entity holds one list of each.
  *
  * All current module names (Python + non-Python, including orphans) are reserved to prevent
  * renames from targeting names that currently exist — this avoids the VFS cascade where
  * bridge renames .iml → FileReferenceInWorkspaceEntityUpdater → SymbolicIdAlreadyExistsException.
  *
- * - Entries whose existing module name matches (clean name or @N variant with contested base) → keep it.
- * - Entries with a unique natural name not in reserved set → use it (enables renames to fresh names).
+ * - Projects whose existing module name matches (clean name or @N variant with contested base) → keep it.
+ * - Projects with a unique natural name not in reserved set → use it (enables renames to fresh names).
  * - Everything else (duplicates, clashes) → generate @N suffix.
  */
-private fun assignNames(
-  rawEntries: List<RawEntry>,
+@VisibleForTesting
+internal fun assignNames(
+  projects: List<DiscoveredPyProject>,
   existingPythonNames: Map<Path, String>,
   allModuleNames: Set<String>,
-): List<PyProjectTomlBasedEntryImpl> {
+): Set<PyProjectTomlBasedEntryImpl> {
   val usedNames = allModuleNames.toMutableSet()
 
-  val naturalNameCounts = rawEntries.groupingBy { it.naturalName }.eachCount()
+  val naturalNameCounts = projects.groupingBy { it.naturalName }.eachCount()
 
-  val entries = ArrayList<PyProjectTomlBasedEntryImpl>()
+  // The module name of each project key, in the order of the entries.
+  val names = LinkedHashMap<ProjectName, ProjectName>()
 
   // First pass: preserve existing names for modules whose name already matches their natural name.
   // For @N suffixed names, only preserve if the clean name is still contested (duplicated or taken).
-  val needsAssignment = ArrayList<RawEntry>()
-  for (rawEntry in rawEntries) {
-    val existingName = existingPythonNames[rawEntry.root]
-    val isCleanMatch = existingName == rawEntry.naturalName
-    val isSuffixMatch = existingName != null && existingName.startsWith("${rawEntry.naturalName}@")
-    val cleanNameContested = (naturalNameCounts[rawEntry.naturalName] ?: 0) > 1 || rawEntry.naturalName in usedNames
-    if (isCleanMatch || (isSuffixMatch && cleanNameContested)) {
-      entries.add(PyProjectTomlBasedEntryImpl(
-        rawEntry.tomlFile, rawEntry.relationsWithTools, rawEntry.toml,
-        ProjectName(existingName), rawEntry.root, mutableSetOf(), rawEntry.sourceRoots,
-      ))
+  val needsAssignment = ArrayList<DiscoveredPyProject>()
+  for (discovered in projects) {
+    val existingName = existingPythonNames[discovered.root]
+    val isCleanMatch = existingName == discovered.naturalName
+    val isSuffixMatch = existingName != null && existingName.startsWith("${discovered.naturalName}@")
+    val cleanNameContested = (naturalNameCounts[discovered.naturalName] ?: 0) > 1 || discovered.naturalName in usedNames
+    if (existingName != null && (isCleanMatch || (isSuffixMatch && cleanNameContested))) {
+      names[discovered.key] = ProjectName(existingName)
     }
     else {
-      needsAssignment.add(rawEntry)
+      needsAssignment.add(discovered)
     }
   }
 
-  // Second pass: assign names for remaining entries (new modules, or renamed modules).
-  for (rawEntry in needsAssignment) {
-    val finalName = nextUnusedModuleName(rawEntry.naturalName, usedNames)
+  // Second pass: assign names for remaining projects (new modules, or renamed modules).
+  for (discovered in needsAssignment) {
+    val finalName = nextUnusedName(discovered.naturalName, usedNames)
     usedNames.add(finalName)
-    entries += PyProjectTomlBasedEntryImpl(
-      tomlFile = rawEntry.tomlFile,
-      relationsWithTools = rawEntry.relationsWithTools,
-      pyProjectToml = rawEntry.toml,
-      name = ProjectName(finalName),
-      root = rawEntry.root,
-      dependencies = mutableSetOf(),
-      sourceRoots = rawEntry.sourceRoots,
+    names[discovered.key] = ProjectName(finalName)
+  }
+
+  val projectsByKey = projects.associateBy { it.key }
+  return names.entries.mapTo(LinkedHashSet()) { (key, name) ->
+    val discovered = projectsByKey.getValue(key)
+    PyProjectTomlBasedEntryImpl(
+      discovered = discovered,
+      name = name,
+      dependencies = discovered.allDependencies().mapTo(LinkedHashSet()) { names.getValue(it) },
+      workspaceRoots = discovered.tools.associate { it.tool.fusId to it.workspaceRoot?.let { root -> names.getValue(root) } },
     )
-  }
-
-  return entries
-}
-
-/**
- * [naturalName] if no module is named so, or the first free `naturalName@N` variant otherwise.
- *
- * `@N` is the suffix convention for module names: [matchEntriesToModules] relies on it to get the base name back.
- */
-private fun nextUnusedModuleName(naturalName: String, usedNames: Set<String>): String =
-  if (naturalName !in usedNames) {
-    naturalName
-  }
-  else {
-    generateSequence(1) { it + 1 }.map { "$naturalName@$it" }.first { it !in usedNames }
-  }
-
-/** Resolve inter-module dependencies and workspace membership from tools. */
-private suspend fun resolveDependencies(entries: List<PyProjectTomlBasedEntryImpl>, pyProjectManagers: List<PyProjectManager>) {
-  val entriesByName = entries.associateBy { it.name }
-  val namesByDir = entries.associate { Pair(it.root, it.name) }
-  val allNames = entriesByName.keys
-  var dependencies = getDependenciesFromToml(entriesByName, namesByDir, pyProjectManagers.flatMap { it.getTomlDependencySpecifications() })
-  for (pyProjectManager in pyProjectManagers) {
-    val toolSpecificInfo = pyProjectManager.getProjectStructure(entriesByName, namesByDir)
-    if (toolSpecificInfo != null) {
-      dependencies += toolSpecificInfo.dependencies
-      for (entityName in toolSpecificInfo.dependencies.map.keys) {
-        val entity = entriesByName[entityName] ?: error("returned broken name $entityName")
-        entity.relationsWithTools.add(PyProjectTomlToolRelation.SimpleRelation(pyProjectManager.id))
-      }
-    }
-    val workspaceMembers = toolSpecificInfo?.membersToWorkspace ?: emptyMap()
-
-    for ((member, workspace) in workspaceMembers) {
-      entriesByName[member]!!.relationsWithTools.add(PyProjectTomlToolRelation.WorkspaceMember(pyProjectManager.id, workspace))
-      entriesByName[workspace]!!.relationsWithTools.add(PyProjectTomlToolRelation.SimpleRelation(pyProjectManager.id))
-    }
-  }
-  for ((name, deps) in dependencies.map) {
-    val orphanNames = deps - allNames
-    assert(orphanNames.isEmpty()) { "wrong project names ${orphanNames.joinToString(", ")}" }
-    val entity = entriesByName[name] ?: error("returned broken name $name")
-    entity.dependencies.addAll(deps)
   }
 }
 
@@ -1058,35 +904,23 @@ private suspend fun resolveDependencies(entries: List<PyProjectTomlBasedEntryImp
 // Any other type isn't blue
 private val JAVA_SOURCE_ROOT_TYPE: SourceRootTypeId = SourceRootTypeId("java-source")
 
-internal class PyProjectTomlBasedEntryImpl(
-  val tomlFile: Path,
-  val relationsWithTools: MutableSet<PyProjectTomlToolRelation>,
-  override val pyProjectToml: PyProjectToml,
-  val name: ProjectName,
-  override val root: Directory,
-  val dependencies: MutableSet<ProjectName>,
-  val sourceRoots: Set<Directory>,
-) : PyProjectTomlProject {
-  override fun equals(other: Any?): Boolean = other is PyProjectTomlBasedEntryImpl && tomlFile == other.tomlFile
-  override fun hashCode(): Int = tomlFile.hashCode()
-}
-
-
 /**
- * What does [toolId] have to do with a certain project?
+ * A [DiscoveredPyProject] with its module name. [dependencies] and [workspaceRoots] hold module names, not project keys.
+ * [workspaceRoots] holds each tool of the project, in the order of the tools, with the workspace root of that tool or null.
  */
-internal sealed interface PyProjectTomlToolRelation {
-  val toolId: ToolId
+internal class PyProjectTomlBasedEntryImpl(
+  private val discovered: DiscoveredPyProject,
+  val name: ProjectName,
+  val dependencies: Set<ProjectName>,
+  val workspaceRoots: Map<FusId, ProjectName?>,
+) {
+  val root: Directory get() = discovered.root
+  val tomlFile: Path get() = discovered.root.resolve(PY_PROJECT_TOML)
+  val naturalName: String get() = discovered.naturalName
+  val sourceRoots: Set<Directory> get() = discovered.allSourceRoots()
 
-  /**
-   * There is something tool-specific in `pyproject.toml`
-   */
-  data class SimpleRelation(override val toolId: ToolId) : PyProjectTomlToolRelation
-
-  /**
-   * This module is a part of workspace, and the root is [workspace]
-   */
-  data class WorkspaceMember(override val toolId: ToolId, val workspace: WorkspaceName) : PyProjectTomlToolRelation
+  override fun equals(other: Any?): Boolean = other is PyProjectTomlBasedEntryImpl && root == other.root
+  override fun hashCode(): Int = root.hashCode()
 }
 
 
@@ -1148,7 +982,7 @@ private fun preserveRootModule(
     val virtualFileUrlManager = project.workspaceModel.getVirtualFileUrlManager()
     val rootUrl = root.toVirtualFileUrl(virtualFileUrlManager)
     val entitySource = createEntitySourceImpl(project, null)
-    val moduleName = nextUnusedModuleName(
+    val moduleName = nextUnusedName(
       naturalName = root.fileName?.toString() ?: project.name,
       usedNames = namesBeforeChanges + storage.entities<ModuleEntity>().map { it.name },
     )

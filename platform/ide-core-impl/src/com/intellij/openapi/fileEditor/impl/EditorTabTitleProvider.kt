@@ -40,11 +40,10 @@ interface EditorTabTitleProvider : DumbAware {
   }
 
   /**
-   * Provides a custom tooltip for the editor tab instead of the filename / path.
+   * Provides custom tooltip content for an editor tab instead of the filename or path.
    *
-   * Tooltip is allowed to contain HTML markup. Construct the description using [HtmlChunk].
-   * If your tooltip doesn't suppose to contain HTML markup,
-   * prefer using [HtmlChunk.text] to avoid accidental HTML injections.
+   * Return tooltip content without the outer `<html>` element. The platform adds that element.
+   * Use [HtmlChunk] for markup. Use [HtmlChunk.text] for plain text.
    */
   fun getEditorTabTooltipHtml(project: Project, virtualFile: VirtualFile): HtmlChunk? {
     @Suppress("DEPRECATION")
@@ -52,6 +51,17 @@ interface EditorTabTitleProvider : DumbAware {
     // Use `raw` because returned text from `getEditorTabTooltipText` can contain HTML tags.
     return HtmlChunk.raw(text)
   }
+
+  /** Returns `true` when this provider's tooltip already names its project. */
+  @Internal
+  fun hasProjectNameInEditorTabTooltip(project: Project, virtualFile: VirtualFile): Boolean = false
+
+  /**
+   * Returns `true` when the tooltip of the tab of [virtualFile] shows below the tab. The default place is the mouse pointer.
+   * One provider that returns `true` is sufficient, also when another provider gives the content of the tooltip.
+   */
+  @Internal
+  fun isEditorTabTooltipBelowTab(project: Project, virtualFile: VirtualFile): Boolean = false
 
   @Deprecated("Use getEditorTabTooltipHtml instead to avoid accidental HTML injections")
   fun getEditorTabTooltipText(project: Project, virtualFile: VirtualFile): @NlsContexts.Tooltip String? = null

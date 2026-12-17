@@ -1,0 +1,99 @@
+// Copyright 2000-2023 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
+package org.jetbrains.plugins.gitlab
+
+import com.intellij.collaboration.auth.ui.AccountsPanelFactory
+import com.intellij.collaboration.auth.ui.AccountsPanelFactory.Companion.addWarningForEnabledCredentialHelper
+import com.intellij.collaboration.auth.ui.AccountsPanelFactory.Companion.addWarningForMemoryOnlyPasswordSafeAndGet
+import com.intellij.openapi.application.EDT
+import com.intellij.openapi.application.ModalityState
+import com.intellij.openapi.application.asContextElement
+import com.intellij.openapi.components.service
+import com.intellij.openapi.options.BoundConfigurable
+import com.intellij.openapi.options.NoAutomaticReset
+import com.intellij.openapi.project.Project
+import com.intellij.openapi.ui.DialogPanel
+import com.intellij.ui.dsl.builder.Align
+import com.intellij.ui.dsl.builder.AlignX
+import com.intellij.ui.dsl.builder.bindSelected
+import com.intellij.ui.dsl.builder.panel
+import kotlinx.coroutines.Dispatchers
+import org.jetbrains.plugins.gitlab.api.GitLabApiManager
+import org.jetbrains.plugins.gitlab.authentication.GitLabOAuthSettings
+import org.jetbrains.plugins.gitlab.authentication.accounts.GitLabAccountManager
+import org.jetbrains.plugins.gitlab.authentication.accounts.GitLabProjectDefaultAccountHolder
+import org.jetbrains.plugins.gitlab.authentication.ui.GitLabAccountsDetailsProvider
+import org.jetbrains.plugins.gitlab.authentication.ui.GitLabAccountsListModel
+import org.jetbrains.plugins.gitlab.authentication.ui.GitLabAccountsPanelActionsController
+import org.jetbrains.plugins.gitlab.authentication.ui.GitLabCustomServersPanelFactory
+import org.jetbrains.plugins.gitlab.authentication.ui.GitLabCustomServersViewModel
+import org.jetbrains.plugins.gitlab.ui.util.GitLabPluginProjectScopeProvider
+import org.jetbrains.plugins.gitlab.util.GitLabBundle.message
+import org.jetbrains.plugins.gitlab.util.GitLabStatistics
+import org.jetbrains.plugins.gitlab.util.GitLabUtil
+
+internal class GitLabSettingsConfigurable(private val project: Project) :
+  BoundConfigurable(GitLabUtil.SERVICE_DISPLAY_NAME, "settings.gitlab"), NoAutomaticReset {
+  private lateinit var panel: DialogPanel
+
+  override fun createPanel(): DialogPanel {
+    val scopeProvider = project.service<GitLabPluginProjectScopeProvider>()
+    val accountManager = service<GitLabAccountManager>()
+    val defaultAccountHolder = project.service<GitLabProjectDefaultAccountHolder>()
+
+    val scope = scopeProvider.createDisposedScope(javaClass.name, disposable!!,
+                                                  Dispatchers.EDT + ModalityState.any().asContextElement())
+    val accountsModel = GitLabAccountsListModel()
+    val apiManager = service<GitLabApiManager>()
+    val detailsProvider = GitLabAccountsDetailsProvider(scope, apiManager, accountManager, accountsModel)
+    val actionsController = GitLabAccountsPanelActionsController(project, accountsModel)
+    val accountsPanelFactory = AccountsPanelFactory(scope, accountManager, defaultAccountHolder, accountsModel)
+
+    val glSettings = GitLabSettings.getInstance()
+    val oauthSettings = GitLabOAuthSettings.getInstance(project)
+    val customServersVm = GitLabCustomServersViewModel(oauthSettings.customServers)
+
+    panel = panel {
+      row {
+        accountsPanelFactory.accountsPanelCell(this, detailsProvider, actionsController)
+          .align(Align.FILL)
+      }.resizableRow()
+
+      row {
+        checkBox(message("settings.automatically.mark.as.viewed"))
+          .bindSelected({ glSettings.isAutomaticallyMarkAsViewed }, { glSettings.isAutomaticallyMarkAsViewed = it })
+      }
+
+      row {
+        checkBox(message("settings.cloneUsingSsh"))
+          .bindSelected({ glSettings.isCloneGitUsingSsh }, { glSettings.isCloneGitUsingSsh = it })
+      }
+
+      collapsibleGroup(message("settings.oauth.custom.server.label")) {
+        row {
+          cell(GitLabCustomServersPanelFactory.create(project, scope, customServersVm))
+            .align(Align.FILL)
+            .onIsModified { customServersVm.servers.value != oauthSettings.customServers }
+            .onApply {
+              oauthSettings.customServers = customServersVm.servers.value
+              GitLabStatistics.logOAuthConfigChanged(project)
+            }
+            .onReset { customServersVm.reset(oauthSettings.customServers) }
+        }.resizableRow()
+      }
+      addWarningForMemoryOnlyPasswordSafeAndGet(
+        scope,
+        service<GitLabAccountManager>().canPersistCredentials,
+        ::panel
+      ).align(AlignX.LEFT)
+
+      addWarningForEnabledCredentialHelper(GitLabGitSettings.getInstance().isUseCredentialHelper, ::panel)
+        .align(AlignX.LEFT)
+    }
+    return panel
+  }
+
+  override fun apply() {
+    if (panel.validateAll().any { !it.warning }) return
+    panel.apply()
+  }
+}
