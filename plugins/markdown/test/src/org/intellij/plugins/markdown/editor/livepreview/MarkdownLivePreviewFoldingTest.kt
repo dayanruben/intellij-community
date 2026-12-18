@@ -1685,7 +1685,7 @@ class MarkdownLivePreviewFoldingTest {
     PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
     MarkdownLivePreviewReconciler.getExisting(myFixture.editor)!!.reconcileNow()
     assertEquals(1, tablePictures().size)
-    assertEquals(myFixture.editor.contentComponent.insets.left, myFixture.editor.offsetToXY(table.length + 1).x)
+    assertEquals(0, myFixture.editor.offsetToXY(table.length + 1).x)
   }
 
   @Test
@@ -1937,12 +1937,8 @@ class MarkdownLivePreviewFoldingTest {
     assertEquals(1, tablePictures().size)
   }
 
-  /** Gives the text a width of [columns] columns. The content insets are not a part of this width. */
   private fun showTablePictures(columns: Int = 80) {
-    val editor = myFixture.editor
-    val insets = editor.contentComponent.insets
-    val width = columns * EditorUtil.getSpaceWidth(Font.PLAIN, editor) + insets.left + insets.right
-    EditorTestUtil.setEditorVisibleSizeInPixels(editor, width, 12 * editor.lineHeight)
+    EditorTestUtil.setEditorVisibleSize(myFixture.editor, columns, 12)
     MarkdownLivePreviewReconciler.getExisting(myFixture.editor)!!.reconcileNow()
     PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
   }
@@ -2302,6 +2298,26 @@ class MarkdownLivePreviewFoldingTest {
     moveCaretTo(content.indexOf("alt"))
     assertThat(concealed()).describedAs("The caret on the element reveals it").isEmpty()
     assertSame(inlay, imageInlays().single())
+  }
+
+  @Test
+  fun testTwoLineHtmlImageParagraphConcealsOverTheParagraphFold(): Unit = timeoutRunBlocking(context = Dispatchers.EDT) {
+    addPng(120, 60)
+    val imageSource = "<img src=\"image.png\" alt=\"alt\"\nheight=\"30\" />"
+    val content = "$imageSource\n\ntail"
+    configureProjectFile(content)
+    val editor = myFixture.editor
+    waitForImageInlay()
+
+    moveCaretTo(0)
+    EditorTestUtil.buildInitialFoldingsInBackground(editor, null)
+    val paragraphFold = editor.foldingModel.getFoldRegion(0, imageSource.length)!!
+    assertTrue(paragraphFold.isExpanded, "The code folding builder adds an expanded fold of the paragraph")
+
+    moveCaretTo(content.length)
+    assertEquals(listOf(imageSource.dropLast(1) to "alt", ">" to ""), concealedWithPlaceholders(), "No image fold has the paragraph range")
+    assertTrue(paragraphFold.isValid && paragraphFold.isExpanded)
+    myFixture.checkResult(content)
   }
 
   @Test

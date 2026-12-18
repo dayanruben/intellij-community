@@ -4,6 +4,7 @@ package com.intellij.diagnostic
 
 import com.intellij.diagnostic.PerformanceWatcherImpl.PerformanceWatcherSamplingTask
 import com.intellij.featureStatistics.fusCollectors.LifecycleUsageTriggerCollector
+import com.intellij.ide.IdeEventQueue
 import com.intellij.ide.plugins.PluginManagerCore
 import com.intellij.internal.DebugAttachDetector
 import com.intellij.internal.statistic.utils.PluginInfo
@@ -64,6 +65,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -81,6 +83,7 @@ import java.nio.file.Path
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.CoroutineContext
 import kotlin.io.path.fileSize
@@ -91,6 +94,7 @@ import kotlin.io.path.useDirectoryEntries
 import kotlin.math.min
 import kotlin.time.ComparableTimeMark
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.DurationUnit
 import kotlin.time.toDuration
 
@@ -102,9 +106,13 @@ private const val THREAD_DUMPS_PREFIX = "threadDumps-"
 private const val DURATION_FILE_NAME = ".duration"
 private const val PID_FILE_NAME = ".pid"
 private const val MAXIMUM_REQUESTED_CHECKS = 3600
+private val DUMP_PROCESSING_TIMEOUT = 2.minutes
 private val ideStartTime = ZonedDateTime.now()
 
 private val EP_NAME = ExtensionPointName<FreezeListener>("com.intellij.diagnostic.freezeListener")
+
+private val coroutineDumpGate = CoroutineDumpGate()
+private const val SKIPPED_COROUTINE_DUMP_NOTE = "\nCoroutine dump skipped: another freeze thread dump is building one\n"
 
 internal class PerformanceWatcherImpl(providedScope: CoroutineScope) : PerformanceWatcher() {
   private val logDir = PathManager.getLogDir()
@@ -121,6 +129,7 @@ internal class PerformanceWatcherImpl(providedScope: CoroutineScope) : Performan
   @Volatile
   private var lastSampling = System.nanoTime()
   private var currentEdtEventChecker: FreezeCheckerTask? = null
+  private val freezeIds = AtomicLong()
   private val jitWatcher = JitWatcher()
   private val edtUnresponsiveIntervalLazy: RegistryValue by lazy {
     RegistryManager.getInstance().get("performance.watcher.unresponsive.interval.ms")
@@ -214,12 +223,21 @@ internal class PerformanceWatcherImpl(providedScope: CoroutineScope) : Performan
     }
   }
 
+  @Volatile
+  private var processStallWatcher: ProcessStallWatcher? = null
+
+  /** The process stalls reported between [from] and [to]; none when the process stall watcher does not run. */
+  internal fun processStallsBetween(from: ComparableTimeMark, to: ComparableTimeMark): List<ProcessStall> {
+    return processStallWatcher?.stallsBetween(from, to) ?: emptyList()
+  }
+
   private fun startProcessStallWatcher() {
     val watcher = ProcessStallWatcher(
       sliceMs = Registry.intValue("performance.watcher.stall.slice.ms", 250).toLong().coerceAtLeast(10),
       slicesPerTick = Registry.intValue("performance.watcher.stall.slices.per.tick", 4).coerceAtLeast(1),
       reportThresholdMs = Registry.intValue("performance.watcher.stall.report.threshold.ms", 1000).toLong().coerceAtLeast(1),
     )
+    processStallWatcher = watcher
     @OptIn(DelicateCoroutinesApi::class)
     coroutineScope.launchWithSafeContext(CoroutineName("Process stall watcher") + blockingDispatcher) {
       watcher.run()
@@ -492,6 +510,7 @@ internal class PerformanceWatcherImpl(providedScope: CoroutineScope) : Performan
   }
 
   private inner class FreezeCheckerTask(private val taskStart: Long) {
+    private val startedAt = SystemClock.now()
     private val state = AtomicReference<CheckerState>(CheckerState.CHECKING)
 
     fun stop() {
@@ -518,7 +537,14 @@ internal class PerformanceWatcherImpl(providedScope: CoroutineScope) : Performan
     suspend fun stopDumpingAsync() {
       val oldState = state.getAndSet(CheckerState.FINISHED)
       if (oldState is CheckerState.FREEZE_LOGGING) {
-        oldState.dumpDask.stopAndWait()
+        val task = oldState.dumpDask
+        task.stopAndWait()
+        task.waitDumpProcessing()
+        // the freeze gets no report; without the marker, the next start does not report it as an unfinished freeze
+        cleanup(logDir.resolve(task.freezeFolder))
+        EP_NAME.forEachExtensionSafeAsync {
+          it.uiFreezeAbandoned(task.freeze)
+        }
       }
     }
 
@@ -527,13 +553,14 @@ internal class PerformanceWatcherImpl(providedScope: CoroutineScope) : Performan
       val freezeFolder = "${THREAD_DUMPS_PREFIX}freeze-${formatTime(ZonedDateTime.now())}-${buildName()}"
       val reportDir = logDir.resolve(freezeFolder)
       Files.createDirectories(reportDir)
+      val freeze = FreezeSession(freezeIds.incrementAndGet(), reportDir, startedAt)
 
       try {
         EP_NAME.forEachExtensionSafeAsync {
-          it.uiFreezeStarted(reportDir, coroutineScope)
+          it.uiFreezeStarted(freeze, coroutineScope)
         }
 
-        val dumpTask = PerformanceWatcherSamplingTask(freezeFolder, taskStart)
+        val dumpTask = PerformanceWatcherSamplingTask(freeze, freezeFolder, taskStart)
         publisher?.uiFreezeStarted(reportDir)
 
         return dumpTask
@@ -555,24 +582,29 @@ internal class PerformanceWatcherImpl(providedScope: CoroutineScope) : Performan
         val freezeDir = logDir.resolve(freezeFolder)
 
         EP_NAME.forEachExtensionSafeAsync {
-          it.uiFreezeFinished(durationMs, freezeDir)
+          it.uiFreezeFinished(task.freeze, durationMs)
         }
         publisher?.uiFreezeFinished(durationMs, freezeDir)
 
         val reportDir = postProcessReportFolder(durationMs, task, logDir.resolve(freezeFolder), logDir)
 
         EP_NAME.forEachExtensionSafeAsync {
-          it.uiFreezeRecorded(durationMs, reportDir)
+          it.uiFreezeRecorded(task.freeze, durationMs, reportDir)
         }
       }
     }
   }
 
   @OptIn(DelicateCoroutinesApi::class)
-  inner class PerformanceWatcherSamplingTask(@JvmField val freezeFolder: String, private val taskStart: Long) :
+  inner class PerformanceWatcherSamplingTask(
+    @JvmField val freeze: FreezeSession,
+    @JvmField val freezeFolder: String,
+    private val taskStart: Long,
+  ) :
     SamplingTask(dumpInterval, maxDumpDuration, coroutineScope) {
 
     private val dumpTasks: MutableList<Job> = ContainerUtil.createConcurrentList()
+    private val folderWrites = FreezeFolderWrites()
     var threadInfos: UList<Array<ThreadInfo>> = UList()
       private set
 
@@ -580,11 +612,23 @@ internal class PerformanceWatcherImpl(providedScope: CoroutineScope) : Performan
       job.start()
     }
 
-    override suspend fun processDumpedThreads(infos: Array<ThreadInfo>) {
+    override suspend fun processDumpedThreads(infos: Array<ThreadInfo>, sample: SamplePoint) {
+      // the processing below may start much later; the counters must describe the moment of the thread infos
+      val eventQueue = IdeEventQueue.getInstance()
+      val postedEventCount = eventQueue.getPostedEventCount()
+      val returnedEventCount = eventQueue.getReturnedEventCount()
       // finish processing even after the freeze end
       val processingTask = coroutineScope.launch(CoroutineName("async freeze dumper") + blockingDispatcher) {
-        val rawDump = ThreadDumper.getThreadDumpInfo(infos, true)
-        val dump = EventCountDumper.addEventCountersTo(rawDump)
+        val rawDump = if (Registry.`is`("performance.watcher.parallel.coroutine.dumps", false)) {
+          ThreadDumper.getThreadDumpInfo(infos, true)
+        }
+        else {
+          coroutineDumpGate.withSlot { holdsSlot ->
+            val dump = ThreadDumper.getThreadDumpInfo(infos, true, holdsSlot)
+            if (holdsSlot) dump else ThreadDump(dump.rawDump + SKIPPED_COROUTINE_DUMP_NOTE, dump.edtStackTrace, dump.threadInfos)
+          }
+        }
+        val dump = EventCountDumper.addEventCountersTo(rawDump, postedEventCount, returnedEventCount)
         dumpedThreads(dump)
       }
       dumpTasks += processingTask
@@ -594,30 +638,45 @@ internal class PerformanceWatcherImpl(providedScope: CoroutineScope) : Performan
 
     @Suppress("BlockingMethodInNonBlockingContext")
     private suspend fun dumpedThreads(threadDump: ThreadDump) {
-      threadInfos = threadInfos.add(threadDump.threadInfos)
+      // the listeners write into the folder too, so they run under the same guard
+      folderWrites.writeIfOpen {
+        threadInfos = threadInfos.add(threadDump.threadInfos)
 
-      val file = dumpThreads(pathPrefix = "$freezeFolder/", appendMillisecondsToFileName = false, rawDump = threadDump.rawDump) ?: return
-      try {
-        val durationInSeconds = TimeUnit.SECONDS.convert(System.nanoTime() - taskStart, TimeUnit.NANOSECONDS)
-        val parent = file.parent
-        Files.createDirectories(parent)
-        Files.writeString(parent.resolve(DURATION_FILE_NAME), durationInSeconds.toString())
+        val file = dumpThreads(pathPrefix = "$freezeFolder/", appendMillisecondsToFileName = false, rawDump = threadDump.rawDump)
+                   ?: return@writeIfOpen
+        try {
+          val durationInSeconds = TimeUnit.SECONDS.convert(System.nanoTime() - taskStart, TimeUnit.NANOSECONDS)
+          val parent = file.parent
+          Files.createDirectories(parent)
+          Files.writeString(parent.resolve(DURATION_FILE_NAME), durationInSeconds.toString())
 
-        EP_NAME.forEachExtensionSafeAsync {
-          it.dumpedThreads(file, threadDump)
+          EP_NAME.forEachExtensionSafeAsync {
+            it.dumpedThreads(freeze, file, threadDump)
+          }
+
+          currentCoroutineContext().ensureActive()
+          publisher?.dumpedThreads(file, threadDump)
         }
-
-        currentCoroutineContext().ensureActive()
-        publisher?.dumpedThreads(file, threadDump)
-      }
-      catch (e: IOException) {
-        LOG.info("Failed to write the duration file", e)
+        catch (e: IOException) {
+          LOG.info("Failed to write the duration file", e)
+        }
       }
     }
 
     suspend fun waitDumpProcessing() {
       job.join()
       dumpTasks.joinAll()
+    }
+
+    /**
+     * Lets no dump write into the freeze folder anymore, before the folder is moved or deleted.
+     * With [cancelDumpProcessing], the unfinished dump processing also stops at its next suspension point.
+     */
+    suspend fun closeFolder(cancelDumpProcessing: Boolean) {
+      if (cancelDumpProcessing) {
+        dumpTasks.forEach { it.cancel() }
+      }
+      folderWrites.close()
     }
   }
 
@@ -795,11 +854,18 @@ internal class PooledThreadDumper(
 @Suppress("BlockingMethodInNonBlockingContext")
 private suspend fun postProcessReportFolder(durationMs: Long, task: PerformanceWatcherSamplingTask, dir: Path, logDir: Path): Path? {
   if (Files.notExists(dir)) {
+    task.closeFolder(cancelDumpProcessing = true)
     return null
   }
 
   LOG.debug { "Awaiting the $dir dumping tasks to finish" }
-  task.waitDumpProcessing()
+  val processed = withTimeoutOrNull(DUMP_PROCESSING_TIMEOUT) { task.waitDumpProcessing() } != null
+  if (!processed) {
+    // a hung dump must not hold back the report forever; the report uses the dumps processed so far
+    LOG.warn("The thread dumps of $dir were not processed in $DUMP_PROCESSING_TIMEOUT")
+  }
+  // a dump that ends later must not create the folder again after it is moved or deleted below
+  task.closeFolder(cancelDumpProcessing = !processed)
 
   if (task.threadInfos.asIterable().none()) {
     // the freeze ended before the first thread dump; a report without a dump is misleading

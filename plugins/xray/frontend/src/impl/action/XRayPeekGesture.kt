@@ -10,9 +10,9 @@ import com.intellij.openapi.util.Key
 import com.intellij.util.SingleAlarm
 import com.intellij.util.concurrency.ThreadingAssertions
 import com.intellij.util.concurrency.annotations.RequiresEdt
-import com.intellij.xray.frontend.api.XRayMode
 import com.intellij.xray.frontend.api.editorTracking.XRayTimings
 import com.intellij.xray.frontend.impl.service.XRayModeService
+import com.intellij.xray.shared.api.XRayMode
 import java.awt.AWTEvent
 import java.awt.event.KeyEvent
 import java.awt.event.WindowEvent
@@ -48,6 +48,7 @@ internal class XRayPeekGesture private constructor(
     object Listening : State
     data class Peeking(val originalMode: XRayMode) : State
   }
+
   private val gestureDisposable = Disposer.newDisposable("XRayPeekGesture")
 
   private var state: State = State.Listening
@@ -173,7 +174,6 @@ internal class XRayPeekGesture private constructor(
 
   private fun setMode(mode: XRayMode) {
     val service = XRayModeService.getInstance()
-
     service.setXRayMode(mode, editor)
     refreshToolbars()
   }

@@ -19,6 +19,8 @@ import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.util.ui.ColumnInfo;
 import org.jetbrains.annotations.NotNull;
 
+import java.util.List;
+
 /**
  * Represents the state of a multiple file merge operation.
  *
@@ -52,6 +54,17 @@ public interface MergeSession {
   boolean canMerge(@NotNull VirtualFile file);
 
   /**
+   * Returns true if Accept Yours/Theirs can resolve the given file.
+   * By default, it can resolve only a file that can be merged by its content.
+   *
+   * @param file a file with conflicts shown in the dialog.
+   * @see MergeSessionEx#canAcceptRevision
+   */
+  default boolean canAcceptRevision(@NotNull VirtualFile file) {
+    return canMerge(file);
+  }
+
+  /**
    * Called when the user executes one of the resolve actions (merge, accept yours, accept theirs) for
    * a conflicting file. Note that if canMerge() is false for the file, the nothing is done by the idea,
    * the implementer should perform necessary actions for conflict resolution itself.
@@ -60,4 +73,17 @@ public interface MergeSession {
    * @param resolution the used resolution.
    */
   void conflictResolvedForFile(@NotNull VirtualFile file, @NotNull Resolution resolution);
+
+  /**
+   * Called after conflict resolution for several conflicting files.
+   * The default implementation calls {@link #conflictResolvedForFile} for each file.
+   *
+   * @param files      the conflicting files.
+   * @param resolution the used resolution.
+   */
+  default void conflictResolvedForFiles(@NotNull List<? extends VirtualFile> files, @NotNull Resolution resolution) {
+    for (VirtualFile file : files) {
+      conflictResolvedForFile(file, resolution);
+    }
+  }
 }

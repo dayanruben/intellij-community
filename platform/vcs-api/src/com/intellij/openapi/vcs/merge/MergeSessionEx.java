@@ -22,11 +22,20 @@ public interface MergeSessionEx extends MergeSession {
   void acceptFilesRevisions(@NotNull List<? extends VirtualFile> files, @NotNull Resolution resolution) throws VcsException;
 
   /**
+   * Returns true, because {@link #acceptFilesRevisions} resolves a file that cannot be merged by its content too.
+   */
+  @Override
+  default boolean canAcceptRevision(@NotNull VirtualFile file) {
+    return true;
+  }
+
+  /**
    * Called after conflict resolution for conflicting files.
    *
    * @param files      the conflicting files.
    * @param resolution the used resolution.
    * @see #conflictResolvedForFile
    */
+  @Override
   void conflictResolvedForFiles(@NotNull List<? extends VirtualFile> files, @NotNull Resolution resolution);
 }

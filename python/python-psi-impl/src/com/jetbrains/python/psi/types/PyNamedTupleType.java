@@ -151,19 +151,20 @@ public class PyNamedTupleType extends PyTupleType implements PyCallableType {
   }
 
   @Override
-  public @Nullable PyNamedTupleType getCallType(@NotNull TypeEvalContext context, @NotNull PyElement callSite) {
-    return isDefinition() ? toInstance() : null;
+  public @Nullable PyType getCallType(@NotNull TypeEvalContext context, @NotNull PyElement callSite) {
+    return isDefinition() ? toInstance() : getInstanceCallType(context, callSite);
   }
 
   @Override
-  public @Nullable PyNamedTupleType getCallType(@NotNull TypeEvalContext context,
-                                                @Nullable PyElement callSite,
-                                                @NotNull List<PyCallableArgument> arguments) {
-    if (isDefinition()) {
-      return getCallDefinitionType(arguments, context);
-    }
+  public @Nullable PyType getCallType(@NotNull TypeEvalContext context,
+                                      @Nullable PyElement callSite,
+                                      @NotNull List<PyCallableArgument> arguments) {
+    return isDefinition() ? getCallDefinitionType(arguments, context) : getInstanceCallType(context, callSite);
+  }
 
-    return null;
+  private @Nullable PyType getInstanceCallType(@NotNull TypeEvalContext context, @Nullable PyElement callSite) {
+    PyType result = callSite == null ? super.getReturnType(context) : super.getCallType(context, callSite);
+    return result != null ? result : PyAnyType.getUnknown();
   }
 
   @Override
@@ -214,21 +215,10 @@ public class PyNamedTupleType extends PyTupleType implements PyCallableType {
   }
 
   @Override
-  public boolean isCallable() {
-    return isDefinition();
-  }
-
-  @Override
   public @Nullable List<PyCallableParameter> getParameters(@NotNull TypeEvalContext context) {
-    return isCallable()
+    return isDefinition()
            ? ContainerUtil.map(myFields.entrySet(), field -> fieldToCallableParameter(field.getKey(), field.getValue()))
-           : null;
-  }
-
-  @Override
-  public @Nullable PyCallableParameterVariadicType getParametersType(@NotNull TypeEvalContext context) {
-    List<PyCallableParameter> parameters = getParameters(context);
-    return parameters != null ? new PyCallableParameterListTypeImpl(parameters) : null;
+           : super.getParameters(context);
   }
 
   public boolean isTyped() {

@@ -13,6 +13,12 @@ the `all` platform before it writes them. The action `SignNativeFiles` keeps the
 signing options key it, and the credentials do not. A Linux tree stays unsigned, under its packing action. The exception
 is a Linux tree of async-profiler: it holds the agents of every platform, see `native_files_signing_for`.
 
+A native entry that stays in a library jar gets the same signing through `library_overlay_aspect`: one action for each
+library jar writes an overlay of the signed entries, and the packer writes the overlay entries in place of the jar
+entries. A published plugin pool also holds native files that no library target gives, such as the loose files of
+plugin assets and the jars of an unpacked archive. `sign_pool` signs them, and `dist plugin-repository` writes them in
+place of the pool files.
+
 The Bazel tool signs a file without a valid signature and keeps a file with a valid signature from any signer. The legacy
 build may replace third-party signatures with JetBrains signatures for pre-signed libraries and Windows plugin binaries.
 Each signing action also writes the list of the files that it signed. A validation action `CheckNativeFilesSignatures`,
@@ -257,3 +263,184 @@ signing client, the target is empty. An installer target takes its file as a val
         ),
     } | NATIVE_FILES_SIGNING_ATTRS,
 )
+
+LibraryOverlayInfo = provider(
+    doc = "The overlays of the signed native entries of the library jars of a library target and of what it exports.",
+    fields = {
+        "overlays": """depset of struct(jar, overlay, check): each library jar with its overlay zip and the stamp of the
+        check of the overlay. Empty without a signing client.""",
+        "signing": "bool: whether the build signs, so each library jar must have an overlay.",
+    },
+)
+
+# The rule kinds whose own jars are library jars: `jvm_import` of a Maven library and `java_import` of a local one. A
+# multi-jar library is a `java_library` that exports one `jvm_import` for each jar, so the aspect reaches the jars
+# through `exports`. A module target has its own jar too, and the aspect declares nothing for it.
+_LIBRARY_KINDS = ["jvm_import", "java_import"]
+
+# `exports` and `runtime_deps` lead from a library target to the targets of its jars, and `packed_deps` leads from an
+# `ij_plugin_module` target to its libraries.
+_OVERLAY_ATTRS = ["exports", "runtime_deps", "packed_deps"]
+
+_NO_OVERLAYS = LibraryOverlayInfo(overlays = depset(), signing = False)
+
+def sign_library_jar(ctx, signing, jar, prefix):
+    """Declares the `SignNativeFiles` action that writes the overlay of the signed native entries of the library jar `jar`.
+
+    A jar without such an entry gets an empty overlay, and the signing client does not run for it.
+
+    Args:
+        ctx: the context of a rule or an aspect with `NATIVE_FILES_SIGNING_ATTRS` and the `_native_files` tool.
+        signing: the `NativeFilesSigningInfo` of `native_files_signing_for`.
+        jar: the library jar.
+        prefix: the path prefix of the outputs, unique in the package.
+
+    Returns:
+        `struct(jar, overlay, check)`: the jar, its overlay zip and the stamp of the check of the overlay.
+    """
+    signed = _sign_overlay(ctx, signing, "--library", jar, prefix, "Signing the native entries of %s of %%{label}" % jar.basename)
+    return struct(jar = jar, overlay = signed.overlay, check = signed.check)
+
+def _sign_overlay(ctx, signing, input_option, input, prefix, progress_message):
+    """Declares the `SignNativeFiles` action that writes the overlay of the signed entries of the archive `input`.
+
+    Returns:
+        `struct(overlay, check)`: the overlay zip and the stamp of its check.
+    """
+    tool = ctx.executable._native_files
+    tools = dist_tool_inputs(ctx.attr._native_files)
+    overlay = ctx.actions.declare_file(prefix + ".zip")
+    signed_files = ctx.actions.declare_file(prefix + ".signed_files.txt")
+    args = ctx.actions.args()
+    args.add(input, format = input_option + "=%s")
+    args.add(overlay, format = "--overlay=%s")
+    add_signing_arguments(args, signing, signed_files)
+    ctx.actions.run(
+        mnemonic = "SignNativeFiles",
+        inputs = depset([input], transitive = [signing.inputs]),
+        outputs = [overlay, signed_files],
+        executable = tool,
+        tools = tools,
+        execution_requirements = SIGN_NATIVE_FILES_EXECUTION_REQUIREMENTS,
+        arguments = [args],
+        progress_message = progress_message,
+    )
+    check = check_native_files_signatures(
+        ctx,
+        signing,
+        prefix + ".signatures",
+        [struct(output = overlay, signed_files = signed_files)],
+        tool,
+        tools,
+    )
+    return struct(overlay = overlay, check = check)
+
+def sign_pool(ctx, signing, manifest, files, prefix):
+    """Declares the signing of the native files of a published plugin pool, which `dist plugin-repository` applies.
+
+    One action selects the signing candidates of the pool: each native file and each native entry of a jar of the pool
+    that carries no signature. It writes them into a zip under names from their content, and an index from each pool
+    path to its candidate. It signs nothing. A `SignNativeFiles` action signs the candidates, and a check checks the
+    signed overlay. A stamp, a code change or a ZKM seed changes the pool but not the candidates, so the remote cache
+    keeps the signed overlay.
+
+    Args:
+        ctx: the context of a rule with `NATIVE_FILES_SIGNING_ATTRS` and the `_native_files` tool.
+        signing: the `NativeFilesSigningInfo` of `native_files_signing_for`.
+        manifest: the manifest of the pool, `ContextPluginInfo.manifest`.
+        files: depset of File: each file and tree of the pool that the manifest names.
+        prefix: the path prefix of the outputs, unique in the package.
+
+    Returns:
+        `struct(index, overlay, check)`: the candidate index, the signed overlay and the stamp of its check.
+    """
+    candidates = ctx.actions.declare_file(prefix + ".candidates.zip")
+    index = ctx.actions.declare_file(prefix + ".candidates.tsv")
+    args = ctx.actions.args()
+    args.add(manifest, format = "--pool=%s")
+    args.add(candidates, format = "--candidates=%s")
+    args.add(index, format = "--candidate-index=%s")
+    ctx.actions.run(
+        mnemonic = "SelectNativeFileCandidates",
+        inputs = depset([manifest], transitive = [files]),
+        outputs = [candidates, index],
+        executable = ctx.executable._native_files,
+        tools = dist_tool_inputs(ctx.attr._native_files),
+        arguments = [args],
+        progress_message = "Selecting the unsigned native files of the pool %s of %%{label}" % manifest.basename,
+    )
+    signed = _sign_overlay(ctx, signing, "--candidates", candidates, prefix + ".signed", "Signing the native files of the pool %s of %%{label}" % manifest.basename)
+    return struct(index = index, overlay = signed.overlay, check = signed.check)
+
+def _library_overlay_aspect_impl(target, ctx):
+    signing = native_files_signing_for(ctx, "all", "")
+    if not signing:
+        return [_NO_OVERLAYS]
+    transitive = []
+    for name in _OVERLAY_ATTRS:
+        value = getattr(ctx.rule.attr, name, None)
+        if type(value) == "list":
+            transitive += [dep[LibraryOverlayInfo].overlays for dep in value if LibraryOverlayInfo in dep]
+    own = []
+    if ctx.rule.kind in _LIBRARY_KINDS and JavaInfo in target:
+        for jar in target[JavaInfo].runtime_output_jars:
+            own.append(sign_library_jar(ctx, signing, jar, "%s.native_overlay/%s" % (ctx.label.name, jar.basename)))
+    return [LibraryOverlayInfo(overlays = depset(own, transitive = transitive), signing = True)]
+
+library_overlay_aspect = aspect(
+    doc = """Signs the native entries of each library jar that stay in the jar, one `SignNativeFiles` action per jar.
+
+The action belongs to the library target, so each consumer of the jar shares it: a content module jar, a platform jar
+and a plugin jar take the same overlay. The packer writes the overlay entries in place of the jar entries. The jar and
+the signing options key the action, so the remote cache keeps one overlay for each library version. Bazel does not know
+at analysis time which jars hold native entries, so each library jar gets an action, and a jar without such an entry
+gets an empty overlay. Without a signing client, the aspect declares nothing.""",
+    implementation = _library_overlay_aspect_impl,
+    attr_aspects = _OVERLAY_ATTRS,
+    provides = [LibraryOverlayInfo],
+    attrs = {
+        "_native_files": attr.label(
+            default = "//platform/build-scripts/bazel-rules:native_files",
+            executable = True,
+            cfg = "exec",
+        ),
+    } | NATIVE_FILES_SIGNING_ATTRS,
+)
+
+def library_overlays(label, targets, library_jars, excluded_jar = None):
+    """The overlays of the packed library jars `library_jars`, from the `library_overlay_aspect` of `targets`.
+
+    With signing on, a packed library jar without an overlay fails the analysis: its target is of a kind that
+    `_LIBRARY_KINDS` does not name, or the consumer does not apply the aspect to it.
+
+    Args:
+        label: the label of the consumer, for the error text.
+        targets: the library or module targets that carry `LibraryOverlayInfo`.
+        library_jars: the library jars of the packing action.
+        excluded_jar: the jar of the native library of the natives mode, or `None`. Its native tree holds the signed
+            files, and the packer refuses its overlay.
+
+    Returns:
+        `struct(files, checks)`: the overlay of each jar path for `pack_jar`, and the stamps of the checks of these
+        overlays, the validation outputs of the consumer.
+    """
+    signing = False
+    by_path = {}
+    for target in targets:
+        info = target[LibraryOverlayInfo]
+        signing = signing or info.signing
+        for entry in info.overlays.to_list():
+            by_path[entry.jar.path] = entry
+    files = {}
+    checks = []
+    if not signing:
+        return struct(files = files, checks = checks)
+    for jar in library_jars:
+        if excluded_jar != None and jar.path == excluded_jar.path:
+            continue
+        entry = by_path.get(jar.path)
+        if entry == None:
+            fail("%s: the library jar %s has no overlay of its signed native entries" % (label, jar.path))
+        files[jar.path] = entry.overlay
+        checks.append(entry.check)
+    return struct(files = files, checks = checks)

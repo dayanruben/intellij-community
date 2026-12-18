@@ -204,7 +204,7 @@ public final class EditorPainter implements TextDrawingCallback {
   /**
    * Shares the attributes of equal steps across the iterations of one paint. Each paint clears it at its end.
    */
-  private final IterationState.AttributesCache myAttributesCache = new IterationState.AttributesCache();
+  private final IterationAttributesCache myAttributesCache = new IterationAttributesCache();
   private final WhitespaceDots myWhitespaceDots = new WhitespaceDots(); // each paint starts it again
   /**
    * Gives the text tasks for each visual line of the last wide paint, rounded up, or zero before the first one.
@@ -358,7 +358,7 @@ public final class EditorPainter implements TextDrawingCallback {
     /**
      * Shares the attributes of equal steps across the iterations of this paint, see {@link #iterationState}.
      */
-    private final IterationState.AttributesCache myIterationAttributesCache;
+    private final IterationAttributesCache myIterationAttributesCache;
     private final WhitespaceDots myWhitespaceDots; // the dots of the spaces, painted over all text tasks
     /**
      * Gives the text tasks for each visual line of the last wide paint, see {@link EditorPainter#myTextTasksPerLine}.
@@ -394,7 +394,7 @@ public final class EditorPainter implements TextDrawingCallback {
       EditorView view,
       EditorPainterCache cache,
       EditorCaretPainter caretPainter,
-      IterationState.AttributesCache attributesCache,
+      IterationAttributesCache attributesCache,
       WhitespaceDots whitespaceDots,
       int textTasksPerLine,
       Graphics2D g
@@ -464,13 +464,7 @@ public final class EditorPainter implements TextDrawingCallback {
       } else {
         myBackgroundFill = new DirectBackgroundFill(myGraphics, myDefaultBackgrounds);
       }
-      TextAttributes selectionAttributes = myIterationAppearance.selectionAttributes();
-      Color selectionColor = selectionAttributes != null ? selectionAttributes.getBackgroundColor() : null;
-      if (selectionColor != null) {
-        mySelectionLayer = BackgroundLayer.selection(selectionColor, myRoundedHighlighting, myHuggingHighlighting);
-      } else {
-        mySelectionLayer = null;
-      }
+      mySelectionLayer = myIterationAppearance.selectionLayer();
     }
 
     void paint() {
@@ -2079,7 +2073,13 @@ public final class EditorPainter implements TextDrawingCallback {
       }
       else {
         float lastX = -1;
-        var fragments = VisualLineFragmentsIterator.createAligned(myView, myDocument, startOffset, false, myState);
+        var fragments = VisualLineFragmentsIterator.createAligned(
+          myView,
+          myViewSnapshot,
+          startOffset,
+          false,
+          myState
+        );
         for (var fragment : fragments) {
           int minOffset = fragment.getMinOffset();
           int maxOffset = fragment.getMaxOffset();
@@ -2303,7 +2303,7 @@ public final class EditorPainter implements TextDrawingCallback {
       double visitEndX = myClip.getMaxX() + myVisitMargin;
       var fragments = VisualLineFragmentsIterator.createAligned(
         myView,
-        myDocument,
+        myViewSnapshot,
         visLineIterator,
         myState,
         myComponentScaleContextSupplier

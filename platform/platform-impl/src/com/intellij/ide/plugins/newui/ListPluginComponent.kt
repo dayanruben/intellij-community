@@ -127,9 +127,11 @@ internal enum class UnifiedPluginRowMetrics(val iconGap: Int, val textGap: Int, 
   Standard(8, 8, 40, 12),
   Compact(12, 4, 36, 8);
 
-  fun contentBorder() = JBUI.Borders.empty(verticalInset, 16)
+  fun contentBorder(outerHorizontalInset: Int = HORIZONTAL_OUTER_INSET) = JBUI.Borders.empty(verticalInset, 8 + outerHorizontalInset)
 
   companion object {
+    const val HORIZONTAL_OUTER_INSET = 8
+
     fun forCompactRows(compact: Boolean): UnifiedPluginRowMetrics = if (compact) Compact else Standard
   }
 }
@@ -154,6 +156,7 @@ class ListPluginComponent private constructor(
   private val myPluginIconScale: Float,
   private val myUseUnifiedRowLayout: Boolean,
   private val myUseCompactUnifiedRowLayout: Boolean,
+  leadingAction: JComponent?,
   @Suppress("UNUSED_PARAMETER") constructorMarker: Unit,
 ) : SelectablePanel() {
   internal constructor(
@@ -192,6 +195,7 @@ class ListPluginComponent private constructor(
     pluginIconScale,
     unifiedRowLayout,
     compactUnifiedRowLayout,
+    null,
     Unit,
   )
 
@@ -214,6 +218,7 @@ class ListPluginComponent private constructor(
     pluginIconScale: Float = 1.0f,
     unifiedRowLayout: Boolean = false,
     compactUnifiedRowLayout: Boolean = false,
+    leadingAction: JComponent? = null,
   ) : this(
     pluginModelFacade,
     pluginUiModel,
@@ -233,6 +238,7 @@ class ListPluginComponent private constructor(
     pluginIconScale,
     unifiedRowLayout,
     compactUnifiedRowLayout,
+    leadingAction,
     Unit,
   )
 
@@ -332,7 +338,7 @@ class ListPluginComponent private constructor(
     }
     if (myUseIslandSelection) {
       selectionArc = JBUI.scale(8)
-      selectionInsets = JBUI.insets(0, 8)
+      selectionInsets = JBUI.insets(0, UnifiedPluginRowMetrics.HORIZONTAL_OUTER_INSET)
     }
     layout = myLayout
 
@@ -344,6 +350,7 @@ class ListPluginComponent private constructor(
     myLayout.setNameComponent(myNameComponent)
 
     createTag()
+    leadingAction?.let(myLayout::addButtonComponent)
 
     if (myIsAvailable) {
       createButtons(listModel.installedModels.get(pluginId), pluginInstallationState)
@@ -835,6 +842,11 @@ class ListPluginComponent private constructor(
     }
 
     fullRepaint()
+  }
+
+  internal fun removeOuterHorizontalInsets() {
+    border = unifiedMetrics.contentBorder(outerHorizontalInset = 0)
+    selectionInsets = JBUI.emptyInsets()
   }
 
   fun setListeners(eventHandler: EventHandler) {

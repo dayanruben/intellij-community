@@ -19,6 +19,7 @@ import com.intellij.codeInsight.documentation.DocumentationManager
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.runReadActionBlocking
 import com.intellij.openapi.util.text.StringUtil
+import com.intellij.platform.backend.documentation.impl.computeHtmlDocBlocking
 import com.intellij.platform.testFramework.junit5.codeInsight.fixture.sharedCodeInsightFixture
 import com.intellij.platform.testFramework.junit5.codeInsight.fixture.sharedCodeInsightProjectFixture
 import com.intellij.polySymbols.testFramework.checkDocumentationAtCaret
@@ -87,6 +88,96 @@ class HtmlDocumentationTest {
       <!DOCTYPE html>
       <html>
       <body on<caret>load="">
+      </body>
+      </html>
+      """.trimIndent()
+    )
+  }
+
+  @Test
+  fun testQuickDocumentationAriaAttr() {
+    doTest(
+      // language=html
+      """
+      <!DOCTYPE html>
+      <html>
+      <body>
+      <div aria-la<caret>bel="Close"></div>
+      </body>
+      </html>
+      """.trimIndent()
+    )
+  }
+
+  @Test
+  fun testQuickDocumentationAriaDeprecatedAttr() {
+    doTest(
+      // language=html
+      """
+      <!DOCTYPE html>
+      <html>
+      <body>
+      <div aria-gra<caret>bbed="true"></div>
+      </body>
+      </html>
+      """.trimIndent()
+    )
+  }
+
+  @Test
+  fun testQuickDocumentationRoleAttr() {
+    doTest(
+      // language=html
+      """
+      <!DOCTYPE html>
+      <html>
+      <body>
+      <div ro<caret>le="button"></div>
+      </body>
+      </html>
+      """.trimIndent()
+    )
+  }
+
+  @Test
+  fun testQuickDocumentationInputAutocorrect() {
+    doTest(
+      // language=html
+      """
+      <!DOCTYPE html>
+      <html>
+      <body>
+      <input type="text" autocor<caret>rect="on">
+      </body>
+      </html>
+      """.trimIndent()
+    )
+  }
+
+  @Test
+  fun testQuickDocumentationInputTypeValue() {
+    doTargetTest(
+      // language=html
+      """
+      <!DOCTYPE html>
+      <html>
+      <body>
+      <input type="check<caret>box">
+      </body>
+      </html>
+      """.trimIndent()
+    )
+  }
+
+  @Test
+  fun testQuickDocumentationRoleValue() {
+    doTargetTest(
+      // language=html
+      """
+      <!DOCTYPE html>
+      <html>
+      <body>
+      <div role="but<caret>ton"></div>
       </body>
       </html>
       """.trimIndent()
@@ -252,6 +343,15 @@ class HtmlDocumentationTest {
       generatedDoc = StringUtil.convertLineSeparators(generatedDoc.trim())
       generatedDoc + "\n---\n" + documentationProvider.getUrlFor(element, originalElement)
     }
+    myFixture.checkTextByFile(generatedDoc, PlatformTestUtil.getTestName(testMethodName, false) + ".expected.html")
+  }
+
+  /** Renders the documentation as the hover does, through the documentation targets. */
+  private fun doTargetTest(text: String) {
+    myFixture.configureByText("test.html", text)
+    val generatedDoc = computeHtmlDocBlocking(myFixture.editor, myFixture.file)
+                         ?.let { StringUtil.convertLineSeparators(it.trim()) }
+                       ?: "<no documentation>"
     myFixture.checkTextByFile(generatedDoc, PlatformTestUtil.getTestName(testMethodName, false) + ".expected.html")
   }
 

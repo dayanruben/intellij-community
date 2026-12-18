@@ -14,11 +14,11 @@ import com.intellij.psi.util.PsiUtilCore
 import com.jetbrains.python.PyStringFormatParser
 import com.jetbrains.python.PyStringFormatParser.ConstantChunk
 import com.jetbrains.python.PyTokenTypes
+import com.jetbrains.python.ast.PyAstBinaryExpression
+import com.jetbrains.python.ast.PyAstFormattedStringElement
+import com.jetbrains.python.ast.PyAstStringLiteralExpression
+import com.jetbrains.python.ast.docstring.SphinxMarkup
 import com.jetbrains.python.documentation.docstrings.SphinxDocString
-import com.jetbrains.python.documentation.docstrings.SphinxReferences
-import com.jetbrains.python.psi.PyBinaryExpression
-import com.jetbrains.python.psi.PyFormattedStringElement
-import com.jetbrains.python.psi.PyStringLiteralExpression
 import com.jetbrains.python.psi.impl.PyStringLiteralDecoder
 import java.util.regex.Pattern
 
@@ -27,10 +27,10 @@ private val DOCSTRING_DIRECTIVE_PATTERN = "^$KNOWN_DOCSTRING_TAGS_PATTERN[^\n:]*
 
 internal class PythonTextExtractor : TextExtractor() {
   override fun buildTextContents(root: PsiElement, allowedDomains: Set<TextDomain>): List<TextContent> {
-    if (root is PyStringLiteralExpression) {
+    if (root is PyAstStringLiteralExpression) {
       val texts = mutableListOf<TextContent>()
       val parent = root.parent
-      if (parent is PyBinaryExpression && root === parent.leftExpression && parent.operator === PyTokenTypes.PERC) {
+      if (parent is PyAstBinaryExpression && root === parent.leftExpression && parent.operator === PyTokenTypes.PERC) {
         PyStringFormatParser.parsePercentFormat(root.stringValue).forEach { chunk ->
           if (chunk is ConstantChunk) {
             val startIndex = root.valueOffsetToTextOffset(chunk.startIndex)
@@ -42,7 +42,7 @@ internal class PythonTextExtractor : TextExtractor() {
       }
 
       root.stringElements.forEach { element ->
-        val ranges = if (element.isFormatted) (element as PyFormattedStringElement).literalPartRanges else listOf(element.contentRange)
+        val ranges = if (element.isFormatted) (element as PyAstFormattedStringElement).literalPartRanges else listOf(element.contentRange)
         val decoder = PyStringLiteralDecoder(element)
         val containsEscapes = element.textContains('\\')
         ranges.forEach { range ->
@@ -68,7 +68,7 @@ internal class PythonTextExtractor : TextExtractor() {
         siblings.mapNotNull { TextContent.builder().build(it, TextDomain.COMMENTS) }
       ) ?: return emptyList()
       // A Sphinx role in a comment is markup, not prose.
-      val ranges = Text.allOccurrences(SphinxReferences.COMMENT_MARKUP_PATTERN, text)
+      val ranges = Text.allOccurrences(SphinxMarkup.COMMENT_MARKUP_PATTERN, text)
       val cleaned = text.excludeRanges(merged(ranges).map(TextContent.Exclusion::exclude))
       return if (cleaned == null) emptyList() else listOf(cleaned)
     }
@@ -88,7 +88,7 @@ private fun TextContent.excludeDocstringMarkup(): TextContent? {
   // The two patterns can overlap. The tag `:type` is also the name of a Sphinx role, and the tag pattern runs
   // forward to the first colon, which can be the colon of a role. `excludeRanges` rejects an overlap, so merge first.
   val ranges = Text.allOccurrences(DOCSTRING_DIRECTIVE_PATTERN, this) +
-               Text.allOccurrences(SphinxReferences.DOCSTRING_MARKUP_PATTERN, this)
+               Text.allOccurrences(SphinxMarkup.DOCSTRING_MARKUP_PATTERN, this)
   return excludeRanges(merged(ranges).map(TextContent.Exclusion::exclude))
 }
 

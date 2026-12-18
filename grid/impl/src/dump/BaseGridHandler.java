@@ -1,22 +1,20 @@
 package com.intellij.database.dump;
 
-import com.intellij.database.datagrid.DataConsumer;
+import com.intellij.database.datagrid.BaseObjectNormalizer;
 import com.intellij.database.datagrid.DataGrid;
-import com.intellij.database.datagrid.DataProducer;
 import com.intellij.database.datagrid.GridColumn;
-import com.intellij.database.datagrid.GridDataRequest;
+import com.intellij.database.datagrid.GridDataConsumer;
+import com.intellij.database.datagrid.GridDataProducer;
 import com.intellij.database.datagrid.GridModel;
 import com.intellij.database.datagrid.GridPagingModel;
 import com.intellij.database.datagrid.GridRow;
-import com.intellij.database.datagrid.IdentityDataProducerImpl;
+import com.intellij.database.datagrid.IdentityDataProducer;
 import com.intellij.database.extractors.DataExtractor;
 import com.intellij.database.extractors.DataExtractorFactory;
 import com.intellij.database.extractors.ExtractionConfig;
 import com.intellij.database.run.actions.DumpSourceNameProvider;
 import com.intellij.util.io.Out;
 import com.intellij.openapi.project.Project;
-import com.intellij.openapi.util.NlsSafe;
-import org.jetbrains.annotations.Nls;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -47,35 +45,20 @@ public abstract class BaseGridHandler extends GridHandler {
   }
 
   @Override
-  protected @NotNull GridDataRequest.GridDataRequestOwner getOwner(@NotNull DataGrid source) {
-    return new GridDataRequest.GridDataRequestOwner() {
-      @Override
-      public @NotNull @Nls String getDisplayName() {
-        @NlsSafe String owner = "Owner";
-        return owner;
-      }
-
-      @Override
-      public void dispose() {
-      }
-    };
-  }
-
-  @Override
-  protected @Nullable DataProducer getProducer(@NotNull DataGrid source, int subQueryIndex, int resulSetIndex) {
+  protected @Nullable GridDataProducer getProducer(@NotNull DataGrid source, int subQueryIndex, int resulSetIndex) {
     GridPagingModel<GridRow, GridColumn> pageModel = source.getDataHookup().getPageModel();
     GridModel<GridRow, GridColumn> model = source.getDataModel(DATABASE_DATA);
     if (pageModel.isFirstPage() && pageModel.isLastPage() && !hasTruncatedData(model.getColumns(), model.getRows())) {
-      return new IdentityDataProducerImpl(new DataConsumer.Composite(),
-                                          model.getColumns(),
-                                          new ArrayList<>(model.getRows()),
-                                          0,
-                                          0);
+      return new IdentityDataProducer(model.getColumns(),
+                                      new ArrayList<>(model.getRows()),
+                                      0,
+                                      0,
+                                      new BaseObjectNormalizer());
     }
     return createProducer(source, resulSetIndex);
   }
 
-  protected abstract DataProducer createProducer(@NotNull DataGrid grid, int index);
+  protected abstract GridDataProducer createProducer(@NotNull DataGrid grid, int index);
 
   @Override
   protected @Nullable String getProducerName() {
@@ -83,12 +66,11 @@ public abstract class BaseGridHandler extends GridHandler {
   }
 
   @Override
-  protected @NotNull GridDataRequest createDumpRequest(@NotNull GridDataRequest.GridDataRequestOwner owner,
-                                                       DataExtractor extractor,
-                                                       @NotNull Out out,
-                                                       @Nullable String name,
-                                                       @NotNull DumpHandlerParameters dumpParameters) {
+  protected @NotNull GridDataConsumer createDumpRequest(@NotNull DataGrid source,
+                                                        @NotNull DataExtractor extractor,
+                                                        @NotNull Out out,
+                                                        @NotNull DumpHandlerParameters dumpParameters) {
     return new DumpRequestImpl(dumpParameters.queryText, dumpParameters.selectedColumns, extractor,
-                               Objects.requireNonNull(out), name, myConfig, size -> myRowsCount += size);
+                               Objects.requireNonNull(out), null, myConfig, size -> myRowsCount += size);
   }
 }

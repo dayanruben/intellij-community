@@ -9,11 +9,10 @@ import java.util.List;
 import java.util.NoSuchElementException;
 
 final class VisualOrderIterator implements Iterator<PositionedLineFragment> {
-  private final EditorView view;
+  private final TextLayoutCache cache;
   private final EditorViewSnapshot viewSnapshot;
   private final int line;
-  private final int lineStartOffset;
-  private final LineBidiRun[] runs;
+  private final SubRun[] runs;
 
   private final PositionedLineFragment current;
   private int runIndex;
@@ -27,18 +26,17 @@ final class VisualOrderIterator implements Iterator<PositionedLineFragment> {
   private LineFragment @Nullable [] chunkFragments;
 
   VisualOrderIterator(
-    @NotNull EditorView view,
+    @NotNull TextLayoutCache cache,
     @NotNull EditorViewSnapshot viewSnapshot,
     int line,
     int startOffset,
     int startVisualColumn,
     float startX,
-    LineBidiRun @NotNull [] runsInVisualOrder
+    SubRun @NotNull [] runsInVisualOrder
   ) {
-    this.view = view;
+    this.cache = cache;
     this.viewSnapshot = viewSnapshot;
     this.line = line;
-    this.lineStartOffset = viewSnapshot.document().lineStartOffset(line);
     this.runs = runsInVisualOrder;
     this.current = new PositionedLineFragment(startOffset, startVisualColumn, startX);
   }
@@ -55,7 +53,7 @@ final class VisualOrderIterator implements Iterator<PositionedLineFragment> {
     if (fragments == null || fragmentIndex >= fragments.length) {
       throw new NoSuchElementException();
     }
-    LineBidiRun run = runs[runIndex];
+    SubRun run = runs[runIndex];
     int fragmentIndexRtl = run.isRtl() ? (fragments.length - fragmentIndex - 1) : fragmentIndex;
     LineFragment fragment = fragments[fragmentIndexRtl];
     setCurrentFragment(run, fragment);
@@ -87,23 +85,38 @@ final class VisualOrderIterator implements Iterator<PositionedLineFragment> {
       return null;
     }
     // run -> chunk -> fragment
-    LineBidiRun run = runs[runIndex];
-    List<LineChunk> chunks = run.getChunks(viewSnapshot.document().luckyChars(), lineStartOffset);
+    SubRun run = runs[runIndex];
+    List<SubChunk> chunks = run.subChunks();
     if (chunkIndex >= chunks.size()) {
       return null;
     }
     int chunkIndexRtl = run.isRtl() ? (chunks.size() - chunkIndex - 1) : chunkIndex;
-    LineFragment[] fragments = chunks.get(chunkIndexRtl).ensureLayout(view, viewSnapshot, line, run.getLevel());
+    LineFragment[] fragments = fragmentsOf(chunks.get(chunkIndexRtl), run.level());
     runChunkCount = chunks.size();
     chunkFragments = fragments;
     return fragments;
   }
 
-  private void setCurrentFragment(@NotNull LineBidiRun run, @NotNull LineFragment fragment) {
+  /**
+   * Returns the fragments of {@code chunk} in logical order. A whole chunk gets them from the text layout cache.
+   */
+  private LineFragment[] fragmentsOf(SubChunk chunk, byte level) {
+    return switch (chunk) {
+      case LineChunk lineChunk -> cache.ensureLayout(
+        lineChunk,
+        viewSnapshot,
+        line,
+        level
+      );
+      case ChunkSlice slice -> slice.fragments();
+    };
+  }
+
+  private void setCurrentFragment(@NotNull SubRun run, @NotNull LineFragment fragment) {
     boolean isFirstFragmentInRun = chunkIndex == 0 && fragmentIndex == 0;
     boolean isFirstFragment = runIndex == 0 && isFirstFragmentInRun;
     int startLogicalColumn = isFirstFragmentInRun
-                             ? run.getVisualStartLogicalColumn()
+                             ? run.visualStartLogicalColumn()
                              : current.getEndLogicalColumn();
     int startVisualColumn = isFirstFragment
                             ? current.getStartVisualColumn()
@@ -112,8 +125,8 @@ final class VisualOrderIterator implements Iterator<PositionedLineFragment> {
                    ? current.getStartX()
                    : current.getEndX();
     int startOffset = run.isRtl()
-                      ? run.getEndOffset() - offsetInsideRun
-                      : run.getStartOffset() + offsetInsideRun;
+                      ? run.endOffset() - offsetInsideRun
+                      : run.startOffset() + offsetInsideRun;
     current.setState(
       fragment,
       startOffset,

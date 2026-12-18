@@ -72,6 +72,7 @@ import com.intellij.ide.plugins.unified.loadUnifiedPluginInternalGroup
 import com.intellij.ide.plugins.unified.pluginDetailsMode
 import com.intellij.ide.plugins.unified.unifiedPluginSearchStatistics
 import com.intellij.ide.plugins.unified.withEnrichmentReadiness
+import com.intellij.ide.plugins.unified.withSessionInstall
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.DataContext
@@ -102,8 +103,10 @@ import com.intellij.util.ui.JBDimension
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.TextTransferable
 import com.intellij.util.ui.launchOnShow
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
@@ -229,7 +232,8 @@ internal class UnifiedPluginsPageSession @RequiresEdt constructor(
     loadErrorMessage = IdeBundle.message("plugins.configurable.repository.plugins.not.loaded"),
   )
   private val bundleSource = bundleRegistry?.let { registry ->
-    UnifiedPluginBundleSource(pageScope, registry, repositorySource.state.map { it.bundles }, marketplaceDataProvider::loadBundleMembers)
+    UnifiedPluginBundleSource(pageScope, registry, repositorySource.state.map { it.bundles },
+                              marketplaceDataProvider::loadMarketplaceBundles, marketplaceDataProvider::loadBundleMembers)
   }
   private val pageSource = UnifiedPluginsPageSourceCoordinator(
     pageScope,
@@ -263,6 +267,7 @@ internal class UnifiedPluginsPageSession @RequiresEdt constructor(
   private val updateAllUpdatesCollectionJob: Job
   private val operationHeaderCollectionJob: Job
   private val applyState = UnifiedPluginsPageApplyState()
+  private var bundleApplyCompletion: Deferred<Unit>? = null
 
   private val callbackLock = Any()
   private var pendingSelection: PendingPluginSelection? = null
@@ -326,7 +331,8 @@ internal class UnifiedPluginsPageSession @RequiresEdt constructor(
         LegacyPluginRowFactory(
           host, listModel, searchListener,
           onSelectionChanged = {},
-          onRowActivated = { occurrenceId -> view.openBundleMemberDetails(occurrenceId) },
+          onRowActivated = { occurrenceId, fromMouse -> view.openBundleMemberDetails(occurrenceId, fromMouse) },
+          useOuterRowInsets = false,
         )
       },
     )
@@ -342,6 +348,9 @@ internal class UnifiedPluginsPageSession @RequiresEdt constructor(
       }) {
         if (!disposed) renderControllerState()
       }
+    }
+    if (bundleActions != null) {
+      host.setApplyBundleChangesOnRestart(::applyBundleChangesBeforeRestart)
     }
 
     val updateAllExecutor = updateAllExecutorFactory?.invoke(applicationScope, contentComponent)
@@ -516,13 +525,19 @@ internal class UnifiedPluginsPageSession @RequiresEdt constructor(
 
   @Throws(ConfigurationException::class)
   fun apply() {
+    applyChanges(restarting = false)
+  }
+
+  private fun applyChanges(restarting: Boolean): Deferred<Unit>? {
     check(!disposed) { "Unified plugins page is disposed" }
     actions.apply()
     val bundleActions = bundleActions
     val bundleBatch = bundleActions?.beginApply()
+    val completion = bundleBatch?.let { CompletableDeferred<Unit>() }
     fun finishBundleApply(failed: Boolean) {
       if (bundleBatch == null) return
       bundleActions.finishApply(failed)
+      bundleApplyCompletion = null
       bundleSource?.refreshInstalled()
       if (!disposed) renderControllerState()
     }
@@ -531,13 +546,14 @@ internal class UnifiedPluginsPageSession @RequiresEdt constructor(
       val restartRequired = !installedWithoutRestart
       try {
         finishBundleApply(failed = false)
-        if (restartRequired) {
+        if (restartRequired && !restarting) {
           installShutdownCallback()
         }
       }
       finally {
         finishApplyCallback(restartRequired)
       }
+      completion?.complete(Unit)
     }
     val failure = Consumer<Throwable> { error ->
       try {
@@ -548,13 +564,16 @@ internal class UnifiedPluginsPageSession @RequiresEdt constructor(
       }
       finally {
         finishApplyCallback(restartRequired = false)
+        completion?.completeExceptionally(error)
       }
     }
     try {
       if (bundleBatch == null) host.apply(contentComponent, success, failure)
       else {
         renderControllerState()
-        host.applyWithChanges(contentComponent, success, failure, bundleBatch::waitForPluginUninstalls, bundleBatch::commit)
+        bundleApplyCompletion = completion
+        val job = host.applyWithChanges(contentComponent, success, failure, bundleBatch::waitForPluginUninstalls, bundleBatch::commit)
+        job.invokeOnCompletion { error -> if (error != null) completion?.completeExceptionally(error) }
       }
     }
     catch (t: Throwable) {
@@ -562,6 +581,18 @@ internal class UnifiedPluginsPageSession @RequiresEdt constructor(
       finishApplyCallback(restartRequired = false)
       throw t
     }
+    return completion
+  }
+
+  @RequiresEdt
+  private suspend fun applyBundleChangesBeforeRestart(): Boolean {
+    val bundleActions = bundleActions ?: return false
+    bundleActions.waitForInstallation()
+    val currentApply = bundleApplyCompletion
+    currentApply?.await()
+    if (disposed || !bundleActions.isModified) return currentApply != null
+    checkNotNull(applyChanges(restarting = true)).await()
+    return true
   }
 
   fun reset() {
@@ -860,6 +891,7 @@ internal class UnifiedPluginsPageSession @RequiresEdt constructor(
 
   internal fun refresh() {
     pageSource.refresh()
+    bundleSource?.refreshMarketplace()
     recalculatePluginUpdates()
   }
 
@@ -919,12 +951,17 @@ internal class UnifiedPluginsPageSession @RequiresEdt constructor(
     val bundles = source.state.value
     val knownIds = bundles.flatMapTo(HashSet()) { it.included + it.recommended }
     val selected = bundles.firstOrNull { it.id == controller.state.value.selectedBundle }
-    val preferredRepository = selected?.repositoryEntry?.repositoryUrl
     val marketplace = source.marketplaceMembers.value
     val data = state.listModelData
     val installed = data.installedModels.filterKeys(knownIds::contains)
+    val preferredPlugins = if (selected?.isMarketplace == true) {
+      marketplace.values.mapNotNull { it.modelHandle?.model }
+    }
+    else {
+      selected?.repositoryUrl?.let(state.settledRepositoryPlugins::get).orEmpty()
+    }
     val available = buildMap {
-      for (plugin in preferredRepository?.let(state.settledRepositoryPlugins::get).orEmpty()) {
+      for (plugin in preferredPlugins) {
         if (plugin.pluginId in knownIds) put(plugin.pluginId, plugin)
       }
       for (plugins in state.settledRepositoryPlugins.values) {
@@ -956,12 +993,16 @@ internal class UnifiedPluginsPageSession @RequiresEdt constructor(
           enabled = installedModel?.isEnabled == true,
           restrictedByProduct = false,
         )
-        val operation = occurrences.firstNotNullOfOrNull { it.rowInput?.takeIf { input -> input.operationInProgress } }
+        val sessionInstall = state.sessionInstallInputs[id]
+        val resolvedInput = if (sessionInstall != null) input.withSessionInstall(sessionInstall)
+                            else input.copy(installationState = data.installationStates[id] ?: input.installationState)
+        val operation = occurrences.firstNotNullOfOrNull { it.rowInput?.takeIf(PluginRowInput::operationInProgress) }
+                        ?: sessionInstall?.takeIf(PluginRowInput::operationInProgress)
         val row = matching ?: PluginItemState(id, model.name, modelHandle = PluginItemModelHandle(model))
-        put(id, row.copy(rowInput = input.copy(
-          installationState = data.installationStates[id] ?: input.installationState,
+        put(id, row.copy(rowInput = resolvedInput.copy(
           operationInProgress = operation != null,
           detailsProgress = operation?.detailsProgress,
+          preparedUpdate = resolvedInput.preparedUpdate.takeIf { operation == null },
         )))
       }
     }
@@ -1037,8 +1078,12 @@ internal class UnifiedPluginsPageSession @RequiresEdt constructor(
     val selectionApplied = applyPendingSelection()
     val state = controller.state.value
     val bundle = state.bundles.firstOrNull { it.id == state.selectedBundle }
-    val missing = bundle?.let { (it.included + it.recommended).filterTo(LinkedHashSet()) { id -> state.bundleMembers[id] == null } }
-    bundleSource?.requestMarketplaceMembers(missing.orEmpty())
+    val marketplaceIds = bundle?.let {
+      (it.included + it.recommended).filterTo(LinkedHashSet()) { id ->
+        if (it.isMarketplace) id !in state.bundleMembers.installed else state.bundleMembers[id] == null
+      }
+    }
+    bundleSource?.requestMarketplaceMembers(marketplaceIds.orEmpty())
     uiTracker.measure(PluginManagerUiMetric.UNIFIED_PAGE_RENDER) {
       view.render(state, showMarketplaceLink, revealSelection = fromDisk && selectionApplied)
     }

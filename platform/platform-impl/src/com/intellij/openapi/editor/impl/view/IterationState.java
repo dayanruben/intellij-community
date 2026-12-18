@@ -130,7 +130,7 @@ public final class IterationState {
   private final List<BackgroundLayer> myBreakLayersView = Collections.unmodifiableList(myBreakLayers);
   private final TextAttributes myBreakAttributes = new TextAttributes();
   private final GuardedBlocksIndex myGuardedBlocks;
-  private final @Nullable AttributesCache myAttributesCache;
+  private final @Nullable IterationAttributesCache myAttributesCache;
 
   private int myStartOffset;
   private int myEndOffset;
@@ -192,38 +192,6 @@ public final class IterationState {
       useOnlyFullLineHighlighters,
       useOnlyFontOrForegroundAffectingHighlighters,
       useFoldRegions,
-      iterateBackwards
-    );
-  }
-
-  /**
-   * Iterates over the text of {@code document} with the syntax highlighting of {@code highlighter}.
-   * The markup, the guarded blocks, the folding, the soft wraps, the selection and the carets come from {@code editor}.
-   * So they must belong to {@code document}.
-   */
-  @ApiStatus.Internal
-  public IterationState(
-    @NotNull EditorEx editor,
-    @NotNull DocumentText document,
-    @NotNull EditorHighlighter highlighter,
-    int start,
-    int end,
-    @Nullable CaretData caretData,
-    boolean useOnlyFullLineHighlighters,
-    boolean useOnlyFontOrForegroundAffectingHighlighters,
-    boolean useFoldRegions,
-    boolean iterateBackwards
-  ) {
-    this(
-      editor,
-      document,
-      highlighter,
-      start,
-      end,
-      caretData,
-      useOnlyFullLineHighlighters,
-      useOnlyFontOrForegroundAffectingHighlighters,
-      useFoldRegions,
       iterateBackwards,
       Appearance.of(editor),
       null
@@ -231,8 +199,10 @@ public final class IterationState {
   }
 
   /**
-   * Creates an iteration that takes the values of {@code appearance}, and does not read them from the editor.
-   * The other arguments are the same as in the constructor without {@code appearance}.
+   * Iterates over the text of {@code document} with the syntax highlighting of {@code highlighter}.
+   * The markup, the guarded blocks, the folding, the soft wraps, the selection and the carets come from {@code editor}.
+   * So they must belong to {@code document}.
+   * The iteration takes the values of {@code appearance}, and does not read them from the editor.
    * A painter that creates several iterations in one paint computes {@code appearance} once for all of them.
    * With {@code attributesCache}, the steps with equal attributes share them, also across the iterations of the cache.
    * Without it, each step gets new attributes.
@@ -250,7 +220,79 @@ public final class IterationState {
     boolean useFoldRegions,
     boolean iterateBackwards,
     @NotNull Appearance appearance,
-    @Nullable AttributesCache attributesCache
+    @Nullable IterationAttributesCache attributesCache
+  ) {
+    this(
+      FontSources.of(editor),
+      document,
+      highlighter,
+      start,
+      end,
+      caretData,
+      useOnlyFullLineHighlighters,
+      useOnlyFontOrForegroundAffectingHighlighters,
+      iterateBackwards,
+      appearance,
+      attributesCache,
+      useFoldRegions ? getFoldingModel(editor) : null,
+      useOnlyFullLineHighlighters ? null : getDocument(editor).getGuardedBlocks(),
+      isStickyLinePainting(editor),
+      isRightAligned(editor)
+    );
+  }
+
+  /**
+   * Iterates forward over the text of {@code document} from {@code start} to {@code end}, and reads no editor.
+   * The attributes of a step come from the lexer tokens of {@code highlighter} and from {@code sources}.
+   * A caller must read only the font type, the foreground, the font families and the font size in em of the steps.
+   * The iteration has no caret, no selection, no folds and no guarded blocks, because they change no font and no foreground.
+   */
+  IterationState(
+    FontSources sources,
+    DocumentText document,
+    EditorHighlighter highlighter,
+    int start,
+    int end
+  ) {
+    this(
+      sources,
+      document,
+      highlighter,
+      start,
+      end,
+      null,
+      false,
+      true,
+      false,
+      Appearance.ofFonts(sources.colorsScheme),
+      null,
+      null,
+      null,
+      false,
+      false
+    );
+  }
+
+  /**
+   * Creates an iteration from the values that the other constructors read.
+   * Without {@code foldingModel}, the iteration has no folds. Without {@code guardedBlocks}, it has no guarded blocks.
+   */
+  private IterationState(
+    FontSources sources,
+    DocumentText document,
+    EditorHighlighter highlighter,
+    int start,
+    int end,
+    @Nullable CaretData caretData,
+    boolean useOnlyFullLineHighlighters,
+    boolean useOnlyFontOrForegroundAffectingHighlighters,
+    boolean iterateBackwards,
+    Appearance appearance,
+    @Nullable IterationAttributesCache attributesCache,
+    @Nullable FoldingModelEx foldingModel,
+    @Nullable List<RangeMarker> guardedBlocks,
+    boolean stickyLinesPainting,
+    boolean rightAligned
   ) {
     if (!EDT.isCurrentThreadEdt()) {
       ThreadingAssertions.assertReadAccess();
@@ -262,170 +304,36 @@ public final class IterationState {
     assert !isInsideSurrogatePair(start);
     assert !isInsideSurrogatePair(end);
 
-    myColorsScheme = editor.getColorsScheme();
+    myColorsScheme = sources.colorsScheme;
     myInitialStartOffset = start;
     myStartOffset = start;
     myEnd = end;
     myUseOnlyFullLineHighlighters = useOnlyFullLineHighlighters;
     myUseOnlyFontOrForegroundAffectingHighlighters = useOnlyFontOrForegroundAffectingHighlighters;
-    myStickyLinesPainting = editor instanceof EditorImpl impl && impl.isStickyLinePainting();
-    myEditorRightAligned = editor instanceof EditorImpl impl && impl.isRightAligned();
-    myRoundedHighlighting = appearance.roundedHighlighting();
-    myHuggingHighlighting = appearance.huggingHighlighting();
+    myStickyLinesPainting = stickyLinesPainting;
+    myEditorRightAligned = rightAligned;
+    myRoundedHighlighting = appearance.roundedHighlighting;
+    myHuggingHighlighting = appearance.huggingHighlighting;
     myReverseIteration = iterateBackwards;
     myHighlighterIterator = useOnlyFullLineHighlighters ? null : highlighter.createIterator(start);
     myLexerIterator = !iterateBackwards && myHighlighterIterator instanceof LexerEditorHighlighter.HighlighterIteratorImpl lexerIterator
                       ? lexerIterator
                       : null;
     myCaretData = ObjectUtils.notNull(caretData, CaretData.getNullCaret());
-    myFoldingModel = !useFoldRegions ? null : getFoldingModel(editor);
-    myFoldTextAttributes = useFoldRegions ? myFoldingModel.getPlaceholderAttributes() : null;
-    mySelectionAttributes = appearance.selectionAttributes();
-    myReadOnlyColor = appearance.readOnlyColor();
-    myCaretRowAttributes = appearance.caretRowAttributes();
-    myDefaultBackground = appearance.defaultBackground();
-    myDefaultForeground = appearance.defaultForeground();
-    myDefaultFontType = appearance.defaultFontType();
+    myFoldingModel = foldingModel;
+    myFoldTextAttributes = foldingModel == null ? null : foldingModel.getPlaceholderAttributes();
+    mySelectionAttributes = appearance.selectionAttributes;
+    myReadOnlyColor = appearance.readOnlyColor;
+    myCaretRowAttributes = appearance.caretRowAttributes;
+    myDefaultBackground = appearance.defaultBackground;
+    myDefaultForeground = appearance.defaultForeground;
+    myDefaultFontType = appearance.defaultFontType;
     myAttributesCache = attributesCache;
-    myEditorHighlighters = createSweep(getEditorMarkupModel(editor));
-    myDocumentHighlighters = createSweep(getDocumentMarkupModel(editor));
-    myGuardedBlocks = useOnlyFullLineHighlighters ? null : buildGuardedBlocks(getDocument(editor).getGuardedBlocks(), start, end);
+    myEditorHighlighters = createSweep(sources.editorMarkupModel);
+    myDocumentHighlighters = createSweep(sources.documentMarkupModel);
+    myGuardedBlocks = guardedBlocks == null ? null : buildGuardedBlocks(guardedBlocks, start, end);
     myEndOffset = myStartOffset;
     advance();
-  }
-
-  /**
-   * The values of the editor that an iteration reads for its attributes and its layers. They stay the same during one paint.
-   *
-   * @param roundedHighlighting says that the editor rounds the corners of the highlighting and of the selection
-   * @param huggingHighlighting says that the selection stops at the text, and that it does not fill the line
-   * @param selectionAttributes gives the attributes of the selection
-   * @param caretRowAttributes gives the attributes of the caret row, or null in the renderer mode
-   * @param readOnlyColor gives the background of a guarded block
-   * @param defaultBackground gives the background of the text without attributes
-   * @param defaultForeground gives the foreground of the text without attributes
-   * @param defaultFontType gives the font type of the text without attributes
-   */
-  @ApiStatus.Internal
-  public record Appearance(
-    boolean roundedHighlighting,
-    boolean huggingHighlighting,
-    @Nullable TextAttributes selectionAttributes,
-    @Nullable TextAttributes caretRowAttributes,
-    @Nullable Color readOnlyColor,
-    @NotNull Color defaultBackground,
-    @NotNull Color defaultForeground,
-    @FontStyle int defaultFontType
-  ) {
-    /**
-     * Reads the values that an iteration without a caret needs.
-     * Its caller must read only the font type, the foreground and the font families of the steps.
-     * The other values stay empty.
-     */
-    public static @NotNull Appearance ofFonts(@NotNull EditorEx editor) {
-      EditorColorsScheme scheme = editor.getColorsScheme();
-      TextAttributes defaultAttributes = scheme.getAttributes(HighlighterColors.TEXT);
-      return new Appearance(
-        false,
-        false,
-        null,
-        null,
-        null,
-        scheme.getDefaultBackground(),
-        scheme.getDefaultForeground(),
-        defaultAttributes == null ? Font.PLAIN : defaultAttributes.getFontType()
-      );
-    }
-
-    /**
-     * Reads the values from {@code editor}.
-     */
-    public static @NotNull Appearance of(@NotNull EditorEx editor) {
-      EditorImpl editorImpl = editor instanceof EditorImpl impl ? impl : null;
-      EditorColorsScheme scheme = editor.getColorsScheme();
-      TextAttributes defaultAttributes = scheme.getAttributes(HighlighterColors.TEXT);
-      return new Appearance(
-        editorImpl != null && editorImpl.isRoundedHighlighting(),
-        editorImpl != null && editorImpl.isHuggingHighlighting(),
-        getSelectionModel(editor).getTextAttributes(),
-        editor.isRendererMode() ? null : getCaretModel(editor).getTextAttributes(),
-        scheme.getColor(EditorColors.READONLY_FRAGMENT_BACKGROUND_COLOR),
-        scheme.getDefaultBackground(),
-        scheme.getDefaultForeground(),
-        defaultAttributes == null ? Font.PLAIN : defaultAttributes.getFontType()
-      );
-    }
-  }
-
-  /**
-   * Keeps the attributes of the steps without effects.
-   * The steps with the same colors, font type, font families and font size in em share one flyweight.
-   * The colors, the font families and the font size in em match by identity, so a lookup needs no {@code equals}.
-   * The iterations of one paint share one cache, on one thread. The editor painter keeps one cache for each editor,
-   * and it clears the cache at the end of each paint. So a paint allocates no cache, and no attributes stay between paints.
-   * <p>
-   * The attributes of a step go to the first free slot of {@link #PROBES} slots from the slot of their hash. When these slots
-   * are full, they replace the attributes in the slot of their hash.
-   */
-  @ApiStatus.Internal
-  public static final class AttributesCache {
-    private static final int SLOTS = 64; // a power of two
-    private static final int PROBES = 4;
-
-    private TextAttributes @Nullable [] myAttributes; // the first apply creates it
-    private boolean myEmpty = true;
-
-    /**
-     * Drops all attributes. The array of the slots stays for the next paint.
-     */
-    public void clear() {
-      TextAttributes[] attributes = myAttributes;
-      if (!myEmpty && attributes != null) {
-        Arrays.fill(attributes, null);
-        myEmpty = true;
-      }
-    }
-
-    /**
-     * Gives {@code target} the attributes without effects of the arguments. It takes them from the cache when the cache has them.
-     */
-    private void apply(
-      @NotNull TextAttributes target,
-      @Nullable Color foreground,
-      @Nullable Color background,
-      @FontStyle int fontType,
-      @Nullable FontFamilies fontFamilies,
-      @Nullable FontSizeEm fontSizeEm
-    ) {
-      TextAttributes[] attributes = myAttributes;
-      if (attributes == null) {
-        attributes = new TextAttributes[SLOTS];
-        myAttributes = attributes;
-      }
-      int hash = (((System.identityHashCode(foreground) * 31 + System.identityHashCode(background)) * 31 +
-                   System.identityHashCode(fontFamilies)) * 31 + System.identityHashCode(fontSizeEm)) * 31 + fontType;
-      int home = (hash ^ (hash >>> 16)) & (SLOTS - 1);
-      int free = -1;
-      for (int probe = 0; probe < PROBES; probe++) {
-        int slot = (home + probe) & (SLOTS - 1);
-        TextAttributes cached = attributes[slot];
-        if (cached == null) {
-          free = slot;
-          break;
-        }
-        if (cached.getForegroundColor() == foreground &&
-            cached.getBackgroundColor() == background &&
-            cached.getFontType() == fontType &&
-            cached.getFontFamilies() == fontFamilies &&
-            cached.getFontSizeEm() == fontSizeEm) {
-          target.copyFrom(cached);
-          return;
-        }
-      }
-      target.setAttributesNoCache(foreground, background, null, null, null, fontType, fontFamilies, fontSizeEm);
-      attributes[free >= 0 ? free : home] = target.clone();
-      myEmpty = false;
-    }
   }
 
   @ApiStatus.Internal
@@ -1288,6 +1196,196 @@ public final class IterationState {
     return alignOffset(highlighter.getAffectedAreaEndOffset());
   }
 
+  // region boilerplate
+
+  private static DocumentEx getDocument(@NotNull EditorEx editor) {
+    if (editor instanceof EditorImpl editorImpl) {
+      return editorImpl.getEditorModel().getDocument();
+    }
+    return editor.getDocument();
+  }
+
+  private static FoldingModelEx getFoldingModel(@NotNull EditorEx editor) {
+    if (editor instanceof EditorImpl editorImpl) {
+      return editorImpl.getEditorModel().getFoldingModel();
+    }
+    return editor.getFoldingModel();
+  }
+
+  private static MarkupModelEx getEditorMarkupModel(@NotNull EditorEx editor) {
+    if (editor instanceof EditorImpl editorImpl) {
+      return editorImpl.getEditorModel().getEditorMarkupModel();
+    }
+    return editor.getMarkupModel();
+  }
+
+  private static MarkupModelEx getDocumentMarkupModel(@NotNull EditorEx editor) {
+    if (editor instanceof EditorImpl editorImpl) {
+      return editorImpl.getEditorModel().getDocumentMarkupModel();
+    }
+    return editor.getFilteredDocumentMarkupModel();
+  }
+
+  private static CaretModel getCaretModel(@NotNull EditorEx editor) {
+    if (editor instanceof EditorImpl editorImpl) {
+      return editorImpl.getEditorModel().getCaretModel();
+    }
+    return editor.getCaretModel();
+  }
+
+  private static EditorHighlighter getHighlighter(@NotNull EditorEx editor) {
+    if (editor instanceof EditorImpl editorImpl) {
+      return editorImpl.getEditorModel().getHighlighter();
+    }
+    return editor.getHighlighter();
+  }
+
+  private static SelectionModel getSelectionModel(@NotNull EditorEx editor) {
+    if (editor instanceof EditorImpl editorImpl) {
+      return editorImpl.getEditorModel().getSelectionModel();
+    }
+    return editor.getSelectionModel();
+  }
+
+  private static boolean isStickyLinePainting(EditorEx editor) {
+    return editor instanceof EditorImpl impl && impl.isStickyLinePainting();
+  }
+
+  private static boolean isRightAligned(EditorEx editor) {
+    return editor instanceof EditorImpl impl && impl.isRightAligned();
+  }
+
+  // endregion
+
+  private static int compareByHighlightInfoSeverity(@NotNull RangeHighlighterEx o1, @NotNull RangeHighlighterEx o2) {
+    HighlightInfo info1 = HighlightInfo.fromRangeHighlighter(o1);
+    HighlightInfo info2 = HighlightInfo.fromRangeHighlighter(o2);
+    HighlightSeverity severity1 = info1 == null ? null : info1.getSeverity();
+    HighlightSeverity severity2 = info2 == null ? null : info2.getSeverity();
+    if (severity1 != null && severity2 != null) {
+      // higher severity should win
+      return severity2.compareTo(severity1);
+    }
+    // having severity has more priority than no severity
+    return Boolean.compare(severity1 == null, severity2 == null);
+  }
+
+  /**
+   * The values of the editor that an iteration reads for its attributes and its layers. They stay the same during one paint.
+   * Thread-safe.
+   */
+  @ApiStatus.Internal
+  public static final class Appearance {
+    private final boolean roundedHighlighting; // the editor rounds the corners of the highlighting and of the selection
+    private final boolean huggingHighlighting; // the selection stops at the text, and it does not fill the line
+    private final @Nullable TextAttributes selectionAttributes;
+    private final @Nullable TextAttributes caretRowAttributes; // null in the renderer mode
+    private final @Nullable Color readOnlyColor; // the background of a guarded block
+    private final @NotNull Color defaultBackground; // the background of the text without attributes
+    private final @NotNull Color defaultForeground; // the foreground of the text without attributes
+    private final @FontStyle int defaultFontType; // the font type of the text without attributes
+
+    private Appearance(
+      boolean roundedHighlighting,
+      boolean huggingHighlighting,
+      @Nullable TextAttributes selectionAttributes,
+      @Nullable TextAttributes caretRowAttributes,
+      @Nullable Color readOnlyColor,
+      @NotNull Color defaultBackground,
+      @NotNull Color defaultForeground,
+      @FontStyle int defaultFontType
+    ) {
+      this.roundedHighlighting = roundedHighlighting;
+      this.huggingHighlighting = huggingHighlighting;
+      this.selectionAttributes = selectionAttributes;
+      this.caretRowAttributes = caretRowAttributes;
+      this.readOnlyColor = readOnlyColor;
+      this.defaultBackground = defaultBackground;
+      this.defaultForeground = defaultForeground;
+      this.defaultFontType = defaultFontType;
+    }
+
+    /**
+     * Reads the values that an iteration without a caret needs from {@code scheme}.
+     * Its caller must read only the font type, the foreground, the font families and the font size in em of the steps.
+     * The other values stay empty.
+     */
+    public static @NotNull Appearance ofFonts(@NotNull EditorColorsScheme scheme) {
+      TextAttributes defaultAttributes = scheme.getAttributes(HighlighterColors.TEXT);
+      return new Appearance(
+        false,
+        false,
+        null,
+        null,
+        null,
+        scheme.getDefaultBackground(),
+        scheme.getDefaultForeground(),
+        defaultAttributes == null ? Font.PLAIN : defaultAttributes.getFontType()
+      );
+    }
+
+    /**
+     * Reads the values from {@code editor}.
+     */
+    public static @NotNull Appearance of(@NotNull EditorEx editor) {
+      EditorImpl editorImpl = editor instanceof EditorImpl impl ? impl : null;
+      EditorColorsScheme scheme = editor.getColorsScheme();
+      TextAttributes defaultAttributes = scheme.getAttributes(HighlighterColors.TEXT);
+      return new Appearance(
+        editorImpl != null && editorImpl.isRoundedHighlighting(),
+        editorImpl != null && editorImpl.isHuggingHighlighting(),
+        getSelectionModel(editor).getTextAttributes(),
+        editor.isRendererMode() ? null : getCaretModel(editor).getTextAttributes(),
+        scheme.getColor(EditorColors.READONLY_FRAGMENT_BACKGROUND_COLOR),
+        scheme.getDefaultBackground(),
+        scheme.getDefaultForeground(),
+        defaultAttributes == null ? Font.PLAIN : defaultAttributes.getFontType()
+      );
+    }
+
+    /**
+     * Returns the background layer of the selection, or null when the selection sets no background.
+     */
+    @Nullable BackgroundLayer selectionLayer() {
+      Color color = selectionAttributes == null ? null : selectionAttributes.getBackgroundColor();
+      if (color == null) {
+        return null;
+      }
+      return BackgroundLayer.selection(color, roundedHighlighting, huggingHighlighting);
+    }
+  }
+
+  /**
+   * The values of an editor that a font-only iteration reads, besides the text and the lexer tokens.
+   * Thread-safe. Off the EDT, a reader of the markup models needs the read access.
+   */
+  static final class FontSources {
+    private final EditorColorsScheme colorsScheme; // the attributes of the highlighters and the default font type and foreground
+    private final MarkupModelEx editorMarkupModel; // the highlighters of the editor
+    private final MarkupModelEx documentMarkupModel; // the highlighters of the document that the editor shows
+
+    private FontSources(
+      EditorColorsScheme colorsScheme,
+      MarkupModelEx editorMarkupModel,
+      MarkupModelEx documentMarkupModel
+    ) {
+      this.colorsScheme = colorsScheme;
+      this.editorMarkupModel = editorMarkupModel;
+      this.documentMarkupModel = documentMarkupModel;
+    }
+
+    /**
+     * Reads the values of {@code editor}.
+     */
+    static FontSources of(EditorEx editor) {
+      return new FontSources(
+        editor.getColorsScheme(),
+        getEditorMarkupModel(editor),
+        getDocumentMarkupModel(editor)
+      );
+    }
+  }
+
   private final class HighlighterSweep {
     private final MarkupModelEx myMarkupModel;
     private final EditorColorsScheme myColorsScheme;
@@ -1414,72 +1512,6 @@ public final class IterationState {
       }
       return myReverseIteration ? Integer.MIN_VALUE : Integer.MAX_VALUE;
     }
-  }
-
-  // region boilerplate
-
-  private static DocumentEx getDocument(@NotNull EditorEx editor) {
-    if (editor instanceof EditorImpl editorImpl) {
-      return editorImpl.getEditorModel().getDocument();
-    }
-    return editor.getDocument();
-  }
-
-  private static FoldingModelEx getFoldingModel(@NotNull EditorEx editor) {
-    if (editor instanceof EditorImpl editorImpl) {
-      return editorImpl.getEditorModel().getFoldingModel();
-    }
-    return editor.getFoldingModel();
-  }
-
-  private static MarkupModelEx getEditorMarkupModel(@NotNull EditorEx editor) {
-    if (editor instanceof EditorImpl editorImpl) {
-      return editorImpl.getEditorModel().getEditorMarkupModel();
-    }
-    return editor.getMarkupModel();
-  }
-
-  private static MarkupModelEx getDocumentMarkupModel(@NotNull EditorEx editor) {
-    if (editor instanceof EditorImpl editorImpl) {
-      return editorImpl.getEditorModel().getDocumentMarkupModel();
-    }
-    return editor.getFilteredDocumentMarkupModel();
-  }
-
-  private static CaretModel getCaretModel(@NotNull EditorEx editor) {
-    if (editor instanceof EditorImpl editorImpl) {
-      return editorImpl.getEditorModel().getCaretModel();
-    }
-    return editor.getCaretModel();
-  }
-
-  private static EditorHighlighter getHighlighter(@NotNull EditorEx editor) {
-    if (editor instanceof EditorImpl editorImpl) {
-      return editorImpl.getEditorModel().getHighlighter();
-    }
-    return editor.getHighlighter();
-  }
-
-  private static SelectionModel getSelectionModel(@NotNull EditorEx editor) {
-    if (editor instanceof EditorImpl editorImpl) {
-      return editorImpl.getEditorModel().getSelectionModel();
-    }
-    return editor.getSelectionModel();
-  }
-
-  // endregion
-
-  private static int compareByHighlightInfoSeverity(@NotNull RangeHighlighterEx o1, @NotNull RangeHighlighterEx o2) {
-    HighlightInfo info1 = HighlightInfo.fromRangeHighlighter(o1);
-    HighlightInfo info2 = HighlightInfo.fromRangeHighlighter(o2);
-    HighlightSeverity severity1 = info1 == null ? null : info1.getSeverity();
-    HighlightSeverity severity2 = info2 == null ? null : info2.getSeverity();
-    if (severity1 != null && severity2 != null) {
-      // higher severity should win
-      return severity2.compareTo(severity1);
-    }
-    // having severity has more priority than no severity
-    return Boolean.compare(severity1 == null, severity2 == null);
   }
 
   private static final class LayerComparator implements Comparator<RangeHighlighterEx> {

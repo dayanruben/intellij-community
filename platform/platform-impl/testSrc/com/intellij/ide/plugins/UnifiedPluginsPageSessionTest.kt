@@ -5,6 +5,8 @@ import com.intellij.icons.AllIcons
 import com.intellij.ide.CopyPasteManagerEx
 import com.intellij.ide.IdeBundle
 import com.intellij.ide.plugins.api.PluginDto
+import com.intellij.ide.plugins.marketplace.BundlePlugin
+import com.intellij.ide.plugins.marketplace.BundleSearchResult
 import com.intellij.ide.plugins.marketplace.statistics.UnifiedPluginSearchStatistics
 import com.intellij.ide.plugins.marketplace.statistics.enums.PluginManagerOpenSourceEnum
 import com.intellij.ide.plugins.marketplace.statistics.enums.UnifiedPluginSearchFilterKind
@@ -91,6 +93,7 @@ import com.intellij.platform.testFramework.plugins.buildZip
 import com.intellij.platform.testFramework.plugins.depends
 import com.intellij.platform.testFramework.plugins.plugin
 import com.intellij.testFramework.ExtensionTestUtil
+import com.intellij.testFramework.LoggedErrorProcessor
 import com.intellij.testFramework.TestActionEvent
 import com.intellij.testFramework.common.timeoutRunBlocking
 import com.intellij.testFramework.common.waitUntilAssertSucceeds
@@ -99,11 +102,12 @@ import com.intellij.testFramework.junit5.TestApplication
 import com.intellij.testFramework.junit5.TestDisposable
 import com.intellij.testFramework.replaceService
 import com.intellij.ui.ComponentUtil
-import com.intellij.ui.RoundedIcon
 import com.intellij.ui.SearchTextField
 import com.intellij.ui.components.ActionLink
 import com.intellij.ui.components.SearchFieldWithExtension
+import com.intellij.ui.hover.HoverListener
 import com.intellij.ui.popup.list.SelectablePanel
+import com.intellij.util.ui.EmptyIcon
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import com.intellij.util.ui.withForcedRespectIsShowingClientProperty
@@ -140,6 +144,7 @@ import java.awt.Window
 import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.Transferable
 import java.awt.event.FocusEvent
+import java.awt.event.InputEvent
 import java.awt.event.KeyEvent
 import java.awt.event.MouseEvent
 import java.awt.image.BufferedImage
@@ -155,6 +160,7 @@ import javax.swing.JScrollPane
 import javax.swing.JTextArea
 import javax.swing.JToggleButton
 import javax.swing.SwingUtilities
+import kotlin.io.path.exists
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 import kotlin.time.Duration
@@ -1732,10 +1738,18 @@ internal class UnifiedPluginsPageSessionTest {
     val installed = inventoryItem("sample.two", "Installed Member")
     val suggested = PluginDto("Suggested Plugin", PluginId.getId("sample.suggested"))
     val marketplaceMember = PluginDto("Marketplace Member", PluginId.getId("sample.three"))
+    val marketplaceLoads = AtomicInteger()
     val session = createSession(
       null,
       provider = FixedLocalDataProvider(UnifiedPluginInventory(listOf(bundled, installed), emptyList())),
-      marketplaceProvider = FixedMarketplaceDataProvider(suggested = listOf(suggested), bundleMembers = listOf(marketplaceMember)),
+      marketplaceProvider = FixedMarketplaceDataProvider(
+        suggested = listOf(suggested),
+        bundleMembers = listOf(marketplaceMember),
+        marketplaceBundleCatalog = {
+          marketplaceLoads.incrementAndGet()
+          throw java.io.IOException("Marketplace unavailable")
+        },
+      ),
       repositoryProvider = dataProvider,
       bundleRegistry = PluginBundleRegistry(directory),
     )
@@ -1771,8 +1785,11 @@ internal class UnifiedPluginsPageSessionTest {
       val second = bundleRows.getComponent(1)
       assertThat(second.y - first.y - first.height).isEqualTo(JBUI.scale(4))
       val bundlePanel = bundleRow.parent as SelectablePanel
-      fun assertBundleGradient() {
-        val icon = componentsOfType(bundlePanel, JLabel::class.java).mapNotNull { it.icon as? RoundedIcon }.single()
+      val gradientLabel = componentsOfType(bundlePanel, JLabel::class.java)
+        .single { it.icon != null && !SwingUtilities.isDescendingFrom(it, bundleRow) }
+      fun assertBundleGradient(alpha: Int) {
+        assertThat(gradientLabel.parent.isVisible).isTrue()
+        val icon = checkNotNull(gradientLabel.icon)
         val insets = bundlePanel.selectionInsets
         assertThat(icon.iconWidth).isEqualTo(bundlePanel.width - insets.left - insets.right)
         assertThat(icon.iconHeight).isEqualTo(bundlePanel.height - insets.top - insets.bottom)
@@ -1786,7 +1803,7 @@ internal class UnifiedPluginsPageSessionTest {
         }
         fun assertColor(x: Int, y: Int, expected: Color) {
           val actual = Color(image.getRGB(x, y), true)
-          assertThat(actual.alpha).isBetween(1, 40)
+          assertThat(actual.alpha).isCloseTo(alpha, within(2))
           assertThat(actual.red).isCloseTo(expected.red, within(45))
           assertThat(actual.green).isCloseTo(expected.green, within(45))
           assertThat(actual.blue).isCloseTo(expected.blue, within(45))
@@ -1800,10 +1817,10 @@ internal class UnifiedPluginsPageSessionTest {
         assertColor(right, bottom, Color.YELLOW)
         assertColor(image.width / 2, image.height / 2, Color(128, 128, 64))
       }
-      assertBundleGradient()
+      assertBundleGradient(32)
       bundleRows.setSize(JBUI.scale(450), bundleRows.height)
       layoutChildren(bundleRows)
-      assertBundleGradient()
+      assertBundleGradient(32)
       val section = bundleRows.parent as JComponent
       assertThat(section.insets.top).isPositive()
       assertThat(componentsOfType(section, JLabel::class.java).map { it.text }).contains("Bundles", "2")
@@ -1821,9 +1838,17 @@ internal class UnifiedPluginsPageSessionTest {
       bundleRow.focusListeners.forEach { it.focusLost(focusLost) }
       gainBundleFocus(FocusEvent.Cause.TRAVERSAL_FORWARD)
       assertThat(bundleRow.border).isNotSameAs(contentBorder)
+      bundleRow.model.isRollover = true
+      assertBundleGradient(48)
+      assertThat(bundlePanel.selectionColor).isNull()
+      bundleRow.model.isRollover = false
+      assertBundleGradient(32)
+      bundleRow.model.isRollover = true
       bundleRow.doClick()
       assertThat(bundleRow.isSelected).isTrue()
       assertThat(bundleRow.border).isSameAs(contentBorder)
+      assertBundleGradient(64)
+      assertThat(bundlePanel.selectionColor).isNull()
       val description = componentsOfType(content, JTextArea::class.java).single { it.text == "Go development and debugging." }
       assertThat(description.font).isEqualTo(UIUtil.getLabelFont())
       val bundleDetails = SwingUtilities.getAncestorOfClass(JScrollPane::class.java, description) as JScrollPane
@@ -1831,16 +1856,185 @@ internal class UnifiedPluginsPageSessionTest {
       val installBundle = componentsOfType(bundleDetails, JButton::class.java).single { it.text == "Install Bundle" }
       assertThat(installBundle.isFocusable).isTrue()
       assertThat(installBundle.isRequestFocusEnabled).isFalse()
-      assertThat(componentsOfType(content, JLabel::class.java).map { it.text }).contains("Included · 2 of 4 installed")
+      assertThat(componentsOfType(bundleDetails, JLabel::class.java).map { it.text }).contains("2 of 4 installed")
       waitUntilAssertSucceeds {
         val memberRows = componentsOfType(content, ListPluginComponent::class.java).filter { it.getPluginModel().pluginId == marketplaceMember.pluginId }
         assertThat(memberRows).hasSize(1)
         assertThat(memberRows.single().myInstallButton?.isEnabled).isTrue()
       }
       assertThat(loads).hasValue(1)
+      assertThat(marketplaceLoads).hasValue(1)
+      val sampleRow = componentsOfType(content, JToggleButton::class.java)
+        .single { it.accessibleContext.accessibleName == "Sample, Team, 0 included plugins" }
+      val samplePanel = sampleRow.parent as SelectablePanel
+      sampleRow.model.isRollover = true
+      assertThat(samplePanel.selectionColor).isEqualTo(ListPluginComponent.HOVER_COLOR)
+      sampleRow.doClick()
+      assertThat(samplePanel.selectionColor).isEqualTo(UIUtil.getListSelectionBackground(sampleRow.hasFocus()))
     }
     finally {
       Disposer.dispose(session)
+    }
+  }
+
+  // @spec platform/platform-impl/spec/plugin-manager/plugin-bundles.spec.md
+  @Test
+  fun `shows Marketplace bundles alongside configured repository bundles`(
+    @TempDir directory: Path,
+    @TestDisposable disposable: Disposable,
+  ): Unit = uiTest {
+    val index = directory.resolve("repo.xml")
+    val goDescriptor = directory.resolve("marketplace-go.json")
+    val duplicateDescriptor = directory.resolve("marketplace-duplicate.json")
+    val rustDescriptor = directory.resolve("marketplace-rust.json")
+    val memberId = "sample.marketplace.go"
+    withContext(Dispatchers.IO) {
+      index.writeText("""
+        <plugin-repository>
+          <idea-plugin><id>$memberId</id><name>Go from Custom Repository</name><version>1.0</version><download-url>go.zip</download-url></idea-plugin>
+          <bundle id="shared" name="Custom Bundle" vendor="Team" version="1.0" download-url="custom.json"/>
+          <bundle id="rust" name="Custom Rust" vendor="Team" version="1.0" download-url="custom-rust.json"/>
+        </plugin-repository>
+      """.trimIndent())
+      directory.resolve("custom.json").writeText("""
+        {"id":"shared","name":"Custom Bundle","vendor":"Team","version":"1.0","description":""}
+      """.trimIndent())
+      directory.resolve("custom-rust.json").writeText("""
+        {"id":"rust","name":"Custom Rust","vendor":"Team","version":"1.0","description":""}
+      """.trimIndent())
+      goDescriptor.writeText("""
+        {"id":"go","name":"Marketplace Go","vendor":"JetBrains","version":"1.0","description":"Go tools","included":["$memberId"]}
+      """.trimIndent())
+      duplicateDescriptor.writeText("""
+        {"id":"shared","name":"Marketplace Copy","vendor":"JetBrains","version":"1.0","description":""}
+      """.trimIndent())
+      rustDescriptor.writeText("""
+        {"id":"rust","name":"Marketplace Rust","version":"1.0","description":"Rust tools"}
+      """.trimIndent())
+    }
+    val repository = CustomPluginRepository(index.toUri().toString(), PluginSource.LOCAL)
+    val repositoryProvider = object : UnifiedPluginRepositoryDataProvider {
+      override suspend fun loadCatalog() = UnifiedPluginRepositoryCatalogResult(listOf(repository))
+      override suspend fun loadRepository(repository: CustomPluginRepository): CustomPluginRepositoryLoadResult =
+        loadLocalRepositoryContent(repository).pluginResult
+      override suspend fun loadRepositoryContent(repository: CustomPluginRepository) = loadLocalRepositoryContent(repository)
+    }
+    val go = BundleSearchResult("go", "Marketplace Go", "1.0", "https://example.com/go.json", listOf(BundlePlugin(memberId)), emptyList())
+    val duplicate = BundleSearchResult("shared", "Marketplace Copy", "1.0", "https://example.com/duplicate.json", emptyList(), emptyList())
+    val rust = BundleSearchResult("rust", "Marketplace Rust", "1.0", "https://example.com/rust.json", emptyList(), emptyList())
+    val rustWarning = CompletableDeferred<Throwable?>()
+    val logProcessor = LoggedErrorProcessor.executeWith(object : LoggedErrorProcessor() {
+      override fun processWarn(category: String, message: String, t: Throwable?): Boolean {
+        if (category == "#${UnifiedPluginBundleSource::class.java.name}" && message == "Cannot load Marketplace bundle 'rust'") {
+          rustWarning.complete(t)
+          return false
+        }
+        return true
+      }
+    })
+    Disposer.register(disposable) { logProcessor.finish() }
+    val session = createSession(
+      null,
+      marketplaceProvider = FixedMarketplaceDataProvider(
+        bundleMembers = listOf(PluginDto("Go from Marketplace", PluginId.getId(memberId))),
+        marketplaceBundleCatalog = {
+          listOf(
+            PluginBundleRepository.fromMarketplace(rust).copy(descriptorUri = rustDescriptor.toUri()),
+            PluginBundleRepository.fromMarketplace(go).copy(descriptorUri = goDescriptor.toUri()),
+            PluginBundleRepository.fromMarketplace(duplicate).copy(descriptorUri = duplicateDescriptor.toUri()),
+          )
+        },
+      ),
+      repositoryProvider = repositoryProvider,
+      bundleRegistry = PluginBundleRegistry(directory),
+    )
+    try {
+      val content = session.getComponent()
+      fun rows() = componentsOfType(content, JToggleButton::class.java)
+      fun row(prefix: String) = rows().firstOrNull { it.accessibleContext.accessibleName?.startsWith(prefix) == true }
+      assertThat(rustWarning.await()).hasRootCauseMessage("Missing bundle field 'vendor'")
+      waitUntilAssertSucceeds {
+        val names = rows().mapNotNull { it.accessibleContext.accessibleName?.substringBefore(',') }
+        assertThat(names).containsSubsequence("Marketplace Go", "Marketplace Copy", "Custom Rust")
+        assertThat(names).doesNotContain("Marketplace Rust", "Custom Bundle")
+      }
+      checkNotNull(row("Custom Rust, Team")).doClick()
+      val sourceLabel = componentsOfType(content, JLabel::class.java).single { it.toolTipText == repository.id && it.text.startsWith("From ") }
+      assertThat(sourceLabel.isVisible).isTrue()
+      checkNotNull(row("Marketplace Go, JetBrains")).doClick()
+      assertThat(sourceLabel.isVisible).isFalse()
+      session.enableSearch("Marketplace Go")!!.run()
+      waitUntilAssertSucceeds {
+        assertThat(row("Marketplace Go, JetBrains")).isNotNull()
+        assertThat(row("Custom Rust, Team")).isNull()
+      }
+      checkNotNull(row("Marketplace Go, JetBrains")).doClick()
+      waitUntilAssertSucceeds {
+        assertThat(componentsOfType(content, ListPluginComponent::class.java).map { it.getPluginModel().name })
+          .contains("Go from Marketplace")
+      }
+    }
+    finally {
+      Disposer.dispose(session)
+    }
+  }
+
+  // @spec platform/platform-impl/spec/plugin-manager/plugin-bundles.spec.md
+  @Test
+  fun `installed bundles prefer their saved source for recommended plugins`(@TempDir directory: Path): Unit = uiTest {
+    val pluginId = PluginId.getId("test.bundle.saved.source")
+    val marketplaceBundleId = PluginBundleId("saved-marketplace")
+    val customBundleId = PluginBundleId("saved-custom")
+    val preferredRepository = CustomPluginRepository("https://example.com/preferred.xml", PluginSource.LOCAL)
+    val otherRepository = CustomPluginRepository("https://example.com/other.xml", PluginSource.LOCAL)
+    val marketplaceMember = PluginDto("Marketplace Member", pluginId).apply { isFromMarketplace = true }
+    val customMember = PluginDto("Preferred Custom Member", pluginId).apply { repositoryName = preferredRepository.id }
+    val otherMember = PluginDto("Other Custom Member", pluginId).apply { repositoryName = otherRepository.id }
+    val registry = PluginBundleRegistry(directory)
+    val bundles = listOf(marketplaceBundleId to marketplaceMember, customBundleId to customMember)
+    withContext(Dispatchers.IO) {
+      for ((id, _) in bundles) {
+        val descriptor = """
+          {"id":"${id.value}","name":"${id.value}","vendor":"Team","version":"1.0",
+           "description":"","recommended":["${pluginId.idString}"]}
+        """.trimIndent()
+        assertThat(registry.registerIfAbsent(PluginBundleDescriptorFile.read(descriptor.byteInputStream()))).isTrue()
+      }
+    }
+    val sources = service<PluginBundleUpdateSources>()
+    sources[marketplaceBundleId] = null
+    sources[customBundleId] = preferredRepository.id
+    val session = createSession(
+      null,
+      marketplaceProvider = FixedMarketplaceDataProvider(bundleMembers = listOf(marketplaceMember)),
+      repositoryProvider = FixedRepositoryDataProvider(
+        repositories = listOf(otherRepository, preferredRepository),
+        plugins = mapOf(otherRepository.id to listOf(otherMember), preferredRepository.id to listOf(customMember)),
+      ),
+      bundleRegistry = registry,
+    )
+    try {
+      val content = session.getComponent()
+      waitForPluginIds(content, setOf(pluginId.idString))
+      for ((id, member) in bundles) {
+        fun bundleRow() = componentsOfType(content, JToggleButton::class.java)
+          .singleOrNull { it.accessibleContext.accessibleName?.startsWith("${id.value},") == true }
+        waitUntilAssertSucceeds { assertThat(bundleRow()).isNotNull() }
+        checkNotNull(bundleRow()).doClick()
+        val details = componentsOfType(content, JScrollPane::class.java)
+          .single { it.accessibleContext.accessibleName == "${id.value} bundle" }
+        waitUntilAssertSucceeds {
+          val row = componentsOfType(details, ListPluginComponent::class.java).singleOrNull()
+          assertThat(row?.getPluginModel()?.name).isEqualTo(member.name)
+          assertThat(row?.getPluginModel()?.repositoryName).isEqualTo(member.repositoryName)
+          assertThat(row?.myInstallButton?.isEnabled).isTrue()
+        }
+      }
+    }
+    finally {
+      Disposer.dispose(session)
+      sources.remove(marketplaceBundleId)
+      sources.remove(customBundleId)
     }
   }
 
@@ -1871,6 +2065,7 @@ internal class UnifiedPluginsPageSessionTest {
     try {
       val content = session.getComponent()
       waitForPluginIds(content, setOf(included.model.pluginId.idString, recommended.model.pluginId.idString))
+      val regularRows = componentsOfType(content, ListPluginComponent::class.java).associateBy { it.getPluginModel().pluginId }
       fun navigationBundle() = componentsOfType(content, JToggleButton::class.java)
         .singleOrNull { it.accessibleContext.accessibleName?.startsWith("Navigation, Team") == true }
       waitUntilAssertSucceeds { assertThat(navigationBundle()).isNotNull() }
@@ -1880,14 +2075,17 @@ internal class UnifiedPluginsPageSessionTest {
       fun memberRow(id: PluginId) = componentsOfType(overview, ListPluginComponent::class.java).single { it.getPluginModel().pluginId == id }
       val includedRow = memberRow(included.model.pluginId)
       val recommendedRow = memberRow(recommended.model.pluginId)
+      for (member in listOf(includedRow, recommendedRow)) {
+        val regular = regularRows.getValue(member.getPluginModel().pluginId)
+        assertThat(member.selectionInsets).isEqualTo(JBUI.emptyInsets())
+        assertThat(member.insets.left).isCloseTo(regular.insets.left - regular.selectionInsets.left, within(1))
+        assertThat(member.insets.right).isCloseTo(regular.insets.right - regular.selectionInsets.right, within(1))
+      }
       val cards = overview.parent
       cards.setSize(JBUI.scale(450), JBUI.scale(160))
       cards.doLayout()
       overview.doLayout()
       overview.viewport.doLayout()
-      overview.viewport.viewPosition = Point(0, JBUI.scale(28))
-      val position = overview.viewport.viewPosition
-      assertThat(position.y).isPositive()
 
       fun backLink() = componentsOfType(cards, ActionLink::class.java).single { it.text == "Back to Navigation bundle" }
       suspend fun assertPluginDetails(id: PluginId) {
@@ -1899,20 +2097,80 @@ internal class UnifiedPluginsPageSessionTest {
         }
       }
 
+      val press = MouseEvent(includedRow, MouseEvent.MOUSE_PRESSED, 0, 0, 0, 0, 1, false, MouseEvent.BUTTON1)
+      includedRow.mouseListeners.forEach { it.mousePressed(press) }
       val click = MouseEvent(includedRow, MouseEvent.MOUSE_CLICKED, 0, 0, 0, 0, 1, false, MouseEvent.BUTTON1)
       includedRow.mouseListeners.forEach { it.mouseClicked(click) }
+      assertThat(includedRow.getSelection()).isEqualTo(SelectionType.SELECTION)
+      assertThat(overview.isVisible).isTrue()
+
+      fun detailsButton(row: ListPluginComponent) = componentsOfType(row, ActionButton::class.java).single()
+      val includedDetails = detailsButton(includedRow)
+      assertThat(includedDetails.isFocusable).isTrue()
+      assertThat(includedDetails.isOpaque).isFalse()
+      assertThat(includedDetails.accessibleContext.accessibleName).isEqualTo("View details for Included Plugin")
+      val recommendedDetails = detailsButton(recommendedRow)
+      assertThat(recommendedDetails.accessibleContext.accessibleName).isEqualTo("View details for Recommended Plugin")
+      val buttonSize = includedDetails.preferredSize
+      val idleBorder = includedDetails.border
+      assertThat(includedDetails.presentation.icon).isSameAs(EmptyIcon.ICON_16)
+      val hover = HoverListener.getAll(includedRow).single()
+      hover.mouseEntered(includedRow, 1, 1)
+      assertThat(includedDetails.presentation.icon).isSameAs(AllIcons.Actions.Show)
+      assertThat(includedDetails.preferredSize).isEqualTo(buttonSize)
+      assertThat(recommendedDetails.presentation.icon).isSameAs(EmptyIcon.ICON_16)
+      hover.mouseExited(includedRow)
+      assertThat(includedDetails.presentation.icon).isSameAs(EmptyIcon.ICON_16)
+      val gained = FocusEvent(includedDetails, FocusEvent.FOCUS_GAINED, false, null, FocusEvent.Cause.TRAVERSAL_FORWARD)
+      includedDetails.focusListeners.forEach { it.focusGained(gained) }
+      assertThat(includedDetails.presentation.icon).isSameAs(AllIcons.Actions.Show)
+      assertThat(includedDetails.border).isNotSameAs(idleBorder)
+      val lost = FocusEvent(includedDetails, FocusEvent.FOCUS_LOST)
+      includedDetails.focusListeners.forEach { it.focusLost(lost) }
+      assertThat(includedDetails.presentation.icon).isSameAs(EmptyIcon.ICON_16)
+      assertThat(includedDetails.border).isSameAs(idleBorder)
+
+      hover.mouseEntered(includedRow, 1, 1)
+      includedDetails.size = buttonSize
+      includedDetails.dispatchEvent(MouseEvent(includedDetails, MouseEvent.MOUSE_ENTERED, 0, 0, 1, 1, 0, false))
+      val buttonImage = BufferedImage(buttonSize.width, buttonSize.height, BufferedImage.TYPE_INT_ARGB)
+      val buttonGraphics = buttonImage.createGraphics()
+      try {
+        includedDetails.paint(buttonGraphics)
+      }
+      finally {
+        buttonGraphics.dispose()
+      }
+      val fillAlpha = Color(buttonImage.getRGB(buttonSize.width / 2, JBUI.scale(2)), true).alpha
+      assertThat(fillAlpha).isPositive()
+      assertThat(Color(buttonImage.getRGB(0, 0), true).alpha).isLessThan(fillAlpha)
+      overview.viewport.viewPosition = Point(0, JBUI.scale(28))
+      val position = overview.viewport.viewPosition
+      assertThat(position.y).isPositive()
+      includedDetails.dispatchEvent(MouseEvent(includedDetails, MouseEvent.MOUSE_PRESSED, 0, InputEvent.BUTTON1_DOWN_MASK,
+                                               1, 1, 1, false, MouseEvent.BUTTON1))
+      includedDetails.dispatchEvent(MouseEvent(includedDetails, MouseEvent.MOUSE_RELEASED, 0, 0, 1, 1, 1, false, MouseEvent.BUTTON1))
       assertThat(backLink().isFocusable).isTrue()
-      assertThat(focusManager.requestedComponents.last()).isSameAs(backLink())
+      assertThat(focusManager.requestedComponents.last()).isSameAs(bundleRow)
       assertPluginDetails(included.model.pluginId)
       backLink().doClick()
       assertThat(overview.isVisible).isTrue()
       assertThat(overview.viewport.viewPosition).isEqualTo(position)
       assertThat(focusManager.requestedComponents.last()).isSameAs(includedRow)
 
+      val space = KeyEvent(recommendedDetails, KeyEvent.KEY_RELEASED, 0, 0, KeyEvent.VK_SPACE, ' ')
+      recommendedDetails.keyListeners.forEach { it.keyReleased(space) }
+      assertPluginDetails(recommended.model.pluginId)
+      assertThat(focusManager.requestedComponents.last()).isSameAs(backLink())
+      backLink().doClick()
+      assertThat(overview.isVisible).isTrue()
+      assertThat(focusManager.requestedComponents.last()).isSameAs(recommendedRow)
+
       val enter = KeyEvent(recommendedRow, KeyEvent.KEY_PRESSED, 0, 0, KeyEvent.VK_ENTER, KeyEvent.CHAR_UNDEFINED)
       recommendedRow.keyListeners.forEach { it.keyPressed(enter) }
       assertThat(enter.isConsumed).isTrue()
       assertPluginDetails(recommended.model.pluginId)
+      assertThat(focusManager.requestedComponents.last()).isSameAs(backLink())
       bundleRow.doClick()
       assertThat(bundleRow.isSelected).isTrue()
       assertThat(overview.isVisible).isTrue()
@@ -1925,64 +2183,99 @@ internal class UnifiedPluginsPageSessionTest {
 
   // @spec platform/platform-impl/spec/plugin-manager/plugin-bundles.spec.md
   @Test
+  fun `bundle members show completed installs from different sources before Apply`(@TempDir directory: Path): Unit = uiTest {
+    val customId = PluginId.getId("test.bundle.mixed.custom")
+    val marketplaceId = PluginId.getId("test.bundle.mixed.marketplace")
+    val descriptor = directory.resolve("mixed.json")
+    withContext(Dispatchers.IO) {
+      descriptor.writeText("""
+        {"id":"mixed","name":"Mixed Sources","vendor":"JetBrains","version":"1.0",
+         "description":"","included":["${customId.idString}","${marketplaceId.idString}"]}
+      """.trimIndent())
+    }
+    val catalogEntry = PluginBundleRepositoryEntry(
+      id = PluginBundleId("mixed"),
+      name = "Mixed Sources",
+      vendor = null,
+      version = "1.0",
+      buildRange = null,
+      included = listOf(customId, marketplaceId),
+      recommended = emptyList(),
+      replaces = null,
+      repositoryUrl = null,
+      descriptorUri = descriptor.toUri(),
+    )
+    val repository = CustomPluginRepository("https://example.com/plugins.xml", PluginSource.LOCAL)
+    val customMember = PluginDto("Custom Member", customId).apply { repositoryName = repository.id }
+    val marketplaceMember = PluginDto("Marketplace Member", marketplaceId).apply { isFromMarketplace = true }
+    val marketplaceInstall = PluginDto("Marketplace Member", marketplaceId).apply {
+      isFromMarketplace = true
+      detailsLoaded = true
+    }
+    val session = createSession(
+      null,
+      marketplaceProvider = FixedMarketplaceDataProvider(
+        bundleMembers = listOf(marketplaceMember),
+        marketplaceBundleCatalog = { listOf(catalogEntry) },
+      ),
+      repositoryProvider = FixedRepositoryDataProvider(listOf(repository), mapOf(repository.id to listOf(customMember))),
+      bundleRegistry = PluginBundleRegistry(directory),
+    )
+    try {
+      val content = session.getComponent()
+      fun bundleRow() = componentsOfType(content, JToggleButton::class.java)
+        .singleOrNull { it.accessibleContext.accessibleName == "Mixed Sources, JetBrains, 2 included plugins" }
+      waitUntilAssertSucceeds { assertThat(bundleRow()).isNotNull() }
+      checkNotNull(bundleRow()).doClick()
+      val details = componentsOfType(content, JScrollPane::class.java)
+        .single { it.accessibleContext.accessibleName == "Mixed Sources bundle" }
+      fun memberRows() = componentsOfType(details, ListPluginComponent::class.java)
+      waitUntilAssertSucceeds {
+        val rows = memberRows()
+        assertThat(rows.map { it.getPluginModel() }).containsExactly(customMember, marketplaceMember)
+        rows.forEach { assertThat(it.myInstallButton?.isEnabled).isTrue() }
+      }
+      val model = memberRows().first().getModelFacade().getModel()
+      for (plugin in listOf(customMember, marketplaceInstall)) {
+        val operation = PluginOperationContext.create(plugin.pluginId, PluginSource.LOCAL, PluginOperationKind.INSTALL)
+        model.operationStarted(operation, plugin)
+        waitUntilAssertSucceeds {
+          val row = memberRows().single { it.getPluginModel().pluginId == plugin.pluginId }
+          assertThat(row.underProgress()).isTrue()
+        }
+        model.operationTargetFinished(operation, PluginSource.LOCAL, PluginOperationTerminalResult.SUCCEEDED)
+        model.operationFinished(operation)
+      }
+      waitUntilAssertSucceeds {
+        val rows = memberRows()
+        assertThat(rows.map { it.getPluginModel() }).containsExactly(customMember, marketplaceMember)
+        for (row in rows) {
+          val button = checkNotNull(row.myInstallButton)
+          assertThat(button.text).isEqualTo(IdeBundle.message("plugin.status.installed"))
+          assertThat(button.isEnabled).isFalse()
+          assertThat(button.isVisible).isTrue()
+        }
+      }
+    }
+    finally {
+      Disposer.dispose(session)
+    }
+  }
+
+  // @spec platform/platform-impl/spec/plugin-manager/plugin-bundles.spec.md
+  @Test
   fun `bundle starts plugin install and uninstall before Apply`(@TempDir directory: Path, @TestDisposable disposable: Disposable): Unit =
     uiTest {
       val pluginId = PluginId.getId("test.bundle.lifecycle.member")
       val bundleId = PluginBundleId("first-install")
-      val descriptorText = """
-        {"id":"first-install","name":"Lifecycle","vendor":"JetBrains","version":"1.0",
-         "description":"A fixture for the bundle lifecycle.","included":["${pluginId.idString}"]}
-      """.trimIndent()
-      val index = directory.resolve("repo.xml")
-      withContext(Dispatchers.IO) {
-        index.writeText("""
-          <plugin-repository>
-            <idea-plugin>
-              <id>${pluginId.idString}</id><name>Bundle Lifecycle Member</name><version>1.0</version>
-              <vendor>JetBrains</vendor><download-url>member.zip</download-url>
-            </idea-plugin>
-            <bundle id="first-install" name="Lifecycle" vendor="JetBrains"
-                    version="1.0" download-url="bundle.json"><included-plugin id="${pluginId.idString}"/></bundle>
-          </plugin-repository>
-        """.trimIndent())
-        directory.resolve("bundle.json").writeText(descriptorText)
-        plugin(pluginId.idString) {
-          name = "Bundle Lifecycle Member"
-          vendor = "JetBrains"
-          version = "1.0"
-          depends("com.intellij.modules.platform")
-        }.buildZip(directory.resolve("member.zip"))
-      }
       TestDialogManager.setTestDialog(TestDialog.OK, disposable)
       val sources = service<PluginBundleUpdateSources>()
-      val repository = CustomPluginRepository(index.toUri().toString(), PluginSource.LOCAL)
-      val provider = object : UnifiedPluginRepositoryDataProvider by DefaultUnifiedPluginRepositoryDataProvider(loadBundles = true) {
-        override suspend fun loadCatalog() = UnifiedPluginRepositoryCatalogResult(listOf(repository))
-      }
-      val session = UnifiedPluginsPageSession(
-        initialNavigation = null,
-        openSource = PluginManagerOpenSourceEnum.OTHER,
-        repositoryDataProviderFactory = { provider },
-        marketplaceDataProviderFactory = { _, _ -> FixedMarketplaceDataProvider() },
-        pluginUpdates = emptyFlow(),
-        updateCheckInProgress = flowOf(false),
-        recalculatePluginUpdates = {},
-        customizer = null,
-        internalGroupLoader = { null },
-        bundleRegistry = PluginBundleRegistry(directory),
-        bundleActionsAvailable = { true },
-      )
+      val session = createBundleInstallSession(directory, bundleId, pluginId)
       val content = session.getComponent()
-      showComponent(content)
       val installedFile = directory.resolve("plugin-bundles/first-install.json")
       fun bundleAction(text: String): JButton? = componentsOfType(content, JButton::class.java).firstOrNull { it.text == text }
       try {
-        waitUntilAssertSucceeds {
-          val row = componentsOfType(content, JToggleButton::class.java)
-            .firstOrNull { it.accessibleContext.accessibleName == "Lifecycle, JetBrains, 1 included plugin" }
-          assertThat(row).isNotNull()
-          checkNotNull(row).doClick()
-        }
+        selectLifecycleBundle(content)
         val install = checkNotNull(bundleAction("Install Bundle"))
         install.doClick()
         waitUntilAssertSucceeds {
@@ -1996,10 +2289,15 @@ internal class UnifiedPluginsPageSessionTest {
         waitUntilAssertSucceeds {
           assertThat(installedFile).exists()
           assertThat(PluginManagerCore.isPluginInstalled(pluginId)).isTrue()
-          assertThat(sources[bundleId]).isEqualTo(repository.id)
+          assertThat(sources[bundleId]?.repositoryUrl).isEqualTo(directory.resolve("repo.xml").toUri().toString())
           assertThat(bundleAction("Uninstall Bundle")?.isEnabled).isTrue()
+          assertThat(componentsOfType(content, JLabel::class.java).any {
+            it.isVisible && it.toolTipText == sources[bundleId]?.repositoryUrl && it.text.startsWith("From ")
+          }).isTrue()
         }
-        assertThat(withContext(Dispatchers.IO) { installedFile.readText() }).isEqualTo(descriptorText)
+        withContext(Dispatchers.IO) {
+          assertThat(installedFile.readText()).isEqualTo(directory.resolve("bundle.json").readText())
+        }
 
         checkNotNull(bundleAction("Uninstall Bundle")).doClick()
         waitUntilAssertSucceeds(timeout = 4.seconds) {
@@ -2027,6 +2325,174 @@ internal class UnifiedPluginsPageSessionTest {
         PluginManagerCore.getPluginSet().findInstalledPlugin(pluginId)?.let(PluginInstaller::uninstallDynamicPlugin)
       }
     }
+
+  // @spec platform/platform-impl/spec/plugin-manager/plugin-bundles.spec.md
+  @Test
+  fun `Restart IDE saves the bundle after applying its member install`(@TempDir directory: Path, @TestDisposable disposable: Disposable): Unit =
+    uiTest {
+      val pluginId = PluginId.getId("test.bundle.restart.member")
+      val bundleId = PluginBundleId("restart-install")
+      val installedFile = directory.resolve("plugin-bundles/restart-install.json")
+      val sources = service<PluginBundleUpdateSources>()
+      val savedAtRestart = CompletableDeferred<Boolean>()
+      TestDialogManager.setTestDialog(TestDialog { Messages.YES }, disposable)
+      ApplicationManager.getApplication().addApplicationListener(object : ApplicationListener {
+        override fun canRestartApplication(): Boolean {
+          savedAtRestart.complete(installedFile.exists() && sources[bundleId]?.repositoryUrl == directory.resolve("repo.xml").toUri().toString())
+          return false
+        }
+      }, disposable)
+      val session = createBundleInstallSession(directory, bundleId, pluginId)
+      try {
+        val content = session.getComponent()
+        val restart = restartButton(session.getCenterComponent(Configurable.TopComponentController.EMPTY))
+        selectLifecycleBundle(content)
+        componentsOfType(content, JButton::class.java).single { it.text == "Install Bundle" }.doClick()
+        waitUntilAssertSucceeds {
+          assertThat(componentsOfType(content, JLabel::class.java).any { it.text == "Apply to finish installing." }).isTrue()
+        }
+        assertThat(installedFile).doesNotExist()
+
+        val member = componentsOfType(content, JScrollPane::class.java).single { it.accessibleContext.accessibleName == "Lifecycle bundle" }
+        val model = componentsOfType(member, ListPluginComponent::class.java).single().getModelFacade().getModel()
+        val restartPlugin = PluginDto("Plugin Requiring Restart", PluginId.getId("test.bundle.restart.other"))
+        val operation = PluginOperationContext.create(restartPlugin.pluginId, PluginSource.LOCAL, PluginOperationKind.INSTALL)
+        model.operationStarted(operation, restartPlugin)
+        model.operationTargetFinished(operation, PluginSource.LOCAL, PluginOperationTerminalResult.SUCCEEDED, restartRequired = true)
+        model.operationFinished(operation)
+        waitForButton(restart, "Restart IDE", enabled = true)
+        restart.doClick()
+
+        assertThat(savedAtRestart.await()).isTrue()
+        assertThat(PluginManagerCore.isPluginInstalled(pluginId)).isTrue()
+      }
+      finally {
+        Disposer.dispose(session)
+        sources.remove(bundleId)
+        PluginManagerCore.getPluginSet().findInstalledPlugin(pluginId)?.let(PluginInstaller::uninstallDynamicPlugin)
+      }
+    }
+
+  private suspend fun createBundleInstallSession(directory: Path, bundleId: PluginBundleId, pluginId: PluginId): UnifiedPluginsPageSession {
+    val index = directory.resolve("repo.xml")
+    withContext(Dispatchers.IO) {
+      index.writeText("""
+        <plugin-repository>
+          <idea-plugin>
+            <id>${pluginId.idString}</id><name>Bundle Lifecycle Member</name><version>1.0</version>
+            <vendor>JetBrains</vendor><download-url>member.zip</download-url>
+          </idea-plugin>
+          <bundle id="${bundleId.value}" name="Lifecycle" vendor="JetBrains"
+                  version="1.0" download-url="bundle.json"><included-plugin id="${pluginId.idString}"/></bundle>
+        </plugin-repository>
+      """.trimIndent())
+      directory.resolve("bundle.json").writeText("""
+        {"id":"${bundleId.value}","name":"Lifecycle","vendor":"JetBrains","version":"1.0",
+         "description":"A fixture for the bundle lifecycle.","included":["${pluginId.idString}"]}
+      """.trimIndent())
+      plugin(pluginId.idString) {
+        name = "Bundle Lifecycle Member"
+        vendor = "JetBrains"
+        version = "1.0"
+        depends("com.intellij.modules.platform")
+      }.buildZip(directory.resolve("member.zip"))
+    }
+    val repository = CustomPluginRepository(index.toUri().toString(), PluginSource.LOCAL)
+    val provider = object : UnifiedPluginRepositoryDataProvider by DefaultUnifiedPluginRepositoryDataProvider(loadBundles = true) {
+      override suspend fun loadCatalog() = UnifiedPluginRepositoryCatalogResult(listOf(repository))
+    }
+    return UnifiedPluginsPageSession(
+      initialNavigation = null,
+      openSource = PluginManagerOpenSourceEnum.OTHER,
+      repositoryDataProviderFactory = { provider },
+      marketplaceDataProviderFactory = { _, _ -> FixedMarketplaceDataProvider() },
+      pluginUpdates = emptyFlow(),
+      updateCheckInProgress = flowOf(false),
+      recalculatePluginUpdates = {},
+      customizer = null,
+      internalGroupLoader = { null },
+      bundleRegistry = PluginBundleRegistry(directory),
+      bundleActionsAvailable = { true },
+    ).also { showComponent(it.getComponent()) }
+  }
+
+  private suspend fun selectLifecycleBundle(content: JComponent) {
+    waitUntilAssertSucceeds {
+      val row = componentsOfType(content, JToggleButton::class.java)
+        .singleOrNull { it.accessibleContext.accessibleName == "Lifecycle, JetBrains, 1 included plugin" }
+      assertThat(row).isNotNull()
+      checkNotNull(row).doClick()
+    }
+  }
+
+  // @spec platform/platform-impl/spec/plugin-manager/plugin-bundles.spec.md
+  @Test
+  fun `refresh retries the Marketplace bundle catalog and failed descriptors`(
+    @TempDir directory: Path,
+    @TestDisposable disposable: Disposable,
+  ): Unit = uiTest {
+    fun catalogEntry(id: String, name: String): PluginBundleRepositoryEntry {
+      val result = BundleSearchResult(id, name, "1.0", "https://example.com/$id.json", emptyList(), emptyList())
+      return PluginBundleRepository.fromMarketplace(result).copy(descriptorUri = directory.resolve("$id.json").toUri())
+    }
+    suspend fun writeDescriptor(entry: PluginBundleRepositoryEntry) {
+      withContext(Dispatchers.IO) {
+        Path.of(entry.descriptorUri).writeText("""
+          {"id":"${entry.id.value}","name":"${entry.name}","vendor":"Team","version":"1.0","description":""}
+        """.trimIndent())
+      }
+    }
+
+    val ready = catalogEntry("ready", "Ready Bundle")
+    val unavailable = catalogEntry("unavailable", "Unavailable Bundle")
+    writeDescriptor(ready)
+    val initialRequest = CompletableDeferred<Unit>()
+    val descriptorFailed = CompletableDeferred<Unit>()
+    val attempts = AtomicInteger()
+    val logProcessor = LoggedErrorProcessor.executeWith(object : LoggedErrorProcessor() {
+      override fun processWarn(category: String, message: String, t: Throwable?): Boolean {
+        if (category == "#${UnifiedPluginBundleSource::class.java.name}" && message == "Cannot load Marketplace bundle 'unavailable'") {
+          descriptorFailed.complete(Unit)
+          return false
+        }
+        return true
+      }
+    })
+    Disposer.register(disposable) { logProcessor.finish() }
+    val session = createSession(
+      null,
+      marketplaceProvider = FixedMarketplaceDataProvider(marketplaceBundleCatalog = {
+        when (attempts.incrementAndGet()) {
+          1 -> {
+            initialRequest.complete(Unit)
+            throw java.io.IOException("Marketplace unavailable")
+          }
+          2 -> listOf(ready, unavailable)
+          else -> throw java.io.IOException("Marketplace unavailable again")
+        }
+      }),
+      bundleRegistry = PluginBundleRegistry(directory),
+    )
+    try {
+      val content = session.getComponent()
+      fun bundleRows() = componentsOfType(content, JToggleButton::class.java)
+        .mapNotNull { it.accessibleContext.accessibleName?.substringBefore(',') }
+
+      initialRequest.await()
+      session.refresh()
+      waitUntilAssertSucceeds { assertThat(bundleRows()).contains("Ready Bundle") }
+      descriptorFailed.await()
+      assertThat(bundleRows()).doesNotContain("Unavailable Bundle")
+
+      writeDescriptor(unavailable)
+      session.refresh()
+      waitUntilAssertSucceeds { assertThat(bundleRows()).contains("Ready Bundle", "Unavailable Bundle") }
+      assertThat(attempts).hasValue(3)
+    }
+    finally {
+      Disposer.dispose(session)
+    }
+  }
 
   @Test
   fun `page refresh recalculates plugin updates`(): Unit =
@@ -2414,6 +2880,7 @@ internal class UnifiedPluginsPageSessionTest {
     private val onSearch: (String) -> Unit = {},
     private val onEnrich: () -> Unit = {},
     private val bundleMembers: List<PluginUiModel> = emptyList(),
+    private val marketplaceBundleCatalog: suspend () -> List<PluginBundleRepositoryEntry> = { emptyList() },
   ) : UnifiedPluginMarketplaceDataProvider {
     val searchQueries = mutableListOf<String>()
     var suggestedLoadCount = 0
@@ -2431,6 +2898,8 @@ internal class UnifiedPluginsPageSessionTest {
 
     override suspend fun loadBundleMembers(ids: Set<PluginId>): List<PluginItemState> =
       enrich(bundleMembers.filter { it.pluginId in ids }, updates = null, contentRevision = 0).items
+
+    override suspend fun loadMarketplaceBundles(): List<PluginBundleRepositoryEntry> = marketplaceBundleCatalog()
 
     override suspend fun enrich(
       models: List<PluginUiModel>,

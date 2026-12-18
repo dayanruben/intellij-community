@@ -2,11 +2,10 @@
 package com.intellij.openapi.vcs.merge
 
 import com.intellij.diff.DiffManagerEx
-import com.intellij.diff.InvalidDiffRequestException
-import com.intellij.diff.comparison.DiffTooBigException
 import com.intellij.diff.merge.IterativeResolveSupport
 import com.intellij.diff.merge.LangSpecificMergeConflictResolverWrapper
 import com.intellij.diff.merge.MergeConflictModel
+import com.intellij.diff.merge.MergeRediffResult
 import com.intellij.diff.merge.MergeRequest
 import com.intellij.diff.merge.MergeRequestHandler
 import com.intellij.diff.merge.TextMergeRequest
@@ -27,31 +26,20 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.jetbrains.annotations.ApiStatus
 
+/**
+ * The merge models of the iterative resolution, by their files. It creates the merge model of a file on the first request, keeps it,
+ * and disposes it with the parent disposable. [MultipleFileMergeModel] keeps one for the Conflicts dialog, and another merge session
+ * can keep its own.
+ */
 @ApiStatus.Internal
 class MergeConflictIterativeDataHolder(
-  private val project: Project?,
-  parentDisposable: Disposable,
-) : Disposable {
+  private val project: Project,
+  private val parentDisposable: Disposable,
+) {
   private val mergeConflictModels = mutableMapOf<VirtualFile, MergeConflictModel>()
-
-  init {
-    Disposer.register(parentDisposable, this)
-  }
 
   @RequiresEdt
   fun getMergeConflictModel(file: VirtualFile): MergeConflictModel? = mergeConflictModels[file]
-
-  @RequiresEdt
-  fun isFileResolved(file: VirtualFile): Boolean {
-    val mergeConflictModel = mergeConflictModels[file] ?: return false
-    return mergeConflictModel.getAllChanges().all { change -> change.isResolved }
-  }
-
-  @RequiresEdt
-  fun isFileReviewed(file: VirtualFile): Boolean {
-    val mergeConflictModel = mergeConflictModels[file] ?: return false
-    return mergeConflictModel.wasReviewed
-  }
 
   @RequiresEdt
   fun getResolvedFilesAndModels(): Map<VirtualFile, MergeConflictModel> {
@@ -77,66 +65,29 @@ class MergeConflictIterativeDataHolder(
   }
 
   /**
-   * Prepares the iterative resolution model for the [file] from an already built [request].
-   * Returns `null` when an external tool or a non-text request handles the file.
-   *
-   * @throws DiffTooBigException when the diff is too big to compute. It is a `ProcessCanceledException`, so the
-   *   caller must let it propagate.
-   * @throws InvalidDiffRequestException when the model cannot write the output.
+   * Prepares the iterative resolution model for the [file] from an already built [request]. Keeps the model of the file, and returns
+   * it again for the next request.
    */
-  @Throws(DiffTooBigException::class, InvalidDiffRequestException::class)
-  suspend fun prepareModelIfSupported(file: VirtualFile, request: MergeRequest): MergeConflictModel? =
+  suspend fun prepareModelIfSupported(file: VirtualFile, request: MergeRequest): MergeModelPreparation =
     withContext(Dispatchers.EDT) {
-      if (request !is TextMergeRequest || !isMergeRequestSupported(request)) return@withContext null
+      if (request !is TextMergeRequest || !isMergeRequestSupported(request)) return@withContext MergeModelPreparation.Unsupported
       val model = mergeConflictModels.getOrPut(file) {
         val conflictResolver = LangSpecificMergeConflictResolverWrapper(project, request.contents)
-        val settings = service<TextDiffSettingsHolder>().getSettings(DiffPlaces.MERGE)
         val created = MergeConflictModel(project, request, conflictResolver)
-        var initialized = false
-        try {
-          created.rediff(settings.ignorePolicy, settings.isAutoResolveImportConflicts)
-          initialized = true
-          created
-        }
-        finally {
-          // The model registers a document listener in its constructor. If rediff fails (for example with
-          // DiffTooBigException), dispose it, or it stays a Disposer root and pins the project.
-          if (!initialized) Disposer.dispose(created)
+        // Register the model before the rediff, so that a cancelled rediff does not leak it
+        Disposer.register(parentDisposable, created)
+        val settings = service<TextDiffSettingsHolder>().getSettings(DiffPlaces.MERGE)
+        when (val result = created.rediff(settings.ignorePolicy, settings.isAutoResolveImportConflicts)) {
+          is MergeRediffResult.Success -> created
+          is MergeRediffResult.Failure -> {
+            Disposer.dispose(created)
+            return@withContext MergeModelPreparation.Failed(result)
+          }
         }
       }
       IterativeResolveSupport.setData(request, model)
-      model
+      MergeModelPreparation.Prepared(model)
     }
-
-  @RequiresEdt
-  fun getAiFileSnapshot(file: VirtualFile): MergeConflictAiFileSnapshot? {
-    val model = mergeConflictModels[file] ?: return null
-    val changes = model.getAllChanges()
-    return MergeConflictAiFileSnapshot(
-      totalConflicts = changes.size,
-      resolvedConflicts = changes.count { it.isResolved },
-      unresolvedConflicts = changes.count { !it.isResolved },
-    )
-  }
-
-  @RequiresEdt
-  fun resolveAutoResolvableConflicts(file: VirtualFile): Boolean {
-    val model = mergeConflictModels[file] ?: return false
-    if (model.getAutoResolvableChanges().isEmpty()) return false
-
-    runWriteAction {
-      model.resolveAllChangesAutomatically()
-    }
-    return true
-  }
-
-  @RequiresEdt(generateAssertion = false /* IJPL-115548 */)
-  override fun dispose() {
-    mergeConflictModels.values.forEach {
-      Disposer.dispose(it)
-    }
-    mergeConflictModels.clear()
-  }
 
   private fun isMergeRequestSupported(mergeRequest: TextMergeRequest): Boolean {
     return when (DiffManagerEx.getInstance().getHandler(project, mergeRequest)) {
@@ -146,9 +97,17 @@ class MergeConflictIterativeDataHolder(
   }
 }
 
+/**
+ * The result of [MergeConflictIterativeDataHolder.prepareModelIfSupported].
+ */
 @ApiStatus.Internal
-data class MergeConflictAiFileSnapshot(
-  @JvmField val totalConflicts: Int,
-  @JvmField val resolvedConflicts: Int,
-  @JvmField val unresolvedConflicts: Int,
-)
+sealed interface MergeModelPreparation {
+  /** The iterative resolution supports the file, and [model] holds its changes. */
+  data class Prepared(val model: MergeConflictModel) : MergeModelPreparation
+
+  /** An external tool or a non-text request handles the file. */
+  data object Unsupported : MergeModelPreparation
+
+  /** The rediff of the merge model stopped with the [failure], so the file has no merge model. */
+  data class Failed(val failure: MergeRediffResult.Failure) : MergeModelPreparation
+}

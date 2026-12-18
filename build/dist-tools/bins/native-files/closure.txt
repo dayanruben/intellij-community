@@ -22,6 +22,8 @@ jarpack
 memchr
 memmap2
 miniz_oxide
+nativesig
+nativesign
 platform
 same_file
 serde

@@ -1593,14 +1593,17 @@ f:com.intellij.openapi.vcs.merge.MergeDialogCustomizer$DiffEditorTitleCustomizer
 com.intellij.openapi.vcs.merge.MergeProvider
 - a:conflictResolvedForFile(com.intellij.openapi.vfs.VirtualFile):V
 - createDefaultMergeDialogCustomizer():com.intellij.openapi.vcs.merge.MergeDialogCustomizer
+- createMergeSession(java.util.List):com.intellij.openapi.vcs.merge.MergeSession
 - a:isBinary(com.intellij.openapi.vfs.VirtualFile):Z
 - a:loadRevisions(com.intellij.openapi.vfs.VirtualFile):com.intellij.openapi.vcs.merge.MergeData
 com.intellij.openapi.vcs.merge.MergeProvider2
 - com.intellij.openapi.vcs.merge.MergeProvider
 - a:createMergeSession(java.util.List):com.intellij.openapi.vcs.merge.MergeSession
 com.intellij.openapi.vcs.merge.MergeSession
+- canAcceptRevision(com.intellij.openapi.vfs.VirtualFile):Z
 - a:canMerge(com.intellij.openapi.vfs.VirtualFile):Z
 - a:conflictResolvedForFile(com.intellij.openapi.vfs.VirtualFile,com.intellij.openapi.vcs.merge.MergeSession$Resolution):V
+- conflictResolvedForFiles(java.util.List,com.intellij.openapi.vcs.merge.MergeSession$Resolution):V
 - a:getMergeInfoColumns():com.intellij.util.ui.ColumnInfo[]
 e:com.intellij.openapi.vcs.merge.MergeSession$Resolution
 - java.lang.Enum
@@ -1612,6 +1615,7 @@ e:com.intellij.openapi.vcs.merge.MergeSession$Resolution
 com.intellij.openapi.vcs.merge.MergeSessionEx
 - com.intellij.openapi.vcs.merge.MergeSession
 - a:acceptFilesRevisions(java.util.List,com.intellij.openapi.vcs.merge.MergeSession$Resolution):V
+- canAcceptRevision(com.intellij.openapi.vfs.VirtualFile):Z
 - a:conflictResolvedForFiles(java.util.List,com.intellij.openapi.vcs.merge.MergeSession$Resolution):V
 a:com.intellij.openapi.vcs.rollback.DefaultRollbackEnvironment
 - com.intellij.openapi.vcs.rollback.RollbackEnvironment

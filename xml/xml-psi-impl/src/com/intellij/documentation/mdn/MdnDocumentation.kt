@@ -45,6 +45,7 @@ fun getJsMdnDocumentation(namespace: MdnApiNamespace, qualifiedName: String): Md
   val mdnQualifiedName = qualifiedName.let {
     when {
       it.startsWith("HTMLDocument") -> it.removePrefix("HTML")
+      it == "IArguments" || it.startsWith("IArguments.") -> "arguments" + it.removePrefix("IArguments")
       it.contains('.') -> it.replace("Constructor", "")
       it.endsWith("Constructor") -> "$it.$it"
       else -> it
@@ -146,6 +147,22 @@ fun getHtmlMdnAttributeDocumentation(
   }
 }
 
+/**
+ * Returns the documentation of the [value] of an attribute, such as `checkbox` of the `type` attribute of `<input>`.
+ * Only an attribute with a page for each value has it.
+ */
+fun getHtmlMdnAttributeValueDocumentation(
+  namespace: MdnApiNamespace,
+  tagName: String?,
+  attributeName: String,
+  value: String,
+): MdnSymbolDocumentation? {
+  assert(namespace == MdnApiNamespace.Html || namespace == MdnApiNamespace.MathML || namespace == MdnApiNamespace.Svg)
+  val (source, doc) = getAttributeDocumentation(namespace, tagName, attributeName) ?: return null
+  val valueDoc = (doc as? MdnHtmlAttributeDocumentation)?.values?.get(value.lowercase(Locale.US)) ?: return null
+  return MdnSymbolDocumentationAdapter(value, source, valueDoc)
+}
+
 private fun getTagDocumentation(namespace: MdnApiNamespace, tagName: String): Pair<MdnHtmlDocumentation, MdnHtmlElementDocumentation>? {
   val documentation = getDocumentation(namespace) as? MdnHtmlDocumentation ?: return null
   return documentation.tags[tagName.let { documentation.tagAliases[it] ?: it }]?.let { Pair(documentation, it) }
@@ -178,7 +195,8 @@ private fun mergeWithGlobal(tag: MdnHtmlAttributeDocumentation, global: MdnHtmlA
       tag.status ?: global.status,
       tag.compatibility ?: global.compatibility,
       tag.baseline ?: global.baseline,
-      tag.doc ?: global.doc
+      tag.doc ?: global.doc,
+      values = tag.values ?: global.values,
     )
   } ?: tag
 
@@ -257,7 +275,7 @@ class MdnSymbolDocumentationAdapter(
     }
 
   override val footnote: String
-    get() = "By <a href='${doc.url}/contributors.txt'>Mozilla Contributors</a>, <a href='https://creativecommons.org/licenses/by-sa/2.5/'>CC BY-SA 2.5</a>"
+    get() = "By <a href='$pageUrl/contributors.txt'>Mozilla Contributors</a>, <a href='https://creativecommons.org/licenses/by-sa/2.5/'>CC BY-SA 2.5</a>"
       .fixUrls()
 
   override fun getDocumentation(withDefinition: Boolean): String =
@@ -269,8 +287,12 @@ class MdnSymbolDocumentationAdapter(
   ) =
     buildDoc(this, withDefinition, additionalSectionsContent)
 
+  /** The URL of the MDN page without the fragment. The URL of an element attribute points to a fragment of the element page. */
+  private val pageUrl: String?
+    get() = doc.url?.substringBefore('#')
+
   private fun String.fixUrls(): String =
-    fixMdnUrls(replace(Regex("<a[ \n\t]+href=[ \t]*['\"]#([^'\"]*)['\"]"), "<a href=\"${escapeReplacement(doc.url ?: "")}#$1\""),
+    fixMdnUrls(replace(Regex("<a[ \n\t]+href=[ \t]*['\"]#([^'\"]*)['\"]"), "<a href=\"${escapeReplacement(pageUrl ?: "")}#$1\""),
                source.lang)
 
   private fun renderBaseline(): String {
@@ -438,6 +460,7 @@ data class MdnHtmlAttributeDocumentation(
   override val baseline: BaselineData?,
   override val doc: String?,
   val details: Map<String, String>? = null,
+  val values: Map<String, MdnHtmlAttributeDocumentation>? = null,
 ) : MdnRawSymbolDocumentation {
   override val sections: Map<String, String>
     get() = details ?: emptyMap()
@@ -636,10 +659,14 @@ enum class MdnCssSymbolKind {
 
   protected abstract fun decorateName(name: String): String
 
-  open fun getSymbolDoc(documentation: MdnCssDocumentation, name: String): MdnSymbolDocumentation? =
-    getDocumentationMap(documentation)[name.lowercase(Locale.US)]?.let {
-      MdnSymbolDocumentationAdapter(decorateName(name), documentation, it)
-    }
+  open fun getSymbolDoc(documentation: MdnCssDocumentation, name: String): MdnSymbolDocumentation? {
+    val documentationMap = getDocumentationMap(documentation)
+    val lowercaseName = name.lowercase(Locale.US)
+    // MDN keys most functional pseudo-classes and pseudo-elements, such as `:state()`, without the parentheses
+    val symbolDocumentation = documentationMap[lowercaseName]
+                              ?: lowercaseName.removeSuffix("()").takeIf { it != lowercaseName }?.let { documentationMap[it] }
+    return symbolDocumentation?.let { MdnSymbolDocumentationAdapter(decorateName(name), documentation, it) }
+  }
 }
 
 @ApiStatus.Internal

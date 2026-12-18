@@ -6,6 +6,7 @@ import com.intellij.openapi.application.EDT
 import com.intellij.openapi.diagnostic.debug
 import com.intellij.openapi.diagnostic.runAndLogException
 import com.intellij.openapi.fileTypes.FileTypeManager
+import com.intellij.openapi.project.ProjectManager
 import com.intellij.openapi.vcs.merge.MergeDialogCustomizer
 import com.intellij.openapi.vcs.merge.MergeProvider2
 import com.intellij.openapi.vcs.merge.MultipleFileMergeDialog
@@ -162,15 +163,13 @@ suspend fun resolveConflicts(files: List<VirtualFile>, mergeProvider: MergeProvi
     return files
   }
 
-  var processedFiles: List<VirtualFile>? = null
-  withContext(Dispatchers.EDT) {
-    val fileMergeDialog = MultipleFileMergeDialog(null, files, mergeProvider, object : MergeDialogCustomizer() {
+  return withContext(Dispatchers.EDT) {
+    val mergeDialogCustomizer = object : MergeDialogCustomizer() {
       override fun getMultipleFileDialogTitle() = icsMessage("merge.settings.dialog.title")
-    })
-    fileMergeDialog.show()
-    processedFiles = fileMergeDialog.processedFiles
+    }
+    MultipleFileMergeDialog.showAndGetResult(ProjectManager.getInstance().defaultProject, files, mergeProvider, mergeDialogCustomizer)
+      .processedFiles
   }
-  return processedFiles!!
 }
 
 class RepositoryVirtualFile(private val path: String) :

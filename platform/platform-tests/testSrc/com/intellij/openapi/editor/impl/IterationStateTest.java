@@ -22,6 +22,7 @@ import com.intellij.openapi.editor.highlighter.HighlighterClient;
 import com.intellij.openapi.editor.highlighter.HighlighterIterator;
 import com.intellij.openapi.editor.impl.view.CaretData;
 import com.intellij.openapi.editor.impl.view.BackgroundLayer;
+import com.intellij.openapi.editor.impl.view.IterationAttributesCache;
 import com.intellij.openapi.editor.impl.view.IterationState;
 import com.intellij.openapi.editor.markup.AttributesFlyweight;
 import com.intellij.openapi.editor.markup.EffectType;
@@ -307,7 +308,7 @@ public class IterationStateTest {
       assertEquals(3, it.getEndOffset());
       TextAttributes pastLineEnd = it.getPastLineEndBackgroundAttributes(it.getPastLineEndBackgroundLayers(true));
       assertEquals(Color.red, pastLineEnd.getBackgroundColor());
-      assertEquals(Color.red, it.getBreakBackgroundLayers(false).get(0).getColor());
+      assertEquals(Color.red, it.getBreakBackgroundLayers(false).getFirst().getColor());
     });
   }
 
@@ -331,13 +332,11 @@ public class IterationStateTest {
       init("0123456789");
       createGuardedBlock(3, 7);
       EditorEx editor = (EditorEx)myFixture.getEditor();
-      IterationState.Appearance editorAppearance = IterationState.Appearance.of(editor);
+      EditorColorsScheme scheme = editor.getColorsScheme();
       Color readOnlyColor = new Color(1, 2, 3);
-      IterationState.Appearance appearance = new IterationState.Appearance(
-        editorAppearance.roundedHighlighting(), editorAppearance.huggingHighlighting(), editorAppearance.selectionAttributes(),
-        editorAppearance.caretRowAttributes(), readOnlyColor, editorAppearance.defaultBackground(), editorAppearance.defaultForeground(),
-        editorAppearance.defaultFontType()
-      );
+      scheme.setColor(EditorColors.READONLY_FRAGMENT_BACKGROUND_COLOR, readOnlyColor);
+      IterationState.Appearance appearance = IterationState.Appearance.of(editor);
+      scheme.setColor(EditorColors.READONLY_FRAGMENT_BACKGROUND_COLOR, new Color(4, 5, 6));
 
       IterationState it = new IterationState(
         editor,
@@ -368,7 +367,7 @@ public class IterationStateTest {
       addRedHighlighter(0, 3, null);
       addRedHighlighter(8, 11, null);
 
-      Map<Integer, AttributesFlyweight> flyweights = flyweightsByStepStart(new IterationState.AttributesCache());
+      Map<Integer, AttributesFlyweight> flyweights = flyweightsByStepStart(new IterationAttributesCache());
 
       assertSame(flyweights.get(0), flyweights.get(8));
       assertNotSame(flyweights.get(0), flyweights.get(3));
@@ -382,7 +381,7 @@ public class IterationStateTest {
       addRedHighlighter(0, 3, null);
       addRedHighlighter(8, 11, EffectType.LINE_UNDERSCORE);
 
-      Map<Integer, AttributesFlyweight> flyweights = flyweightsByStepStart(new IterationState.AttributesCache());
+      Map<Integer, AttributesFlyweight> flyweights = flyweightsByStepStart(new IterationAttributesCache());
 
       assertNotSame(flyweights.get(0), flyweights.get(8));
       assertEquals(EffectType.LINE_UNDERSCORE, flyweights.get(8).getEffectType());
@@ -394,7 +393,7 @@ public class IterationStateTest {
     myFixture.runTest(() -> {
       init("abc def ghi");
       addRedHighlighter(0, 3, null);
-      IterationState.AttributesCache cache = new IterationState.AttributesCache();
+      IterationAttributesCache cache = new IterationAttributesCache();
 
       AttributesFlyweight first = flyweightsByStepStart(cache).get(0);
       AttributesFlyweight second = flyweightsByStepStart(cache).get(0);
@@ -408,7 +407,7 @@ public class IterationStateTest {
     myFixture.runTest(() -> {
       init("abc def ghi");
       addRedHighlighter(0, 3, null);
-      IterationState.AttributesCache cache = new IterationState.AttributesCache();
+      IterationAttributesCache cache = new IterationAttributesCache();
 
       AttributesFlyweight first = flyweightsByStepStart(cache).get(0);
       cache.clear();
@@ -445,7 +444,7 @@ public class IterationStateTest {
   /**
    * Iterates the whole text with {@code cache}, and gives the flyweight of the merged attributes of each step by the start of the step.
    */
-  private @NotNull Map<Integer, AttributesFlyweight> flyweightsByStepStart(@Nullable IterationState.AttributesCache cache) {
+  private @NotNull Map<Integer, AttributesFlyweight> flyweightsByStepStart(@Nullable IterationAttributesCache cache) {
     EditorEx editor = (EditorEx)myFixture.getEditor();
     IterationState it = new IterationState(
       editor,
@@ -652,7 +651,7 @@ public class IterationStateTest {
   public void testTokensWithAttributesKeepTheirSteps() {
     myFixture.runTest(() -> {
       init("ab()cd ef");
-      setBraceHighlighter(Color.red);
+      setRedBraceHighlighter();
       Color text = myFixture.getEditor().getColorsScheme().getDefaultForeground();
       verifySplitting(true,
                       new StateSegment(0, 2, text),
@@ -666,7 +665,7 @@ public class IterationStateTest {
   public void testSyntaxAttributesStayAboveLowerHighlighter() {
     myFixture.runTest(() -> {
       init("a()b");
-      setBraceHighlighter(Color.red);
+      setRedBraceHighlighter();
       myFixture.getEditor().getMarkupModel().addRangeHighlighter(
         0,
         4,
@@ -723,7 +722,7 @@ public class IterationStateTest {
   public void testRetreatBeforeStepOfTokensWithoutAttributes() {
     myFixture.runTest(() -> {
       init("a(b) cd");
-      setBraceHighlighter(Color.red);
+      setRedBraceHighlighter();
       IterationState it = new IterationState((EditorEx)myFixture.getEditor(), 0, 7, null, false, false, false, false);
       for (int i = 0; i < 4; i++) {
         it.advance();
@@ -842,10 +841,17 @@ public class IterationStateTest {
   }
 
   /**
-   * Sets a plain text highlighter that gives the parentheses the foreground color, and no attributes to the other tokens.
+   * Sets a plain text highlighter that gives the parentheses a red foreground, and no attributes to the other tokens.
    */
-  private void setBraceHighlighter(Color braceColor) {
-    setBraceHighlighter(new TextAttributes(braceColor, null, null, null, Font.PLAIN));
+  private void setRedBraceHighlighter() {
+    TextAttributes braceAttributes = new TextAttributes(
+      Color.red,
+      null,
+      null,
+      null,
+      Font.PLAIN
+    );
+    setBraceHighlighter(braceAttributes);
   }
 
   /**
@@ -863,7 +869,7 @@ public class IterationStateTest {
       }
 
       @Override
-      public TextAttributesKey @NotNull [] getTokenHighlights(IElementType tokenType) {
+      public TextAttributesKey @NotNull [] getTokenHighlights(@NotNull IElementType tokenType) {
         return tokenType == CustomHighlighterTokenType.L_PARENTH || tokenType == CustomHighlighterTokenType.R_PARENTH
                ? new TextAttributesKey[]{BRACE}
                : TextAttributesKey.EMPTY_ARRAY;

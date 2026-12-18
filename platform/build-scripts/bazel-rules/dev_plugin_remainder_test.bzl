@@ -1,7 +1,7 @@
 """Focused provider wiring tests for generated plugin components."""
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
-load("@rules_java//java:defs.bzl", "JavaInfo", "java_common")
+load("@rules_java//java:defs.bzl", "JavaInfo", "java_common", "java_import")
 load("@rules_kotlin//kotlin/internal:defs.bzl", _KtJvmInfo = "KtJvmInfo")
 load(":content_module_jar.bzl", "ContentModuleJarInfo", "content_module_jar", "content_module_jar_target_name")
 load(":dev_plugin.bzl", "DistRuntimeLayoutInfo")
@@ -16,6 +16,8 @@ load(
     "dist_stamp_class_consumer_transition",
 )
 load(":intellij_dist.bzl", "DistPlacementInfo", "IntellijDevComponentInfo")
+load(":native_files_signing.bzl", "native_files_signing")
+load(":test_fixtures.bzl", "fixture_file")
 
 # The application info of the fixture product, an EAP product without a release date.
 _EMPTY_JAR = "PK\005\006" + ("\000" * 18)
@@ -24,6 +26,12 @@ _PACKAGE = "//platform/build-scripts/bazel-rules/dev-plugin-remainder-tests"
 _SUITE = "dev_plugin_remainder_tests"
 
 _STAMP_CLASS_FLAG = str(Label("//build:dist_stamp_class"))
+
+_SIGNING = str(Label("//platform/build-scripts/bazel-rules:native_files_signing"))
+_SIGNING_CREDENTIALS = str(Label("//platform/build-scripts/bazel-rules:native_files_signing_credentials"))
+
+# The signing of the overlay test. `config_settings` takes a fixed label, so the suite declares the target under this name.
+_SIGNING_FIXTURE = "dev_plugin_remainder_test_signing"
 
 # A chain states no product, so a test of a remainder or a component sets the mode the way a consumer of a monolith
 # product does.
@@ -143,7 +151,7 @@ def _graph_resolution_test_impl(ctx):
     for slot, value in ctx.attr.platform_values.items():
         substitutions['"{platform:%s}"' % slot] = '"%s"' % value
     asserts.equals(env, substitutions, actions[0].substitutions)
-    consumers = [action for action in ctx.attr.consumer[0].actions if action.mnemonic == "PackDevPluginRemainder"]
+    consumers = [action for action in ctx.attr.consumer[0].actions if action.mnemonic == "PackPluginRemainder"]
     asserts.equals(env, 1, len(consumers))
     projections = [file for file in consumers[0].inputs.to_list() if file.short_path == resolved.short_path]
     asserts.equals(env, 1, len(projections))
@@ -333,6 +341,39 @@ _archive_catalogue_test = analysistest.make(
     },
 )
 
+def _overlay_catalogue_test_impl(ctx):
+    """With signing on, the catalogue names the overlay of each library jar: a member jar of a library container and an
+    archive. A compiled module and a resource take none. The overlays are inputs of each packing action."""
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    catalogue = target[DevPluginArtifactCatalogueInfo]
+    writes = [action for action in analysistest.target_actions(env) if catalogue.catalogue in action.outputs.to_list()]
+    asserts.equals(env, 1, len(writes))
+    rows = {row["id"]: row for row in json.decode(writes[0].content)["artifacts"]}
+    member = "@lib//:signed/" + ctx.file.library_jar.basename
+    asserts.equals(env, sorted(["compiled", "archive", "raw", member]), sorted(rows.keys()))
+    for identifier in ["compiled", "raw"]:
+        asserts.false(env, "overlay" in rows[identifier], str(rows[identifier]))
+    overlays = []
+    for identifier, jar in [(member, ctx.file.library_jar), ("archive", ctx.file.archive)]:
+        overlay = rows[identifier].get("overlay", "")
+        asserts.true(env, overlay.endswith(".native_overlay/%s.zip" % jar.basename) or overlay.endswith("/%s.zip" % jar.basename), str(rows[identifier]))
+        overlays.append(overlay)
+    asserts.equals(env, sorted(overlays), sorted([file.path for file in catalogue.overlays]))
+    return analysistest.end(env)
+
+_overlay_catalogue_test = analysistest.make(
+    _overlay_catalogue_test_impl,
+    config_settings = _PRODUCT_CONFIG | {
+        _SIGNING: str(Label(_PACKAGE + ":" + _SIGNING_FIXTURE)),
+        _SIGNING_CREDENTIALS: "/credentials",
+    },
+    attrs = {
+        "archive": attr.label(mandatory = True, allow_single_file = [".jar"], doc = "The archive input."),
+        "library_jar": attr.label(mandatory = True, allow_single_file = [".jar"], doc = "The jar of the library container."),
+    },
+)
+
 def _resource_jar_catalogue_test_impl(ctx):
     """A jar among the resource inputs is one artifact under its ID and no content."""
     env = analysistest.begin(ctx)
@@ -405,6 +446,34 @@ _component_test = analysistest.make(
         "remainder": attr.label(mandatory = True, cfg = dist_stamp_class_consumer_transition, providers = [DevPluginRemainderInfo]),
         "neutral": attr.bool(doc = "Whether the component states no target platform."),
         "kind": attr.string(default = "plugin-test", doc = "The component name the collector receives as `--kind`."),
+    } | _PRODUCT_ATTRS,
+)
+
+def _direct_files_component_test_impl(ctx):
+    """Direct `files` bypass the remainder packer and reach the collector action inputs, component payload, and
+    `DistPlacementInfo` (including `executables` matching)."""
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    component = target[IntellijDevComponentInfo]
+    placement = target[DistPlacementInfo]
+    actions = [action for action in analysistest.target_actions(env) if action.mnemonic == "CollectDevPluginComponent"]
+    asserts.equals(env, 1, len(actions))
+    action_inputs = _short_paths(actions[0].inputs.to_list())
+    payload_paths = _short_paths(component.payload.to_list())
+    expected_file = ctx.attr.expected_file[0][DefaultInfo].files.to_list()[0]
+    asserts.true(env, expected_file.short_path in action_inputs)
+    asserts.true(env, expected_file.short_path in payload_paths)
+    asserts.equals(env, expected_file.short_path, placement.files[ctx.attr.expected_destination].short_path)
+    asserts.equals(env, ctx.attr.expected_executables, placement.executables)
+    return analysistest.end(env)
+
+_direct_files_component_test = analysistest.make(
+    _direct_files_component_test_impl,
+    config_settings = _PRODUCT_CONFIG,
+    attrs = {
+        "expected_file": attr.label(mandatory = True, allow_single_file = True, cfg = dist_stamp_class_consumer_transition),
+        "expected_destination": attr.string(mandatory = True),
+        "expected_executables": attr.string_list(default = []),
     } | _PRODUCT_ATTRS,
 )
 
@@ -495,7 +564,7 @@ def _remainder_from_plan_test_impl(ctx):
     asserts.equals(env, ["true" if ctx.attr.separate_classpath_descriptor else "false"], classpath_reserialize)
     asserts.equals(env, [] if ctx.attr.separate_classpath_descriptor else [classpath_descriptor], reserialized_output)
     actions = analysistest.target_actions(env)
-    asserts.equals(env, ["PackDevPluginRemainder", "DistRuntimeLayoutPart"], [action.mnemonic for action in actions])
+    asserts.equals(env, ["PackPluginRemainder", "DistRuntimeLayoutPart", "FileWrite"], [action.mnemonic for action in actions])
     action = actions[0]
     asserts.equals(env, ctx.attr.graph[0].label, remainder.graph.label)
     asserts.equals(env, ["lib/test.jar"], remainder.outputs.keys())
@@ -613,7 +682,7 @@ def _split_part_test_impl(ctx):
     own file assets. The neutral part reads no descriptor and writes no asset rows. The descriptor part writes the rows
     of each mode in `rows`, with the refusals in `refusals`."""
     env = analysistest.begin(ctx)
-    packs = [action for action in analysistest.target_actions(env) if action.mnemonic == "PackDevPluginRemainder"]
+    packs = [action for action in analysistest.target_actions(env) if action.mnemonic == "PackPluginRemainder"]
     asserts.equals(env, 1, len(packs))
     argv = packs[0].argv
     asserts.true(env, "--part=" + ctx.attr.part in argv, str(argv))
@@ -637,9 +706,9 @@ _SPLIT_PART_ATTRS = {
 _split_part_test = analysistest.make(_split_part_test_impl, config_settings = _PRODUCT_CONFIG, attrs = _SPLIT_PART_ATTRS)
 
 def _split_chain_remainder_test_impl(ctx):
-    """The chain of a split remainder packs nothing. It derives only its runtime layout part."""
+    """The chain of a split remainder packs nothing. It derives only its runtime layout part, and writes its facts."""
     env = analysistest.begin(ctx)
-    asserts.equals(env, ["DistRuntimeLayoutPart"], [action.mnemonic for action in analysistest.target_actions(env)])
+    asserts.equals(env, ["DistRuntimeLayoutPart", "FileWrite"], [action.mnemonic for action in analysistest.target_actions(env)])
     return analysistest.end(env)
 
 _split_chain_remainder_test = analysistest.make(_split_chain_remainder_test_impl, config_settings = _PRODUCT_CONFIG)
@@ -794,7 +863,7 @@ def _reused_remainder_test_impl(ctx):
     content = ctx.attr.content_jar[ContentModuleJarInfo]
     remainder = target[DevPluginRemainderInfo]
     asserts.equals(env, [content.jar.short_path], [file.short_path for file in remainder.independent_artifacts.to_list()])
-    actions = [action for action in analysistest.target_actions(env) if action.mnemonic == "PackDevPluginRemainder"]
+    actions = [action for action in analysistest.target_actions(env) if action.mnemonic == "PackPluginRemainder"]
     asserts.equals(env, 1, len(actions))
     asserts.equals(env, ["--independent-module=" + content.module_name], [argument for argument in actions[0].argv if argument.startswith("--independent-module=")])
     asserts.false(env, content.jar.short_path in [file.short_path for file in actions[0].inputs.to_list()])
@@ -821,7 +890,7 @@ def _remainder_outputs_test_impl(ctx):
     asserts.equals(env, ctx.attr.executables, remainder.executables)
     for key, file in remainder.outputs.items():
         asserts.equals(env, remainder.root + ("/" + key if key else ""), file.path)
-    actions = [action for action in analysistest.target_actions(env) if action.mnemonic == "PackDevPluginRemainder"]
+    actions = [action for action in analysistest.target_actions(env) if action.mnemonic == "PackPluginRemainder"]
     asserts.equals(env, 1, len(actions))
     asserts.equals(env, remainder.outputs.values() + [remainder.metadata, remainder.assets], actions[0].outputs.to_list())
     return analysistest.end(env)
@@ -1038,6 +1107,39 @@ def dev_plugin_remainder_test_suite(name):
         name = archive_catalogue_test,
         target_under_test = ":" + archive_catalogue,
         archive = ":" + archive,
+    )
+
+    # With signing on, each library jar gets the overlay of its signed native entries: a library container through the
+    # aspect, an archive through a signing action of the catalogue.
+    fixture_file(name = _SIGNING_FIXTURE + "_client", out = _SIGNING_FIXTURE + "/codesign-client", content = "", tags = ["manual"])
+    native_files_signing(
+        name = _SIGNING_FIXTURE,
+        client = ":" + _SIGNING_FIXTURE + "/codesign-client",
+        client_version = "1",
+        mac_certificate = "00",
+        mac_certificate_property = "mac",
+        mac_identity = "identity",
+        windows_certificate = "00",
+        windows_certificate_property = "windows",
+        tags = ["manual"],
+    )
+    overlay_jar = name + "_overlay_jar"
+    _jar_file(name = overlay_jar, tags = ["manual"])
+    java_import(name = overlay_jar + "_import", jars = [":" + overlay_jar + ".jar"], tags = ["manual"])
+    overlay_catalogue = name + "_overlay_catalogue"
+    dev_plugin_artifact_catalogue(
+        name = overlay_catalogue,
+        artifact_inputs = {":" + archive_compiled: "compiled"},
+        archive_inputs = {":" + archive: "archive"},
+        resource_inputs = {":" + raw: "raw"},
+        libraries = {":" + overlay_jar + "_import": "@lib//:signed"},
+    )
+    overlay_catalogue_test = overlay_catalogue + "_test"
+    _overlay_catalogue_test(
+        name = overlay_catalogue_test,
+        target_under_test = ":" + overlay_catalogue,
+        archive = ":" + archive,
+        library_jar = ":" + overlay_jar + ".jar",
     )
     resource_jar_catalogue = name + "_resource_jar_catalogue"
     dev_plugin_artifact_catalogue(
@@ -1842,6 +1944,40 @@ def dev_plugin_remainder_test_suite(name):
         )
         refused_graph_tests.append(refused_graph_test)
 
+    # Direct `files` per platform in `dist_complex_plugin`: different files per platform, bypassing the remainder.
+    direct_files_module = "test.%s.direct_files" % name
+    direct_files_platforms = ["linux_x64", "windows_x64"]
+    _file(name = direct_files_module + ".dev-plan.json")
+    _file(name = name + "_direct_linux_bin")
+    _file(name = name + "_direct_windows_exe")
+    dist_complex_plugin(
+        main_module = direct_files_module,
+        descriptor = ":" + normal_descriptor,
+        platforms = direct_files_platforms,
+        files = {
+            "linux_x64": {"bin/agent": ":" + name + "_direct_linux_bin"},
+            "windows_x64": {"bin/agent.exe": ":" + name + "_direct_windows_exe"},
+        },
+        executables = {
+            "linux_x64": ["bin/agent"],
+        },
+        tags = ["manual"],
+    )
+    direct_files_tests = []
+    for platform, expected_file, expected_dest, expected_exec in [
+        ("linux_x64", ":" + name + "_direct_linux_bin", "plugins/" + direct_files_module.replace(".", "-") + "/bin/agent", ["plugins/" + direct_files_module.replace(".", "-") + "/bin/agent"]),
+        ("windows_x64", ":" + name + "_direct_windows_exe", "plugins/" + direct_files_module.replace(".", "-") + "/bin/agent.exe", []),
+    ]:
+        test_name = "%s_%s_direct_files_test" % (direct_files_module, platform)
+        _direct_files_component_test(
+            name = test_name,
+            target_under_test = ":%s_%s_component" % (direct_files_module, platform),
+            expected_file = expected_file,
+            expected_destination = expected_dest,
+            expected_executables = expected_exec,
+        )
+        direct_files_tests.append(test_name)
+
     native.test_suite(
         name = name,
         tests = [
@@ -1853,6 +1989,7 @@ def dev_plugin_remainder_test_suite(name):
         ] + optional_source_tree_tests + [
             library_catalogue_test,
             archive_catalogue_test,
+            overlay_catalogue_test,
             resource_jar_catalogue_test,
             unsafe_source_tree_graph_test,
         ] + remainder_tests + outputs_tests + placement_tests + [
@@ -1867,5 +2004,5 @@ def dev_plugin_remainder_test_suite(name):
         ] + split_tests + [
             plan_home_test,
             archive_chain_test,
-        ] + derived_tests + folded_tests + class_tests + refused_graph_tests,
+        ] + derived_tests + folded_tests + class_tests + refused_graph_tests + direct_files_tests,
     )

@@ -30,20 +30,16 @@ import com.intellij.ui.components.JBLabel
 import com.intellij.util.ui.components.BorderLayoutPanel
 import com.intellij.vcs.log.Hash
 import com.intellij.vcs.log.VcsCommitMetadata
-import com.intellij.vcs.log.impl.HashImpl
 import com.intellij.vcs.log.impl.VcsCommitMetadataImpl
 import com.intellij.vcs.log.ui.details.MultipleCommitInfoDialog
 import com.intellij.vcs.log.util.VcsLogUtil
-import git4idea.GitRevisionNumber
 import git4idea.GitUtil.CHERRY_PICK_HEAD
 import git4idea.GitUtil.HEAD
-import git4idea.GitUtil.MERGE_HEAD
 import git4idea.GitUtil.REBASE_HEAD
 import git4idea.GitUtil.getHead
 import git4idea.GitUtil.getRepositories
 import git4idea.GitUtil.getRepositoriesForFiles
 import git4idea.changes.GitChangeUtils
-import git4idea.commit.GitMergeCommitMessageReader
 import git4idea.history.GitCommitRequirements
 import git4idea.history.GitHistoryUtils
 import git4idea.history.GitLogUtil
@@ -51,16 +47,12 @@ import git4idea.history.GitLogUtil.readFullDetails
 import git4idea.history.GitLogUtil.readFullDetailsForHashes
 import git4idea.i18n.GitBundle
 import git4idea.i18n.GitBundleExtensions.html
-import git4idea.rebase.GitRebaseUtils
 import git4idea.repo.GitRepository
 import git4idea.repo.GitRepositoryManager
 import org.jetbrains.annotations.Nls
 import javax.swing.JPanel
 
 private val LOG = logger<GitDefaultMergeDialogCustomizer>()
-
-// git quotes each ref in the MERGE_MSG first line, for example: Merge branch 'main' into feature
-private val MERGE_MSG_REF_NAME_PATTERN = Regex("'([^']+)'")
 
 internal open class GitDefaultMergeDialogCustomizer(
   private val project: Project
@@ -69,26 +61,26 @@ internal open class GitDefaultMergeDialogCustomizer(
     val repos = getRepositoriesForFiles(project, files)
       .ifEmpty { getRepositories(project).filter { it.stagingAreaHolder.allConflicts.isNotEmpty() } }
 
-    val mergeBranches = repos.mapNotNull { resolveMergeBranch(it)?.presentable }.toSet()
-    if (mergeBranches.isNotEmpty()) {
+    val mergeRefs = repos.mapNotNull { resolveMergeRef(it)?.presentable }.toSet()
+    if (mergeRefs.isNotEmpty()) {
       val currentBranches = getCurrentBranchNameSet(repos)
       return html(
         "merge.dialog.description.merge.label.text",
-        mergeBranches.size, text(getFirstBranch(mergeBranches)).bold(),
+        mergeRefs.size, text(getFirstBranch(mergeRefs)).bold(),
         currentBranches.size, text(getFirstBranch(currentBranches)).bold()
       )
     }
 
-    val rebaseOntoBranches = repos.mapNotNull { resolveRebaseOntoBranch(it) }
-    if (rebaseOntoBranches.isNotEmpty()) {
+    val rebaseOntoRefs = repos.mapNotNull { resolveRebaseOntoRef(it) }
+    if (rebaseOntoRefs.isNotEmpty()) {
       val singleCurrentBranch = getSingleCurrentBranchName(repos)
-      val singleOntoBranch = rebaseOntoBranches.toSet().singleOrNull()
+      val singleOntoRef = rebaseOntoRefs.toSet().singleOrNull()
       val singleRepo = repos.singleOrNull()
       return getDescriptionForRebase(
         singleRepo,
         singleCurrentBranch,
-        singleOntoBranch?.branchName,
-        singleOntoBranch?.hash,
+        singleOntoRef?.refName,
+        singleOntoRef?.hash,
       )
     }
 
@@ -146,13 +138,13 @@ internal open class GitDefaultMergeDialogCustomizer(
   private fun getMergeTitleCustomizerList(repository: GitRepository, file: FilePath): DiffEditorTitleCustomizerList? {
     val currentBranchHash = getHead(repository) ?: return null
     val currentBranchPresentable = repository.currentBranchName ?: currentBranchHash.toShortString()
-    val mergeBranch = resolveMergeBranch(repository) ?: return null
-    val mergeBranchHash = mergeBranch.hash
+    val mergeRef = resolveMergeRef(repository) ?: return null
+    val mergeHash = mergeRef.hash
     val mergeBase = GitHistoryUtils.getMergeBase(
       repository.project,
       repository.root,
       currentBranchHash.asString(),
-      mergeBranchHash.asString()
+      mergeHash.asString()
     )?.rev ?: return null
 
     val leftTitleCustomizer = getTitleWithCommitsRangeDetailsCustomizer(
@@ -162,10 +154,10 @@ internal open class GitDefaultMergeDialogCustomizer(
       Pair(mergeBase, currentBranchHash.asString())
     )
     val rightTitleCustomizer = getTitleWithCommitsRangeDetailsCustomizer(
-      html("merge.dialog.diff.title.changes.from.branch.label.text", text(mergeBranch.presentable).bold()),
+      html("merge.dialog.diff.title.changes.from.branch.label.text", text(mergeRef.presentable).bold()),
       repository,
       file,
-      Pair(mergeBase, mergeBranchHash.asString())
+      Pair(mergeBase, mergeHash.asString())
     )
     return GitMergeDialogCustomizerHelper.getCustomizers(project, file, leftTitleCustomizer, rightTitleCustomizer)
   }
@@ -173,14 +165,14 @@ internal open class GitDefaultMergeDialogCustomizer(
   private fun getRebaseTitleCustomizerList(repository: GitRepository, file: FilePath): DiffEditorTitleCustomizerList? {
     val currentBranchHash = getHead(repository) ?: return null
     val rebasingBranchPresentable = repository.currentBranchName ?: currentBranchHash.toShortString()
-    val upstreamBranch = resolveRebaseOntoBranch(repository) ?: return null
-    val upstreamBranchHash = upstreamBranch.hash
+    val ontoRef = resolveRebaseOntoRef(repository) ?: return null
+    val ontoHash = ontoRef.hash
     val rebaseHead = tryResolveRef(repository, REBASE_HEAD) ?: return null
     val mergeBase = GitHistoryUtils.getMergeBase(
       repository.project,
       repository.root,
       REBASE_HEAD,
-      upstreamBranchHash.asString()
+      ontoHash.asString()
     )?.rev ?: return null
     val leftTitle = html(
       "merge.dialog.diff.left.title.rebase.label.text",
@@ -189,8 +181,8 @@ internal open class GitDefaultMergeDialogCustomizer(
     )
     val leftTitleCustomizer = getTitleWithCommitDetailsCustomizer(leftTitle, repository, file, rebaseHead.asString())
     val rightTitle =
-      if (upstreamBranch.branchName != null) {
-        html("merge.dialog.diff.right.title.rebase.with.branch.label.text", text(upstreamBranch.branchName).bold())
+      if (ontoRef.refName != null) {
+        html("merge.dialog.diff.right.title.rebase.with.branch.label.text", text(ontoRef.refName).bold())
       }
       else {
         html("merge.dialog.diff.right.title.rebase.without.branch.label.text")
@@ -212,12 +204,17 @@ internal open class GitDefaultMergeDialogCustomizer(
 }
 
 @NlsContexts.Label
-internal fun getDescriptionForRebase(repository: GitRepository?, @NlsSafe rebasingBranch: String?, @NlsSafe baseBranch: String?, baseHash: Hash?): String {
+internal fun getDescriptionForRebase(
+  repository: GitRepository?,
+  @NlsSafe rebasingBranch: String?,
+  @NlsSafe baseRefName: String?,
+  baseHash: Hash?,
+): String {
   val description = when {
-    baseBranch != null -> GitBundle.message(
+    baseRefName != null -> GitBundle.message(
       "merge.dialog.description.rebase.with.onto.branch.label.text",
       (rebasingBranch != null).toInt(), text(rebasingBranch ?: "").bold(),
-      text(baseBranch).bold(),
+      text(baseRefName).bold(),
       (baseHash != null).toInt(), baseHash?.toShortString() ?: ""
     )
     baseHash != null -> GitBundle.message(
@@ -272,75 +269,23 @@ internal fun getDefaultRightPanelTitleForBranch(@NlsSafe branchName: String?, ba
   }
 
 @NlsSafe
-private fun resolveMergeBranchOrCherryPick(repository: GitRepository): String? {
-  val mergeBranch = resolveMergeBranch(repository)
-  if (mergeBranch != null) return mergeBranch.presentable
+private fun resolveMergeRefOrCherryPick(repository: GitRepository): String? {
+  val mergeRef = resolveMergeRef(repository)
+  if (mergeRef != null) return mergeRef.presentable
 
-  val rebaseOntoBranch = resolveRebaseOntoBranch(repository)
-  if (rebaseOntoBranch != null) return rebaseOntoBranch.presentable
+  val rebaseOntoRef = resolveRebaseOntoRef(repository)
+  if (rebaseOntoRef != null) return rebaseOntoRef.presentable
 
   val cherryHead = tryResolveRef(repository, CHERRY_PICK_HEAD)
   if (cherryHead != null) return "cherry-pick"
   return null
 }
 
-private fun resolveMergeBranch(repository: GitRepository): RefInfo? {
-  val mergeHead = tryResolveRef(repository, MERGE_HEAD) ?: return null
-  return resolveBranchName(repository, mergeHead, preferredName = readMergedRefName(repository))
-}
-
-private fun resolveRebaseOntoBranch(repository: GitRepository): RefInfo? {
-  val ontoHash = GitRebaseUtils.getOntoHash(repository.project, repository.root) ?: return null
-  val repo = GitRepositoryManager.getInstance(repository.project).getRepositoryForRoot(repository.root) ?: return null
-  // No preferred names here. A rebase writes the replayed commit message to MERGE_MSG, not the onto branch.
-  // MERGE_MSG would mislabel the onto branch.
-  return resolveBranchName(repo, ontoHash)
-}
-
-/**
- * Resolves [hash] to the name of a branch that points at it.
- *
- * [preferredName] is the branch that git recorded for the operation. It wins when a local or remote branch with this
- * name points at [hash]. Otherwise a single local branch at [hash] gives the name, then a single remote branch.
- */
-private fun resolveBranchName(repository: GitRepository, hash: Hash, preferredName: String? = null): RefInfo {
-  val branches = repository.branches
-  val localBranches = branches.findLocalBranchesByHash(hash)
-  val remoteBranches = branches.findRemoteBranchesByHash(hash)
-  val name = (localBranches + remoteBranches).firstOrNull { it.name == preferredName }?.name
-             ?: localBranches.ifEmpty { remoteBranches }.singleOrNull()?.name
-  return RefInfo(hash, name)
-}
-
-/**
- * Reads the branch name that git recorded in MERGE_MSG for the merge in progress.
- *
- * git writes the ref you asked to merge, for example `Merge remote-tracking branch 'origin/main' into feature`.
- * The commit hash cannot identify that branch when other branches share the commit, so the caller prefers this name.
- * The caller resolves MERGE_HEAD to one commit. A normal merge records one branch. An octopus merge records its
- * branches in head order, so the first name matches that commit.
- */
-private fun readMergedRefName(repository: GitRepository): String? {
-  val message = GitMergeCommitMessageReader.getInstance(repository.project).read(repository) ?: return null
-  val firstLine = message.lineSequence().firstOrNull() ?: return null
-  return MERGE_MSG_REF_NAME_PATTERN.find(firstLine)?.groupValues?.get(1)
-}
-
-private fun tryResolveRef(repository: GitRepository, @NlsSafe ref: String): Hash? {
-  try {
-    val revision = GitRevisionNumber.resolve(repository.project, repository.root, ref)
-    return HashImpl.build(revision.asString())
-  }
-  catch (_: VcsException) {
-    return null
-  }
-}
-
 @NlsSafe
 internal fun getSingleMergeBranchName(roots: Collection<GitRepository>): String? = getMergeBranchNameSet(roots).singleOrNull()
 
 private fun getMergeBranchNameSet(roots: Collection<GitRepository>): Set<@NlsSafe String> = roots.mapNotNull { repo ->
-  resolveMergeBranchOrCherryPick(repo)
+  resolveMergeRefOrCherryPick(repo)
 }.toSet()
 
 @NlsSafe
@@ -469,11 +414,6 @@ private class MergeConflictMultipleCommitInfoDialog(
     }
     return BorderLayoutPanel().addToCenter(checkbox)
   }
-}
-
-private data class RefInfo(val hash: Hash, @NlsSafe val branchName: String?) {
-  @NlsSafe
-  val presentable: String = branchName ?: hash.toShortString()
 }
 
 private object CommitMessagePreview {

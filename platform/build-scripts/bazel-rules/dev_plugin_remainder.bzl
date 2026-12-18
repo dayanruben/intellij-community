@@ -2,6 +2,7 @@
 
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@rules_java//java:defs.bzl", "JavaInfo")
+load("@rules_jvm//:jvm.bzl", _jvm_platform_transition = "jvm_platform_transition")
 load("@rules_kotlin//kotlin/internal:defs.bzl", _KtJvmInfo = "KtJvmInfo")
 load("//build:host_platforms.bzl", "HOST_PLATFORMS", "platform_parts")
 load(":content_module_jar.bzl", "ContentModuleJarInfo", "library_entries", "module_output_jar")
@@ -12,6 +13,8 @@ load(":dist_plugin_descriptor.bzl", "DIST_STAMP_CLASS_ATTRS", "DIST_STAMP_CLASS_
 load(":dist_tool_info.bzl", "dist_tool_inputs")
 load(":intellij_dist.bzl", "DistPlacementInfo", "IntellijDevComponentInfo")
 load(":java_glob.bzl", "executable_destinations")
+load(":native_files_signing.bzl", "NATIVE_FILES_SIGNING_ATTRS", "library_overlay_aspect", "library_overlays", "native_files_signing_for", "sign_library_jar")
+load(":runtime_module_facts.bzl", "ij_plugin_mode_reach_aspect", "merge_runtime_facts", "runtime_facts", "runtime_facts_file")
 
 def _graph_info_init(**_kwargs):
     fail("DevPluginGraphInfo must come from dev_plugin_file_graph")
@@ -80,7 +83,11 @@ DevPluginArtifactCatalogueInfo = provider(
     fields = {
         "catalogue": "File containing the versioned artifact catalogue.",
         "artifacts": "Dictionary from stable artifact IDs to declared Files. A library member is `<library ID>/<jar basename>`.",
+        "overlays": """List of the overlay Files of the library jars of `artifacts`, empty without signing. The catalogue
+        names the overlay of each jar, and every packing action reads them.""",
         "libraries": "Dictionary from stable library IDs to the ordered member artifact IDs the rule expanded from the container.",
+        "runtime_facts": """struct(modules, libraries): the runtime module facts of every module of `artifact_inputs`, see
+        `runtime_facts`. The plan places the modules when it runs, so the facts cover every candidate.""",
     },
 )
 
@@ -446,13 +453,39 @@ _CompiledArtifactInputsInfo = provider(
         "inputs": "The resolved artifact_inputs dictionary.",
         "archives": "The resolved archive_inputs dictionary: one library jar per artifact ID.",
         "libraries": "The resolved libraries dictionary: one library container target per library ID.",
+        "overlays": """Dictionary from the path of a library jar of `archives` and `libraries` to the overlay File of its
+        signed native entries. Empty without signing. The checks of the overlays are validation outputs of this target.""",
+        "module_targets": "The module targets of the module jars that `inputs` names by their output file.",
     },
 )
 
 def _compiled_artifact_inputs_impl(ctx):
+    overlays = {}
+    checks = []
+    signing = native_files_signing_for(ctx, "all", "")
+    if signing:
+        # A library container reaches its jars through `library_overlay_aspect`, as in `content_module_jar`. An archive
+        # is a jar file of a download repository, with no library target, so this rule signs it.
+        for target in ctx.attr.libraries:
+            jars = library_entries(ctx, [target], attr_name = "libraries")[0].jars
+            signed = library_overlays(ctx.label, [target], jars)
+            overlays.update(signed.files)
+            checks += signed.checks
+        for index, target in enumerate(ctx.attr.archive_inputs):
+            jar = _artifact_file(target)
+            signed = sign_library_jar(ctx, signing, jar, "%s.native_overlay/%d/%s" % (ctx.label.name, index, jar.basename))
+            overlays[jar.path] = signed.overlay
+            checks.append(signed.check)
     return [
         DefaultInfo(files = depset()),
-        _CompiledArtifactInputsInfo(inputs = ctx.attr.artifact_inputs, archives = ctx.attr.archive_inputs, libraries = ctx.attr.libraries),
+        _CompiledArtifactInputsInfo(
+            inputs = ctx.attr.artifact_inputs,
+            archives = ctx.attr.archive_inputs,
+            libraries = ctx.attr.libraries,
+            overlays = overlays,
+            module_targets = ctx.attr.module_targets,
+        ),
+        OutputGroupInfo(_validation = depset(checks)),
     ]
 
 _compiled_artifact_inputs = rule(
@@ -460,7 +493,12 @@ _compiled_artifact_inputs = rule(
     # A rule transition: a Starlark transition on a label-keyed dict attribute crashes Bazel 9.1.
     cfg = _module_transition,
     attrs = {
-        "artifact_inputs": attr.label_keyed_string_dict(allow_files = True),
+        "artifact_inputs": attr.label_keyed_string_dict(allow_files = True, aspects = [ij_plugin_mode_reach_aspect]),
+        "module_targets": attr.label_list(
+            aspects = [ij_plugin_mode_reach_aspect],
+            doc = """The module target of each module jar that `artifact_inputs` names by its output file `<target>.jar`.
+An aspect reaches a target and not its output file, so the runtime module facts of such a module come from here.""",
+        ),
         "archive_inputs": attr.label_keyed_string_dict(
             allow_files = [".jar"],
             doc = """The library jars the plan names jar by jar, mapped to stable artifact IDs. They are in the neutral
@@ -470,9 +508,18 @@ label, and the content boundary accepts one file per label.""",
         "libraries": attr.label_keyed_string_dict(
             providers = [JavaInfo],
             doc = "Library containers mapped to stable library IDs. The catalogue expands each to its member jars.",
+            # As in `libraries` of `content_module_jar`: one configured library target, so the plugin shares the
+            # `SignNativeFiles` action of each jar with every content module jar.
+            cfg = _jvm_platform_transition,
+            aspects = [library_overlay_aspect],
         ),
         "_allowlist_function_transition": attr.label(default = "@bazel_tools//tools/allowlists/function_transition_allowlist"),
-    },
+        "_native_files": attr.label(
+            default = "//platform/build-scripts/bazel-rules:native_files",
+            executable = True,
+            cfg = "exec",
+        ),
+    } | NATIVE_FILES_SIGNING_ATTRS,
 )
 
 def _descriptor_primary_file(target):
@@ -509,10 +556,18 @@ def _catalogue_id(value):
         fail("invalid catalogue ID: %r" % value)
     return value
 
-def _write_catalogue(ctx, artifacts, libraries):
+def _write_catalogue(ctx, artifacts, libraries, overlays):
+    """Writes the catalogue. `overlays` maps the path of a library jar to the overlay of its signed native entries."""
+    rows = []
+    for identifier, file in artifacts.items():
+        row = {"id": identifier, "kind": "directory" if file.is_directory else "file", "root": file.path}
+        overlay = overlays.get(file.path)
+        if overlay != None:
+            row["overlay"] = overlay.path
+        rows.append(row)
     record = {
         "version": 1,
-        "artifacts": [{"id": identifier, "kind": "directory" if file.is_directory else "file", "root": file.path} for identifier, file in artifacts.items()],
+        "artifacts": rows,
     }
     if libraries:
         record["libraries"] = [{"id": identifier, "files": [{"artifact": member} for member in members]} for identifier, members in libraries.items()]
@@ -593,7 +648,8 @@ def _dev_plugin_artifact_catalogue_impl(ctx):
         identifier = _catalogue_id(identifier)
         libraries[identifier] = _library_members(ctx, identifier, target, artifacts, libraries, members_by_path)
         content_library_jars.append(library_entries(ctx, [target], attr_name = "libraries")[0])
-    catalogue = _write_catalogue(ctx, artifacts, libraries)
+    overlays = compiled.overlays
+    catalogue = _write_catalogue(ctx, artifacts, libraries, overlays)
 
     # The raw content: the compiled module jars, the library containers and the archives, all in the neutral product
     # configuration. A compiled input is a module target or the `<target>.jar` output file of one; both give the module's
@@ -615,6 +671,8 @@ def _dev_plugin_artifact_catalogue_impl(ctx):
             catalogue = catalogue,
             artifacts = artifacts,
             libraries = libraries,
+            overlays = [overlays[file.path] for file in artifacts.values() if file.path in overlays],
+            runtime_facts = runtime_facts(list(compiled.inputs.keys()) + compiled.module_targets, "artifact_inputs", skip_others = True),
         ),
         DistContentInfo(module_jars = depset(content_module_jars), library_jars = depset(content_library_jars)),
     ]
@@ -651,9 +709,18 @@ def dev_plugin_artifact_catalogue(name, artifact_inputs = {}, archive_inputs = {
     """
     compiled_inputs = name + "_compiled_inputs"
     compiled_attrs = {"testonly": kwargs["testonly"]} if "testonly" in kwargs else {}
+
+    # A module jar named by its output file: the implicit output `<target>.jar` of the module target. Its artifact ID is
+    # the module name, which holds neither `/` nor `:`, unlike the ID of a library jar.
+    module_targets = [
+        label.removesuffix(".jar")
+        for label, identifier in artifact_inputs.items()
+        if label.endswith(".jar") and "/" not in identifier and ":" not in identifier
+    ]
     _compiled_artifact_inputs(
         name = compiled_inputs,
         artifact_inputs = artifact_inputs,
+        module_targets = module_targets,
         archive_inputs = archive_inputs,
         libraries = libraries,
         tags = ["manual"],
@@ -808,7 +875,7 @@ def _pack_whole_remainder(ctx, projection, binding, packed, metadata, assets, re
     arguments.add(assets, format = "--assets=%s")
     arguments.add_all(refused_modules, format_each = "--refused-module=%s")
     ctx.actions.run(
-        mnemonic = "PackDevPluginRemainder",
+        mnemonic = "PackPluginRemainder",
         executable = ctx.executable._packer,
         tools = dist_tool_inputs(ctx.attr._packer),
         inputs = inputs,
@@ -836,15 +903,17 @@ def _dev_plugin_remainder_from_plan_impl(ctx):
     catalogue_content = artifact_catalogue[DistContentInfo]
     reused_member_jars = []
     reused_library_jars = []
+    facts = [binding.runtime_facts]
     for target in ctx.attr.independent_artifacts:
         info = target[ContentModuleJarInfo]
         reused_member_jars.extend(info.member_jars)
         reused_library_jars.extend(info.library_jars)
+        facts.append(info.runtime_facts)
     content = DistContentInfo(
         module_jars = depset(reused_member_jars, transitive = [catalogue_content.module_jars]),
         library_jars = depset(reused_library_jars, transitive = [catalogue_content.library_jars]),
     )
-    inputs = depset([projection, binding.catalogue], transitive = [depset(binding.artifacts.values())])
+    inputs = depset([projection, binding.catalogue], transitive = [depset(binding.artifacts.values() + binding.overlays)])
     for source in inputs.to_list():
         for artifact in independent_artifacts.to_list():
             if _overlapping_artifacts(source, artifact):
@@ -927,6 +996,7 @@ def _dev_plugin_remainder_from_plan_impl(ctx):
     return _remainder_providers(ctx, ctx.attr.graph, placed, metadata, assets, classpath_descriptor, independent_artifacts, content, refused_modules, descriptor_target[DistPluginDescriptorInfo], neutral_part) + [
         DistRuntimeLayoutInfo(
             part = runtime_layout,
+            facts = runtime_facts_file(ctx, ctx.label.name, merge_runtime_facts(ctx.label, facts)),
             descriptor = classpath_descriptor,
             descriptor_module = descriptor_target[DistPluginDescriptorInfo].plugin_main_module,
         ),
@@ -1003,7 +1073,7 @@ def _dev_plugin_neutral_remainder_impl(ctx):
     graph = ctx.attr.graph[DevPluginGraphInfo]
     reused_jars = _reused_jars(ctx)
     binding = _catalogue_binding(ctx, ctx.attr.artifact_catalogue, reused_jars)
-    inputs = depset([graph.projection, binding.catalogue], transitive = [depset(binding.artifacts.values())])
+    inputs = depset([graph.projection, binding.catalogue], transitive = [depset(binding.artifacts.values() + binding.overlays)])
     for source in inputs.to_list():
         for artifact in reused_jars.values():
             if _overlapping_artifacts(source, artifact):
@@ -1026,7 +1096,7 @@ def _dev_plugin_neutral_remainder_impl(ctx):
     arguments.add_all(ctx.attr.omitted_assets, format_each = "--omitted-asset=%s")
     arguments.add_all(descriptor_files, format_each = "--descriptor-asset=%s")
     ctx.actions.run(
-        mnemonic = "PackDevPluginRemainder",
+        mnemonic = "PackPluginRemainder",
         executable = ctx.executable._packer,
         tools = dist_tool_inputs(ctx.attr._packer),
         inputs = inputs,
@@ -1112,7 +1182,7 @@ def _dev_plugin_descriptor_remainder_impl(ctx):
     graph = ctx.attr.graph[DevPluginGraphInfo]
     reused_jars = _reused_jars(ctx)
     binding = _catalogue_binding(ctx, ctx.attr.artifact_catalogue, reused_jars)
-    inputs = depset([graph.projection, binding.catalogue], transitive = [depset(binding.artifacts.values())])
+    inputs = depset([graph.projection, binding.catalogue], transitive = [depset(binding.artifacts.values() + binding.overlays)])
     for source in inputs.to_list():
         for artifact in reused_jars.values():
             if _overlapping_artifacts(source, artifact):
@@ -1130,7 +1200,7 @@ def _dev_plugin_descriptor_remainder_impl(ctx):
         arguments.add("--rows=%s:%s" % (mode, assets.path))
         arguments.add_all(modes[mode], format_each = "--mode-refused-module=" + mode + ":%s")
     ctx.actions.run(
-        mnemonic = "PackDevPluginRemainder",
+        mnemonic = "PackPluginRemainder",
         executable = ctx.executable._packer,
         tools = dist_tool_inputs(ctx.attr._packer),
         inputs = inputs,
@@ -1278,6 +1348,33 @@ def _dev_plugin_component_impl(ctx):
     for source in declared:
         if source not in bound:
             fail("unbound independent artifact: %s" % source.path)
+
+    source_by_token = {}
+    for target, token in ctx.attr.file_sources.items():
+        target_files = target[DefaultInfo].files.to_list()
+        if len(target_files) != 1 or target_files[0].is_directory:
+            fail("file source %s for %s must produce one regular file, got %d" % (target.label, token, len(target_files)))
+        if token in source_by_token:
+            fail("duplicate file source token: %s" % token)
+        source_by_token[token] = target_files[0]
+    copied_files = []
+    collection_files = []
+    used_file_tokens = {}
+    for relative in sorted(ctx.attr.files.keys()):
+        _check_asset_destination(ctx.label, relative, "file")
+        token = ctx.attr.files[relative]
+        if token not in source_by_token:
+            fail("file %s references unknown source token: %s" % (relative, token))
+        used_file_tokens[token] = True
+        source_file = source_by_token[token]
+        copied_files.append(source_file)
+        payload.append(source_file)
+        _place_reused(reused, destination(relative), source_file)
+        collection_files.append({"destination": relative, "source": source_file.path})
+    for token in source_by_token:
+        if token not in used_file_tokens:
+            fail("unbound file source token: %s" % token)
+
     for source in inputs:
         if source.is_directory:
             fail("component metadata must be a regular File: %s" % source.path)
@@ -1301,6 +1398,8 @@ def _dev_plugin_component_impl(ctx):
         collection["descriptorRemainder"] = {"directory": remainder.root, "metadata": remainder.metadata.path}
     if remainder.refused_modules:
         collection["refusedModules"] = remainder.refused_modules
+    if collection_files:
+        collection["files"] = collection_files
     if ctx.attr.executables:
         collection["executables"] = ctx.attr.executables
     spec = ctx.actions.declare_file(ctx.label.name + ".collection.json")
@@ -1329,7 +1428,7 @@ def _dev_plugin_component_impl(ctx):
     ctx.actions.run(
         mnemonic = "CollectDevPluginComponent",
         executable = ctx.executable._collector,
-        inputs = depset([spec] + inputs),
+        inputs = depset([spec] + inputs + copied_files),
         outputs = outputs,
         arguments = [arguments],
         execution_requirements = {"block-network": "1", "no-remote-cache": "1", "no-remote-exec": "1"},
@@ -1387,6 +1486,15 @@ keyed by the module. A native tree states its destination under `native-tree:<mo
 `lib/<native_lib_dir>`.""",
         ),
         "component_name": attr.string(mandatory = True),
+        "files": attr.string_dict(
+            doc = """The plain-copy files of the component, keyed by destination relative to the plugin directory and valued by
+the source token in `file_sources`. Each file bypasses the remainder packer and is hashed directly by the collector.""",
+        ),
+        "file_sources": attr.label_keyed_string_dict(
+            allow_files = True,
+            cfg = _module_transition,
+            doc = "The targets whose one regular file `files` copies, mapped to the source tokens that `files` names.",
+        ),
         "executables": attr.string_list(
             doc = """The files the plugin ships with the executable bit on `target_platform`, as `java.nio` globs relative to
 the plugin directory. The collector marks each regular file that a pattern matches, and fails for a pattern that matches
@@ -1546,6 +1654,7 @@ def dist_complex_plugin(
         remainder_trees = [],
         remainder_executables = [],
         independent_destinations = {},
+        files = {},
         executables = [],
         stamp_class_modes = [],
         embed_content_modules = True,
@@ -1603,6 +1712,9 @@ def dist_complex_plugin(
         remainder_executables: The destinations of `remainder_files` with the executable mode.
         independent_destinations: The destination of a reused jar outside `lib/modules/<module>.jar`, keyed by the
             module, and the destination of each native tree, keyed by `native-tree:<module>`.
+        files: Direct plain-copy files that bypass the remainder packer. Either `{destination: label}` (shared across all
+            chains, with optional `{platform}` token substitution) or, for a call with `platforms`,
+            `{platform: {destination: label}}` without empty platforms.
         executables: The `java.nio` globs, relative to the plugin directory, of the files that the plugin ships with
             the executable bit. A list for a call that serves every platform. A dict from a platform of `platforms`
             to its list for a call with platforms, without a platform whose list is empty.
@@ -1632,6 +1744,25 @@ def dist_complex_plugin(
     for platform in executables if executables and platforms else []:
         if platform not in platforms or not executables[platform]:
             fail("%s states executables for '%s', which is no platform of the call or has no pattern" % (main_module, platform))
+    files_by_platform = False
+    if files:
+        if type(files) != "dict":
+            fail("%s states non-dict files" % main_module)
+        value_types = {type(v): True for v in files.values()}
+        if len(value_types) != 1:
+            fail("%s mixes per-platform and shared entries in files" % main_module)
+        if "dict" in value_types:
+            if not platforms:
+                fail("%s serves every platform, so its files are a dict from destination to label" % main_module)
+            files_by_platform = True
+            for platform, platform_files in files.items():
+                if platform not in platforms or not platform_files:
+                    fail("%s states files for '%s', which is no platform of the call or has no entry" % (main_module, platform))
+                for dest, label in platform_files.items():
+                    if type(label) != "string":
+                        fail("%s on %s: file %s must map to a label string" % (main_module, platform, dest))
+        elif "string" not in value_types:
+            fail("%s states invalid files values" % main_module)
     descriptor_id = "descriptor:" + main_module
     plan_stem = plan_package + ":" + main_module + ("." + plan_class if plan_class else "")
     chain_stem = main_module + ("." + chain_class if chain_class else "")
@@ -1670,6 +1801,7 @@ def dist_complex_plugin(
             remainder_trees = [_resolve_slot(main_module, destination, values) for destination in remainder_trees],
             remainder_executables = [_resolve_slot(main_module, destination, values) for destination in remainder_executables],
             independent_destinations = {key: _resolve_slot(main_module, value, values) for key, value in independent_destinations.items()},
+            files = _dict_for_platform(files.get(platform, {}) if files_by_platform else files, platform, "files"),
             executables = (executables.get(platform, []) if platform else executables) if executables else [],
             stamp_class_modes = stamp_class_modes,
             embed_content_modules = embed_content_modules,
@@ -1698,6 +1830,7 @@ def dist_complex_plugin_variant(
         remainder_trees = [],
         remainder_executables = [],
         independent_destinations = {},
+        files = {},
         executables = [],
         stamp_class_modes = [],
         embed_content_modules = True,
@@ -1875,6 +2008,8 @@ def dist_complex_plugin_variant(
         independent_destinations = independent_destinations,
         plugin_directory = plugin_directory,
         component_name = component_name,
+        files = files,
+        file_sources = {label: label for label in files.values()},
         executables = executables,
         target_platform = target_platform,
         stamp_class_modes = stamp_class_modes,

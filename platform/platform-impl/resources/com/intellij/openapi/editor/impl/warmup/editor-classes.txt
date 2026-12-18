@@ -344,6 +344,8 @@ com.intellij.openapi.editor.impl.stickyLines.ui.StickyLineComponents
 com.intellij.openapi.editor.impl.stickyLines.ui.StickyLineShadowBorder
 com.intellij.openapi.editor.impl.stickyLines.ui.StickyLineShadowPainter
 com.intellij.openapi.editor.impl.view.BidiRunUtil
+com.intellij.openapi.editor.impl.view.BidiRunUtil$LevelRun
+com.intellij.openapi.editor.impl.view.ChunkSlice
 com.intellij.openapi.editor.impl.view.ComponentVisibilityTracker
 com.intellij.openapi.editor.impl.view.DefaultFontLayoutService
 com.intellij.openapi.editor.impl.view.EditorCaretPainter
@@ -359,6 +361,8 @@ com.intellij.openapi.editor.impl.view.GuardedBlocksIndex$DocumentBuilder
 com.intellij.openapi.editor.impl.view.IterationState$HighlighterSweep
 com.intellij.openapi.editor.impl.view.LineBidiRun
 com.intellij.openapi.editor.impl.view.LineChunk
+com.intellij.openapi.editor.impl.view.LineChunk$Layout
+com.intellij.openapi.editor.impl.view.LineChunk$TextClass
 com.intellij.openapi.editor.impl.view.LineFragmentBuilder
 com.intellij.openapi.editor.impl.view.LogicalColumns
 com.intellij.openapi.editor.impl.view.LogicalLinesBatch
@@ -368,7 +372,8 @@ com.intellij.openapi.editor.impl.view.LogicalPositionIndex
 com.intellij.openapi.editor.impl.view.PositionedLineFragment
 com.intellij.openapi.editor.impl.view.SimpleGlyphFragment
 com.intellij.openapi.editor.impl.view.SpecialCharacterFragment
-com.intellij.openapi.editor.impl.view.SyntheticLineChunk
+com.intellij.openapi.editor.impl.view.SubChunk
+com.intellij.openapi.editor.impl.view.SubRun
 com.intellij.openapi.editor.impl.view.TabFragment
 com.intellij.openapi.editor.impl.view.TextFonts
 com.intellij.openapi.editor.impl.view.TextFonts$Companion

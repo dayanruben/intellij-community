@@ -618,8 +618,6 @@ def _platform_set(tables, product, name, target_platform, visibility, installer 
             last_jars = order.last,
             plugins = ":" + repository + "_parts",
             ide_properties = [":%s_product_files/idea.properties" % name],
-            runtime_module_facts = tables.runtime_module_facts,
-            bazel_targets_json = tables.bazel_targets_json,
             tags = ["manual"],
             **frontend_attrs
         )
@@ -1367,8 +1365,7 @@ def intellij_dist_declarations(tables):
     - `platform_lib_component`, `runtime_module_repository_component`: the payload names of the input tables.
     - `platform_lib_payload(product)`: the `struct(packed, module_system_loaded)` of the packing targets of the `lib/`
       jars, as `packed_labels` returns it.
-    - `bazel_targets_json`, `runtime_module_facts`, `collector`, `composer`: the labels of the shared inputs and
-      tools.
+    - `collector`, `composer`: the labels of the shared tools.
     - `build_package`: the package that declares the platform sets, for example `//build`.
     - `product_mode(product)`: the mode of `product`, its stamp class.
     - `launcher_jvm_flags(product, additional_modules, jvm_flags)`: the `jvm_flags` of a launcher, or `None`.

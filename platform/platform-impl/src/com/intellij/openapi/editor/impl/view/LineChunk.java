@@ -1,13 +1,12 @@
 // Copyright 2000-2026 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package com.intellij.openapi.editor.impl.view;
 
-import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.editor.ex.DocumentText;
-import com.intellij.openapi.editor.impl.EditorImpl;
 import com.intellij.openapi.editor.impl.FontFallbackIterator;
 import com.intellij.openapi.editor.markup.FontFamilies;
 import com.intellij.openapi.editor.markup.FontSizeEm;
 import com.intellij.openapi.editor.markup.TextAttributes;
+import com.intellij.util.SmartList;
 import com.intellij.util.text.CharArrayUtil;
 import com.intellij.util.ui.JdkConstants.FontStyle;
 import org.jetbrains.annotations.NotNull;
@@ -19,9 +18,12 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
-class LineChunk {
-  private static final Logger LOG = Logger.getInstance(LineChunk.class);
-
+/**
+ * A part of the text of a line that the text layout cache lays out on demand, see {@link TextLayoutCache#ensureLayout}.
+ * The cache can drop the fragments of the chunk, and a later use lays out the chunk again.
+ * Not thread-safe.
+ */
+final class LineChunk implements SubChunk {
   /**
    * The fragments in logical order, or null when the chunk is not laid out. The array never changes.
    */
@@ -45,13 +47,8 @@ class LineChunk {
   private short fontFamiliesDescent = -1;
 
   LineChunk(int startOffset, int endOffset) {
-    this(startOffset, endOffset, null);
-  }
-
-  LineChunk(int startOffset, int endOffset, LineFragment @Nullable [] fragments) {
     this.startOffset = startOffset;
     this.endOffset = endOffset;
-    this.fragments = fragments;
   }
 
   int getStartOffset() {
@@ -67,73 +64,76 @@ class LineChunk {
   }
 
   /**
-   * Says that the chunk holds its fragments, so {@link #ensureLayout} returns them without a new layout.
+   * Says that the chunk holds its fragments, so {@link TextLayoutCache#ensureLayout} returns them without a new layout.
    */
   boolean isLaidOut() {
     return fragments != null;
   }
 
   /**
+   * Returns the fragments in logical order, or null when the chunk is not laid out. The array never changes.
+   */
+  LineFragment @Nullable [] getFragments() {
+    return fragments;
+  }
+
+  /**
    * Returns the largest descent of the fonts of the font families in this chunk.
    * With {@code descent} false, it returns the largest ascent.
    * It is -1 before the first layout of the chunk. The editor fonts count as 0.
-   * The value stays after {@link #clearFragments()}, and each layout writes it again.
+   * The value stays after {@link #clearFragments()}, and each kept layout writes it again, see {@link #keepLayout}.
    */
   int getFontFamiliesMetric(boolean descent) {
     return descent ? fontFamiliesDescent : fontFamiliesAscent;
   }
 
-  boolean isReal() {
-    return true;
+  /**
+   * Returns the class of the chunk text from the first kept layout, or null before it.
+   */
+  @Nullable TextClass getTextClass() {
+    return textClass;
   }
 
   /**
-   * Lays the chunk out when it has no fragments, and returns its fragments in logical order.
-   * The layout reads the document text and the text layout values of {@code viewSnapshot}.
-   * The snapshot must have metrics and a font resolver, see {@link EditorView#getSnapshotForTextLayout}.
-   * The array never changes, so the caller can keep reading it after the cache drops the layout of the chunk.
-   * The caller must not write to it.
+   * Keeps {@code layout} as the layout of the chunk, until the cache drops its fragments.
+   * The font families metrics and the text class stay after that.
    */
-  LineFragment @NotNull [] ensureLayout(
-    @NotNull EditorView view,
+  void keepLayout(@NotNull Layout layout) {
+    fragments = layout.fragments();
+    textClass = layout.textClass();
+    fontFamiliesAscent = layout.fontFamiliesAscent();
+    fontFamiliesDescent = layout.fontFamiliesDescent();
+  }
+
+  /**
+   * Lays out the text from {@code start} to {@code end} of the document text of {@code viewSnapshot}, and changes nothing.
+   * The layout reads the document text, the lexer tokens and the text layout values of {@code viewSnapshot}.
+   * It reads the other attributes of the text from {@code fontSources}.
+   * The snapshot must have metrics and a font resolver, see {@link EditorView#getSnapshotForTextLayout}.
+   * With {@code stickyLayout}, the layout is for the sticky lines panel, which shows each line at the editor font size.
+   * So the layout ignores the font size in em.
+   * {@code knownTextClass} is the class of the text from an earlier layout, or null when no earlier layout knows it.
+   */
+  static @NotNull Layout layOut(
+    @NotNull IterationState.FontSources fontSources,
     @NotNull EditorViewSnapshot viewSnapshot,
-    int line,
-    byte level
+    int start,
+    int end,
+    byte level,
+    boolean stickyLayout,
+    @Nullable TextClass knownTextClass
   ) {
-    if (isReal()) {
-      view.getTextLayoutCache().onChunkAccess(this);
-    }
-    LineFragment[] known = fragments;
-    if (known != null) {
-      return known;
-    }
-    assert isReal();
-    view.getTextLayoutCache().checkLayoutInputs(viewSnapshot.textLayoutInputs());
     List<LineFragment> newFragments = new ArrayList<>();
-    EditorImpl editor = view.getEditor();
+    List<TextFontsKey> unresolvedKeys = new SmartList<>();
     DocumentText document = viewSnapshot.document();
-    int lineStartOffset = document.lineStartOffset(line);
-    int start = lineStartOffset + getStartOffset();
-    int end = lineStartOffset + getEndOffset();
-    if (LOG.isDebugEnabled()) {
-      LOG.debug("Text layout for " + editor.getVirtualFile() + " (" + start + "-" + end + ")");
-    }
     IterationState it = new IterationState(
-      editor,
+      fontSources,
       document,
       viewSnapshot.highlighter(),
       start,
-      end,
-      null,
-      false,
-      true,
-      false,
-      false,
-      IterationState.Appearance.ofFonts(editor),
-      null
+      end
     );
     EditorFontResolver fontResolver = viewSnapshot.fontResolver();
-    boolean stickyLayout = view.isStickyLayout(); // the sticky lines panel shows its lines in the regular size
     FontFallbackIterator ffi = new FontFallbackIterator(
       fontResolver.editorFonts(),
       fontResolver.fontRenderContext(),
@@ -142,11 +142,7 @@ class LineChunk {
     Font specialCharacterFont = fontResolver.specialCharacterFont();
     TabFragment tabFragment = viewSnapshot.tabFragment();
     char[] chars = CharArrayUtil.fromSequence(document.chars(), start, end);
-    TextClass textClass = this.textClass;
-    if (textClass == null) {
-      textClass = TextClass.of(chars);
-      this.textClass = textClass;
-    }
+    TextClass textClass = knownTextClass != null ? knownTextClass : TextClass.of(chars);
     boolean printableAsciiText = level == 0 && switch (textClass) {
       case PRINTABLE_ASCII, PRINTABLE_ASCII_WITH_TABS -> true;
       case OTHER -> false;
@@ -168,7 +164,12 @@ class LineChunk {
       FontFamilies fontFamilies = attributes.getFontFamilies();
       FontSizeEm fontSizeEm = stickyLayout ? null : attributes.getFontSizeEm();
       if (fontFamilies != lastFontFamilies || fontSizeEm != lastFontSizeEm) {
-        lastFonts = fontsOf(fontFamilies, fontSizeEm, fontResolver, editor, start, end);
+        lastFonts = fontsOf(
+          fontFamilies,
+          fontSizeEm,
+          fontResolver,
+          unresolvedKeys
+        );
         lastFontFamilies = fontFamilies;
         lastFontSizeEm = fontSizeEm;
         maxAscent = Math.max(maxAscent, lastFonts.ascent());
@@ -218,17 +219,22 @@ class LineChunk {
     }
     LineFragment[] laidOut = newFragments.toArray(new LineFragment[0]);
     assert laidOut.length > 0;
-    fragments = laidOut;
-    fontFamiliesAscent = toMetric(maxAscent);
-    fontFamiliesDescent = toMetric(maxDescent);
-    if (!stickyLayout) {
-      view.getSizeManager().textLayoutPerformed(line, start, end);
-    }
-    return laidOut;
+    return new Layout(
+      laidOut,
+      unresolvedKeys,
+      toMetric(maxAscent),
+      toMetric(maxDescent),
+      textClass
+    );
   }
 
-  @NotNull LineChunk subChunk(
-    @NotNull EditorView view,
+  /**
+   * Returns the part of the chunk from {@code targetStartOffset} to {@code targetEndOffset}, which must overlap the chunk.
+   * The part of the whole chunk is the chunk itself. Another part is a slice with the sub-fragments of the chunk layout.
+   * With {@code quickEvaluationListener}, a chunk without fragments gives a slice with an approximation instead, and calls the listener.
+   */
+  @NotNull SubChunk subChunk(
+    @NotNull TextLayoutCache cache,
     @NotNull EditorViewSnapshot viewSnapshot,
     int line,
     int targetStartOffset,
@@ -236,7 +242,6 @@ class LineChunk {
     byte level,
     @Nullable Runnable quickEvaluationListener
   ) {
-    assert isReal();
     assert targetStartOffset < getEndOffset();
     assert targetEndOffset > getStartOffset();
     int start = Math.max(getStartOffset(), targetStartOffset);
@@ -246,12 +251,17 @@ class LineChunk {
       int startColumn = viewSnapshot.offsetToLogicalColumn(line, start);
       int endColumn = viewSnapshot.offsetToLogicalColumn(line, end);
       var approximationFragment = new ApproximationFragment(end - start, endColumn - startColumn, viewSnapshot.maxCharWidth());
-      return new SyntheticLineChunk(start, end, new LineFragment[]{approximationFragment});
+      return new ChunkSlice(new LineFragment[]{approximationFragment});
     }
     if (start == getStartOffset() && end == getEndOffset()) {
       return this;
     }
-    LineFragment[] laidOut = ensureLayout(view, viewSnapshot, line, level);
+    LineFragment[] laidOut = cache.ensureLayout(
+      this,
+      viewSnapshot,
+      line,
+      level
+    );
     int firstIndex = 0;
     int firstOffset = getStartOffset();
     while (firstOffset + laidOut[firstIndex].getLength() <= start) {
@@ -274,7 +284,7 @@ class LineChunk {
       subFragments[i - firstIndex] = fragment.subFragment(subStart, subEnd);
       offset = fragmentEnd;
     }
-    return new SyntheticLineChunk(start, end, subFragments);
+    return new ChunkSlice(subFragments);
   }
 
   /**
@@ -315,9 +325,27 @@ class LineChunk {
   }
 
   /**
+   * Returns the fonts of the font families and the font size in em.
+   * An unresolved key gets the editor fonts, and the method adds the key to {@code unresolvedKeys}.
+   */
+  private static TextFonts fontsOf(
+    @Nullable FontFamilies fontFamilies,
+    @Nullable FontSizeEm fontSizeEm,
+    EditorFontResolver fontResolver,
+    List<TextFontsKey> unresolvedKeys
+  ) {
+    TextFonts fonts = fontResolver.resolvedFonts(fontFamilies, fontSizeEm);
+    if (fonts == null) {
+      unresolvedKeys.add(Objects.requireNonNull(TextFontsKey.of(fontFamilies, fontSizeEm)));
+      return fontResolver.editorFonts();
+    }
+    return fonts;
+  }
+
+  /**
    * The class of the text of a chunk. The layout of a chunk with printable ASCII text, maybe with tabs, needs no font fallback.
    */
-  private enum TextClass {
+  enum TextClass {
     PRINTABLE_ASCII,
     PRINTABLE_ASCII_WITH_TABS,
     OTHER;
@@ -337,23 +365,21 @@ class LineChunk {
   }
 
   /**
-   * Returns the fonts of the font families and the font size in em.
-   * An unresolved key gets the editor fonts, and the editor resolves it later.
-   * The chunk from {@code start} to {@code end} is the text that the editor lays out again then.
+   * The result of a chunk layout. Thread-safe, because nothing changes it.
+   *
+   * @param fragments           the fragments of the chunk in logical order. The array never changes.
+   * @param unresolvedKeys      the keys of font families and font sizes in em that the layout met unresolved, in the order of the text.
+   *                            The layout used the editor fonts for them. The list never changes.
+   * @param fontFamiliesAscent  the largest ascent of the fonts of the font families in the chunk, see {@link #getFontFamiliesMetric}
+   * @param fontFamiliesDescent the largest descent of the fonts of the font families in the chunk, see {@link #getFontFamiliesMetric}
+   * @param textClass           the class of the chunk text
    */
-  private static TextFonts fontsOf(
-    @Nullable FontFamilies fontFamilies,
-    @Nullable FontSizeEm fontSizeEm,
-    EditorFontResolver fontResolver,
-    EditorImpl editor,
-    int start,
-    int end
+  record Layout(
+    LineFragment @NotNull [] fragments,
+    @NotNull List<TextFontsKey> unresolvedKeys,
+    short fontFamiliesAscent,
+    short fontFamiliesDescent,
+    @NotNull TextClass textClass
   ) {
-    TextFonts fonts = fontResolver.resolvedFonts(fontFamilies, fontSizeEm);
-    if (fonts == null) {
-      editor.recordUnresolvedTextFonts(Objects.requireNonNull(TextFontsKey.of(fontFamilies, fontSizeEm)), start, end);
-      return fontResolver.editorFonts();
-    }
-    return fonts;
   }
 }

@@ -1,4 +1,4 @@
-// Copyright 2000-2024 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
+// Copyright 2000-2026 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package org.jetbrains.plugins.groovy.lang.psi.impl.synthetic;
 
 import com.intellij.navigation.ItemPresentation;
@@ -146,8 +146,9 @@ public class GrLightMethodBuilder extends LightElement implements GrMethod, Orig
   }
 
   @Override
-  public PsiElement setName(@NlsSafe @NotNull String name) throws IncorrectOperationException {
-    throw new IncorrectOperationException("Please don't rename light methods");
+  public PsiElement setName(@NlsSafe @NotNull String name) {
+    myName = name;
+    return this;
   }
 
   @Override
@@ -378,8 +379,8 @@ public class GrLightMethodBuilder extends LightElement implements GrMethod, Orig
 
   @Override
   public void accept(@NotNull PsiElementVisitor visitor) {
-    if (visitor instanceof JavaElementVisitor) {
-      ((JavaElementVisitor)visitor).visitMethod(this);
+    if (visitor instanceof JavaElementVisitor javaVisitor) {
+      javaVisitor.visitMethod(this);
     }
     else {
       visitor.visitElement(this);
@@ -421,8 +422,8 @@ public class GrLightMethodBuilder extends LightElement implements GrMethod, Orig
   public static Object getMethodKind(@Nullable PsiElement method) {
     if (method == null) return null;
 
-    if (method instanceof GrLightMethodBuilder) {
-      return ((GrLightMethodBuilder)method).getMethodKind();
+    if (method instanceof GrLightMethodBuilder builder) {
+      return builder.getMethodKind();
     }
 
     return method.getUserData(KIND_KEY);
@@ -448,9 +449,12 @@ public class GrLightMethodBuilder extends LightElement implements GrMethod, Orig
   }
 
   @Override
-  public Icon getElementIcon(final int flags) {
-    Icon methodIcon = myBaseIcon != null ? myBaseIcon :
-                      hasModifierProperty(PsiModifier.ABSTRACT) ? PlatformIcons.ABSTRACT_METHOD_ICON : IconManager.getInstance().getPlatformIcon(com.intellij.ui.PlatformIcons.Method);
+  public Icon getElementIcon(int flags) {
+    Icon methodIcon = myBaseIcon != null 
+                      ? myBaseIcon
+                      : hasModifierProperty(PsiModifier.ABSTRACT)
+                        ? PlatformIcons.ABSTRACT_METHOD_ICON
+                        : IconManager.getInstance().getPlatformIcon(com.intellij.ui.PlatformIcons.Method);
     RowIcon baseIcon = IconManager.getInstance().createLayeredIcon(this, methodIcon, ElementPresentationUtil.getFlags(this, false));
     return ElementPresentationUtil.addVisibilityIcon(this, flags, baseIcon);
   }
@@ -461,7 +465,7 @@ public class GrLightMethodBuilder extends LightElement implements GrMethod, Orig
   }
 
   @Override
-  public boolean isEquivalentTo(final PsiElement another) {
+  public boolean isEquivalentTo(PsiElement another) {
     return PsiClassImplUtil.isMethodEquivalentTo(this, another) || getNavigationElement() == another;
   }
 
@@ -523,12 +527,7 @@ public class GrLightMethodBuilder extends LightElement implements GrMethod, Orig
   }
 
   public static @Nullable <T> T getData(@Nullable PsiElement method, @NotNull Object kind) {
-    if (method instanceof GrLightMethodBuilder) {
-      if (kind.equals(((GrLightMethodBuilder)method).getMethodKind())) {
-        return ((GrLightMethodBuilder)method).getData();
-      }
-    }
-    return null;
+    return method instanceof GrLightMethodBuilder builder && kind.equals(builder.getMethodKind()) ? builder.getData() : null;
   }
 
   public GrLightMethodBuilder setData(@Nullable Object data) {

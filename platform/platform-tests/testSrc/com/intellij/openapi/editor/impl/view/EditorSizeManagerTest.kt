@@ -5,6 +5,9 @@ package com.intellij.openapi.editor.impl.view
 
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.editor.LogicalPosition
+import com.intellij.openapi.editor.event.DocumentEvent
+import com.intellij.openapi.editor.ex.PrioritizedDocumentListener
+import com.intellij.openapi.editor.impl.EditorDocumentPriorities
 import com.intellij.openapi.editor.impl.EditorImpl
 import com.intellij.openapi.editor.impl.EditorModelFixture
 import com.intellij.openapi.editor.impl.EditorModelFixture.Companion.SURROGATE_PAIR
@@ -12,6 +15,7 @@ import com.intellij.openapi.editor.impl.EditorModelFixture.Companion.TEST_CHAR_W
 import com.intellij.openapi.editor.impl.EditorModelFixture.Companion.TEST_DESCENT
 import com.intellij.openapi.editor.impl.EditorModelFixture.Companion.TEST_LINE_HEIGHT
 import com.intellij.openapi.editor.impl.editorModelFixture
+import com.intellij.openapi.util.Disposer
 import com.intellij.platform.testFramework.junit5.codeInsight.fixture.codeInsightModuleFixture
 import com.intellij.testFramework.EditorTestUtil
 import com.intellij.testFramework.MockFontLayoutService
@@ -19,6 +23,7 @@ import com.intellij.testFramework.junit5.TestApplication
 import com.intellij.testFramework.junit5.fixture.projectFixture
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.util.function.IntToDoubleFunction
 
@@ -114,6 +119,101 @@ internal class EditorSizeManagerTest {
     }
 
     assertEquals(EXACT_WIDTH, preferredWidth())
+  }
+
+  /**
+   * A listener between the view and the size manager lays out the last line of the new text.
+   * The size manager takes the change only after that listener, so the layout must wait for the change.
+   */
+  @Test
+  fun `a layout during a document change before the size manager takes it replaces the estimated width`(): Unit = fixture.runTest {
+    initNarrowLastLineText()
+    assertEquals(ESTIMATED_WIDTH, preferredWidth())
+    val listenerDisposable = Disposer.newDisposable()
+    try {
+      editor.document.addDocumentListener(object : PrioritizedDocumentListener {
+        override fun getPriority(): Int = EditorDocumentPriorities.RANGE_MARKER
+
+        override fun documentChanged(event: DocumentEvent) {
+          layOutLastLine()
+        }
+      }, listenerDisposable)
+      WriteCommandAction.runWriteCommandAction(project) {
+        editor.document.insertString(0, "a\n")
+      }
+    } finally {
+      Disposer.dispose(listenerDisposable)
+    }
+
+    assertEquals(EXACT_WIDTH, preferredWidth())
+  }
+
+  /**
+   * A listener between the view and the size manager lays out the last line of the new text and asks for the size.
+   * The size manager takes the pending layout only after it takes the change.
+   */
+  @Test
+  fun `a size query during a document change before the size manager takes it keeps the pending layout`(): Unit = fixture.runTest {
+    initNarrowLastLineText()
+    assertEquals(ESTIMATED_WIDTH, preferredWidth())
+    val listenerDisposable = Disposer.newDisposable()
+    try {
+      editor.document.addDocumentListener(object : PrioritizedDocumentListener {
+        override fun getPriority(): Int = EditorDocumentPriorities.RANGE_MARKER
+
+        override fun documentChanged(event: DocumentEvent) {
+          layOutLastLine()
+          preferredWidth()
+        }
+      }, listenerDisposable)
+      WriteCommandAction.runWriteCommandAction(project) {
+        editor.document.insertString(0, "a\n")
+      }
+    } finally {
+      Disposer.dispose(listenerDisposable)
+    }
+
+    assertEquals(EXACT_WIDTH, preferredWidth())
+  }
+
+  /**
+   * A layout through an old view snapshot gives offsets of an older document text.
+   * The next document change must drop it, because its offsets do not belong to the text before that change.
+   */
+  @Test
+  fun `a pending layout of an older document text goes away at the next document change`(): Unit = fixture.runTest {
+    val text = "<caret>aaaa\n" + "bbbb\n".repeat(10) + "i".repeat(NARROW_LETTERS)
+    initNarrowLettersText(text)
+    preferredWidth()
+    val view = (editor as EditorImpl).view
+    val oldText = view.publishedSnapshot.document()
+    WriteCommandAction.runWriteCommandAction(project) {
+      editor.document.deleteString(5, 30)
+    }
+    val lastLine = oldText.lineCount() - 1
+    val lastLineStart = oldText.lineStartOffset(lastLine)
+    view.sizeManager.textLayoutPerformed(oldText, lastLineStart, oldText.length())
+
+    WriteCommandAction.runWriteCommandAction(project) {
+      editor.document.insertString(0, "x")
+    }
+
+    assertEquals(NARROW_LETTERS * TEST_CHAR_WIDTH, preferredWidth())
+  }
+
+  @Test
+  fun `too many pending layouts drop all estimated widths at once`(): Unit = fixture.runTest {
+    initNarrowLastLineText()
+    assertEquals(ESTIMATED_WIDTH, preferredWidth())
+    val view = (editor as EditorImpl).view
+    val documentText = view.publishedSnapshot.document()
+
+    repeat(EditorSizeManager.MAX_PENDING_LAYOUTS + 1) {
+      view.sizeManager.textLayoutPerformed(documentText, 0, 4)
+    }
+
+    val state = view.sizeManager.dumpState()
+    assertTrue(state.contains("estimated widths: 0,") && state.contains("pending layouts: 0,"), state)
   }
 
   @Test

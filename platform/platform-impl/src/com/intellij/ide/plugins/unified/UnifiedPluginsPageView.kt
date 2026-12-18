@@ -152,7 +152,7 @@ internal class UnifiedPluginsPageView @RequiresEdt constructor(
     }, ::onSectionRealizationChanged)
   }
   private val bundleDetails = bundleSection?.let {
-    UnifiedPluginBundleDetailsView(onBundleAction, bundleMemberRowFactory) { occurrenceId, row ->
+    UnifiedPluginBundleDetailsView(bundleDensity, onBundleAction, bundleMemberRowFactory) { occurrenceId, row ->
       detailsPresenter?.beforeRowRelease(occurrenceId, row)
     }
   }
@@ -530,12 +530,13 @@ internal class UnifiedPluginsPageView @RequiresEdt constructor(
   }
 
   @RequiresEdt
-  fun openBundleMemberDetails(occurrenceId: PluginOccurrenceId) {
+  fun openBundleMemberDetails(occurrenceId: PluginOccurrenceId, fromMouse: Boolean) {
     val state = renderedState ?: return
     if (detailsPresenter == null || bundleDetails?.memberSelection(occurrenceId.pluginId)?.occurrenceId != occurrenceId) return
     selectedBundleMember = occurrenceId.pluginId
     renderDetails(state)
-    bundleBackLink?.let { IdeFocusManager.getGlobalInstance().requestFocus(it, true) }
+    val focusTarget = if (fromMouse) bundleSection?.focusRow(state.selectedBundle) else bundleBackLink
+    focusTarget?.let { IdeFocusManager.getGlobalInstance().requestFocus(it, true) }
   }
 
   private fun returnToBundle() {

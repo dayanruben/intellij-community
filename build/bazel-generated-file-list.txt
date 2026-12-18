@@ -1902,6 +1902,7 @@ plugins/maven/artifact-resolver/common intellij.maven.artifactResolver.common
 plugins/maven/completion intellij.maven.completion
 plugins/maven/delegation/junit intellij.maven.delegation.junit
 plugins/maven/delegation/testng intellij.maven.delegation.testng
+plugins/maven/dom-schema intellij.maven.dom.schema
 plugins/maven/groovy intellij.maven.groovy intellij.maven.groovy.tests
 plugins/maven/jps intellij.maven.jps intellij.maven.jps.tests
 plugins/maven/jps/ide intellij.maven.jps.ide
@@ -2094,6 +2095,7 @@ plugins/xpath/xslt-rt intellij.xpath.rt
 plugins/xray intellij.xray
 plugins/xray/backend intellij.xray.backend
 plugins/xray/frontend intellij.xray.frontend
+plugins/xray/idea.product.modules intellij.xray.idea.product.modules
 plugins/xray/shared intellij.xray.shared
 plugins/yaml intellij.yaml intellij.yaml.tests
 plugins/yaml/backend intellij.yaml.backend intellij.yaml.backend.tests

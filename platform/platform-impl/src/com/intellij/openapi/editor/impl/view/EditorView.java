@@ -127,7 +127,6 @@ public final class EditorView implements TextDrawingCallback, Disposable, Dumpab
       normalizeFontRenderContext(readFontRenderContext(), true),
       myDocument.getDocumentText(),
       myEditorModel.getHighlighter(),
-      myEditor::bidiTextFound,
       readTabSize(settings),
       settings.isRtlEnabled(),
       settings.isCaretInsideTabs(),
@@ -762,12 +761,12 @@ public final class EditorView implements TextDrawingCallback, Disposable, Dumpab
     return cache;
   }
 
-  private TextLayoutCache createTextLayoutCache(boolean sparse) {
+  private TextLayoutCache createTextLayoutCache(boolean sticky) {
     TextLayoutCache cache = new TextLayoutCache(
       this,
       mySnapshot.document(),
       new ComponentVisibilityTracker(myEditor.getContentComponent()),
-      sparse
+      sticky
     );
     Disposer.register(this, cache);
     return cache;
@@ -805,7 +804,7 @@ public final class EditorView implements TextDrawingCallback, Disposable, Dumpab
     if (cached == null || cached.inputs() != inputs || cached.attributesKey() != attributesKey ||
         attributesKey == null && cached.fontStyle() != getFontStyle(getFoldingModel().getPlaceholderAttributes())) {
       @FontStyle int fontStyle = getFontStyle(getPlaceholderAttributes(foldRegion));
-      StandaloneTextLayout layout = StandaloneTextLayout.create(
+      StandaloneTextLayout layout = layOutStandaloneText(
         viewSnapshot,
         StringUtil.replace(foldRegion.getPlaceholderText(), "\n", " "),
         fontStyle
@@ -814,6 +813,22 @@ public final class EditorView implements TextDrawingCallback, Disposable, Dumpab
       foldRegion.putUserData(FOLD_REGION_TEXT_LAYOUT, cached);
     }
     return cached.layout();
+  }
+
+  /**
+   * Lays out a text outside the document in one font style, see {@link StandaloneTextLayout#create}.
+   * The editor hears about a text that needs bidi runs.
+   */
+  StandaloneTextLayout layOutStandaloneText(
+    EditorViewSnapshot viewSnapshot,
+    CharSequence text,
+    @FontStyle int fontStyle
+  ) {
+    StandaloneTextLayout layout = StandaloneTextLayout.create(viewSnapshot, text, fontStyle);
+    if (layout.hasBidiText()) {
+      myEditor.bidiTextFound();
+    }
+    return layout;
   }
 
   private static @FontStyle int getFontStyle(@Nullable TextAttributes attributes) {
@@ -1215,7 +1230,7 @@ public final class EditorView implements TextDrawingCallback, Disposable, Dumpab
       // setPrefix rejects a text without attributes, so the last test only makes the null safety local.
       StandaloneTextLayout newPrefixLayout = prefixText == null || prefixText.isEmpty() || attributes == null
                                              ? null
-                                             : StandaloneTextLayout.create(snapshot, prefixText, attributes.getFontType());
+                                             : layOutStandaloneText(snapshot, prefixText, attributes.getFontType());
       EditorViewSnapshot newSnapshot = snapshot.withPrefixLayout(newPrefixLayout);
       if (SNAPSHOT_UPDATER.compareAndSet(this, snapshot, newSnapshot)) {
         return newPrefixLayout;
@@ -1272,8 +1287,7 @@ public final class EditorView implements TextDrawingCallback, Disposable, Dumpab
   @NotNull EditorViewSnapshot getSnapshotForTextLayout() {
     while (true) {
       EditorViewSnapshot snapshot = mySnapshot;
-      if (snapshot.metrics() != EditorViewMetrics.UNINITIALIZED &&
-          snapshot.fontResolver() != EditorFontResolver.UNINITIALIZED) {
+      if (snapshot.hasTextLayoutValues()) {
         return snapshot;
       }
       getSnapshotWithMetrics();

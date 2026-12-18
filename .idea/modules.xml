@@ -1526,6 +1526,7 @@
       <module fileurl="file://$PROJECT_DIR$/plugins/maven/completion/intellij.maven.completion.iml" filepath="$PROJECT_DIR$/plugins/maven/completion/intellij.maven.completion.iml" />
       <module fileurl="file://$PROJECT_DIR$/plugins/maven/delegation/junit/intellij.maven.delegation.junit.iml" filepath="$PROJECT_DIR$/plugins/maven/delegation/junit/intellij.maven.delegation.junit.iml" />
       <module fileurl="file://$PROJECT_DIR$/plugins/maven/delegation/testng/intellij.maven.delegation.testng.iml" filepath="$PROJECT_DIR$/plugins/maven/delegation/testng/intellij.maven.delegation.testng.iml" />
+      <module fileurl="file://$PROJECT_DIR$/plugins/maven/dom-schema/intellij.maven.dom.schema.iml" filepath="$PROJECT_DIR$/plugins/maven/dom-schema/intellij.maven.dom.schema.iml" />
       <module fileurl="file://$PROJECT_DIR$/plugins/maven/groovy/intellij.maven.groovy.iml" filepath="$PROJECT_DIR$/plugins/maven/groovy/intellij.maven.groovy.iml" />
       <module fileurl="file://$PROJECT_DIR$/plugins/maven/groovy/intellij.maven.groovy.tests.iml" filepath="$PROJECT_DIR$/plugins/maven/groovy/intellij.maven.groovy.tests.iml" />
       <module fileurl="file://$PROJECT_DIR$/plugins/maven/src/integrationTest/intellij.maven.integration.tests.iml" filepath="$PROJECT_DIR$/plugins/maven/src/integrationTest/intellij.maven.integration.tests.iml" />
@@ -2769,6 +2770,7 @@
       <module fileurl="file://$PROJECT_DIR$/plugins/xray/intellij.xray.iml" filepath="$PROJECT_DIR$/plugins/xray/intellij.xray.iml" />
       <module fileurl="file://$PROJECT_DIR$/plugins/xray/backend/intellij.xray.backend.iml" filepath="$PROJECT_DIR$/plugins/xray/backend/intellij.xray.backend.iml" />
       <module fileurl="file://$PROJECT_DIR$/plugins/xray/frontend/intellij.xray.frontend.iml" filepath="$PROJECT_DIR$/plugins/xray/frontend/intellij.xray.frontend.iml" />
+      <module fileurl="file://$PROJECT_DIR$/plugins/xray/idea.product.modules/intellij.xray.idea.product.modules.iml" filepath="$PROJECT_DIR$/plugins/xray/idea.product.modules/intellij.xray.idea.product.modules.iml" />
       <module fileurl="file://$PROJECT_DIR$/plugins/xray/shared/intellij.xray.shared.iml" filepath="$PROJECT_DIR$/plugins/xray/shared/intellij.xray.shared.iml" />
       <module fileurl="file://$PROJECT_DIR$/plugins/yaml/intellij.yaml.iml" filepath="$PROJECT_DIR$/plugins/yaml/intellij.yaml.iml" />
       <module fileurl="file://$PROJECT_DIR$/plugins/yaml/backend/intellij.yaml.backend.iml" filepath="$PROJECT_DIR$/plugins/yaml/backend/intellij.yaml.backend.iml" />

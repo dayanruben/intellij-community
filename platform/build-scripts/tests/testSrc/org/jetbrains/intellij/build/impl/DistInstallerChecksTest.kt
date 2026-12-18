@@ -40,4 +40,77 @@ class DistInstallerChecksTest {
     assertThat(rules.versions).containsOnlyKeys("", "lib/rt.jar")
     assertThat(rules.forbiddenSubPaths).containsExactly("license")
   }
+
+  @Test
+  fun `a passing JSON report decodes as passed`() {
+    val outcome = parseDistInstallerOutcome(
+      command = "check-class-files",
+      exitCode = 0,
+      stdout = """{"ok":true,"command":"check-class-files","problems":[],"futureField":1}""",
+      stderr = "",
+    )
+    assertThat(outcome).isEqualTo(DistInstallerOutcome.Passed)
+  }
+
+  @Test
+  fun `a failing JSON report carries error message and problem list`() {
+    val outcome = parseDistInstallerOutcome(
+      command = "check-class-files",
+      exitCode = 1,
+      stdout = """{"ok":false,"command":"check-class-files","error":"1 problems in the class files under /dist:\nA.class: bad","problems":["A.class: bad"]}""",
+      stderr = "",
+    )
+    assertThat(outcome).isInstanceOf(DistInstallerOutcome.Failed::class.java)
+    val failure = (outcome as DistInstallerOutcome.Failed).failure
+    assertThat(failure.message).isEqualTo("1 problems in the class files under /dist:\nA.class: bad")
+    assertThat(failure.problems).containsExactly("A.class: bad")
+  }
+
+  @Test
+  fun `a failing JSON report without class problems keeps errors empty`() {
+    val outcome = parseDistInstallerOutcome(
+      command = "check-class-files",
+      exitCode = 1,
+      stdout = """{"ok":false,"command":"check-class-files","error":"the version rules match no class file: \"lib/x.jar\"","problems":[]}""",
+      stderr = "",
+    )
+    assertThat(outcome).isInstanceOf(DistInstallerOutcome.Failed::class.java)
+    val failure = (outcome as DistInstallerOutcome.Failed).failure
+    assertThat(failure.message).contains("match no class file")
+    assertThat(failure.problems).isEmpty()
+  }
+
+  @Test
+  fun `malformed JSON stdout fails with exit code and stream diagnostics`() {
+    val outcome = parseDistInstallerOutcome(
+      command = "check-class-files",
+      exitCode = 137,
+      stdout = "wrapper: unexpected text output",
+      stderr = "fatal: killed",
+    )
+    assertThat(outcome).isInstanceOf(DistInstallerOutcome.Failed::class.java)
+    val failure = (outcome as DistInstallerOutcome.Failed).failure
+    assertThat(failure.problems).isEmpty()
+    assertThat(failure.message)
+      .contains("dist-installer check-class-files returned invalid JSON (exit code 137)")
+      .contains("wrapper: unexpected text output")
+      .contains("fatal: killed")
+  }
+
+  @Test
+  fun `malformed JSON stdout with zero exit code still fails`() {
+    val outcome = parseDistInstallerOutcome(
+      command = "junk-files",
+      exitCode = 0,
+      stdout = "not-json",
+      stderr = "",
+    )
+    assertThat(outcome).isInstanceOf(DistInstallerOutcome.Failed::class.java)
+    val failure = (outcome as DistInstallerOutcome.Failed).failure
+    assertThat(failure.problems).isEmpty()
+    assertThat(failure.message)
+      .contains("dist-installer junk-files returned invalid JSON (exit code 0)")
+      .contains("not-json")
+      .doesNotContain("stderr:")
+  }
 }

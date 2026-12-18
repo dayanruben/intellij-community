@@ -2,10 +2,10 @@
 
 The layout of the repository is derived in Bazel. The platform payload states what each platform jar merges, and each
 plugin component states the layout part of its own jars, see `DistRuntimeLayoutInfo`. The plan generator states
-only the platform jars before and after the sorted range, see `dist_platform_jar_order.bzl`. `runtime-layout` joins
-the parts into the `RuntimeModuleRepositoryLayout` and selects the module facts of its modules from the facts of the
-project model, see `dist_runtime_module_facts`. `runtime_module_repository_generator` writes the repository from
-the layout, the selected facts and the plugin descriptors.
+only the platform jars before and after the sorted range, see `dist_platform_jar_order.bzl`. Each producer of a part writes
+the runtime module facts of its member modules beside it, see `runtime_facts_file`. `runtime-layout` joins the parts
+into the `RuntimeModuleRepositoryLayout` and the facts into the module facts of the repository.
+`runtime_module_repository_generator` writes the repository from the layout, the facts and the plugin descriptors.
 """
 
 load("//platform/build-scripts/bazel-rules/ij-ide-build-settings:defs.bzl", "INSTALLER_STAMPS_ATTRS", "installer_stamps_execution_requirements")
@@ -15,7 +15,7 @@ load(":dist_platform_jar_order.bzl", "platform_jar_order")
 load(":dist_plugin_descriptor.bzl", "DIST_STAMP_CLASS_CONSUMER_ATTRS", "dist_stamp_class_consumer_transition")
 load(":dist_tool_info.bzl", "dist_tool_inputs")
 load(":ij_plugin_component.bzl", "IJ_PLUGIN_COMPONENTS_ATTR", "ij_plugin_component")
-load(":intellij_dist.bzl", "IntellijProjectModelTreeInfo")
+load(":runtime_module_facts.bzl", "merge_runtime_facts", "runtime_facts_file")
 
 DistRuntimeLayoutPartsInfo = provider(
     doc = "The layout parts of the plugin components of one product, configured for that product.",
@@ -26,7 +26,7 @@ def _dist_runtime_layout_parts_impl(ctx):
     plugins = [target[DistRuntimeLayoutInfo] for target in ctx.attr.plugins]
     plugins.extend([ij_plugin_component(target, ctx.attr.stamp_class).runtime_layout for target in ctx.attr.ij_plugins])
     return [
-        DefaultInfo(files = depset([info.part for info in plugins] + [info.descriptor for info in plugins])),
+        DefaultInfo(files = depset([info.part for info in plugins] + [info.facts for info in plugins] + [info.descriptor for info in plugins])),
         DistRuntimeLayoutPartsInfo(plugins = plugins),
     ]
 
@@ -48,7 +48,10 @@ dist_runtime_layout_parts = rule(
 )
 
 def _platform_part(ctx, name, payload, descriptor_module, first, last, attr):
-    """Writes the layout part of a core plugin at analysis: the packed platform jars in the platform jar order."""
+    """Writes the layout part of a core plugin at analysis, the packed platform jars in the platform jar order, and its facts.
+
+    Returns `struct(part, facts)`.
+    """
     layout = payload[DistPlatformPayloadInfo].layout
     order = platform_jar_order(layout, first = first, last = last)
     if order.error:
@@ -68,19 +71,22 @@ def _platform_part(ctx, name, payload, descriptor_module, first, last, attr):
             for entry in [by_destination[destination] for destination in order.destinations]
         ],
     }) + "\n")
-    return part
+    facts = merge_runtime_facts(ctx.label, [by_destination[destination].runtime_facts for destination in order.destinations])
+    return struct(part = part, facts = runtime_facts_file(ctx, ctx.label.name + "." + name, facts))
 
 def _dist_runtime_module_repository_impl(ctx):
     if bool(ctx.attr.frontend_platform_payload) != bool(ctx.attr.frontend_core_module):
         fail("%s: frontend_platform_payload and frontend_core_module go together" % ctx.label, attr = "frontend_core_module")
 
     # The core plugin first, then the bundled plugins, then the frontend-only plugins, as the reference states them.
-    parts = [_platform_part(ctx, "platform", ctx.attr.platform_payload, ctx.attr.core_module, ctx.attr.first_jars, ctx.attr.last_jars, "first_jars")]
+    platform = _platform_part(ctx, "platform", ctx.attr.platform_payload, ctx.attr.core_module, ctx.attr.first_jars, ctx.attr.last_jars, "first_jars")
+    parts = [platform.part]
+    facts = [platform.facts]
     descriptors = {ctx.attr.core_module: ctx.file.core_descriptor}
     frontend_parts = []
     inputs = [ctx.file.core_descriptor]
     if ctx.attr.frontend_platform_payload:
-        frontend_parts.append(_platform_part(
+        frontend_platform = _platform_part(
             ctx,
             "frontend-platform",
             ctx.attr.frontend_platform_payload,
@@ -88,7 +94,9 @@ def _dist_runtime_module_repository_impl(ctx):
             ctx.attr.frontend_first_jars,
             ctx.attr.frontend_last_jars,
             "frontend_first_jars",
-        ))
+        )
+        frontend_parts.append(frontend_platform.part)
+        facts.append(frontend_platform.facts)
         descriptors[ctx.attr.frontend_core_module] = ctx.file.frontend_core_descriptor
         inputs.append(ctx.file.frontend_core_descriptor)
 
@@ -104,6 +112,7 @@ def _dist_runtime_module_repository_impl(ctx):
                 fail("%s: two plugins have the descriptor module '%s'" % (ctx.label, info.descriptor_module))
             descriptors[info.descriptor_module] = info.descriptor
             destination.append(info.part)
+            facts.append(info.facts)
             inputs.append(info.descriptor)
 
     layout = ctx.outputs.layout
@@ -111,15 +120,14 @@ def _dist_runtime_module_repository_impl(ctx):
     layout_args = ctx.actions.args()
     layout_args.add_all(parts, format_each = "--part=%s")
     layout_args.add_all(frontend_parts, format_each = "--frontend-only-part=%s")
-    layout_args.add(ctx.file.bazel_targets_json, format = "--bazel-targets=%s")
+    layout_args.add_all(facts, format_each = "--facts=%s")
     layout_args.add(layout, format = "--output=%s")
-    layout_args.add(ctx.file.runtime_module_facts, format = "--module-facts=%s")
     layout_args.add(selected_facts, format = "--selected-facts=%s")
     ctx.actions.run(
         mnemonic = "DistRuntimeLayout",
         executable = ctx.executable._runtime_layout,
         tools = dist_tool_inputs(ctx.attr._runtime_layout),
-        inputs = depset(parts + frontend_parts + inputs + [ctx.file.bazel_targets_json, ctx.file.runtime_module_facts]),
+        inputs = depset(parts + frontend_parts + facts + inputs),
         outputs = [layout, selected_facts],
         arguments = [layout_args],
         # The layout names the plugin descriptors, and they state the build number.
@@ -159,46 +167,6 @@ def _repository_resources(_os, _inputs):
     """The generator reads the selected module facts and the descriptors. It peaks at about 320 MB."""
     return {"cpu": 1, "memory": 512}
 
-def _facts_writer_resources(_os, _inputs):
-    """The facts writer loads the project model. It peaks at about 740 MB."""
-    return {"cpu": 1, "memory": 1024}
-
-def _dist_runtime_module_facts_impl(ctx):
-    output = ctx.actions.declare_file(ctx.label.name + ".json")
-    project_tree = ctx.attr.project_model_tree[IntellijProjectModelTreeInfo].tree
-    args = ctx.actions.args()
-    args.add("--project-dir=" + project_tree.path)
-    args.add(output, format = "--output=%s")
-    ctx.actions.run(
-        mnemonic = "DistRuntimeModuleFacts",
-        executable = ctx.executable._writer,
-        inputs = [project_tree],
-        outputs = [output],
-        arguments = [args],
-        # A remote hit downloads the 10 MB output, which takes about as long as the action on the measured link. So
-        # only the disk cache applies, see decision 2026-11-19-ci-packs-use-the-remote-cache.
-        execution_requirements = {"block-network": "1", "no-remote-cache": "1", "no-remote-exec": "1"},
-        resource_set = _facts_writer_resources,
-        progress_message = "Writing the runtime module facts of %{label}",
-    )
-    return [DefaultInfo(files = depset([output]))]
-
-dist_runtime_module_facts = rule(
-    doc = """Writes the runtime module facts of every module of a project model tree, see `RuntimeModuleFactsTable`.
-
-One target serves every product. The runtime layout of a product selects the facts of its modules, so an edit of the
-project model re-runs the repository action of a product only when a fact of one of its modules changes.""",
-    implementation = _dist_runtime_module_facts_impl,
-    attrs = {
-        "project_model_tree": attr.label(mandatory = True, providers = [IntellijProjectModelTreeInfo]),
-        "_writer": attr.label(
-            default = "//platform/build-scripts/runtime-module-repository:runtime_module_facts_writer",
-            executable = True,
-            cfg = "exec",
-        ),
-    },
-)
-
 dist_runtime_module_repository = rule(
     doc = """Writes `modules/module-descriptors.dat` and `modules/module-descriptors.jar` of the distribution.
 
@@ -231,12 +199,6 @@ the installer build reads it as the jars of an export with their modules and lib
         "frontend_last_jars": attr.string_list(doc = "The platform jars of the embedded frontend after the sorted range."),
         "frontend_plugins": attr.label(providers = [DistRuntimeLayoutPartsInfo], doc = "The layout parts of the plugins that only the embedded frontend bundles."),
         "ide_properties": attr.label_list(allow_files = True, doc = "The `idea.properties` of the product, which can suppress plugins."),
-        "runtime_module_facts": attr.label(
-            mandatory = True,
-            allow_single_file = [".json"],
-            doc = "The runtime module facts of the project model, see `dist_runtime_module_facts`.",
-        ),
-        "bazel_targets_json": attr.label(mandatory = True, allow_single_file = [".json"]),
         "_runtime_layout": attr.label(default = "//platform/build-scripts/bazel-rules:runtime_layout", executable = True, cfg = "exec"),
         "_generator": attr.label(
             default = "//platform/build-scripts/runtime-module-repository:runtime_module_repository_generator",

@@ -11,26 +11,26 @@
 //! native-files --library=<jar> --native-lib=<name> --platform=<HOST_PLATFORMS token>|all
 //!              [--tree=<dir> --metadata-file=<json>] [--archive=<tar>] [--skipped-file=<path>]
 //!              [--sign-client=<exe> --sign-options=<file> --sign-credentials=<file> --signed-files=<list>]
-//! native-files --check-signatures=<stamp> --sign-options=<file> (--signed=<tree or tar> --signed-files=<list>)...
+//! native-files (--library=<jar> | --candidates=<zip>) --overlay=<zip>
+//!              --sign-client=<exe> --sign-options=<file> --sign-credentials=<file> --signed-files=<list>
+//! native-files --pool=<manifest> --candidates=<zip> --candidate-index=<file>
+//! native-files --check-signatures=<stamp> --sign-options=<file> (--signed=<tree, tar or zip> --signed-files=<list>)...
 //! ```
 //!
 //! With the four signing options, the tool signs the macOS and the Windows files of the selection that carry no
 //! signature with the signing client before it writes the outputs, so the tree, the inventory and the archive hold the
-//! signed bytes, see [`signing`]. The list names each file that it signed. The second form checks that each file of a
-//! list carries a signature of the pinned certificate, and that each other signable file carries a signature, see
-//! [`check`].
+//! signed bytes, see [`signing`]. The list names each file that it signed. The second form signs the native entries
+//! of a library jar that stay in the jar, or the signing candidates of a pool, and writes them into an overlay, see
+//! [`overlay`]. The third form selects the signing candidates of a published plugin pool and signs nothing, see
+//! [`pool`]. The fourth form checks that each file of a list carries a signature of the pinned certificate, and that
+//! each other signable file carries a signature, see [`check`].
 //!
 //! A run that succeeds writes nothing to stdout or stderr.
 
 mod archive;
-mod check;
-mod options;
-mod signature;
-mod signing;
 mod skipped;
 mod tree;
 
-use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fs;
@@ -40,10 +40,11 @@ use std::process::ExitCode;
 
 use anyhow::{Context as _, bail};
 use jarpack::nativelib;
-use jarpack::{Entry, Jar, NativeFile, Target};
+use jarpack::{Entry, Jar, Target};
+use nativesign::PlannedFile;
+use nativesign::signing::{self, Signing};
+use nativesign::{check, overlay, pool};
 use platform::Platform;
-
-use crate::signing::Signing;
 
 fn main() -> ExitCode {
     cli::main(run)
@@ -71,10 +72,28 @@ struct CheckRequest {
     signed: Vec<(PathBuf, PathBuf)>,
 }
 
-/// The two forms of the command line.
+/// The overlay of the signed native entries of a library jar, or of the signed candidates of a pool.
+#[derive(Debug)]
+struct OverlayRequest {
+    input: overlay::Input,
+    overlay: PathBuf,
+    signing: Signing,
+}
+
+/// The selection of the signing candidates of a pool.
+#[derive(Debug)]
+struct PoolRequest {
+    manifest: PathBuf,
+    candidates: PathBuf,
+    index: PathBuf,
+}
+
+/// The four forms of the command line.
 #[derive(Debug)]
 enum Mode {
     Write(Box<Request>),
+    Overlay(OverlayRequest),
+    Pool(PoolRequest),
     Check(CheckRequest),
 }
 
@@ -82,6 +101,8 @@ enum Mode {
 fn run(args: impl IntoIterator<Item = OsString>, errors: &mut dyn Write) -> u8 {
     let result = parse_options(args).and_then(|mode| match mode {
         Mode::Write(request) => execute(&request),
+        Mode::Overlay(request) => overlay::write(&request.input, &request.overlay, &request.signing),
+        Mode::Pool(request) => pool::select(&request.manifest, &request.candidates, &request.index),
         Mode::Check(request) => check::check(&request.options, &request.signed, &request.stamp),
     });
     cli::exit_code(errors, result, 1)
@@ -113,6 +134,48 @@ fn parse_options(args: impl IntoIterator<Item = OsString>) -> anyhow::Result<Mod
                 .zip(lists.into_iter().map(PathBuf::from))
                 .collect(),
         }));
+    }
+    if let Some(manifest) = options.take("--pool")? {
+        let request = PoolRequest {
+            manifest: PathBuf::from(manifest),
+            candidates: PathBuf::from(options.require("--candidates")?),
+            index: PathBuf::from(options.require("--candidate-index")?),
+        };
+        options.finish()?;
+        if request.candidates == request.index {
+            bail!("the output {} is named twice", request.index.display());
+        }
+        for output in [&request.candidates, &request.index] {
+            if *output == request.manifest {
+                bail!("the output {} is an input", output.display());
+            }
+        }
+        return Ok(Mode::Pool(request));
+    }
+    if let Some(overlay) = options.take("--overlay")? {
+        let overlay = PathBuf::from(overlay);
+        let input = match (options.take("--library")?, options.take("--candidates")?) {
+            (Some(library), None) => overlay::Input::Library(PathBuf::from(library)),
+            (None, Some(candidates)) => overlay::Input::Candidates(PathBuf::from(candidates)),
+            _ => bail!("--overlay needs one input: --library or --candidates"),
+        };
+        let signing = Signing {
+            client: PathBuf::from(options.require("--sign-client")?),
+            options: PathBuf::from(options.require("--sign-options")?),
+            credentials: PathBuf::from(options.require("--sign-credentials")?),
+            signed_files: PathBuf::from(options.require("--signed-files")?),
+        };
+        options.finish()?;
+        let inputs = [input.path(), &signing.client, &signing.options, &signing.credentials];
+        for output in [&overlay, &signing.signed_files] {
+            if inputs.contains(&output.as_path()) {
+                bail!("the output {} is an input", output.display());
+            }
+        }
+        if overlay == signing.signed_files {
+            bail!("the output {} is named twice", overlay.display());
+        }
+        return Ok(Mode::Overlay(OverlayRequest { input, overlay, signing }));
     }
     let library = PathBuf::from(options.require("--library")?);
     let native_lib = options.require("--native-lib")?;
@@ -179,12 +242,6 @@ fn parse_options(args: impl IntoIterator<Item = OsString>) -> anyhow::Result<Mod
         skipped_file,
         signing,
     })))
-}
-
-/// One file of the plan with its bytes: the bytes of the jar entry, or the signed bytes.
-struct PlannedFile<'a> {
-    file: NativeFile,
-    data: Cow<'a, [u8]>,
 }
 
 fn execute(request: &Request) -> anyhow::Result<()> {
