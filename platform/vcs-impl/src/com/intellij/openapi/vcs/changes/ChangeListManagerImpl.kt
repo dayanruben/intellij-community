@@ -366,6 +366,11 @@ class ChangeListManagerImpl(
     updateRequestsQueue.invokeAfterUpdate(afterUpdate, mode, title)
   }
 
+  @ApiStatus.Internal
+  fun invokeAfterUpdate(afterUpdate: Runnable, mode: InvokeAfterUpdateMode, title: String?, expedite: Boolean) {
+    updateRequestsQueue.invokeAfterUpdate(afterUpdate, mode, title, expedite)
+  }
+
   override fun freeze(reason: String) {
     if (!application.isHeadlessEnvironment()) {
       application.assertIsNonDispatchThread()

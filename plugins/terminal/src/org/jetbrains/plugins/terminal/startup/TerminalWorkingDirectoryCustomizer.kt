@@ -1,6 +1,8 @@
 // Copyright 2000-2026 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package org.jetbrains.plugins.terminal.startup
 
+// @spec community/plugins/terminal/openspec/specs/startup/spec.md
+
 import com.intellij.openapi.extensions.ExtensionPointName
 import com.intellij.openapi.project.Project
 import com.intellij.util.concurrency.annotations.RequiresBackgroundThread
@@ -23,7 +25,8 @@ interface TerminalWorkingDirectoryCustomizer {
    * It serves as a default value for the "Start directory" field in "Settings | Tools | Terminal".
    * The value of this field determines the working directory for new shell sessions.
    *
-   * **This method is called only once and returned value is cached, so the result shouldn't depend on the variable project state.**
+   * The terminal calls this method each time it needs the default value: for a new session and for the settings page.
+   * Keep it fast.
    *
    * @return the NIO Path of starting directory, or `null` to not provide any customization
    * and use value provided by the default implementation.

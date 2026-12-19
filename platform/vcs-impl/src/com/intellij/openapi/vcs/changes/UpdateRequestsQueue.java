@@ -19,7 +19,6 @@ import org.jetbrains.annotations.TestOnly;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
 /**
@@ -35,12 +34,14 @@ public final class UpdateRequestsQueue {
   private final ChangeListScheduler myScheduler;
   private final BooleanSupplier myRefreshDelegate;
   private final BooleanSupplier myFastTrackDelegate;
+  private final long myDelayMillis;
   private final Object myLock = new Object();
   private volatile boolean myStarted;
   private volatile boolean myStopped;
   private volatile boolean myIgnoreBackgroundOperation;
 
   private boolean myRequestSubmitted;
+  private @Nullable Runnable myEndDelay;
   private boolean myRequestRunning;
   private final List<Runnable> myWaitingUpdateCompletionQueue = new ArrayList<>();
   private final List<Semaphore> myWaitingUpdateCompletionSemaphores = new ArrayList<>();
@@ -49,6 +50,15 @@ public final class UpdateRequestsQueue {
                              @NotNull ChangeListScheduler scheduler,
                              @NotNull BooleanSupplier refreshDelegate,
                              @NotNull BooleanSupplier fastTrackDelegate) {
+    this(project, scheduler, refreshDelegate, fastTrackDelegate, 300);
+  }
+
+  UpdateRequestsQueue(@NotNull Project project,
+                      @NotNull ChangeListScheduler scheduler,
+                      @NotNull BooleanSupplier refreshDelegate,
+                      @NotNull BooleanSupplier fastTrackDelegate,
+                      long delayMillis) {
+    myDelayMillis = delayMillis;
     myProject = project;
     myScheduler = scheduler;
     myRefreshDelegate = refreshDelegate;
@@ -89,7 +99,9 @@ public final class UpdateRequestsQueue {
       }
 
       RefreshRunnable runnable = new RefreshRunnable();
-      myScheduler.schedule(runnable, 300, TimeUnit.MILLISECONDS);
+      var delay = myScheduler.createDelay(myDelayMillis);
+      myEndDelay = () -> delay.cancel(null);
+      myScheduler.schedule(runnable, delay);
       debug("Scheduled", runnable);
     }
   }
@@ -176,6 +188,13 @@ public final class UpdateRequestsQueue {
   public void invokeAfterUpdate(@NotNull Runnable afterUpdate,
                                 @NotNull InvokeAfterUpdateMode mode,
                                 @Nullable @Nls String title) {
+    invokeAfterUpdate(afterUpdate, mode, title, false);
+  }
+
+  void invokeAfterUpdate(@NotNull Runnable afterUpdate,
+                         @NotNull InvokeAfterUpdateMode mode,
+                         @Nullable @Nls String title,
+                         boolean expedite) {
     debug("invokeAfterUpdate called");
     InvokeAfterUpdateCallback.Callback callback = InvokeAfterUpdateCallback.create(myProject, mode, afterUpdate, title);
 
@@ -185,6 +204,8 @@ public final class UpdateRequestsQueue {
       if (!stopped) {
         myWaitingUpdateCompletionQueue.add(callback::endProgress);
         schedule(true);
+        // Register the rollback callback before waking the existing request.
+        if (expedite && myEndDelay != null) myEndDelay.run();
       }
     }
     if (stopped) {

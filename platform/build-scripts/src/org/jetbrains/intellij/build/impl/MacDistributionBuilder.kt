@@ -164,10 +164,6 @@ class MacDistributionBuilder(
     context.executeStep(spanBuilder("build macOS artifacts").setAttribute("arch", arch.name), BuildOptions.MAC_ARTIFACTS_STEP) {
       setLastModifiedTime(home, context)
 
-      if (context.isMacCodeSignEnabled) {
-        signMacBinaries(home, listOf(home), arch)
-      }
-
       val productInfoPath = "${productInfoPathPrefix}${PRODUCT_INFO_FILE_NAME}"
       val productJson = Files.readString(home.resolve(productInfoPath))
       buildMacArchives(
@@ -182,6 +178,76 @@ class MacDistributionBuilder(
         extraFiles = emptyList(),
         fromHome = true,
       )
+    }
+  }
+
+  /**
+   * Publishes macOS `.sit`/`.dmg`/`.zip` artifacts from a Bazel-built [bazelMacZip] without staging the macOS home or
+   * running JVM zip compression.
+   */
+  internal fun publishBazelZip(
+    bazelMacZip: Path,
+    bazelMacZipWithoutRuntime: Path?,
+    export: Path,
+    stagedHome: Path? = null,
+    arch: JvmArchitecture,
+    productInfoWithoutRuntime: Path,
+  ) {
+    context.executeStep(spanBuilder("build macOS artifacts").setAttribute("arch", arch.name), BuildOptions.MAC_ARTIFACTS_STEP) {
+      val baseName = context.productProperties.getBaseArtifactName(context.applicationInfo, context.buildNumber)
+      val publishZipOnly = !publishSitArchive && context.isStepSkipped(BuildOptions.MAC_DMG_STEP)
+      val macZip = (if (publishZipOnly) context.paths.artifactDir else context.paths.tempDir).resolve("$baseName.mac.${arch.name}.zip")
+      val macZipProductInfoJson = macZip.resolveProductInfoJsonSibling()
+      val macZipWithoutRuntime = macZip.resolveSibling(macZip.nameWithoutExtension + NO_RUNTIME_SUFFIX + ".zip")
+      val macZipWithoutRuntimeProductInfoJson = macZipWithoutRuntime.resolveProductInfoJsonSibling()
+      val zipRoot = getMacZipRoot(customizer, context)
+      val productInfoPath = "${productInfoPathPrefix}${PRODUCT_INFO_FILE_NAME}"
+      val productJson = Files.readString(export.resolve(productInfoPath))
+      val productJsonWithoutRuntime = Files.readString(productInfoWithoutRuntime)
+
+      Files.createDirectories(macZip.parent)
+      macZipProductInfoJson.writeText(productJson)
+      macZipWithoutRuntimeProductInfoJson.writeText(productJsonWithoutRuntime)
+
+      spanBuilder("copy macOS zip from Bazel").setAttribute("source", bazelMacZip.toString()).setAttribute("target", macZip.toString()).use {
+        Files.copy(bazelMacZip, macZip, StandardCopyOption.REPLACE_EXISTING)
+        validateProductJson(macZip, pathInArchive = "${zipRoot}/${productInfoPathPrefix}", context)
+      }
+
+      if (customizer.buildArtifactWithoutRuntime) {
+        if (bazelMacZipWithoutRuntime != null) {
+          Files.copy(bazelMacZipWithoutRuntime, macZipWithoutRuntime, StandardCopyOption.REPLACE_EXISTING)
+          validateProductJson(macZipWithoutRuntime, pathInArchive = "${zipRoot}/${productInfoPathPrefix}", context)
+        }
+        else {
+          // Never feed the raw Bazel export into stageHomeWithoutRuntime: it contains dev-only root metadata files
+          // (core-classpath.txt, fingerprint.txt) that fail buildMacZip's Contents root check.
+          val sourceHome = stagedHome ?: context.paths.tempDir.resolve("mac.export-clean.${arch.name}").also { cleanExport ->
+            NioFiles.deleteRecursively(cleanExport)
+            copyExportWithoutDevMetadata(export, cleanExport)
+          }
+          val stage = context.paths.tempDir.resolve("mac.home-without-runtime.${arch.name}")
+          val stagedWithoutRuntime = stageHomeWithoutRuntime(sourceHome, productInfoPath, productInfoWithoutRuntime, stage, context.options.buildDateInSeconds)
+          val compressionLevel = if (publishSitArchive || publishZipOnly) Deflater.DEFAULT_COMPRESSION else Deflater.BEST_SPEED
+          buildMacZip(
+            this@MacDistributionBuilder, macZipWithoutRuntime, zipRoot, arch, productJsonWithoutRuntime,
+            listOf(stagedWithoutRuntime), emptyList(), includeRuntime = false, compressionLevel, fromHome = true,
+          )
+        }
+      }
+
+      if (publishZipOnly) {
+        Span.current().addEvent("skip .dmg and .sit artifacts producing")
+        context.notifyArtifactBuilt(macZip)
+        context.notifyArtifactBuilt(macZipProductInfoJson)
+        if (customizer.buildArtifactWithoutRuntime) {
+          context.notifyArtifactBuilt(macZipWithoutRuntime)
+          context.notifyArtifactBuilt(macZipWithoutRuntimeProductInfoJson)
+        }
+      }
+      else {
+        buildForArch(arch, macZip, macZipProductInfoJson, macZipWithoutRuntime, macZipWithoutRuntimeProductInfoJson)
+      }
     }
   }
 

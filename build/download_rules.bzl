@@ -35,12 +35,15 @@ def write_downloads_repo(repository_ctx, files):
     checksum could have spared us. The manifest records the hash Bazel observed either way, so the
     runtime keeps its content-addressed lookup.
 
-    Returns whether every file was checksum-pinned before the download - which is what makes the
-    result reproducible, and the repository shareable through the repo contents cache.
+    Returns True only if the repository contains all files and each file has a pinned checksum.
     """
     conflict = find_download_conflict(files)
     if conflict:
         fail(conflict)
+
+    _write_downloads_build(repository_ctx, files)
+    if repository_ctx.getenv("INTELLIJ_PATRONUS_QUERY") == "1":
+        return False
 
     downloads = []
     for f in files:
@@ -65,6 +68,9 @@ def write_downloads_repo(repository_ctx, files):
         rows.append("%s\t%s\t%s" % (f.name, download.wait().sha256, f.url))
 
     repository_ctx.file(MANIFEST_NAME, manifest_content(rows))
+    return pinned
+
+def _write_downloads_build(repository_ctx, files):
     names = [f.name for f in files]
     repository_ctx.file(
         "BUILD",
@@ -84,7 +90,6 @@ filegroup(
             artifacts = "\n".join(["        \"%s\"," % name for name in names]),
         ),
     )
-    return pinned
 
 def manifest_content(rows):
     """The preloaded-downloads manifest holding [rows], each already `name<tab>sha256<tab>url`.
@@ -179,6 +184,17 @@ def _archive_links(repository_ctx):
     return {lines[index + 1].removeprefix("./"): lines[index] for index in range(0, len(lines), 2)}
 
 def _extracted_download_repo_impl(repository_ctx):
+    if repository_ctx.attr.patronus_filegroups_only and repository_ctx.getenv("INTELLIJ_PATRONUS_QUERY") == "1":
+        targets = ['package(default_visibility = ["//visibility:public"])', 'filegroup(name = "files")']
+        if repository_ctx.attr.executable_list:
+            targets.extend([
+                'exports_files(["%s"])' % EXECUTABLE_LIST_NAME,
+                'filegroup(name = "%s")' % EXECUTABLE_FILES_NAME,
+                'filegroup(name = "%s")' % LINK_FILES_NAME,
+            ])
+        repository_ctx.file("BUILD", "\n".join(targets) + "\n")
+        return repository_ctx.repo_metadata(reproducible = False)
+
     urls = [repository_ctx.attr.url]
     result = repository_ctx.download_and_extract(
         url = urls,
@@ -255,6 +271,9 @@ extracted_download_repo = repository_rule(
         # writes and exports `executables.json`. Only a repository whose list the collector reads sets it,
         # because a fetch on a Windows host then keeps the repository out of the repo contents cache.
         "executable_list": attr.bool(default = False),
+        "patronus_filegroups_only": attr.bool(
+            doc = "Skip extraction in Patronus queries when no target names an individual file in the archive.",
+        ),
         # optional, exactly as in download_repo: these URLs carry their version, so the same URL is the same
         # artifact and an unpinned fetch costs a re-download only when the version moves
         "sha256": attr.string(),

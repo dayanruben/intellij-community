@@ -21,6 +21,7 @@ import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiLanguageInjectionHost
 import com.intellij.psi.PsiManager
 import com.intellij.psi.PsiMethod
+import com.intellij.psi.PsiModifierListOwner
 import com.intellij.psi.PsiReference
 import com.intellij.psi.search.LocalSearchScope
 import com.intellij.psi.search.searches.ReferencesSearch
@@ -47,6 +48,8 @@ import org.jetbrains.kotlin.analysis.api.resolution.single
 import org.jetbrains.kotlin.analysis.api.resolution.symbol
 import org.jetbrains.kotlin.analysis.api.resolution.tryResolveCall
 import org.jetbrains.kotlin.analysis.api.session.analyze
+import org.jetbrains.kotlin.asJava.LightClassUtil
+import org.jetbrains.kotlin.asJava.toPsiParameters
 import org.jetbrains.kotlin.builtins.StandardNames
 import org.jetbrains.kotlin.idea.base.projectStructure.RootKindFilter
 import org.jetbrains.kotlin.idea.base.projectStructure.matches
@@ -78,6 +81,7 @@ import org.jetbrains.kotlin.psi.KtIfExpression
 import org.jetbrains.kotlin.psi.KtOperationReferenceExpression
 import org.jetbrains.kotlin.psi.KtParameter
 import org.jetbrains.kotlin.psi.KtParenthesizedExpression
+import org.jetbrains.kotlin.psi.KtPrimaryConstructor
 import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtQualifiedExpression
 import org.jetbrains.kotlin.psi.KtReturnExpression
@@ -105,7 +109,7 @@ abstract class KotlinLanguageInjectionContributorBase : LanguageInjectionContrib
     abstract fun injectionInfoByAnnotation(callableDeclaration: KtCallableDeclaration): InjectionInfo?
 
     abstract fun injectionInfoByParameterAnnotation(functionReference: KtReference, argumentName: Name?, argumentIndex: Int): InjectionInfo?
-    
+
     abstract fun injectionInfoByExtensionReceiverParameter(callableDeclaration: KtCallableDeclaration): InjectionInfo?
 
     private val absentKotlinInjection: BaseInjection = BaseInjection("ABSENT_KOTLIN_BASE_INJECTION")
@@ -278,15 +282,13 @@ abstract class KotlinLanguageInjectionContributorBase : LanguageInjectionContrib
 
         val callee = qualifiedExpression.getCalleeExpressionIfAny() ?: return null
 
-        val kotlinInjections: List<BaseInjection> = configuration.getInjections(KOTLIN_SUPPORT_ID)
-
         for (reference in callee.references) {
             ProgressManager.checkCanceled()
 
             if (reference !is KtReference) continue
 
             val resolvedTo = reference.resolve() as? KtCallableDeclaration ?: continue
-            val injectionInfo = resolvedTo.receiverTypeReference?.findInjection(configuration, kotlinInjections)
+            val injectionInfo = resolvedTo.receiverTypeReference?.findInjection(configuration)
                 ?: injectionInfoByExtensionReceiverParameter(resolvedTo)
             injectionInfo?.let { return it }
         }
@@ -482,7 +484,8 @@ abstract class KotlinLanguageInjectionContributorBase : LanguageInjectionContrib
         if (callableShortName == "arrayOf") return injectInAnnotationCall(annotationEntry, configuration)
 
         val project = host.project
-        if (!fastCheckInjectionsExists(callableShortName, project)) return null
+        val argumentName = argument.getArgumentName()?.asName?.identifier ?: "value"
+        if (!project.isProbablyInjected(callableShortName) && !project.isProbablyInjected(argumentName)) return null
 
         val calleeExpression = annotationEntry.calleeExpression ?: return null
         val callee = getNameReference(calleeExpression)?.mainReference?.let { reference ->
@@ -490,12 +493,8 @@ abstract class KotlinLanguageInjectionContributorBase : LanguageInjectionContrib
         }
         when (callee) {
             is PsiClass -> {
-                val argumentName = argument.getArgumentName()?.asName?.identifier ?: "value"
                 val method = callee.findMethodsByName(argumentName, false).singleOrNull() ?: return null
-                return findInjection(
-                    method,
-                    configuration.getInjections(JavaLanguageInjectionSupport.JAVA_SUPPORT_ID)
-                )
+                return injectionForJavaElement(method, configuration)
             }
             else -> return null
         }
@@ -506,13 +505,17 @@ abstract class KotlinLanguageInjectionContributorBase : LanguageInjectionContrib
         val argumentIndex = (argument.parent as KtValueArgumentList).arguments.indexOf(argument)
         val psiParameter = javaMethod.parameterList.parameters.getOrNull(argumentIndex) ?: return null
 
+        return injectionForJavaElement(psiParameter, configuration)
+    }
+
+    private fun injectionForJavaElement(element: PsiModifierListOwner, configuration: Configuration): InjectionInfo? {
         findInjection(
-            psiParameter,
+            element,
             configuration.getInjections(JavaLanguageInjectionSupport.JAVA_SUPPORT_ID)
         )?.let { return it }
 
         val annotations = AnnotationUtilEx.getAnnotationFrom(
-            psiParameter,
+            element,
             configuration.advancedConfiguration.languageAnnotationPair,
             true
         )
@@ -562,6 +565,16 @@ abstract class KotlinLanguageInjectionContributorBase : LanguageInjectionContrib
         configuration: Configuration
     ): InjectionInfo? {
         ktParameter.findInjection(configuration)?.let { return it }
+        val javaInjections = configuration.getInjections(JavaLanguageInjectionSupport.JAVA_SUPPORT_ID)
+        if (javaInjections.isNotEmpty()) {
+            val annotationMethod = LightClassUtil.getLightClassMethod(ktParameter)
+            val javaElements = if ((ktParameter.ownerDeclaration as? KtPrimaryConstructor)?.getContainingClassOrObject()?.isAnnotation() == true) {
+                listOfNotNull(annotationMethod)
+            } else {
+                ktParameter.toPsiParameters()
+            }
+            javaElements.firstNotNullOfOrNull { findInjection(it, javaInjections) }?.let { return it }
+        }
 
         // Found psi element after resolve can be obtained from compiled declaration but annotations parameters are lost there.
         // Search for original descriptor for K1 or symbol for K2 from reference.
@@ -579,9 +592,9 @@ abstract class KotlinLanguageInjectionContributorBase : LanguageInjectionContrib
         return null
     }
 
-    private fun KtElement.findInjection(configuration: Configuration, injections: List<BaseInjection>? = null): InjectionInfo? =
+    private fun KtElement.findInjection(configuration: Configuration): InjectionInfo? =
         findInjection(
-            this, injections ?: configuration.getInjections(KOTLIN_SUPPORT_ID)
+            this, configuration.getInjections(KOTLIN_SUPPORT_ID)
         )?.let { return it }
 
     private fun isAnalyzeOff(configuration: Configuration): Boolean {

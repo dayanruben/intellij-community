@@ -11,11 +11,13 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.io.FileUtilRt
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.platform.lsp.api.Lsp4jServer
+import com.intellij.platform.lsp.api.LspCachedCodeLens
 import com.intellij.platform.lsp.api.LspClientDescriptor
 import com.intellij.platform.lsp.api.LspClientManagerListener
 import com.intellij.platform.lsp.api.LspCommunicationChannel
 import com.intellij.platform.lsp.api.LspCommunicationChannel.StdIO
 import com.intellij.platform.lsp.api.LspIntegrationProvider
+import com.intellij.platform.lsp.api.LspIntelliJInterop
 import com.intellij.platform.lsp.api.LspServerState
 import com.intellij.platform.lsp.api.customization.LspInheritanceMarkersSupport
 import com.intellij.platform.lsp.impl.connector.Lsp4jServerConnector
@@ -24,6 +26,7 @@ import com.intellij.platform.lsp.impl.connector.Lsp4jServerConnectorStdio
 import com.intellij.platform.lsp.impl.connector.LspInitializationException
 import com.intellij.platform.lsp.impl.documentSync.LspDocumentSyncManager
 import com.intellij.platform.lsp.impl.features.LspFeaturesRefreshing
+import com.intellij.platform.lsp.impl.features.codeLens.getCachedCodeLenses
 import com.intellij.platform.lsp.impl.features.highlighting.DiagnosticAndQuickFixes
 import com.intellij.platform.lsp.impl.features.highlighting.LspHighlightingApplier
 import com.intellij.platform.lsp.impl.features.highlightingCommon.LspHighlightingCacheRegistry
@@ -58,7 +61,7 @@ class LspClientImpl internal constructor(
   override val providerClass: Class<out LspIntegrationProvider>,
   override val descriptor: LspClientDescriptor,
   private val eventBroadcaster: LspClientManagerListener,
-) : @Suppress("TYPEALIAS_EXPANSION_DEPRECATION") LspClientRenameCompat {
+) : @Suppress("TYPEALIAS_EXPANSION_DEPRECATION") LspClientRenameCompat, LspIntelliJInterop {
   override val project: Project = descriptor.project
 
   override var state: LspServerState = LspServerState.Initializing
@@ -236,6 +239,10 @@ class LspClientImpl internal constructor(
   @VisibleForTesting
   fun getDiagnosticsAndQuickFixes(file: VirtualFile): List<DiagnosticAndQuickFixes> =
     highlightingCacheRegistry.getDiagnosticsAndQuickFixes(file)
+
+  @RequiresReadLock
+  override fun getCachedCodeLenses(file: VirtualFile): List<LspCachedCodeLens> =
+    highlightingCacheRegistry.codeLensCache.getCachedCodeLenses(file)
 
   internal fun notifyDocumentLinksReceived(file: VirtualFile) = eventBroadcaster.documentLinksReceived(this, file)
 

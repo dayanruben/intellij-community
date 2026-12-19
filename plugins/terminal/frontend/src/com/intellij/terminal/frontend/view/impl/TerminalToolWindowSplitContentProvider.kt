@@ -1,9 +1,11 @@
 // Copyright 2000-2026 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package com.intellij.terminal.frontend.view.impl
 
+// @spec community/plugins/terminal/openspec/specs/startup/spec.md
+
 import com.intellij.openapi.project.Project
 import com.intellij.terminal.frontend.toolwindow.TerminalToolWindowTabsManager
-import com.intellij.terminal.frontend.toolwindow.getTerminalTab
+import com.intellij.terminal.frontend.toolwindow.impl.getTerminalCurrentDirectory
 import com.intellij.terminal.frontend.toolwindow.impl.shouldUseReworkedTerminal
 import com.intellij.toolWindow.ToolWindowSplitContentProvider
 import com.intellij.ui.content.Content
@@ -35,11 +37,8 @@ internal fun createTerminalContentCopy(project: Project, content: Content, openi
 }
 
 private fun createReworkedTerminalContent(project: Project, content: Content, fusInfo: TerminalStartupFusInfo): Content {
-  val originalView = content.getTerminalTab()?.view
-  val currentDirectory = originalView?.workingDirectoryFlow?.value
-
   return TerminalToolWindowTabsManager.getInstance(project).createTabBuilder()
-    .workingDirectory(currentDirectory?.toString())
+    .workingDirectory(getTerminalCurrentDirectory(content))
     .shouldAddToToolWindow(false)
     .startupFusInfo(fusInfo)
     .createTab()

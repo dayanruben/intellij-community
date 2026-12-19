@@ -23,6 +23,8 @@ use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
+use crate::remote_container::RemoteAccess;
+
 #[cfg(test)]
 mod tests;
 
@@ -270,6 +272,11 @@ pub struct RunRequest {
     /// of the lane IDE, as [`crate::session_log`] states.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub session_logs: Vec<SessionLog>,
+    /// The remote container of the run, which the program that started it reached. The lane daemon names it in the
+    /// context of each IDE of the run. Absent for a run without one, and the lane daemon then removes its name from
+    /// the context.
+    #[serde(default, deserialize_with = "crate::json::non_null", skip_serializing_if = "Option::is_none")]
+    pub remote_container: Option<RemoteAccess>,
 }
 
 /// One recorded session of a run: its label and the digest that the push stored its zip under.
@@ -509,6 +516,11 @@ pub struct PlanStarted {
     /// ran. The lane daemon writes it. An empty list is absent on the wire.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub executions: Vec<ExecutionIdentity>,
+    /// What sets the cases of this plan apart from the cases of the same scenarios in another kind of run, such as
+    /// [`crate::remote_container::CASE_LABEL`]. A reader that names a case for a build server writes it after the name
+    /// of the case. Absent for a run of the usual kind.
+    #[serde(default, deserialize_with = "crate::json::non_null", skip_serializing_if = "Option::is_none")]
+    pub case_label: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

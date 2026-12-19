@@ -22,6 +22,8 @@ targets:
   - ../crates/avl-guest/src/ide/reap.rs
   - ../crates/avl-guest/src/lane/identity.rs
   - ../crates/avl-guest/src/lane/context.rs
+  - ../crates/avl-guest/src/lane/context/remote.rs
+  - ../crates/avl-guest/src/lane/context/remote/tar.rs
   - ../crates/avl-guest/src/lane/channel.rs
   - ../crates/avl-guest/src/lane/ide.rs
   - ../crates/avl-guest/src/lane/inputs.rs
@@ -37,6 +39,7 @@ targets:
   - ../crates/avl-guest/src/lane/watchdog.rs
   - ../crates/avl-guest/src/lane/stream.rs
   - ../crates/avl-guest/src/lane/build_log.rs
+  - ../crates/avl-guest/src/lane/remote_project.rs
   - ../crates/avl-guest/src/lane/ide/restart.rs
   - ../crates/avl-guest/src/lane/context/options/*.xml
   - ../crates/avl-guest/src/supervisor/thread_dump.rs
@@ -48,6 +51,9 @@ targets:
   - ../crates/avl-wire/src/digest.rs
   - ../crates/avl-wire/src/daemon.rs
   - ../crates/avl-wire/src/remote_container.rs
+  - ../crates/avl-wire/src/remote_container/docker.rs
+  - ../crates/avl-wire/src/image.rs
+  - ../crates/avl-wire/src/pins.rs
   - ../crates/avl-wire/src/runtime.rs
   - ../crates/avl-wire/src/report.rs
   - ../crates/avl-wire/src/report/aggregate.rs
@@ -920,6 +926,12 @@ The daemon's half and the IDE's half of supervision are in
   [@test] ../crates/avl-junit/src/cases/tests.rs (`a_plan_of_simple_names_is_reached_by_records_of_fqns`)
   [@test] ../crates/avl-report/src/report/tests.rs (`a_plan_of_simple_names_is_covered_by_records_of_fqns`)
   [@test] ../crates/avl-report/src/teamcity/tests.rs (`a_plan_of_simple_names_is_reached_by_records_of_fqns`)
+
+- The plan record of an iteration can hold a case label. Then the XML and the TeamCity service messages name each
+  case of that iteration `<name> [<label>]`. A case is a scenario, a prologue failure, or a class that no record
+  reached. The run report and the result of `lane-run` name a case without the label.
+  [@test] ../crates/avl-junit/src/tests.rs (`the_case_label_of_a_plan_ends_the_name_of_each_case_of_its_iteration`)
+  [@test] ../crates/avl-report/src/teamcity/tests.rs (`the_case_label_of_a_plan_ends_the_name_of_each_case_of_its_iteration`)
 
 - The XML of each iteration is `<iterationId>.xml` beside the report of the iteration. The XML of the command goes
   to the file that `JB_XML_OUTPUT_FILE` names, else to the file that `XML_OUTPUT_FILE` names. The controller writes
@@ -1802,6 +1814,53 @@ The run slot of a worker holds the `lane-daemon` verb of the installed guest age
   [@test] ../crates/avl-guest/src/lane/window_manager/tests.rs (`a_raise_moves_the_window_to_the_top_of_the_stack`)
   [@test] ../crates/avl-guest/src/supervisor/supervise/tests.rs (`the_context_environment_is_the_layout_and_the_allowlist`)
 
+- With `AIR_LANE_REMOTE_PROJECT=1`, `lane-run` starts a remote container of its own after the probe. The container
+  runs on the Docker engine of the host. A TeamCity build passes the variable with `--test_env`. A run without the
+  variable, with an empty value or with `0` has no remote container. Another value is refused
+  `lane_run_remote_project`. `lane-run` sends the access to the container in `remoteContainer` of its run request,
+  as a controller does. Under `--plan-only` it starts no container.
+  [@test] ../crates/avl-guest/src/lane/remote_project/tests.rs (`only_the_value_1_of_the_variable_asks_for_the_remote_container`)
+  [@test] ../crates/avl-guest/src/lane/remote_project/tests.rs (`a_run_on_an_engine_with_the_image_starts_the_container_and_reads_its_access`)
+  [@test] ../crates/avl-guest/tests/cli.rs (`lane_run_plan_only_writes_the_plan_and_launches_no_ide`)
+  [@test] ../crates/avl-guest/tests/cli.rs (`lane_run_with_a_remote_project_is_refused_before_the_ide_on_a_host_without_an_engine`)
+
+- `lane-run` takes the image of the remote container with the tag of the controller. An image on the engine is
+  used. Else `lane-run` pulls the image from the default registry path by its tag. It builds the image when the pull
+  fails, or when the pulled image does not say the digest of the tag. It removes such a pulled image from the
+  engine. A build that fails is refused `lane_run_remote_project`. `lane-run` publishes no image.
+  [@test] ../crates/avl-guest/src/lane/remote_project/tests.rs (`an_image_that_the_engine_lacks_is_pulled_and_checked_against_its_tag`)
+  [@test] ../crates/avl-guest/src/lane/remote_project/tests.rs (`a_pulled_image_of_another_revision_is_removed_and_the_image_is_built`)
+  [@test] ../crates/avl-guest/src/lane/remote_project/tests.rs (`a_failed_pull_is_a_build_and_a_failed_build_is_the_refusal`)
+
+- The name of the container is `air-lane-remote-` and eight hex digits of a digest of the path of the run directory.
+  `lane-run` first removes a container of that name, which an earlier run of the directory left. It creates the
+  container with the create arguments of the controller. A container that does not start, or that has no network
+  address, is removed and refused `lane_run_remote_project`. So is a container that made no keys within 30 s. The
+  log of the run then shows the last 50 lines of the log of that container.
+  [@test] ../crates/avl-guest/src/lane/remote_project/tests.rs (`the_name_of_the_container_is_of_the_run_directory`)
+  [@test] ../crates/avl-guest/src/lane/remote_project/tests.rs (`a_container_that_an_earlier_run_left_is_removed_before_the_new_one`)
+  [@test] ../crates/avl-guest/src/lane/remote_project/tests.rs (`the_run_waits_for_the_keys_and_refuses_a_container_that_makes_none`)
+  [@test] ../crates/avl-guest/src/lane/remote_project/tests.rs (`a_container_that_does_not_start_or_has_no_address_is_removed_and_refused`)
+
+- `lane-run` removes its remote container when it ends. A run that the hard stop of its budget ends leaves its
+  container, and so does a run that the host kills. The next run of the run directory removes that container.
+  [@test] ../crates/avl-guest/src/lane/remote_project/tests.rs (`the_end_of_the_run_removes_the_container`)
+  [@test] ../crates/avl-guest/src/lane/remote_project/tests.rs (`a_container_that_an_earlier_run_left_is_removed_before_the_new_one`)
+
+- Each engine command of `lane-run` has a timeout. The pull has 10 minutes, the build has 20 minutes, and every
+  other command has at most 2 minutes. A command that runs longer is killed, and the run is refused
+  `lane_run_remote_project`. The first command asks the engine for its version, so a host without a running engine
+  is refused before the image.
+  [@test] ../crates/avl-guest/src/lane/remote_project/tests.rs (`an_engine_that_does_not_answer_is_refused_before_the_image`)
+  [@test] ../crates/avl-guest/src/lane/remote_project/tests.rs (`a_run_on_an_engine_with_the_image_starts_the_container_and_reads_its_access`)
+  [@test] ../crates/avl-guest/src/step.rs (`a_step_with_a_timeout_answers_in_time_and_a_slow_command_is_killed`)
+
+- Only `lane-run` on a Linux host starts a remote container, because only that host routes to the network of the
+  engine. Another host is refused `lane_run_remote_project`, and the refusal names `run --remote-project`. A host
+  without the Docker CLI is refused too. `lane-run` looks for it on the `PATH`, then in `/usr/bin` and
+  `/usr/local/bin`.
+  [@test] ../crates/avl-guest/src/lane/remote_project/tests.rs (`a_host_that_is_not_linux_or_has_no_docker_is_refused`)
+
 - The budget of a `lane-run` is the smaller of `--run-budget-sec` and `$TEST_TIMEOUT` of a Bazel test, less a
   teardown reserve of 180 s. A run that names neither has no budget. A `$TEST_TIMEOUT` that is no whole number is
   refused with `lane_run_budget`, and so is a budget that the reserve leaves nothing of. The rule `air_lane_test` passes
@@ -2098,19 +2157,56 @@ The run slot of a worker holds the `lane-daemon` verb of the installed guest age
 
 - The remote container runs an SSH server and nothing else. Its create names no share, no volume and no port.
   [@test] ../crates/avl-vm/src/worker/docker/remote/tests.rs (`the_remote_create_argv_declares_the_name_and_the_image_alone`)
-  [@test] ../crates/avl-vm/src/worker/docker/remote/tests.rs (`the_remote_dockerfile_reads_the_build_arguments_and_makes_the_account`)
+  [@test] ../crates/avl-wire/src/remote_container/docker/tests.rs (`the_create_names_the_container_and_the_image_alone_and_one_exec_reads_the_keys`)
+  [@test] ../crates/avl-wire/src/remote_container/docker/tests.rs (`the_dockerfile_reads_the_build_arguments_and_makes_the_account`)
 
-- The image of the remote container has its own tag, a digest of its Dockerfile and the base pin. The controller
-  builds the image and pulls it from no registry.
-  [@test] ../crates/avl-vm/src/worker/docker/remote/tests.rs (`the_remote_image_tag_is_a_digest_of_its_dockerfile_and_the_base_pin`)
-  [@test] ../crates/avl-vm/src/worker/docker/remote/tests.rs (`the_remote_image_is_built_once_and_never_pulled`)
+- The image of the remote container carries the Node of the worker image in `/usr/local`. Its stage `node` equals
+  the stage of the worker image, so one release and one pair of checksums serve both images.
+  [@test] ../crates/avl-vm/src/worker/docker/remote/tests.rs (`the_remote_image_carries_the_node_of_the_worker_image`)
 
-- The worker account logs into the remote container with a key pair of the worker. The SSH server accepts that key
-  and no other. The worker trusts the host key of the remote container at its address.
-  [@test] ../crates/avl-vm/src/worker/docker/remote/tests.rs (`the_key_of_the_worker_is_the_authorized_key_of_the_remote_account`)
-  [@test] ../crates/avl-vm/src/worker/worker/remote/tests.rs (`known_hosts_names_the_host_key_at_the_address`)
-  [@test] ../crates/avl-vm/src/worker/worker/remote/tests.rs (`the_ssh_config_names_the_account_and_the_key_for_the_address_alone`)
-  [@test] ../crates/avl-vm/src/worker/worker/remote/tests.rs (`the_login_is_a_batch_login_at_the_address`)
+- The image of the remote container has its own tag, a digest of its Dockerfile, its entrypoint and the base pin.
+  The controller takes the image as it takes the worker image. An image on the engine is used. Else the controller
+  pulls the image from the registry by its tag digest. It builds the image when the pull fails, or when the pulled
+  image does not say that digest. With `AIR_VM_DOCKER_PUSH` the controller builds the image and publishes it for both
+  platforms.
+  [@test] ../crates/avl-wire/src/remote_container/docker/tests.rs (`the_image_tag_is_a_digest_of_the_dockerfile_the_entrypoint_and_the_base_pin`)
+  [@test] ../crates/avl-vm/src/worker/docker/remote/tests.rs (`the_remote_image_tag_is_the_shared_tag_for_the_settings_of_the_controller`)
+  [@test] ../crates/avl-vm/src/worker/docker/remote/tests.rs (`the_remote_image_is_pulled_or_else_built_once`)
+  [@test] ../crates/avl-vm/src/worker/docker/remote/tests.rs (`a_registry_remote_image_that_says_the_digest_is_pulled_and_not_built`)
+  [@test] ../crates/avl-vm/src/worker/docker/remote/tests.rs (`a_pulled_remote_image_whose_label_is_not_the_digest_is_built`)
+  [@test] ../crates/avl-vm/src/worker/docker/remote/tests.rs (`a_remote_image_build_pushes_when_asked`)
+  [@test] ../crates/avl-vm/src/worker/docker/remote/tests.rs (`a_registry_of_off_pulls_no_remote_image`)
+
+- The image holds no SSH key. A remote container makes the host keys of its SSH server and the key pair of its
+  client at its first start. The SSH server accepts that client key and no other.
+  [@test] ../crates/avl-wire/src/remote_container/docker/tests.rs (`the_entrypoint_makes_the_keys_that_the_access_reads`)
+
+- An iteration with the flag reads the access to the remote container. The access is the account, the network
+  address, the public host key and the private key of the client. The iteration sends the access to the lane daemon
+  in `remoteContainer` of the run request. An iteration without the flag sends no access. A remote container that
+  made no keys within 30 s is refused `remote_container_unreachable`. The refusal names the log of the container and
+  what the last read said. A cancellation of that wait is refused `worker_interrupted`.
+  [@test] ../crates/avl-vm/src/worker/docker/remote/tests.rs (`the_access_is_the_address_and_the_keys_that_the_container_made`)
+  [@test] ../crates/avl-vm/src/worker/docker/remote/tests.rs (`the_read_of_the_keys_repeats_until_the_container_made_them`)
+  [@test] ../crates/avl-vm/src/worker/docker/remote/tests.rs (`a_remote_container_without_keys_is_refused_with_its_log_named`)
+  [@test] ../crates/avl-vm/src/worker/worker/remote/tests.rs (`a_cancelled_wait_for_the_keys_of_the_remote_container_is_an_interrupted_start`)
+  [@test] ../crates/avl-vm/src/daemon/run/tests/execution.rs (`the_lane_daemon_gets_the_access_to_the_remote_container`)
+  [@test] ../crates/avl-wire/src/remote_container/tests.rs (`an_access_is_one_json_object_that_reads_back`)
+
+- The private key of the client appears in no text that the controller or the guest agent prints.
+  [@test] ../crates/avl-wire/src/remote_container/tests.rs (`the_debug_text_of_an_access_leaves_the_client_key_out`)
+  [@test] ../crates/avl-guest/src/lane/remote_project/tests.rs (`the_keys_reach_no_log_no_note_and_no_refusal`)
+
+- For a run with an access, the guest agent writes the SSH files of the access. It writes them into the context of
+  each IDE that it launches or reuses. The files are the private key, a `known_hosts` file with the host key at the
+  address, and a configuration. The configuration names the account and both files for that address alone. Only the
+  account of the IDE reads the files. The `bin` directory of the context gets the launcher `ssh`, which runs the
+  `ssh` of the machine with that configuration. The home of the account gets no SSH file. The guest agent refuses
+  an access whose account or address is not a plain name, and it then writes no file.
+  [@test] ../crates/avl-guest/src/lane/context/remote/tests.rs (`a_run_with_a_remote_container_writes_the_access_and_names_the_container_after_the_login`)
+  [@test] ../crates/avl-guest/src/lane/context/remote/tests.rs (`a_path_of_the_configuration_is_quoted_and_a_path_that_ssh_cannot_read_is_refused`)
+  [@test] ../crates/avl-guest/src/lane/context/remote/tests.rs (`an_access_that_the_ssh_files_cannot_state_is_refused`)
+  [@test] ../crates/avl-guest/src/lane/context/remote/tests.rs (`the_ssh_of_the_machine_reads_the_configuration_through_the_launcher`)
 
 - The remote container stops with the container of its worker, and a removal of that container removes it too. A
   worker without a remote container costs no engine call.
@@ -2121,14 +2217,113 @@ The run slot of a worker holds the `lane-daemon` verb of the installed guest age
   as `unsupported_backend_operation`.
   [@test] ../crates/avl-vm/src/worker/worker/remote/tests.rs (`a_worker_without_the_docker_engine_of_the_host_refuses_a_remote_container`)
 
-- An iteration with the flag writes the file `/etc/air-remote-container.json` into the worker, after the worker
-  account logged into the remote container. The file names the SSH address and the host name of the remote container.
+- The guest agent then logs into the remote container through the launcher. After the login it writes the file
+  `air-ui-test/remote-container.json` into the config directory of the context. The file names the SSH address and
+  the host name of the remote container. No other program writes that file. One login attempt ends after 15 s. A
+  login that does not come within 30 s is refused `remote_container_unreachable`. The guest agent then removes that
+  file, so the context names no remote container.
+  [@test] ../crates/avl-guest/src/lane/context/remote/tests.rs (`a_login_that_never_succeeds_is_refused_and_the_context_names_no_container`)
+  [@test] ../crates/avl-guest/src/lane/context/remote/tests.rs (`the_time_of_a_failed_attempt_counts_against_the_budget`)
+  [@test] ../crates/avl-guest/src/lane/context/remote/tests.rs (`the_process_launcher_answers_the_exit_and_the_stderr_of_the_command_and_kills_a_slow_one`)
   [@test] ../crates/avl-wire/src/remote_container/tests.rs (`the_file_is_one_json_line_with_the_address_and_the_host_name`)
-  [@test] ../crates/avl-wire/src/remote_container/tests.rs (`the_file_is_outside_every_home`)
+  [@test] ../crates/avl-wire/src/remote_container/tests.rs (`the_file_is_below_the_config_directory_of_the_ide`)
+  [@test] ../crates/avl-wire/src/remote_container/tests.rs (`the_file_of_an_access_names_the_account_at_the_address`)
 
-- An iteration without the flag removes that file from a worker that has a remote container. A worker without a
-  remote container gets no guest command.
-  [@test] ../crates/avl-vm/src/worker/worker/remote/tests.rs (`a_run_without_the_flag_removes_the_file_only_from_a_worker_with_a_remote_container`)
+- A lane IDE has its project in one place from a fresh context to the next. The place is the context, or the remote
+  container that the context names. A run with an access gets a fresh context when the context does not hold the
+  files of that access. A run without an access gets a fresh context when the context holds a file of a remote
+  container. So no run moves a project, and no run removes the files of an access from a context.
+  [@test] ../crates/avl-guest/src/lane/ide/tests.rs (`a_run_that_has_its_project_elsewhere_than_the_context_of_the_ide_makes_the_context_again`)
+  [@test] ../crates/avl-guest/src/lane/context/remote/tests.rs (`a_context_names_the_remote_container_whose_access_it_holds`)
+  [@test] ../crates/avl-guest/src/lane/ide/tests.rs (`the_context_of_an_ide_names_the_remote_container_of_the_run_after_a_login_and_says_so_once`)
+
+- For a run with an access, the fresh context of an IDE has no project directory. The guest agent unpacks the
+  project archive into the remote container. The directory is `air-lane-project/<launch key>` below the home of the
+  account. The archive goes as one `tar` stream through the launcher into a staging directory beside that directory,
+  and a rename makes it that directory. An earlier directory of the launch key goes first. A later run on the
+  context logs in and unpacks nothing.
+  [@test] ../crates/avl-guest/src/lane/ide/tests.rs (`the_project_of_a_fresh_context_is_in_the_remote_container_of_the_run_or_in_the_context`)
+  [@test] ../crates/avl-guest/src/lane/context/remote/tests.rs (`the_project_of_an_archive_is_unpacked_below_its_root_and_replaces_an_earlier_one`)
+  [@test] ../crates/avl-wire/src/remote_container/tests.rs (`the_project_of_a_context_is_below_the_home_of_the_account_and_the_ide_names_it_through_the_ssh_eel`)
+  [@test] ../crates/avl-wire/src/ide/tests.rs (`a_context_without_a_project_and_a_launch_on_a_remote_project_round_trip`)
+
+- The `tar` stream has the `ustar` format. It holds each file and each directory of the archive with its mode, and no
+  modification time. A name of more than 100 bytes splits at a directory into the prefix and the name. An entry that
+  the format cannot hold is refused: a symbolic link, and a name that fits neither field.
+  [@test] ../crates/avl-guest/src/lane/context/remote/tar/tests.rs (`a_file_is_a_header_block_and_its_bytes_and_two_empty_blocks_end_the_stream`)
+  [@test] ../crates/avl-guest/src/lane/context/remote/tar/tests.rs (`the_tar_of_the_machine_unpacks_the_stream_to_the_entries_of_the_archive`)
+  [@test] ../crates/avl-guest/src/lane/context/remote/tar/tests.rs (`a_long_name_splits_at_a_directory_into_the_prefix_and_the_name`)
+  [@test] ../crates/avl-guest/src/lane/context/remote/tar/tests.rs (`an_entry_that_the_stream_cannot_hold_is_refused`)
+
+- The IDE of a run with an access opens the project by the path `/$ssh.ij-u$<account>@<address><directory>`. The SSH
+  Eel of the platform routes that path to the remote container. The property `air.ui.test.driven.project` holds the
+  same path. The launch checks no project directory on the machine of the IDE. The IDE gets
+  `-Dijent.ssh.backend=openssh`, so the SSH Eel runs the launcher of the context.
+  [@test] ../crates/avl-guest/src/lane/ide/tests.rs (`the_ide_of_a_run_with_a_remote_container_opens_the_routed_path_with_the_ssh_of_its_context`)
+  [@test] ../crates/avl-guest/src/ide/launch/tests.rs (`a_launch_on_a_remote_project_needs_no_project_directory_on_this_machine`)
+
+- The fake agent of such an IDE is the file `.air-lane/acp-fake-agent` below the home of the account in the remote
+  container. The context holds no copy of it. Before each decision about the IDE, the guest agent compares the
+  SHA-256 of that file with the pushed input. A staged file and a rename replace a file that differs.
+  [@test] ../crates/avl-guest/src/lane/context/remote/tests.rs (`a_copy_in_the_remote_container_follows_the_bytes_of_its_input`)
+
+- The files that the IDE of such a run reads stay in its context, and they name the paths of the remote container.
+  `acp.json` and `control.json` name the fake agent there. The trusted paths name the project as the IDE opens it.
+  For a lane with a Cloud agent, the `git` of the remote container makes the repository of the project and its
+  `origin`. The context gets no launcher of a CLI runtime and no Codex configuration.
+
+- Each declared CLI runtime of such an IDE goes into the remote container when the guest agent makes the context. The
+  copy is the package of the runtime, and its interpreter when it has one. A package of a `node_modules` store goes
+  with the whole store, which is the outermost `node_modules` directory on the path of the package. The directory
+  of the copy is
+  `.air-lane/cli/<name>/<identity>` below the home of the account, with the first 16 letters of the identity. A
+  copy whose entry point exists stays, so a run that changed nothing sends no file. The copy of another identity of the
+  runtime goes first. The launcher is `.local/bin/<name>` below that home, which a login shell of the account has on
+  its `PATH`.
+  [@test] ../crates/avl-guest/src/lane/context/remote/tests.rs (`a_cli_runtime_goes_into_the_remote_container_once_with_its_launcher_on_the_login_path`)
+  [@test] ../crates/avl-guest/src/lane/inputs/tests.rs (`a_runtime_flag_names_the_manifest_of_one_cli_runtime`)
+
+- The copy of a CLI runtime goes as one `tar` stream of files of the machine of the IDE. The stream holds what a
+  symbolic link names. A relative link to a place below the directory that holds it stays a link. A store links a
+  package to its dependencies in this way. Each directory gets the mode 755. A file gets the mode 755 when
+  its owner can execute it, and the mode 644 otherwise. A name or a link that is too long for its field of the header
+  goes in an extended header.
+  [@test] ../crates/avl-guest/src/lane/context/remote/tar/tests.rs (`the_tar_of_the_machine_unpacks_a_stream_of_files_to_their_tree`)
+  [@test] ../crates/avl-guest/src/lane/context/remote/tar/tests.rs (`a_link_stays_a_link_when_its_relative_target_is_below_the_top_of_its_tree`)
+  [@test] ../crates/avl-guest/src/lane/context/remote/tar/tests.rs (`a_record_of_an_extended_header_starts_with_its_own_length`)
+
+- For a lane with the Codex mock model, the Codex configuration is `.codex/config.toml` below the home of the account
+  in the remote container. It starts with the configuration of the lane. Then it trusts the project of each context
+  that the guest agent put into that remote container. The contexts of a run share that home, so the write of one
+  context keeps the trust of the others.
+  [@test] ../crates/avl-guest/src/lane/context/remote/tests.rs (`the_codex_configuration_of_the_remote_container_trusts_the_project_of_each_context`)
+
+- The Codex mock model listens on the loopback of the machine of the IDE. The bridge opens a reverse Eel tunnel from
+  an ephemeral loopback port of the remote container to the model. It then writes that port into the `base_url` of
+  the Codex configuration there. An IDE without lane services and a lane without the model get no tunnel.
+  [@test] ../../../../plugins/air/tests/integration/bridge/tests/AirRemoteCodexModelTest.kt (`the Codex configuration gets the tunnel port in the loopback URL of its model only`)
+  [@test] ../../../../plugins/air/tests/integration/bridge/tests/AirRemoteCodexModelTest.kt (`the port of the Codex mock model comes from the lane-services file of the IDE`)
+
+- The bridge connects the IDE to the remote container only through a path that the IDE routes to that container. The
+  start of the IDE installs the routes of its file systems in a job of its own. Until that job ends, a path of the
+  remote container is a path of the machine of the IDE. So the bridge waits for the route for at most 30 seconds, and
+  a wait that ends with no route is an error in `idea.log`.
+  [@test] ../../../../plugins/air/tests/integration/bridge/tests/AirRemoteDrivenProjectTest.kt (`the connection waits until a path of the remote container is no path of the machine of the IDE`)
+
+- Each command of the guest agent in the remote container runs through the launcher of the context, and it has 2
+  minutes. A command that fails is refused `remote_container_command`. The refusal says whether the launcher did
+  not log in, or the command failed in the remote container.
+  [@test] ../crates/avl-guest/src/lane/context/remote/tests.rs (`a_command_of_the_machine_runs_through_the_launcher_and_a_failure_names_its_cause`)
+
+- A run with an access runs the scenarios of a run without one, and a build server knows a test by its name. So the
+  plan record of a run with an access holds the case label `remote project`. The plan record of another run holds
+  no case label. A mute or the history of a test of one kind of run then never covers the other kind.
+  [@test] ../crates/avl-guest/src/lane/iteration/tests.rs (`only_the_plan_of_a_run_with_a_remote_container_holds_the_case_label`)
+  [@test] ../crates/avl-wire/src/daemon/tests.rs (`the_plan_record_carries_its_case_label_only_when_it_has_one`)
+
+- A live run with an access is refused `lane_context_input`, before a command reaches the remote container. A live
+  run seeds the home and the project of its IDE on the machine of the IDE.
+  [@test] ../crates/avl-guest/src/lane/live/tests.rs (`a_live_context_names_no_fake_registry_and_no_codex_mock`)
 
 - After each part of an authored program, and before its `restart-ide` or `reload-air`, the verb lists the trace
   attachments that the IDE queued. It fetches each listed id at once. Each still, capture or file goes to the span of the instruction as a

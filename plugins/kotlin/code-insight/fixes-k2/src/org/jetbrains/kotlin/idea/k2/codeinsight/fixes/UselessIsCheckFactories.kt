@@ -15,12 +15,11 @@ import org.jetbrains.kotlin.analysis.api.types.isMarkedNullable
 import org.jetbrains.kotlin.idea.base.resources.KotlinBundle
 import org.jetbrains.kotlin.idea.codeinsight.api.applicable.intentions.KotlinPsiUpdateModCommandAction
 import org.jetbrains.kotlin.idea.codeinsight.api.applicators.fixes.KotlinQuickFixFactory
-import org.jetbrains.kotlin.idea.codeinsight.intentions.branchedTransformations.generateExpressionWithoutSubject
 import org.jetbrains.kotlin.idea.codeinsight.intentions.branchedTransformations.generateNewConditionWithSubject
+import org.jetbrains.kotlin.idea.codeinsight.intentions.branchedTransformations.replaceWithExpressionWithoutSubject
 import org.jetbrains.kotlin.idea.quickfix.RemoveUselessIsCheckFix
 import org.jetbrains.kotlin.idea.quickfix.RemoveUselessIsCheckFixForWhen
 import org.jetbrains.kotlin.idea.quickfix.ReplaceIsCheckWithNullCheckFix
-import org.jetbrains.kotlin.idea.util.CommentSaver
 import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtDeclaration
 import org.jetbrains.kotlin.psi.KtElement
@@ -172,13 +171,9 @@ private class ReplaceWhenIsCheckWithNullCheckFix(
         val whenExpression = whenEntry.parent as? KtWhenExpression ?: return
         val subject = whenExpression.subjectExpression ?: return
 
-        val commentSaver = CommentSaver(whenExpression, saveLineBreaks = true)
-        val newExpression = whenExpression.generateExpressionWithoutSubject { condition ->
+        whenExpression.replaceWithExpressionWithoutSubject { condition ->
             condition.generateNullCheckCondition(subject, element)
         }
-
-        val result = whenExpression.replace(newExpression)
-        commentSaver.restore(result)
     }
 
     private fun KtWhenCondition.generateNullCheckCondition(

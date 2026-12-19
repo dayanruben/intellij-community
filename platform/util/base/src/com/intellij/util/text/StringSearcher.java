@@ -66,6 +66,10 @@ public final class StringSearcher {
     return myCaseSensitive;
   }
 
+  public boolean isForwardDirection() {
+    return myForwardDirection;
+  }
+
   public boolean isJavaIdentifier() {
     return myJavaIdentifier;
   }
@@ -109,6 +113,14 @@ public final class StringSearcher {
     return true;
   }
 
+  /**
+   * Finds an occurrence of the pattern that lies fully in {@code [_start, _end)}.
+   * A forward searcher finds the leftmost occurrence, and a backward searcher finds the rightmost one.
+   * Returns the offset of the occurrence in {@code text}, or {@code -1} when there is none.
+   * <p>
+   * This method walks the whole range in one loop and does not check for cancellation.
+   * To scan a large text in a cancellable read action, use {@code ChunkedStringSearch}.
+   */
   public int scan(@NotNull CharSequence text, char @Nullable [] textArray, int _start, int _end) {
     if (_start > _end) {
       throw new AssertionError("start > end, " + _start + ">" + _end);
@@ -156,8 +168,10 @@ public final class StringSearcher {
       }
     }
     else {
+      // `start` counts back from `_end`, so the candidate occupies [_end - start - myPatternLength + 1, _end - start].
+      // The loop stops once that candidate would begin before `_start`.
       int start = 1;
-      while (start <= _end - myPatternLength + 1) {
+      while (start <= _end - _start - myPatternLength + 1) {
         int i = myPatternLength - 1;
         char lastChar = normalizedCharAt(text, textArray, _end - (start + i));
 

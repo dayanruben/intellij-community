@@ -6,10 +6,12 @@ import com.intellij.openapi.application.impl.TestOnlyThreading
 import com.intellij.util.lang.CompoundRuntimeException
 import com.intellij.util.ui.EDT
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.Runnable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.future.asCompletableFuture
 import kotlinx.coroutines.launch
@@ -28,11 +30,17 @@ internal class ChangeListScheduler(private val coroutineScope: CoroutineScope) {
   @OptIn(ExperimentalCoroutinesApi::class)
   private val limitedDispatcher = Dispatchers.IO.limitedParallelism(1)
 
-  fun schedule(command: Runnable, delay: Long, unit: TimeUnit) {
+  fun createDelay(delayMillis: Long): Deferred<Unit> = coroutineScope.async(limitedDispatcher) {
+    delay(delayMillis)
+  }
+
+  fun schedule(command: Runnable, delay: Deferred<Unit>) {
     val future = coroutineScope.launch(limitedDispatcher) {
-      delay(unit.toMillis(delay))
+      // Cancelling the delay wakes the command. Cancelling this coroutine stops it.
+      delay.join()
       command.run()
     }
+    future.invokeOnCompletion { delay.cancel() }
     addFuture(future)
   }
 

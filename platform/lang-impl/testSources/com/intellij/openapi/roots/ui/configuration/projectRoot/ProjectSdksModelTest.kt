@@ -8,12 +8,16 @@ import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.invokeAndWaitIfNeeded
 import com.intellij.openapi.application.runReadAction
 import com.intellij.openapi.application.runWriteAction
+import com.intellij.openapi.options.ConfigurationException
 import com.intellij.openapi.progress.ProgressIndicator
+import com.intellij.openapi.project.ProjectBundle
 import com.intellij.openapi.projectRoots.ProjectJdkTable
 import com.intellij.openapi.projectRoots.Sdk
 import com.intellij.openapi.projectRoots.SimpleJavaSdkType
 import com.intellij.openapi.roots.ui.configuration.projectRoot.ProjectSdksModel.downloadSdk
 import com.intellij.openapi.util.Disposer
+import com.intellij.platform.workspace.jps.entities.SdkEntity
+import com.intellij.testFramework.LoggedErrorProcessor
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.assertions.Assertions.assertThat
 import com.intellij.testFramework.common.timeoutRunBlocking
@@ -21,6 +25,8 @@ import com.intellij.testFramework.junit5.TestApplication
 import com.intellij.testFramework.junit5.fixture.projectFixture
 import com.intellij.util.concurrency.ThreadingAssertions
 import com.intellij.util.ui.UIUtil
+import com.intellij.workspaceModel.ide.impl.GlobalWorkspaceModel
+import com.intellij.workspaceModel.ide.impl.legacyBridge.sdk.SdkBridgeImpl.Companion.findSdkEntity
 import kotlinx.coroutines.Dispatchers
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -31,6 +37,7 @@ import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import kotlin.io.path.absolute
@@ -134,6 +141,60 @@ class ProjectSdksModelTest {
 
     assertTrue(rootSetChanged)
     assertEquals("updatedSdk123", original.name)
+  }
+
+  @Test
+  @TestFor(issues = ["IJPL-265065", "IJPL-262507"])
+  fun testSdkWithOtherBridgeNameIsUpdated(): Unit = timeoutRunBlocking(context = Dispatchers.EDT) {
+    val jdkTable = ProjectJdkTable.getInstance(project)
+    val sdk = model.createSdk(sdkType, "entityName123", "mock")
+    runWriteAction { jdkTable.addJdk(sdk) }
+    Disposer.register(testRootDisposable, Disposable { runWriteAction { jdkTable.removeJdk(sdk) } })
+
+    val sdkModificator = sdk.sdkModificator
+    sdkModificator.name = "bridgeName123"
+    val loggedError = LoggedErrorProcessor.executeAndReturnLoggedError { sdkModificator.applyChangesWithoutWriteAction() }
+    assertThat(loggedError).hasMessageContaining("is registered in the SDK table")
+    assertEquals("entityName123", findSdkEntity(sdk).name)
+
+    model.reset(project)
+    model.apply()
+
+    assertEquals("bridgeName123", sdk.name)
+    assertEquals("bridgeName123", findSdkEntity(sdk).name)
+  }
+
+  @Test
+  @TestFor(issues = ["IJPL-265065"])
+  fun testModelStaysModifiedAfterRefusedApply(): Unit = timeoutRunBlocking(context = Dispatchers.EDT) {
+    val jdkTable = ProjectJdkTable.getInstance(project)
+    val first = model.createSdk(sdkType, "firstSdk123", "mock")
+    val second = model.createSdk(sdkType, "secondSdk123", "mock")
+    runWriteAction {
+      jdkTable.addJdk(first)
+      jdkTable.addJdk(second)
+    }
+    Disposer.register(testRootDisposable, Disposable {
+      runWriteAction {
+        jdkTable.removeJdk(first)
+        jdkTable.removeJdk(second)
+      }
+    })
+
+    model.reset(project)
+    val sdkModificator = model.projectSdks.getValue(second).sdkModificator
+    sdkModificator.name = "firstSdk123"
+    runWriteAction { sdkModificator.commitChanges() }
+    assertFalse(model.isModified)
+
+    val exception = assertThrows<ConfigurationException> { model.apply() }
+
+    assertEquals(ProjectBundle.message("sdk.list.unique.name.required.error"), exception.message)
+    assertTrue(model.isModified)
+  }
+
+  private fun findSdkEntity(sdk: Sdk): SdkEntity {
+    return GlobalWorkspaceModel.getInstancesBlocking().firstNotNullOf { it.currentSnapshot.findSdkEntity(sdk) }
   }
 
   private fun doDownloadTest(action: DownloadSdkTest.() -> Unit) {

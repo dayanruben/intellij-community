@@ -26,11 +26,13 @@ import com.intellij.platform.vcs.impl.shared.SingleTaskRunner
 import com.intellij.vcsUtil.VcsUtil
 import git4idea.GitContentRevision
 import git4idea.GitRefreshUsageCollector.logUntrackedRefresh
+import git4idea.commands.GitLineHandler
 import git4idea.ignore.GitRepositoryIgnoredFilesHolder
 import git4idea.index.LightFileStatus.StatusRecord
-import git4idea.index.getFileStatus
+import git4idea.index.createStatusHandler
 import git4idea.index.isIgnored
 import git4idea.index.isUntracked
+import git4idea.index.runStatus
 import git4idea.status.GitRefreshListener
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -45,6 +47,8 @@ import org.jetbrains.annotations.TestOnly
 import java.util.concurrent.CancellationException
 import kotlin.concurrent.Volatile
 import kotlin.time.Duration.Companion.milliseconds
+
+private val LOG = Logger.getInstance(GitUntrackedFilesHolder::class.java)
 
 class GitUntrackedFilesHolder internal constructor(
   parentCs: CoroutineScope,
@@ -356,35 +360,42 @@ class GitUntrackedFilesHolder internal constructor(
   }
 
 
-  private suspend fun refreshFiles(dirtyScope: DirtyScope): RefreshResult {
+  private suspend fun refreshFiles(dirtyScope: DirtyScope): GitUntrackedRefreshResult {
     try {
       val withIgnored = AdvancedSettings.getBoolean("vcs.process.ignored")
-      val fileStatuses = withContext(Dispatchers.IO) {
+      return withContext(Dispatchers.IO) {
         val dirtyFiles = when (dirtyScope) {
           DirtyScope.Everything -> emptyList()
           is DirtyScope.Files -> dirtyScope.files
         }
         coroutineToIndicator {
-          getFileStatus(project, repoRoot, dirtyFiles, false, true, withIgnored)
+          queryUntrackedFiles(dirtyFiles, withIgnored)
         }
       }
-
-      val untracked = HashSet<FilePath>()
-      val ignored = HashSet<FilePath>()
-      for (status in fileStatuses) {
-        if (isUntracked(status.index)) {
-          untracked.add(getFilePath(repoRoot, status))
-        }
-        if (isIgnored(status.index)) {
-          ignored.add(getFilePath(repoRoot, status))
-        }
-      }
-      return RefreshResult(untracked, ignored)
     }
     catch (e: VcsException) {
       LOG.warn(e)
-      return RefreshResult()
+      return GitUntrackedRefreshResult()
     }
+  }
+
+  private fun queryUntrackedFiles(files: List<FilePath>, withIgnored: Boolean): GitUntrackedRefreshResult {
+    val handler = untrackedStatusHandler(repository, files, withIgnored)
+    if (!handler.isLargeCommandLine()) return readStatus(handler)
+
+    return readUntrackedBatch(repository, files, withIgnored)
+           ?: readStatus(untrackedStatusHandler(repository, emptyList(), withIgnored))
+  }
+
+  private fun readStatus(handler: GitLineHandler): GitUntrackedRefreshResult {
+    val statuses = runStatus(handler)
+    val untracked = HashSet<FilePath>()
+    val ignored = HashSet<FilePath>()
+    for (status in statuses) {
+      if (isUntracked(status.index)) untracked.add(getFilePath(repoRoot, status))
+      if (isIgnored(status.index)) ignored.add(getFilePath(repoRoot, status))
+    }
+    return GitUntrackedRefreshResult(untracked, ignored)
   }
 
   private inner class MyGitRepositoryIgnoredFilesHolder : GitRepositoryIgnoredFilesHolder() {
@@ -436,8 +447,6 @@ class GitUntrackedFilesHolder internal constructor(
   }
 
   companion object {
-    private val LOG = Logger.getInstance(GitUntrackedFilesHolder::class.java)
-
     private const val WAITING_TIMEOUT_MS = 10000
 
     private fun getFilePath(root: VirtualFile, status: StatusRecord): FilePath {
@@ -452,9 +461,12 @@ private sealed interface DirtyScope {
   object Everything : DirtyScope
 }
 
-private data class RefreshResult(
-  val untracked: Set<FilePath> = emptySet(),
-  val ignored: Set<FilePath> = emptySet(),
-)
-
 private data class UpdatedValue<T>(val old: T, val new: T)
+
+internal fun untrackedStatusHandler(repository: GitRepository, files: List<FilePath>, withIgnored: Boolean): GitLineHandler {
+  val handler = createStatusHandler(repository.project, repository.root,
+                                    withRenames = false, withUntracked = true, withIgnored = withIgnored)
+  handler.endOptions()
+  handler.addRelativePaths(files)
+  return handler
+}

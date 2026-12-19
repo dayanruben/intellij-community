@@ -259,30 +259,123 @@ SSH. `shard` and `flake` take the flag too.
 ./community/tools/vm.cmd run remote-container-smoke --remote-project
 ```
 
-The image is `community/tools/vm/docker/remote.Dockerfile`: the base of the worker image, an SSH server, `git` and the
-account `agent`. Its tag is `<AIR_VM_DOCKER_IMAGE>-remote:<12 hex digits>`, a digest over that file and the base image.
-The controller builds the image at the first run with the flag, and no registry holds it. The build log is
-`<runtime root>/docker-remote-build.log`.
+The image is `community/tools/vm/docker/remote.Dockerfile` with its entrypoint `air-remote`: the base of the worker
+image, an SSH server, `git`, the Node of the worker image and the account `agent`. Its tag is
+`<AIR_VM_DOCKER_IMAGE>-remote:<12 hex digits>`, a digest over both files and the base image. The image takes the
+path of the worker image. An image on the engine is
+used. Else the controller pulls `<AIR_VM_DOCKER_REGISTRY>/<AIR_VM_DOCKER_IMAGE>-remote:<digest>`, and builds the image
+when the registry does not hold it. `AIR_VM_DOCKER_PUSH=1` builds the image and publishes it, as it does for the worker
+image. The logs are `docker-remote-pull.log`, `docker-remote-build.log` and `docker-remote-push.log` of the runtime
+root.
 
+The image holds no SSH key, because a registry holds the image. Each remote container makes its keys at its first
+start: the host keys of its SSH server, and the key pair of its client. The SSH server accepts that client key alone.
+
+Two parts make the access
+([The guest agent writes the access to the remote container into the context of the IDE, with keys that the container made](../openspec/changes/archive/2026-12-16-the-guest-agent-writes-the-remote-access-into-the-context-of-the-ide/design.md)).
 Each iteration with the flag makes the access again, because the engine gives the remote container a new address at
-each start. The worker account gets a key pair in `/home/admin/.ssh` once, and the SSH server accepts that key alone.
-The files `known_hosts` and `config` of that directory name the host key and the account for the address of the remote
-container. The `ssh` program reads them from the home of the account. So the lane IDE finds them, although its `HOME`
-is the home of its context. The iteration then waits until the worker account logs in. A login that does not come is
-refused `remote_container_unreachable`, and the refusal names the `ssh` command to run in the worker.
+each start:
 
-The iteration then writes the file `/etc/air-remote-container.json` into the worker: the SSH address and the host name
-of the remote container, as one JSON document. A reader in the worker takes the remote container from that file. An
-iteration without the flag removes the file, so no scenario takes the remote container of an earlier run. The suite
-`remote-container-smoke` of the lane `ui` reads the file, and then reads `/etc/hostname` of the remote container
-through the path `/$ssh.ij-u$<address>/etc/hostname`, which the SSH Eel of the platform routes. Without the file the
+| Part | Where it runs | What it does |
+| --- | --- | --- |
+| The Docker part | the controller, or `lane-run` on a host without a controller | Starts the remote container. Reads its address, its public host key and the private key of its client. Sends them to the lane daemon in the run request. |
+| The client part | the guest agent, on the machine of the IDE | Writes the access into the context of the IDE. Logs into the remote container. Names the remote container for the IDE. |
+
+The client part writes into the context of each IDE that it launches or reuses, and nowhere else. The directory
+`config/air-ui-test/remote-ssh` gets the private key, a `known_hosts` file and an `ssh` configuration for the address
+of the remote container. The directory `bin` gets the launcher `ssh`, which runs `/usr/bin/ssh` with that
+configuration. The IDE finds programs in `bin` of its context first, so the SSH Eel of the platform starts the
+launcher. The home of the account holds no SSH file, and the SSH configuration of the machine is not read.
+
+The guest agent then logs into the remote container through the launcher, as the IDE will. A login that does not come
+within 30 s is refused `remote_container_unreachable`, and the refusal names the command and the last error of `ssh`.
+The context then names no remote container.
+
+After the login the guest agent writes the file `air-ui-test/remote-container.json` into the config directory of the
+context: the SSH address and the host name of the remote container, as one JSON document. The bridge in the IDE takes
+the remote container from that file.
+
+The guest agent then puts each test fixture of the IDE on the machine that uses it
+([The guest agent puts the project and the fake agent of a lane IDE into the remote container](../openspec/changes/archive/2026-12-17-the-guest-agent-puts-the-project-and-the-fake-agent-into-the-remote-container/design.md)).
+The flag decides the machine, and no fixture is on both machines:
+
+| Fixture | Run without the flag | Run with the flag |
+| --- | --- | --- |
+| The project | `project/<name>` of the context | `/home/agent/air-lane-project/<launch key>/<name>` of the remote container |
+| The fake agent binary | `home/.air-lane/acp-fake-agent` of the context | `/home/agent/.air-lane/acp-fake-agent` of the remote container |
+| The Git remote of the project, for a lane with a Cloud agent | beside the project, in the context | beside the project, in the remote container |
+| `acp.json`, `control.json` and the option files | the context, with the paths of the context | the context, with the paths of the remote container |
+| A declared CLI runtime, such as Codex and Pi | the runfiles of the lane, with the launcher `bin/<name>` of the context | `/home/agent/.air-lane/cli/<name>/<identity>`, with the launcher `/home/agent/.local/bin/<name>` |
+| The Codex configuration | `home/.codex/config.toml` of the context | `/home/agent/.codex/config.toml` of the remote container |
+
+A CLI runtime goes into the remote container as its whole package, and its interpreter when it has one. A package of
+a `node_modules` store goes with the store, and the links of the store stay links. So Node finds the dependencies of
+the package there. The identity
+of the runtime names the directory of the copy, so a remote container that has the copy gets no file again. The first
+copy of Codex and Pi is about 670 MB and takes about 7 seconds. The launcher directory `.local/bin` is on the `PATH`
+of a login shell of the account, and Air reads the environment of a login shell.
+
+The Codex mock model listens on the loopback of the machine of the IDE. The bridge opens a reverse tunnel through Eel
+from a free loopback port of the remote container to the model, as it does for the control channel of the fake agent.
+It then writes that port into the `base_url` of the Codex configuration of the remote container. The contexts of a
+run share the home of the account there. So that configuration trusts the project of each context.
+
+The project archive goes into the remote container as one `tar` stream through the launcher, when the guest agent
+makes the context of the IDE. The context then has no project directory. The IDE starts on the path
+`/$ssh.ij-u$<account>@<address><directory>`, which the SSH Eel of the platform routes. So the IDE has its project in
+the remote container from its first start. The platform opens such a path only on a connection that exists. So the
+bridge connects the IDE to the remote container at the start of the IDE, before a project opens. The start of the
+IDE installs the routes of its file systems in a job of its own, so the bridge first waits until the IDE routes a
+path of the remote container. The IDE gets `-Dijent.ssh.backend=openssh`, so that connection runs the launcher.
+
+The programs of the product are not fixtures, and the guest agent places none of them: `air-ide`, `air-session`,
+`air-worktree` and a real ACP agent. Air must bring each of them to the machine of the project itself.
+
+An IDE keeps the place of its project until its context is made again. A run with the flag makes the context again
+when the context does not hold the access of its remote container. A run without the flag makes the context again
+when the context names a remote container. So a change of the flag costs one fresh launch of the IDE, and no run moves
+a project between two machines.
+
+A run with the flag runs the scenarios of a run without it, and TeamCity knows a test by its name. So the name of
+each test of a run with the flag ends with `[remote project]` in the JUnit XML and in the TeamCity service messages,
+such as `AirRenameSessionGeneratedFlowUiTest.rename-from-tree [remote project]`
+([A test of a run with a remote container has the label `remote project` in its name](../openspec/changes/archive/2026-12-18-a-test-of-a-run-with-a-remote-container-has-the-label-remote-project-in-its-name/design.md)).
+A mute of such a test does not mute the test of a run without the flag, and each kind of run has its own history.
+The plan record of the run stream holds the label as `caseLabel`. The run report, the dashboard and a trace bundle
+name the scenario without it.
+
+The suite `remote-container-smoke` of the lane `ui` reads the file `remote-container.json`. It then reads
+`/etc/hostname` of the remote container through the path `/$ssh.ij-u$<address>/etc/hostname`. It checks that the
+project of the IDE is in the remote container, and it runs the fake agent there through Eel. Without the file the
 suite aborts its scenario, and the run counts the scenario as skipped.
 
 The remote container lives with the container of its worker. A stop of the worker stops it. A removal of the container
 of the worker removes it too: a recreate, `pool gc` and `pool recycle`. A run without the flag leaves it as it is.
 Only the Docker engine of the host has a remote container. Apple `container` and every other backend refuse the flag
-with `unsupported_backend_operation`. A lane on TeamCity runs `lane-run` without a controller, so it has no remote
-container.
+with `unsupported_backend_operation`.
+
+A lane on TeamCity runs `lane-run` on the build agent, without a controller and without a worker. There `lane-run`
+does the Docker part itself, when the build passes `AIR_LANE_REMOTE_PROJECT=1` with `--test_env`. The lane IDE runs
+on the build agent, and the remote container runs on the Docker engine of the build agent:
+
+```bash
+./bazel.cmd test //plugins/air/tests/integration/ui:ui_lane_test --test_env=AIR_LANE_REMOTE_PROJECT=1
+```
+
+`lane-run` computes the same image tag as the controller, because both read the image files and the base pin from one
+module. It uses an image on the engine. Else it pulls
+`registry.jetbrains.team/p/ij/containers-public/air-ui-worker-remote:<digest>`, and builds the image when the registry
+does not hold the tag. It publishes no image, so publish a new tag from a developer host with `AIR_VM_DOCKER_PUSH=1`
+before the TeamCity build needs it. A build of the image on a TeamCity agent needs Docker Hub and the package mirrors
+of Ubuntu.
+
+The container of `lane-run` has the name `air-lane-remote-<8 hex digits>`, a digest of the path of the run directory.
+`lane-run` removes the container at its end. A run that the hard stop of its budget ended leaves its container, and
+so does a run that the host killed. The next run of the same run directory removes it, and a TeamCity build removes
+each container of that prefix in a step that always runs. Each engine command has a timeout, so an engine that stops
+answering is the refusal `lane_run_remote_project`.
+Only a Linux host routes to the network of the engine, so `lane-run` refuses the variable on every other host. Use
+`vm.cmd run --remote-project` there.
 
 One rule decides the engine, and no flag selects it
 ([the Lima engine is retired](../openspec/changes/archive/2026-11-18-the-docker-backend-runs-on-the-host-engine-or-apple-container/design.md)). When `DOCKER_BIN` or `DOCKER_HOST`

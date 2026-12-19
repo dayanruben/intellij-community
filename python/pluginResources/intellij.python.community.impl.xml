@@ -177,7 +177,6 @@
     <codeInsight.inlayProvider language="TOML"
                                implementationClass="com.jetbrains.python.packaging.toolwindow.marker.PyDependencyGroupInlayHintsProvider"/>
 
-    <pluginSuggestionProvider implementation="com.jetbrains.python.suggestions.PythonDapPluginSuggestionProvider"/>
     <postStartupActivity implementation="com.jetbrains.python.poetry.PoetryPyProjectTomlPostStartupActivity"/>
     <postStartupActivity implementation="com.jetbrains.python.debugger.PyDebuggerBackendToolWindowSetup"/>
 
@@ -233,9 +232,6 @@
               topic="com.jetbrains.python.packaging.common.PythonPackageManagementListener"/>
     <listener class="com.jetbrains.python.statistics.PyPackageDaemonListener"
               topic="com.intellij.codeInsight.daemon.DaemonCodeAnalyzer$DaemonListener"/>
-    <listener class="com.jetbrains.python.debugger.PyDapPluginInstallGotItListener"
-              topic="com.intellij.xdebugger.XDebuggerManagerListener"
-              activeInHeadlessMode="false"/>
     <listener class="com.jetbrains.python.sdk.inspections.PyInterpreterFixModelRebuiltListener"
               topic="com.intellij.python.pyproject.model.api.ModelRebuiltListener"/>
   </projectListeners>
@@ -312,7 +308,7 @@
                      service="com.jetbrains.python.formatter.PyNewFormatterDefaultsSettings" property="useNewDefaults"/>
     <applicationService serviceInterface="com.jetbrains.python.formatter.PyNewFormatterDefaultsSettings"
                         serviceImplementation="com.jetbrains.python.formatter.PyNewFormatterDefaultsSettingsImpl"/>
-    <toolWindow id="Python Console" anchor="right" icon="com.jetbrains.python.icons.PythonIcons.Python.PythonConsoleToolWindow"
+    <toolWindow id="Python Console" anchor="bottom" icon="com.jetbrains.python.icons.PythonIcons.Python.PythonConsoleToolWindow"
                 canCloseContents="true"
                 factoryClass="com.jetbrains.python.console.PythonConsoleToolWindowFactory" secondary="false"/>
 
@@ -647,7 +643,8 @@
                             order="after PoetryEvoProvider"
                             implementation="com.jetbrains.python.conda.sdk.evolution.CondaEvoEnvironmentProvider"/>
 
-    <!-- Between conda and pip, like hatch: pipenv is a project tool, so it precedes the generic pip fallback. -->
+    <!-- Between conda and pip: pipenv is a project tool, so it precedes the generic pip fallback. Hatch and pixi insert
+         themselves before it, see managedEnvironmentOf for why the order matters. -->
     <evoEnvironmentProvider id="PipenvEvoProvider"
                             order="after CondaEvoProvider, before PipEvoProvider"
                             implementation="com.jetbrains.python.pipenv.sdk.evolution.PipenvEvoEnvironmentProvider"/>

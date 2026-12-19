@@ -5,8 +5,10 @@ import com.intellij.execution.configurations.ConfigurationTypeUtil;
 import com.intellij.execution.configurations.RunConfiguration;
 import com.intellij.execution.configurations.SimpleConfigurationType;
 import com.intellij.icons.AllIcons;
+import com.intellij.openapi.components.BaseState;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.NotNullLazyValue;
+import com.intellij.platform.eel.provider.EelNioBridgeServiceKt;
 import com.intellij.sh.ShBundle;
 import com.intellij.sh.ShLanguage;
 import org.jetbrains.annotations.NotNull;
@@ -21,6 +23,8 @@ public final class ShConfigurationType extends SimpleConfigurationType {
   /**
    * Creates the template with the default values. When {@link ShRunConfigurationNewEditor#isEnabled()},
    * the template has the Command run kind. A new configuration gets the run kind of the template.
+   * The template has no interpreter, because the platform also calls this method to read each stored configuration.
+   * {@link ShRunConfiguration#onNewConfigurationCreated()} gives a new configuration the default shell.
    */
   @Override
   public @NotNull RunConfiguration createTemplateConfiguration(@NotNull Project project) {
@@ -28,8 +32,6 @@ public final class ShConfigurationType extends SimpleConfigurationType {
     if (ShRunConfigurationNewEditor.isEnabled()) {
       configuration.setExecuteScriptFile(false);
     }
-    String defaultShell = ShShellDetection.getDefaultShell(project);
-    configuration.setInterpreterPath(defaultShell);
     String projectPath = project.getBasePath();
     if (projectPath != null) {
       configuration.setScriptWorkingDirectory(projectPath);
@@ -39,6 +41,11 @@ public final class ShConfigurationType extends SimpleConfigurationType {
 
   public static ShConfigurationType getInstance() {
     return ConfigurationTypeUtil.findConfigurationType(ShConfigurationType.class);
+  }
+
+  @Override
+  public @NotNull Class<? extends BaseState> getOptionsClass() {
+    return ShRunConfigurationOptions.class;
   }
 
   @Override
@@ -52,10 +59,10 @@ public final class ShConfigurationType extends SimpleConfigurationType {
   }
 
   /**
-   * @deprecated use {@link ShShellDetection#getDefaultShell} instead
+   * @deprecated use {@link ShShellDetection#getDefaultShellPathBlocking} instead
    */
   @Deprecated
   public static @NotNull String getDefaultShell(@NotNull Project project) {
-    return ShShellDetection.getDefaultShell(project);
+    return EelNioBridgeServiceKt.asNioPath(ShShellDetection.getDefaultShellPathBlocking(project)).toString();
   }
 }

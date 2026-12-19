@@ -18,8 +18,7 @@ import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.project.ProjectManager;
 import com.intellij.openapi.ui.ComboBox;
-import com.intellij.openapi.ui.ComponentValidator;
-import com.intellij.openapi.ui.ValidationInfo;
+import com.intellij.openapi.util.Ref;
 import com.intellij.testFramework.junit5.TestApplication;
 import com.intellij.testFramework.junit5.TestDisposable;
 import com.intellij.ui.ContextHelpLabel;
@@ -43,11 +42,12 @@ import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JTree;
 import javax.swing.ListModel;
+import javax.swing.SwingUtilities;
 import java.awt.Component;
+import java.awt.Point;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Objects;
 
 import static com.intellij.codeInspection.options.OptPane.checkbox;
 import static com.intellij.codeInspection.options.OptPane.dropdown;
@@ -64,7 +64,6 @@ import static com.intellij.codeInspection.options.OptPane.tabs;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @TestApplication
@@ -413,6 +412,49 @@ public class UiDslOptPaneRendererTest {
     assertEquals(inspection.chosen, list.getSelectedValuesList());
   }
 
+  private static class MyLabeledMultiSelectorInspection extends LocalInspectionTool {
+    public List<StringElement> elements = List.of(new StringElement("String"), new StringElement("Integer"));
+    public List<StringElement> chosen = List.of();
+    private final boolean myInGroup;
+
+    private MyLabeledMultiSelectorInspection(boolean inGroup) { myInGroup = inGroup; }
+
+    @Override
+    public @NotNull OptPane getOptionsPane() {
+      return myInGroup
+             ? pane(group("Types:", multiSelector("chosen", elements, OptMultiSelector.SelectionMode.MULTIPLE_OR_EMPTY)))
+             : pane(multiSelector("chosen", "Types:", elements, OptMultiSelector.SelectionMode.MULTIPLE_OR_EMPTY));
+    }
+  }
+
+  @Test
+  public void testMultiSelectorLabelIsAboveTheListWithoutIndent() {
+    int labeledIndent = getListIndentFromLabel(new MyLabeledMultiSelectorInspection(false));
+    int groupIndent = getListIndentFromLabel(new MyLabeledMultiSelectorInspection(true));
+    assertTrue(labeledIndent < groupIndent, "the list of a labeled selector: " + labeledIndent + ", in a group: " + groupIndent);
+  }
+
+  /**
+   * @return the distance from the left edge of the label "Types:" to the left edge of the list of the selector
+   */
+  private int getListIndentFromLabel(@NotNull InspectionProfileEntry inspection) {
+    JComponent component = render(inspection);
+    JLabel label = ContainerUtil.find(UIUtil.findComponentsOfType(component, JLabel.class), l -> "Types:".equals(l.getText()));
+    assertNotNull(label);
+    JBScrollPane scroll = UIUtil.findComponentOfType(component, JBScrollPane.class);
+    assertNotNull(scroll);
+    Ref<Point> labelLocation = new Ref<>();
+    Ref<Point> scrollLocation = new Ref<>();
+    ApplicationManager.getApplication().invokeAndWait(() -> {
+      component.setSize(600, 400);
+      UIUtil.uiTraverser(component).forEach(Component::doLayout);
+      labelLocation.set(SwingUtilities.convertPoint(label, 0, 0, component));
+      scrollLocation.set(SwingUtilities.convertPoint(scroll, 0, 0, component));
+    });
+    assertTrue(labelLocation.get().y < scrollLocation.get().y);
+    return scrollLocation.get().x - labelLocation.get().x;
+  }
+
   private record ParentElement(@NotNull String getText) implements MemberChooserObject {
     @Override
     public void renderTreeNode(SimpleColoredComponent component, JTree tree) { }
@@ -421,43 +463,6 @@ public class UiDslOptPaneRendererTest {
   private record ChildElement(@NotNull String getText, @NotNull ParentElement getParentNodeDelegate) implements ClassMember {
     @Override
     public void renderTreeNode(SimpleColoredComponent component, JTree tree) { }
-  }
-
-  private static class MyValidatedMultiSelectorInspection extends LocalInspectionTool {
-    public List<StringElement> elements = List.of(new StringElement("String"), new StringElement("Integer"));
-    public List<StringElement> first = new ArrayList<>(elements);
-    public List<StringElement> second = List.of();
-
-    @Override
-    public @NotNull OptPane getOptionsPane() {
-      return pane(
-        multiSelector("first", elements, OptMultiSelector.SelectionMode.MULTIPLE_OR_EMPTY),
-        multiSelector("second", elements, OptMultiSelector.SelectionMode.MULTIPLE_OR_EMPTY)
-          .validator(selection -> first.containsAll(selection) ? null : "not in first")
-      );
-    }
-  }
-
-  @Test
-  public void testMultiSelectorValidatorReadsAnotherSelector() {
-    MyValidatedMultiSelectorInspection inspection = new MyValidatedMultiSelectorInspection();
-    JComponent component = render(inspection);
-    //noinspection rawtypes
-    List<JBList> lists = UIUtil.findComponentsOfType(component, JBList.class);
-    JBScrollPane secondScroll = Objects.requireNonNull(UIUtil.getParentOfType(JBScrollPane.class, lists.get(1)));
-    ApplicationManager.getApplication().invokeAndWait(() -> {
-      lists.get(1).setSelectedIndices(new int[]{0, 1});
-      assertNull(findValidationMessage(secondScroll));
-      lists.get(0).setSelectedIndices(new int[]{0});
-      assertEquals("not in first", findValidationMessage(secondScroll));
-      lists.get(1).setSelectedIndices(new int[]{0});
-      assertNull(findValidationMessage(secondScroll));
-    });
-  }
-
-  private static @Nullable String findValidationMessage(@NotNull JComponent component) {
-    ValidationInfo info = ComponentValidator.getInstance(component).orElseThrow().getValidationInfo();
-    return info == null ? null : info.message;
   }
 
   private static class MyGroupedMultiSelectorInspection extends LocalInspectionTool {

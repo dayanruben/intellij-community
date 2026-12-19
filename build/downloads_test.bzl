@@ -12,7 +12,7 @@ load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
 load(":download_helpers.bzl", "maven_coordinates_urls", "maven_url")
 load(":download_rules.bzl", "all_downloads_pinned", "find_download_conflict", "manifest_content", "text_repo_files")
 load(":host_platforms.bzl", "HOST_PLATFORMS", "platform_parts")
-load(":platform_downloads.bzl", "jbr_runtime_archive_root", "jbr_runtime_url", "jbr_url")
+load(":platform_downloads.bzl", "jbr_runtime_archive_root", "jbr_runtime_url", "jbr_url", "nsis_url")
 
 _JBR = "https://cache-redirector.jetbrains.com/intellij-jbr"
 _MAVEN = "https://cache-redirector.jetbrains.com/repo.maven.apache.org/maven2"
@@ -20,12 +20,12 @@ _DEPS = "https://cache-redirector.jetbrains.com/maven/ultimate-public"
 
 # JBRResolver.jbrArchiveFileName, for `runtimeBuild=25.0.4b557.28`
 _JBR_URLS = {
-    "darwin_aarch64": _JBR + "/jbrsdk_jcef-25.0.4-osx-aarch64-b557.28.tar.gz",
-    "darwin_x64": _JBR + "/jbrsdk_jcef-25.0.4-osx-x64-b557.28.tar.gz",
-    "linux_aarch64": _JBR + "/jbrsdk_jcef-25.0.4-linux-aarch64-b557.28.tar.gz",
-    "linux_x64": _JBR + "/jbrsdk_jcef-25.0.4-linux-x64-b557.28.tar.gz",
-    "windows_aarch64": _JBR + "/jbrsdk_jcef-25.0.4-windows-aarch64-b557.28.tar.gz",
-    "windows_x64": _JBR + "/jbrsdk_jcef-25.0.4-windows-x64-b557.28.tar.gz",
+    "darwin_aarch64": _JBR + "/jbrsdk-25.0.4-osx-aarch64-b557.28.tar.gz",
+    "darwin_x64": _JBR + "/jbrsdk-25.0.4-osx-x64-b557.28.tar.gz",
+    "linux_aarch64": _JBR + "/jbrsdk-25.0.4-linux-aarch64-b557.28.tar.gz",
+    "linux_x64": _JBR + "/jbrsdk-25.0.4-linux-x64-b557.28.tar.gz",
+    "windows_aarch64": _JBR + "/jbrsdk-25.0.4-windows-aarch64-b557.28.tar.gz",
+    "windows_x64": _JBR + "/jbrsdk-25.0.4-windows-x64-b557.28.tar.gz",
 }
 
 # BundledRuntimeImpl.archiveName, for `runtimeBuild=25.0.4.1b635.70`
@@ -53,6 +53,12 @@ def _jbr_url_test_impl(ctx):
     env = unittest.begin(ctx)
     for platform, expected in _JBR_URLS.items():
         asserts.equals(env, expected, jbr_url(platform, "25.0.4b557.28"), platform)
+    asserts.equals(
+        env,
+        _JBR + "/jbrsdk-25.0.5.1-linux-x64-b757.37.tar.gz",
+        jbr_url("linux_x64", "25.0.5.1b757.37"),
+        "25.0.5.1b757.37",
+    )
     return unittest.end(env)
 
 jbr_url_test = unittest.make(_jbr_url_test_impl)
@@ -179,6 +185,23 @@ def _text_repo_files_test_impl(ctx):
 
 text_repo_files_test = unittest.make(_text_repo_files_test_impl)
 
+# WinExeInstallerBuilder.prepareNsis
+def _nsis_url_test_impl(ctx):
+    env = unittest.begin(ctx)
+    asserts.equals(
+        env,
+        "https://cache-redirector.jetbrains.com/files/ij/intellij-build-dependencies/org/jetbrains/intellij/deps/nsis/NSIS-3.11-1.zip",
+        nsis_url("NSIS", "3.11-1"),
+    )
+    asserts.equals(
+        env,
+        "https://cache-redirector.jetbrains.com/files/ij/intellij-build-dependencies/org/jetbrains/intellij/deps/nsisbi/NSISBI-3.12.2-3.zip",
+        nsis_url("NSISBI", "3.12.2-3"),
+    )
+    return unittest.end(env)
+
+nsis_url_test = unittest.make(_nsis_url_test_impl)
+
 def downloads_test_suite(name):
     """Test suite for the download rules, the download helpers and the platform downloads."""
     unittest.suite(
@@ -186,6 +209,7 @@ def downloads_test_suite(name):
         every_platform_is_covered_test,
         jbr_url_test,
         jbr_runtime_url_test,
+        nsis_url_test,
         maven_url_test,
         maven_coordinates_urls_test,
         manifest_content_test,

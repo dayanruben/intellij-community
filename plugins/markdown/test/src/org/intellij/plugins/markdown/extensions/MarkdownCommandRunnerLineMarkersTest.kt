@@ -1,16 +1,22 @@
 // Copyright 2000-2024 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license that can be found in the LICENSE file.
 package org.intellij.plugins.markdown.extensions
 
+// @spec plugins/sh/spec/markdown-code-block-run-configuration.spec.md
+// @spec plugins/sh/spec/markdown-code-block-line-run-configuration.spec.md
+
 import com.intellij.codeInsight.daemon.impl.LineMarkersPass.getDisplayedLineMarkers
 import com.intellij.icons.AllIcons
+import com.intellij.ide.trustedProjects.TrustedProjects
 import com.intellij.ide.actions.runAnything.activity.CommandRunAnythingProvider
 import com.intellij.ide.actions.runAnything.activity.RunAnythingProvider
 import com.intellij.ide.actions.runAnything.activity.RunAnythingProviderBase
 import com.intellij.lang.Language
 import com.intellij.markdown.jcef.preview.HtmlSourceTextPreprocessor
 import com.intellij.openapi.Disposable
+import com.intellij.openapi.actionSystem.ActionGroup
 import com.intellij.openapi.actionSystem.ActionPlaces
 import com.intellij.openapi.actionSystem.ActionUiKind
+import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.actionSystem.DataContext
@@ -30,13 +36,20 @@ import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.keymap.KeymapUtil
 import com.intellij.openapi.project.BaseProjectDirectories
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.ui.Messages
+import com.intellij.openapi.ui.TestDialog
+import com.intellij.openapi.ui.TestDialogManager
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.platform.rpc.lite.LiteRemoteApiProviderService
+import com.intellij.platform.rpc.lite.RemoteApiProvider
 import com.intellij.platform.testFramework.junit5.codeInsight.fixture.codeInsightModuleFixture
 import com.intellij.testFramework.EditorTestUtil
 import com.intellij.testFramework.ExtensionTestUtil
+import com.intellij.testFramework.LoggedErrorProcessor
 import com.intellij.testFramework.LightVirtualFile
 import com.intellij.testFramework.PlatformTestUtil
+import com.intellij.testFramework.TrustedProjectsTestUtil
 import com.intellij.testFramework.common.timeoutRunBlocking
 import com.intellij.testFramework.fixtures.EditorTestFixture
 import com.intellij.testFramework.junit5.TestApplication
@@ -44,15 +57,20 @@ import com.intellij.testFramework.junit5.TestDisposable
 import com.intellij.testFramework.junit5.fixture.projectFixture
 import com.intellij.testFramework.replaceService
 import com.intellij.util.concurrency.annotations.RequiresEdt
+import fleet.rpc.RemoteApi
+import fleet.rpc.RemoteApiDescriptor
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.intellij.plugins.markdown.extensions.jcef.commandRunner.CommandRunnerExtension
+import org.intellij.plugins.markdown.MarkdownBundle
 import org.intellij.plugins.markdown.extensions.jcef.commandRunner.MarkdownCodeFenceRunner
+import org.intellij.plugins.markdown.extensions.jcef.commandRunner.MarkdownCommandWorkingDirectoryPaths
 import org.intellij.plugins.markdown.extensions.jcef.commandRunner.MarkdownRunnerContext
 import org.intellij.plugins.markdown.extensions.jcef.commandRunner.PreviewCommandRunnability
 import org.intellij.plugins.markdown.extensions.jcef.commandRunner.getMarkdownCommandWorkingDirectoryPaths
+import org.intellij.plugins.markdown.injection.aliases.CodeFenceLanguageGuesser
 import org.intellij.plugins.markdown.settings.MarkdownSettings
 import org.intellij.plugins.markdown.ui.preview.BrowserPipe
 import org.intellij.plugins.markdown.ui.preview.MarkdownHtmlPanel
@@ -71,7 +89,9 @@ import org.junit.jupiter.params.provider.ValueSource
 import java.awt.Point
 import java.awt.event.KeyEvent
 import java.awt.event.MouseEvent
+import java.util.concurrent.atomic.AtomicInteger
 import javax.swing.JComponent
+import javax.swing.JPanel
 import javax.swing.SwingUtilities
 
 @TestApplication
@@ -172,12 +192,179 @@ class MarkdownCommandRunnerLineMarkersTest {
     }
   }
 
+  /**
+   * The trust check runs in a coroutine, so the runner returns before the dialog. The test waits for the dialog.
+   * A run after the refusal would fail the test, because the test project has no Terminal tool window.
+   */
+  @Test
+  fun `a shell block in an untrusted project asks for trust before the run, and a refusal keeps the project untrusted`(): Unit = timeoutRunBlocking(timeout = 30.seconds) {
+    val shellLanguage = CodeFenceLanguageGuesser.guessLanguageForExecution("bash")
+    val shellRunner = registeredRunners.first { it.isApplicable(shellLanguage) }
+    val project = myFixture.project
+    val file = myFixture.file.virtualFile
+    val directory = file.parent.path
+    val context = MarkdownRunnerContext(
+      sourceFileUrl = file.url,
+      showTargetChooser = false,
+      component = JPanel(),
+      x = 0,
+      y = 0,
+      workingDirectoryPaths = MarkdownCommandWorkingDirectoryPaths(directory, directory, "/foo"),
+      fenceLanguage = "bash",
+    )
+    val dialogMessage = CompletableDeferred<String>()
+    val trustCheck = Disposer.newDisposable(disposable, "trust check")
+    TrustedProjectsTestUtil.enableTrustedProjectsCheck(trustCheck)
+    val previousDialog = TestDialogManager.setTestDialog(TestDialog { message ->
+      dialogMessage.complete(message)
+      Messages.NO
+    })
+    TrustedProjects.setProjectTrusted(project, false)
+    try {
+      withContext(Dispatchers.EDT) { shellRunner.run("pwd", project, context) }
+
+      assertEquals(MarkdownBundle.message("markdown.untrusted.project.dialog.text"), dialogMessage.await())
+      withContext(Dispatchers.EDT) {}
+      assertFalse(TrustedProjects.isProjectTrusted(project))
+    }
+    finally {
+      TrustedProjects.setProjectTrusted(project, true)
+      Disposer.dispose(trustCheck)
+      TestDialogManager.setTestDialog(previousDialog)
+    }
+  }
+
+  /**
+   * The test runtime has no backend API of the Shell Script configurations, so each request of the runner ends in a warning.
+   * The runner sends its requests in order. So when the request of the trusted call fails, a request of the refused call would have failed before it.
+   */
+  @Test
+  fun `Modify Run Configuration of a shell block in an untrusted project asks for trust, and a refusal sends no request`(): Unit = timeoutRunBlocking(timeout = 60.seconds) {
+    val shellLanguage = CodeFenceLanguageGuesser.guessLanguageForExecution("bash")
+    val shellRunner = registeredRunners.first { it.isApplicable(shellLanguage) }
+    val project = myFixture.project
+    val file = myFixture.file.virtualFile
+    val directory = file.parent.path
+    val context = MarkdownRunnerContext(
+      sourceFileUrl = file.url,
+      showTargetChooser = false,
+      component = JPanel(),
+      x = 0,
+      y = 0,
+      workingDirectoryPaths = MarkdownCommandWorkingDirectoryPaths(directory, directory, "/foo"),
+      fenceLanguage = "bash",
+    )
+    val failedRequests = AtomicInteger()
+    val trustedRequestFailed = CompletableDeferred<Unit>()
+    val token = LoggedErrorProcessor.executeWith(object : LoggedErrorProcessor() {
+      override fun processWarn(category: String, message: String, t: Throwable?): Boolean {
+        if (message.startsWith("Cannot add or edit the run configuration of a Markdown code block")) {
+          failedRequests.incrementAndGet()
+          trustedRequestFailed.complete(Unit)
+        }
+        return true
+      }
+    })
+    val dialogMessage = CompletableDeferred<String>()
+    val trustCheck = Disposer.newDisposable(disposable, "trust check")
+    TrustedProjectsTestUtil.enableTrustedProjectsCheck(trustCheck)
+    val previousDialog = TestDialogManager.setTestDialog(TestDialog { message ->
+      dialogMessage.complete(message)
+      Messages.NO
+    })
+    TrustedProjects.setProjectTrusted(project, false)
+    try {
+      withContext(Dispatchers.EDT) { shellRunner.modifyRunConfiguration("pwd", project, context) }
+
+      assertEquals(MarkdownBundle.message("markdown.untrusted.project.dialog.text"), dialogMessage.await())
+      withContext(Dispatchers.EDT) {}
+      assertFalse(TrustedProjects.isProjectTrusted(project))
+
+      TrustedProjects.setProjectTrusted(project, true)
+      withContext(Dispatchers.EDT) { shellRunner.modifyRunConfiguration("pwd", project, context) }
+      trustedRequestFailed.await()
+      assertEquals(1, failedRequests.get())
+    }
+    finally {
+      token.finish()
+      TrustedProjects.setProjectTrusted(project, true)
+      Disposer.dispose(trustCheck)
+      TestDialogManager.setTestDialog(previousDialog)
+    }
+  }
+
+  @Test
+  fun `a Markdown configuration name includes the file name and fence language`() =
+    checkConfigurationName("README.md", "bash", "README.md: bash")
+
+  @Test
+  fun `a Markdown configuration name uses the first word of the info string as written`() =
+    checkConfigurationName("README.md", "Bash title=build", "README.md: Bash")
+
+  @Test
+  fun `a Markdown configuration name uses only the file name without a fence language`() =
+    checkConfigurationName("README.md", null, "README.md")
+
+  @Test
+  fun `a Markdown configuration name omits parent directories`() =
+    checkConfigurationName("docs/build/README.md", "bash", "README.md: bash")
+
+  private fun checkConfigurationName(filePath: String, fenceLanguage: String?, expectedName: String): Unit = timeoutRunBlocking {
+    val requestedName = CompletableDeferred<String>()
+    val provider = object : RemoteApiProvider {
+      override suspend fun <T : RemoteApi<Unit>> resolve(descriptor: RemoteApiDescriptor<T>): T = tryResolve(descriptor)
+
+      override fun <T : RemoteApi<Unit>> tryResolve(descriptor: RemoteApiDescriptor<T>): T = descriptor.clientStub { method, arguments ->
+        when (method) {
+          "isProjectTrusted" -> true
+          "editCommand" -> {
+            requestedName.complete(arguments[3] as String)
+            Unit
+          }
+          else -> error("Unexpected remote API call: $method")
+        }
+      }
+    }
+    ExtensionTestUtil.maskExtensions(RemoteApiProvider.EP_NAME, listOf(provider), disposable, fireEvents = false)
+    ApplicationManager.getApplication().replaceService(
+      LiteRemoteApiProviderService::class.java, LiteRemoteApiProviderService(this), disposable,
+    )
+    val shellRunner = registeredRunners.single { it.javaClass.simpleName == "ShMarkdownRunner" }
+    val project = myFixture.project
+    val directory = requireNotNull(project.basePath)
+    withContext(Dispatchers.EDT) {
+      val context = MarkdownRunnerContext(
+        sourceFileUrl = "file:///$filePath",
+        showTargetChooser = false,
+        component = JPanel(),
+        x = 0,
+        y = 0,
+        workingDirectoryPaths = MarkdownCommandWorkingDirectoryPaths(directory, directory, ""),
+        fenceLanguage = fenceLanguage,
+      )
+      shellRunner.modifyRunConfiguration("pwd", project, context)
+    }
+
+    assertEquals(expectedName, requestedName.await())
+  }
+
   @Test
   fun `terminal fence markers use the frontend runner`(): Unit = timeoutRunBlocking(timeout = 30.seconds) {
     Disposer.dispose(runnerDisposable)
     ExtensionTestUtil.maskExtensions(markdownRunnerEp, registeredRunners, disposable)
 
-    for (alias in listOf("shell", "bash", "sh", "zsh", "console", "powershell", "posh", "pwsh", "PowerShell")) {
+    val titles = mapOf(
+      "shell" to "Run Shell Snippet",
+      "bash" to "Run Bash Snippet",
+      "sh" to "Run Sh Snippet",
+      "zsh" to "Run Zsh Snippet",
+      "console" to "Run Console Snippet",
+      "powershell" to "Run PowerShell Snippet",
+      "posh" to "Run PowerShell Snippet",
+      "pwsh" to "Run PowerShell Snippet",
+      "PowerShell" to "Run PowerShell Snippet",
+    )
+    for ((alias, title) in titles) {
       val file = myFixture.addFileToProject("foo/$alias.md", "```$alias\npwd\n```")
       withContext(Dispatchers.EDT) { myFixture.openFileInEditor(file.virtualFile) }
       myFixture.doHighlighting()
@@ -185,8 +372,9 @@ class MarkdownCommandRunnerLineMarkersTest {
         val markers = getDisplayedLineMarkers(myFixture.editor.document, myFixture.project)
         val marker = markers.firstOrNull { it.icon == AllIcons.RunConfigurations.TestState.Run_run }
         assertNotNull(marker, "The $alias fence must have a block marker")
-        val action = (marker!!.createGutterRenderer() as GutterIconRenderer).clickAction!!
-        assertEquals("Run in Terminal", action.templatePresentation.text)
+        val renderer = marker!!.createGutterRenderer() as GutterIconRenderer
+        val action = renderer.popupMenuActions!!.getChildren(null).first()
+        assertEquals(title, action.templatePresentation.text, "The run action of the $alias fence")
       }
     }
   }
@@ -590,23 +778,49 @@ class MarkdownCommandRunnerLineMarkersTest {
   @Test
   fun `gutter popup action tells the user that it opens the terminal chooser`(): Unit = timeoutRunBlocking {
     withContext(Dispatchers.EDT) {
-      withContext(Dispatchers.Default) { myFixture.doHighlighting() }
-      val markers = getDisplayedLineMarkers(myFixture.editor.document, myFixture.project)
-      val blockMarker = markers.first { it.icon == AllIcons.RunConfigurations.TestState.Run_run }
-      val action = (blockMarker.createGutterRenderer() as GutterIconRenderer).clickAction!!
-      val dataContext = SimpleDataContext.builder().add(CommonDataKeys.PROJECT, myFixture.project).build()
-      val inputEvent = MouseEvent(myFixture.editor.component, MouseEvent.MOUSE_CLICKED, 0, 0, 0, 0, 1, false)
-      val event = AnActionEvent.createEvent(
-        dataContext,
-        action.templatePresentation.clone(),
-        ActionPlaces.EDITOR_GUTTER_POPUP,
-        ActionUiKind.NONE,
-        inputEvent,
-      )
+      val action = getBlockGutterRenderer().clickAction!!
+      val event = createGutterEvent(action, ActionPlaces.EDITOR_GUTTER_POPUP)
 
       action.update(event)
 
       assertEquals("Choose Terminal...", event.presentation.text)
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = [ActionPlaces.EDITOR_GUTTER, ActionPlaces.EDITOR_GUTTER_POPUP])
+  fun `both gutter menus let the user modify the run configuration`(place: String): Unit = timeoutRunBlocking {
+    MarkdownSettings.getInstance().useFileDirectoryForCommands = true
+    capturingRunner.runConfiguration = true
+    withContext(Dispatchers.EDT) {
+      val renderer = getBlockGutterRenderer()
+      val group = renderer.clickAction as ActionGroup
+      assertTrue(group.templatePresentation.isPerformGroup)
+      assertFalse(group.templatePresentation.isPopupGroup)
+      assertSame(group, renderer.popupMenuActions!!.getChildren(null).single())
+      val popupActions = group.getChildren(null)
+      val texts = popupActions.map { action ->
+        val event = createGutterEvent(action, place, ActionUiKind.POPUP)
+        action.update(event)
+        event.presentation.text
+      }
+      val chooseTerminal = place == ActionPlaces.EDITOR_GUTTER_POPUP
+      val runText = if (chooseTerminal) "Choose Terminal..." else "Test Runner"
+      assertEquals(listOf(runText, "Modify Run Configuration\u2026"), texts)
+
+      val modifyAction = popupActions[1]
+      val modifyEvent = createGutterEvent(modifyAction, place, ActionUiKind.POPUP)
+      ActionUtil.performAction(modifyAction, modifyEvent)
+      PlatformTestUtil.waitWithEventsDispatching("The runner did not open the run configuration", { capturingRunner.modifiedCommand != null }, 10)
+      assertEquals("pwd", capturingRunner.modifiedCommand?.trim())
+      assertEquals(myFixture.file.virtualFile.url, capturingRunner.modifiedContext?.sourceFileUrl)
+      assertNull(capturingRunner.capturedCommand)
+
+      val runAction = popupActions[0]
+      val runEvent = createGutterEvent(runAction, place, ActionUiKind.POPUP)
+      ActionUtil.performAction(runAction, runEvent)
+      awaitRunner()
+      assertEquals(chooseTerminal, capturingRunner.capturedContext!!.showTargetChooser)
     }
   }
 
@@ -701,17 +915,33 @@ class MarkdownCommandRunnerLineMarkersTest {
     editor: Editor = myFixture.editor,
     inputEvent: MouseEvent? = MouseEvent(editor.component, MouseEvent.MOUSE_CLICKED, 0, 0, 0, 0, 1, false),
   ) {
+    val action = getBlockGutterRenderer().clickAction!!
+    val event = createGutterEvent(action, place, editor = editor, inputEvent = inputEvent)
+    ActionUtil.performAction(action, event)
+    awaitRunner()
+  }
+
+  @RequiresEdt
+  private suspend fun getBlockGutterRenderer(): GutterIconRenderer {
     withContext(Dispatchers.Default) { myFixture.doHighlighting() }
     val markers = getDisplayedLineMarkers(myFixture.editor.document, myFixture.project)
     val blockMarker = markers.first { it.icon == AllIcons.RunConfigurations.TestState.Run_run }
-    val action = (blockMarker.createGutterRenderer() as GutterIconRenderer).clickAction!!
+    return blockMarker.createGutterRenderer() as GutterIconRenderer
+  }
+
+  @RequiresEdt
+  private fun createGutterEvent(
+    action: AnAction,
+    place: String,
+    uiKind: ActionUiKind = ActionUiKind.NONE,
+    editor: Editor = myFixture.editor,
+    inputEvent: MouseEvent? = MouseEvent(editor.component, MouseEvent.MOUSE_CLICKED, 0, 0, 0, 0, 1, false),
+  ): AnActionEvent {
     val dataContext = SimpleDataContext.builder()
       .add(CommonDataKeys.PROJECT, myFixture.project)
       .add(CommonDataKeys.EDITOR, editor)
       .build()
-    val event = AnActionEvent.createEvent(dataContext, action.templatePresentation.clone(), place, ActionUiKind.NONE, inputEvent)
-    ActionUtil.performAction(action, event)
-    awaitRunner()
+    return AnActionEvent.createEvent(dataContext, action.templatePresentation.clone(), place, uiKind, inputEvent)
   }
 
   @RequiresEdt
@@ -725,8 +955,18 @@ class MarkdownCommandRunnerLineMarkersTest {
     var capturedContext: MarkdownRunnerContext? = null
     var reuseTarget = false
     var acceptsLanguage: (Language?) -> Boolean = { true }
+    var runConfiguration = false
+    var modifiedCommand: String? = null
+    var modifiedContext: MarkdownRunnerContext? = null
 
     override fun isApplicable(language: Language?): Boolean = acceptsLanguage(language)
+
+    override fun hasRunConfiguration(): Boolean = runConfiguration
+
+    override fun modifyRunConfiguration(command: String, project: Project, context: MarkdownRunnerContext) {
+      modifiedContext = context
+      modifiedCommand = command
+    }
 
     override fun run(command: String, project: Project, context: MarkdownRunnerContext): Boolean {
       capturedContext = context

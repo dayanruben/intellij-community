@@ -14,6 +14,9 @@
 //! native-files (--library=<jar> | --candidates=<zip>) --overlay=<zip>
 //!              --sign-client=<exe> --sign-options=<file> --sign-credentials=<file> --signed-files=<list>
 //! native-files --pool=<manifest> --candidates=<zip> --candidate-index=<file>
+//! native-files --home=<dir> --candidates=<zip> --candidate-index=<file>
+//!              --bin-candidates=<zip> --bin-candidate-index=<file>
+//! native-files --materialize-overlay=<dir> [--candidate-index=<file> --overlay=<zip>]...
 //! native-files --check-signatures=<stamp> --sign-options=<file> (--signed=<tree, tar or zip> --signed-files=<list>)...
 //! ```
 //!
@@ -28,6 +31,7 @@
 //! A run that succeeds writes nothing to stdout or stderr.
 
 mod archive;
+mod home_spec;
 mod skipped;
 mod tree;
 
@@ -43,7 +47,7 @@ use jarpack::nativelib;
 use jarpack::{Entry, Jar, Target};
 use nativesign::PlannedFile;
 use nativesign::signing::{self, Signing};
-use nativesign::{check, overlay, pool};
+use nativesign::{check, home, overlay, pool};
 use platform::Platform;
 
 fn main() -> ExitCode {
@@ -88,12 +92,46 @@ struct PoolRequest {
     index: PathBuf,
 }
 
-/// The four forms of the command line.
+/// Input source for selecting loose signing candidates of an installer home.
+#[derive(Debug)]
+enum HomeSource {
+    Directory(PathBuf),
+    Spec(PathBuf),
+}
+
+impl HomeSource {
+    fn path(&self) -> &std::path::Path {
+        match self {
+            Self::Directory(path) | Self::Spec(path) => path.as_path(),
+        }
+    }
+}
+
+/// The selection of the loose signing candidates of an installer home, split into stable and `bin/`/`MacOS/` buckets.
+#[derive(Debug)]
+struct HomeRequest {
+    source: HomeSource,
+    stable_candidates: PathBuf,
+    stable_index: PathBuf,
+    bin_candidates: PathBuf,
+    bin_index: PathBuf,
+}
+
+/// The materialization of signed home overlays into a replacement tree.
+#[derive(Debug)]
+struct MaterializeOverlayRequest {
+    out_dir: PathBuf,
+    overlays: Vec<(PathBuf, PathBuf)>,
+}
+
+/// The forms of the command line.
 #[derive(Debug)]
 enum Mode {
     Write(Box<Request>),
     Overlay(OverlayRequest),
     Pool(PoolRequest),
+    Home(HomeRequest),
+    MaterializeOverlay(MaterializeOverlayRequest),
     Check(CheckRequest),
 }
 
@@ -103,6 +141,26 @@ fn run(args: impl IntoIterator<Item = OsString>, errors: &mut dyn Write) -> u8 {
         Mode::Write(request) => execute(&request),
         Mode::Overlay(request) => overlay::write(&request.input, &request.overlay, &request.signing),
         Mode::Pool(request) => pool::select(&request.manifest, &request.candidates, &request.index),
+        Mode::Home(request) => match &request.source {
+            HomeSource::Directory(home_dir) => home::select(
+                home_dir,
+                &request.stable_candidates,
+                &request.stable_index,
+                &request.bin_candidates,
+                &request.bin_index,
+            ),
+            HomeSource::Spec(spec_file) => {
+                let files = home_spec::read_files(spec_file)?;
+                home::select_files(
+                    &files,
+                    &request.stable_candidates,
+                    &request.stable_index,
+                    &request.bin_candidates,
+                    &request.bin_index,
+                )
+            }
+        },
+        Mode::MaterializeOverlay(request) => home::materialize_overlay(&request.overlays, &request.out_dir),
         Mode::Check(request) => check::check(&request.options, &request.signed, &request.stamp),
     });
     cli::exit_code(errors, result, 1)
@@ -151,6 +209,62 @@ fn parse_options(args: impl IntoIterator<Item = OsString>) -> anyhow::Result<Mod
             }
         }
         return Ok(Mode::Pool(request));
+    }
+    let home_dir = options.take("--home")?;
+    let home_spec_file = options.take("--home-spec")?;
+    if home_dir.is_some() || home_spec_file.is_some() {
+        let source = match (home_dir, home_spec_file) {
+            (Some(dir), None) => HomeSource::Directory(PathBuf::from(dir)),
+            (None, Some(spec)) => HomeSource::Spec(PathBuf::from(spec)),
+            _ => bail!("--home and --home-spec are mutually exclusive"),
+        };
+        let request = HomeRequest {
+            source,
+            stable_candidates: PathBuf::from(options.require("--candidates")?),
+            stable_index: PathBuf::from(options.require("--candidate-index")?),
+            bin_candidates: PathBuf::from(options.require("--bin-candidates")?),
+            bin_index: PathBuf::from(options.require("--bin-candidate-index")?),
+        };
+        options.finish()?;
+        let outputs = [
+            request.stable_candidates.as_path(),
+            request.stable_index.as_path(),
+            request.bin_candidates.as_path(),
+            request.bin_index.as_path(),
+        ];
+        for (index, output) in outputs.iter().enumerate() {
+            if *output == request.source.path() {
+                bail!("the output {} is an input", output.display());
+            }
+            if outputs[..index].contains(output) {
+                bail!("the output {} is named twice", output.display());
+            }
+        }
+        return Ok(Mode::Home(request));
+    }
+    if let Some(out_dir) = options.take("--materialize-overlay")? {
+        let out_dir = PathBuf::from(out_dir);
+        let indexes = options.take_all("--candidate-index")?;
+        let overlays = options.take_all("--overlay")?;
+        options.finish()?;
+        if indexes.len() != overlays.len() {
+            bail!(
+                "--materialize-overlay needs one --overlay for each --candidate-index, in the same order, and got {} indexes and {} overlays",
+                indexes.len(),
+                overlays.len()
+            );
+        }
+        let pairs: Vec<(PathBuf, PathBuf)> = indexes
+            .into_iter()
+            .map(PathBuf::from)
+            .zip(overlays.into_iter().map(PathBuf::from))
+            .collect();
+        for (index, overlay) in &pairs {
+            if *index == out_dir || *overlay == out_dir {
+                bail!("the output {} is an input", out_dir.display());
+            }
+        }
+        return Ok(Mode::MaterializeOverlay(MaterializeOverlayRequest { out_dir, overlays: pairs }));
     }
     if let Some(overlay) = options.take("--overlay")? {
         let overlay = PathBuf::from(overlay);

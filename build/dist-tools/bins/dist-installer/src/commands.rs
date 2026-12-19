@@ -13,7 +13,7 @@ use nativesign::signing::KindFilter;
 use serde::Serialize;
 
 use crate::primitives::{BuildNumberSource, HelpPluginRequest, ProductSource, SignNativeJarRequest, SignNativeJarTarget};
-use crate::{class_files, junk_files, native_signatures, primitives};
+use crate::{class_files, junk_files, native_signatures, primitives, searchable_options};
 
 const USAGE: &str = "usage: dist-installer <command> [options]
 
@@ -33,10 +33,15 @@ const USAGE: &str = "usage: dist-installer <command> [options]
               [--zh-cn-topics=<dir> --zh-cn-search=<dir>] [--expected-directory=<name>] --out=<file>
               [--format=text|json]
                                                   write an offline help plugin zip
+  keymap-plugins --keymaps=<dir> --build-number=<value> --out=<dir> [--format=text|json]
+                                                  write the six keymap plugin zips into --out
   sign-native-jar (--library=<jar> | --candidates=<zip>) (--overlay=<zip> | --out=<jar>)
                   --sign-client=<exe> --sign-options=<file> --sign-credentials=<file>
                   [--kinds=all|mac|windows] [--allow-unsigned] [--signed-files=<list>] [--format=text|json]
-                                                  sign unsigned native entries of a jar into an overlay or signed jar";
+                                                  sign unsigned native entries of a jar into an overlay or signed jar
+  searchable-options --options=<dir> --layout=<file> --application-info-module=<module>
+                     (--home=<dir> | --home-spec=<file>) [--base=<dir>]... --out=<dir> [--format=text|json]
+                                                  inject searchable options into distribution jars";
 
 const JUNK_FILES_USAGE: &str = "usage: dist-installer junk-files --dir=<dir> [--out=<file>] [--format=text|json]
 
@@ -106,6 +111,16 @@ Writes the offline help plugin zip <ProductWithoutSpaces>Help.zip.
   --out=<file>                output zip path
   --format=text|json          optional: output format, default text";
 
+const KEYMAP_PLUGINS_USAGE: &str =
+    "usage: dist-installer keymap-plugins --keymaps=<dir> --build-number=<value> --out=<dir> [--format=text|json]
+
+Writes the six keymap plugin zips into --out from the <keymap>.xml files in --keymaps.
+
+  --keymaps=<dir>        directory containing <keymap>.xml files
+  --build-number=<value> product build number (part before the last dot becomes since-build)
+  --out=<dir>            target directory where keymap plugin zips are written
+  --format=text|json     optional: output format, default text";
+
 const SIGN_NATIVE_JAR_USAGE: &str =
     "usage: dist-installer sign-native-jar (--library=<jar> | --candidates=<zip>) (--overlay=<zip> | --out=<jar>)
     --sign-client=<exe> --sign-options=<file> --sign-credentials=<file>
@@ -124,6 +139,21 @@ Signs unsigned native entries of a jar or candidate zip and writes an overlay zi
   --allow-unsigned            optional: skip signature verification of signed outputs (development mode only)
   --signed-files=<list>       optional: output text file listing signed entry names
   --format=text|json          optional: output format, default text";
+
+const SEARCHABLE_OPTIONS_USAGE: &str = "usage: dist-installer searchable-options --options=<dir> --layout=<file>
+    --application-info-module=<module> (--home=<dir> | --home-spec=<file>) [--base=<dir>]... --out=<dir>
+    [--format=text|json]
+
+Writes the jars of an IDE distribution that receive searchable options into --out, preserving any --base trees.
+
+  --options=<dir>                     output directory of traverseUI containing content.json
+  --layout=<file>                     runtime module repository layout JSON
+  --application-info-module=<module>  core plugin module whose jar receives com.intellij options
+  --home=<dir>                        composed IDE home directory (mutually exclusive with --home-spec)
+  --home-spec=<file>                  JSON spec referencing local-layout.json and runfiles (mutually exclusive with --home)
+  --base=<dir>                        optional repeatable replacement tree copied into --out before injection
+  --out=<dir>                         output replacement tree directory
+  --format=text|json                  optional: output format, default text";
 
 /// The exit outcome of one command run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -230,8 +260,7 @@ fn dispatch_command(command: &str, arguments: Vec<OsString>, output: &mut dyn Wr
                 |error| {
                     error
                         .downcast_ref::<junk_files::Problems>()
-                        .map(|problems| problems.paths().to_vec())
-                        .unwrap_or_default()
+                        .map_or_default(|problems| problems.paths().to_vec())
                 },
                 output,
             )
@@ -254,8 +283,7 @@ fn dispatch_command(command: &str, arguments: Vec<OsString>, output: &mut dyn Wr
                 |error| {
                     error
                         .downcast_ref::<native_signatures::Problems>()
-                        .map(|problems| problems.entries().to_vec())
-                        .unwrap_or_default()
+                        .map_or_default(|problems| problems.entries().to_vec())
                 },
                 output,
             )
@@ -283,8 +311,7 @@ fn dispatch_command(command: &str, arguments: Vec<OsString>, output: &mut dyn Wr
                 |error| {
                     error
                         .downcast_ref::<class_files::Problems>()
-                        .map(|problems| problems.lines().to_vec())
-                        .unwrap_or_default()
+                        .map_or_default(|problems| problems.lines().to_vec())
                 },
                 output,
             )
@@ -374,6 +401,24 @@ fn dispatch_command(command: &str, arguments: Vec<OsString>, output: &mut dyn Wr
             };
             finish_primitive("help-plugin", format, primitives::help_plugin(&request), output)
         }
+        "keymap-plugins" => {
+            let mut options = cli::parse(arguments)?;
+            if options.flag("--help")? {
+                writeln!(output, "{KEYMAP_PLUGINS_USAGE}")?;
+                return Ok(Outcome::Passed);
+            }
+            let keymaps = required(&mut options, "--keymaps", KEYMAP_PLUGINS_USAGE)?;
+            let build_number = required_string(&mut options, "--build-number", KEYMAP_PLUGINS_USAGE)?;
+            let out = required(&mut options, "--out", KEYMAP_PLUGINS_USAGE)?;
+            let format = output_format(&mut options, KEYMAP_PLUGINS_USAGE)?;
+            finish(options, KEYMAP_PLUGINS_USAGE)?;
+            finish_primitive(
+                "keymap-plugins",
+                format,
+                primitives::write_keymap_plugins(&keymaps, &build_number, &out),
+                output,
+            )
+        }
         "sign-native-jar" => {
             let mut options = cli::parse(arguments)?;
             if options.flag("--help")? {
@@ -423,6 +468,43 @@ fn dispatch_command(command: &str, arguments: Vec<OsString>, output: &mut dyn Wr
                 verify_signed: !allow_unsigned,
             };
             finish_primitive("sign-native-jar", format, primitives::sign_native_jar(&request), output)
+        }
+        "searchable-options" => {
+            let mut options = cli::parse(arguments)?;
+            if options.flag("--help")? {
+                writeln!(output, "{SEARCHABLE_OPTIONS_USAGE}")?;
+                return Ok(Outcome::Passed);
+            }
+            let options_dir = required(&mut options, "--options", SEARCHABLE_OPTIONS_USAGE)?;
+            let layout = required(&mut options, "--layout", SEARCHABLE_OPTIONS_USAGE)?;
+            let application_info_module = required_string(&mut options, "--application-info-module", SEARCHABLE_OPTIONS_USAGE)?;
+            let home_dir = optional_path(&mut options, "--home", SEARCHABLE_OPTIONS_USAGE)?;
+            let home_spec = optional_path(&mut options, "--home-spec", SEARCHABLE_OPTIONS_USAGE)?;
+            let bases: Vec<PathBuf> = options
+                .take_all("--base")
+                .map_err(|error| anyhow!("{error:#}\n{SEARCHABLE_OPTIONS_USAGE}"))?
+                .into_iter()
+                .map(PathBuf::from)
+                .collect();
+            let out = required(&mut options, "--out", SEARCHABLE_OPTIONS_USAGE)?;
+            let format = output_format(&mut options, SEARCHABLE_OPTIONS_USAGE)?;
+            finish(options, SEARCHABLE_OPTIONS_USAGE)?;
+
+            let home = match (home_dir, home_spec) {
+                (Some(dir), None) => searchable_options::HomeInput::Directory(dir),
+                (None, Some(spec)) => searchable_options::HomeInput::Spec(spec),
+                (Some(_), Some(_)) => bail!("--home and --home-spec are mutually exclusive\n{SEARCHABLE_OPTIONS_USAGE}"),
+                (None, None) => bail!("--home or --home-spec is required\n{SEARCHABLE_OPTIONS_USAGE}"),
+            };
+            let request = searchable_options::Request {
+                options: options_dir,
+                layout,
+                application_info_module,
+                home,
+                bases,
+                out,
+            };
+            finish_primitive("searchable-options", format, searchable_options::run(&request), output)
         }
         _ => bail!("unknown command '{command}'\n{USAGE}"),
     }
@@ -520,11 +602,15 @@ fn finish_primitive<T: Serialize>(command: &str, format: OutputFormat, result: R
 }
 
 fn required(options: &mut cli::Options, name: &str, usage: &str) -> Result<PathBuf> {
+    Ok(PathBuf::from(required_string(options, name, usage)?))
+}
+
+fn required_string(options: &mut cli::Options, name: &str, usage: &str) -> Result<String> {
     let value = options.require(name).map_err(|error| anyhow!("{error:#}\n{usage}"))?;
     if value.is_empty() {
         bail!("{name} must not be empty\n{usage}");
     }
-    Ok(PathBuf::from(value))
+    Ok(value)
 }
 
 fn optional_string(options: &mut cli::Options, name: &str, usage: &str) -> Result<Option<String>> {

@@ -9,9 +9,9 @@ import org.jetbrains.intellij.build.ModuleOutputProvider
 import org.jetbrains.intellij.build.ProductProperties
 import org.jetbrains.intellij.build.dev.LayoutAssetSource
 import org.jetbrains.intellij.build.dev.devBuildPathIdentity
+import org.jetbrains.intellij.build.impl.BundledPluginModulesResolver
 import org.jetbrains.intellij.build.impl.DevPlatformEntryPatch
 import org.jetbrains.intellij.build.impl.PluginLayout
-import org.jetbrains.intellij.build.impl.getBundledPluginModules
 import org.jetbrains.intellij.build.productLayout.discovery.DiscoveredProduct
 import java.nio.file.Path
 
@@ -187,18 +187,33 @@ data class SplitDistribution(
    */
   @JvmField val updatePluginsRow: String = "",
   /**
+   * The prefix of the installer targets of the product in `//build`, such as `light` for `light_installer_inputs`, or
+   * an empty value for a product without Bazel installers. A non-empty value enables [installer], and the plan states
+   * it as `target_prefix` of `installer_artifacts`.
+   */
+  @JvmField val installerTargetPrefix: String = "",
+) {
+  /**
    * Whether the installer of the product takes its content from the distribution. The plan then has the runtime module
    * repository component without a row that asks for it, as `BuildContext.generateRuntimeModuleRepository` gives one to
    * every installer, and the platform set of each installer platform asks for the component. The plan also has the table
    * of the third-party libraries, as `createBuildThirdPartyLibraryListJob` writes it for every installer.
    */
-  @JvmField val installer: Boolean = false,
-  /**
-   * The prefix of the installer targets of the product in `//build`, such as `light` for `light_installer_inputs`. A
-   * product with [installer] needs one, and the plan states it as `target_prefix` of `installer_artifacts`.
-   */
-  @JvmField val installerTargetPrefix: String = "",
-)
+  val installer: Boolean
+    get() = installerTargetPrefix.isNotEmpty()
+
+  init {
+    require(!installer || updatePlugins != DistUpdatePlugins.NONE) {
+      "An installer product ('$installerTargetPrefix') must declare updatePlugins"
+    }
+    require(updatePluginsRow.isEmpty() || updatePlugins != DistUpdatePlugins.NONE) {
+      "A product with updatePluginsRow ('$updatePluginsRow') must declare updatePlugins"
+    }
+    require(updatePluginHoldOuts.isEmpty() || updatePlugins != DistUpdatePlugins.NONE) {
+      "A product with updatePluginHoldOuts must declare updatePlugins"
+    }
+  }
+}
 
 /**
  * The update mode of a split product: which published rows of the product become update plugins. The published rows
@@ -229,7 +244,7 @@ enum class DistUpdatePlugins {
 fun DistHalf.updatePluginModules(
   products: List<DiscoveredProduct>,
   platformJars: DistPlatformJars,
-  outputProvider: ModuleOutputProvider,
+  bundledPluginModulesResolver: BundledPluginModulesResolver,
 ): Map<String, List<String>> {
   val properties = LinkedHashMap<String, ProductProperties>()
   for (product in products) {
@@ -238,7 +253,7 @@ fun DistHalf.updatePluginModules(
   return updatePluginModules(
     properties = properties,
     publishedRows = publishedRowsByProduct(platformJars),
-    bundledPluginModules = { getBundledPluginModules(it, outputProvider) },
+    bundledPluginModules = bundledPluginModulesResolver::getBundledPluginModules,
   )
 }
 

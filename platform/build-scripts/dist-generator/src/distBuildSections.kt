@@ -20,6 +20,7 @@ import org.jetbrains.intellij.build.buildSpan
 import org.jetbrains.intellij.build.dev.DevPluginPreparationRecipe
 import org.jetbrains.intellij.build.dev.DevPluginResourceExclusions
 import org.jetbrains.intellij.build.dist.ReusableJarArtifact
+import org.jetbrains.intellij.build.impl.BundledPluginModulesResolver
 import org.jetbrains.intellij.build.impl.PluginLayout
 import org.jetbrains.intellij.build.impl.getPluginLayoutsByJpsModuleNames
 import org.jetbrains.intellij.build.mapConcurrent
@@ -238,6 +239,9 @@ internal class DistBuildSections private constructor(
   val pluginPlanRecords: Map<DistPluginPlanKey, DistPluginPlanRecord>
     get() = Collections.unmodifiableMap(LinkedHashMap(completedPluginPlans))
 
+  /** The registered record of [key], or `null`. Unlike [pluginPlanRecords], it copies no map. */
+  fun pluginPlanRecord(key: DistPluginPlanKey): DistPluginPlanRecord? = completedPluginPlans.get(key)
+
   /** The folded plans, one entry per product and plugin. Bound once, after every plan is registered. */
   val pluginPlanEntries: List<DistPluginPlanEntry>
     get() = checkNotNull(boundPluginPlanEntries) { "The plugin plan entries are not bound yet" }
@@ -291,8 +295,10 @@ internal class DistBuildSections private constructor(
     val classified = ordered.map { entry ->
       val draft = pendingSections.get(entry.mainModule)
       // A plugin without a neutral descriptor entry has no residue classes. Treat every product as baseline so the
-      // first pass still decides packaging; non-neutral plans stay on the plan file.
-      val baseline = residueClasses.get(entry.mainModule)?.isBaseline(entry.product) ?: true
+      // first pass still decides packaging; non-neutral plans stay on the plan file. When some products plan a neutral
+      // variant and others plan only per-platform variants, only products that plan the neutral variant can be baseline.
+      val neutralClasses = residueClasses.get(entry.mainModule)
+      val baseline = neutralClasses == null || (neutralClasses.plans(entry.product) && neutralClasses.isBaseline(entry.product))
       val decidesSection = baseline && decidedPlugins.add(entry.mainModule)
       val packaging = classifySimplePluginPackaging(
         entry = entry,
@@ -858,6 +864,33 @@ internal class DistBuildSections private constructor(
         result
       }
     }
+
+    internal fun create(
+      pendingSections: Map<String, PendingDevSection>,
+      verdicts: DistToolVerdicts,
+      descriptorPlans: List<PluginDescriptorPlan>,
+      residueClasses: Map<String, DescriptorResidueClasses>,
+      crossHalfDescriptorPackages: CrossHalfDescriptorPackages,
+      index: DistBazelIndex,
+      half: DistHalf,
+    ): DistBuildSections {
+      return DistBuildSections(
+        contentModuleJarCalls = emptyMap(),
+        pendingSections = pendingSections,
+        sectionLoadStatements = TreeMap(),
+        verdicts = verdicts,
+        descriptorPlans = descriptorPlans,
+        residueClasses = residueClasses,
+        crossHalfDescriptorPackages = crossHalfDescriptorPackages,
+        platformJars = DistPlatformJars(emptyList(), emptyList(), emptyList(), emptyList(), emptyList()),
+        pluginRequests = emptyList(),
+        index = index,
+        half = half,
+        halfStatements = DistHalfSectionStatements(),
+        frontendRootDescriptorJars = emptyList(),
+        verifyPlanUnits = false,
+      )
+    }
   }
 }
 
@@ -930,6 +963,7 @@ internal class DistSectionInputs private constructor(
      */
     fun compute(
       outputProvider: ModuleOutputProvider,
+      bundledPluginModulesResolver: BundledPluginModulesResolver,
       products: List<DiscoveredProduct>,
       walk: DescriptorWalk,
       derivation: PluginPackingDerivation,
@@ -955,6 +989,7 @@ internal class DistSectionInputs private constructor(
           return enumerateGeneratedDistPluginRequests(
             products = products,
             outputProvider = outputProvider,
+            bundledPluginModulesResolver = bundledPluginModulesResolver,
             additionalModulesByProduct = additionalModulesByProduct,
             half = half,
             testPlugins = testPlugins,

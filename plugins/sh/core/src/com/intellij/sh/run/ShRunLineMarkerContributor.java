@@ -16,13 +16,15 @@ import com.intellij.sh.ShBundle;
 import com.intellij.sh.psi.ShFile;
 import com.intellij.util.containers.ContainerUtil;
 import kotlin.jvm.functions.Function1;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import javax.swing.Icon;
 import java.util.List;
 
-final class ShRunLineMarkerContributor implements RunLineMarkerContributorBase, DumbAware {
+@ApiStatus.Internal
+public final class ShRunLineMarkerContributor implements RunLineMarkerContributorBase, DumbAware {
   @Override
   public @Nullable InfoBase getInfo(@NotNull PsiElement element) {
     if (element instanceof OuterLanguageElementImpl || !(element instanceof LeafElement leaf) || element.getTextRange().getStartOffset() != 0)
@@ -36,8 +38,13 @@ final class ShRunLineMarkerContributor implements RunLineMarkerContributorBase, 
     PsiFile psiFile = element.getContainingFile();
     if (!(psiFile instanceof ShFile) && !StringUtil.startsWith(leaf.getChars(), "#!")) return null;
 
-    AnAction action = ActionManager.getInstance().getAction(ShRunFileAction.ID);
+    ActionManager actionManager = ActionManager.getInstance();
+    AnAction action = actionManager.getAction(ShRunFileAction.ID);
     if (action == null) return null;
+    AnAction modifyAction = actionManager.getAction(ShModifyRunConfigurationAction.ID);
+    List<AnAction> actions = modifyAction != null && element.getProject().getService(ShRunConfigurationStarter.class) != null
+                             ? List.of(action, modifyAction)
+                             : List.of(action);
     return new InfoBase() {
       @Override
       public @NotNull Icon getIcon() {
@@ -46,7 +53,7 @@ final class ShRunLineMarkerContributor implements RunLineMarkerContributorBase, 
 
       @Override
       public @NotNull List<@NotNull AnAction> getActions() {
-        return List.of(action);
+        return actions;
       }
 
       @Override

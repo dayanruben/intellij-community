@@ -33,8 +33,12 @@ import com.intellij.psi.impl.FreeThreadedFileViewProvider;
 import com.intellij.psi.impl.PsiDocumentManagerEx;
 import com.intellij.psi.impl.PsiManagerEx;
 import com.intellij.psi.impl.source.PsiFileImpl;
+import com.intellij.psi.impl.source.tree.mvcc.InternalPsiVersioning;
+import com.intellij.psi.impl.source.tree.mvcc.PsiVersionCleanable;
+import com.intellij.psi.impl.source.tree.mvcc.PsiVersionedField;
 import com.intellij.psi.stubs.LanguageStubDescriptor;
 import com.intellij.psi.util.PsiTreeUtil;
+import com.intellij.util.containers.VarHandleWrapper;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -45,10 +49,21 @@ import java.lang.ref.SoftReference;
 import java.lang.ref.WeakReference;
 
 @ApiStatus.Internal
-public class SmartPsiElementPointerImpl<E extends PsiElement> implements SmartPointerEx<E> {
+public class SmartPsiElementPointerImpl<E extends PsiElement> implements SmartPointerEx<E>, PsiVersionCleanable {
   private static final Logger LOG = Logger.getInstance(SmartPsiElementPointerImpl.class);
+  private static final VarHandleWrapper ELEMENT =
+    VarHandleWrapper.getFactory().create(SmartPsiElementPointerImpl.class, "myElement", Object.class);
 
-  private Reference<E> myElement;
+  /**
+   * @see com.intellij.psi.impl.source.tree.TreeElement#creationVersion
+   */
+  private final long myCreationVersion = InternalPsiVersioning.getCurrentPsiVersion();
+
+  /**
+   * The cached element, as {@link PsiVersionedField} content of {@link SoftReference} and {@link WeakReference} values.
+   */
+  @SuppressWarnings("unused") // accessed through ELEMENT
+  private volatile Object myElement;
   private final SmartPointerElementInfo myElementInfo;
   protected final SmartPointerManagerEx myManager;
   private byte myReferenceCount = 1;
@@ -98,6 +113,10 @@ public class SmartPsiElementPointerImpl<E extends PsiElement> implements SmartPo
   }
 
   private boolean isPossiblyChanged() {
+    if (myElementInfo instanceof ContextAwareInfo && InternalPsiVersioning.isInsideVersioningButNotLocks() &&
+        !myElementInfo.getVirtualFile().isValid()) {
+      return true;
+    }
     SmartPointerTracker.PointerReference reference = pointerReference;
     if (reference == null) return false;
     return reference.isPossiblyInvalidated(myManager);
@@ -115,14 +134,52 @@ public class SmartPsiElementPointerImpl<E extends PsiElement> implements SmartPo
 
   @VisibleForTesting
   public void cacheElement(@Nullable E element) {
-    myElement = element == null ? null :
-                PsiManagerEx.getInstanceEx(getProject()).isBatchFilesProcessingMode() ? new WeakReference<>(element) :
-                new SoftReference<>(element);
+    Reference<E> current = getCachedReference();
+    if (element == null) {
+      if (com.intellij.reference.SoftReference.dereference(current) != null) {
+        storeCachedReference(null);
+      }
+      return;
+    }
+    boolean weak = PsiManagerEx.getInstanceEx(getProject()).isBatchFilesProcessingMode();
+    if (current != null && current.get() == element && (current instanceof WeakReference) == weak) {
+      // The cache already holds this element. A new entry in the versioned field is expensive.
+      return;
+    }
+    storeCachedReference(weak ? new WeakReference<>(element) : new SoftReference<>(element));
+  }
+
+  private @Nullable Reference<E> getCachedReference() {
+    return PsiVersionedField.get(myElement, myCreationVersion);
+  }
+
+  private void storeCachedReference(@Nullable Reference<E> reference) {
+    long version = InternalPsiVersioning.getCurrentPsiVersion();
+    while (true) {
+      Object stored = myElement;
+      Object updated = PsiVersionedField.craftNewValue(stored, myCreationVersion, version, reference);
+      if (updated == stored) return;
+      if (ELEMENT.compareAndSet(this, stored, updated)) {
+        if (PsiVersionedField.needsCleanup(updated)) {
+          InternalPsiVersioning.recordVersionedChange(this);
+        }
+        return;
+      }
+    }
+  }
+
+  @Override
+  public void liveVersionChanged(long minVersion) {
+    Object stored = myElement;
+    Object cleaned = PsiVersionedField.craftCleanedUp(stored, myCreationVersion, minVersion);
+    if (cleaned != stored) {
+      ELEMENT.compareAndSet(this, stored, cleaned);
+    }
   }
 
   @Override
   public E getCachedElement() {
-    return com.intellij.reference.SoftReference.dereference(myElement);
+    return com.intellij.reference.SoftReference.dereference(getCachedReference());
   }
 
   @Override

@@ -1,6 +1,8 @@
 // Copyright 2000-2020 JetBrains s.r.o. Use of this source code is governed by the Apache 2.0 license that can be found in the LICENSE file.
 package org.jetbrains.plugins.terminal
 
+// @spec community/plugins/terminal/openspec/specs/startup/spec.md
+
 import com.intellij.ide.util.RunOnceUtil
 import com.intellij.idea.AppMode
 import com.intellij.openapi.Disposable
@@ -72,6 +74,9 @@ class TerminalOptionsProvider(internal val coroutineScope: CoroutineScope) : Per
 
     @ApiStatus.Internal
     var moveCursorOnClick: Boolean = true
+
+    @ApiStatus.Internal
+    var openNewTabInCurrentDirectory: Boolean = true
 
     var myTabName: @Nls String = defaultTabName()
     var myCloseSessionOnLogout: Boolean = true
@@ -200,6 +205,21 @@ class TerminalOptionsProvider(internal val coroutineScope: CoroutineScope) : Per
     set(value) {
       if (state.moveCursorOnClick != value) {
         state.moveCursorOnClick = value
+        fireSettingsChanged()
+      }
+    }
+
+  /**
+   * Whether a new tab of the tool window starts in the current directory of the selected tab. The Classic engine ignores it.
+   * See decision 2026-12-15-ijpl-264142-a-new-tab-starts-in-the-current-directory, D2 and D3.
+   */
+  @get:ApiStatus.Experimental
+  @set:ApiStatus.Experimental
+  var openNewTabInCurrentDirectory: Boolean
+    get() = state.openNewTabInCurrentDirectory
+    set(value) {
+      if (state.openNewTabInCurrentDirectory != value) {
+        state.openNewTabInCurrentDirectory = value
         fireSettingsChanged()
       }
     }

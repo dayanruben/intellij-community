@@ -30,6 +30,7 @@ import org.intellij.plugins.intelliLang.inject.config.BaseInjection
 import org.jetbrains.annotations.ApiStatus
 import org.jetbrains.annotations.NonNls
 import org.jetbrains.kotlin.idea.KotlinFileType
+import org.jetbrains.kotlin.idea.caches.KotlinAnnotatedCallableNames
 import org.jetbrains.kotlin.idea.references.mainReference
 import org.jetbrains.kotlin.idea.util.application.executeWriteCommand
 import org.jetbrains.kotlin.lexer.KtTokens
@@ -57,6 +58,16 @@ internal val KOTLIN_SUPPORT_ID = "kotlin"
 @ApiStatus.Internal
 abstract class KotlinLanguageInjectionSupportBase : AbstractLanguageInjectionSupport() {
     override fun getId(): String = KOTLIN_SUPPORT_ID
+
+    override fun collectTargetMethodNamesAndMetaAnnotations(
+        project: Project,
+        annotationFqn: String,
+        scope: GlobalSearchScope,
+        methodNames: MutableSet<String>,
+        annotationNames: MutableSet<String>
+    ) {
+        KotlinAnnotatedCallableNames.collect(project, annotationFqn, scope, methodNames, annotationNames)
+    }
 
     override fun createAddActions(project: Project?, consumer: Consumer<in BaseInjection>?): Array<AnAction> {
         return super.createAddActions(project, consumer).apply {
@@ -154,17 +165,18 @@ abstract class KotlinLanguageInjectionSupportBase : AbstractLanguageInjectionSup
         val project = ktHost.project
 
         // Find the place where injection can be stated with annotation or comment
-        val modifierListOwner = findElementToInjectWithAnnotation(ktHost)
+        val annotationTarget = findAnnotationTarget(ktHost)
 
-        if (modifierListOwner != null && modifierListOwner.isWritable && canInjectWithAnnotation(ktHost)) {
+        if (annotationTarget != null && annotationTarget.isWritable && canInjectWithAnnotation(annotationTarget)) {
             project.executeWriteCommand(KotlinBaseInjectionBundle.message("command.action.add.injection.annotation")) {
-                modifierListOwner.addAnnotation(FqName(AnnotationUtil.LANGUAGE), "\"${language.id}\"")
+                annotationTarget.addAnnotation(FqName(AnnotationUtil.LANGUAGE), "\"${language.id}\"")
             }
 
             return true
         }
 
         // Find the place where injection can be done with one-line comment
+        val modifierListOwner = findElementToInjectWithAnnotation(ktHost)
         val commentBeforeAnchor: PsiElement =
             modifierListOwner?.takeIf(PsiElement::isWritable)?.firstNonCommentChild()
                 ?: findElementToInjectWithComment(ktHost)
@@ -179,6 +191,8 @@ abstract class KotlinLanguageInjectionSupportBase : AbstractLanguageInjectionSup
 
         return true
     }
+
+    protected open fun findAnnotationTarget(host: KtElement): KtModifierListOwner? = findElementToInjectWithAnnotation(host)
 
     abstract fun KtModifierListOwner.findAnnotation(name: FqName): KtAnnotationEntry?
 

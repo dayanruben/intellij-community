@@ -2,54 +2,65 @@
 //! drives the remote container alone.
 
 use avl_base::SCHEMA_VERSION;
+use avl_testkit::tartfake::Answer;
+use avl_wire::image::{REVISION_BUILD_ARG, REVISION_LABEL};
+use avl_wire::remote_container::docker::{DOCKERFILE, ENTRYPOINT};
 use pretty_assertions::assert_eq;
 
 use super::*;
-use crate::worker::docker::{DOCKERFILE, image_tag_for};
-use crate::worker::testing::{Fixture, ctx, docker};
+use crate::worker::testing::{Fixture, assert_built_then_published, ctx, docker};
 
 const WORKER: &str = "air-docker-1";
 const REMOTE: &str = "air-docker-1-remote";
+
+/// What the one `docker exec` of the access prints: the public host key file, then the private key file of the
+/// client.
+const KEY_FILES: &str = "ssh-ed25519 AAAAhost root@air-docker-1-remote\n-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaA==\n-----END \
+                         OPENSSH PRIVATE KEY-----\n";
+
+fn count(fixture: &Fixture, verb: &str) -> usize {
+    fixture.fake.calls().into_iter().filter(|call| call.starts_with(verb)).count()
+}
 
 fn calls_about_the_remote(fixture: &Fixture) -> Vec<String> {
     fixture.fake.calls().into_iter().filter(|call| call.contains(REMOTE)).collect()
 }
 
-/// The remote image has a repository and a digest of its own: the digest covers its Dockerfile and the base pin, and
-/// a change of the worker image leaves it.
+/// The remote image has the repository of the worker image with the suffix, and a digest of its own: a change of the
+/// worker image leaves it.
 #[test]
-fn the_remote_image_tag_is_a_digest_of_its_dockerfile_and_the_base_pin() {
+fn the_remote_image_tag_is_the_shared_tag_for_the_settings_of_the_controller() {
     let fixture = Fixture::docker();
     let backend = docker(&fixture);
     let tag = backend.remote_image_tag();
-    assert_eq!(
-        tag,
-        image_tag_for(
-            "air-ui-worker-remote",
-            REMOTE_DOCKERFILE,
-            "",
-            &fixture.settings.docker_base_image,
-            &[]
-        )
-    );
+    assert_eq!(tag, image_tag("air-ui-worker", &fixture.settings.docker_base_image));
+    assert!(tag.starts_with("air-ui-worker-remote:"), "{tag}");
     assert_ne!(tag.rsplit(':').next(), backend.image_tag().rsplit(':').next());
-    assert_ne!(REMOTE_DOCKERFILE, DOCKERFILE);
+    assert_ne!(DOCKERFILE, crate::worker::docker::DOCKERFILE);
 }
 
-/// The Dockerfile reads the two build arguments that the build passes, makes the account that the controller names,
-/// and starts the SSH server alone.
+/// The lines of the stage `node` of `dockerfile`: from its `FROM` line to the `FROM` line of the image.
+fn node_stage(dockerfile: &str) -> Vec<&str> {
+    dockerfile
+        .lines()
+        .skip_while(|line| !line.ends_with(" AS node"))
+        .take_while(|line| *line != "FROM ${AIR_BASE_IMAGE}")
+        .collect()
+}
+
+/// The remote image carries the Node of the worker image: its stage `node` is the stage of the worker image line for
+/// line, so one release and one pair of checksums serve both images. The files go into `/usr/local`, which is on the
+/// `PATH` of the account, and the layer comes before the revision.
 #[test]
-fn the_remote_dockerfile_reads_the_build_arguments_and_makes_the_account() {
-    for needle in [
-        "ARG AIR_BASE_IMAGE",
-        "ARG AIR_IMAGE_REVISION",
-        "openssh-server",
-        "useradd --uid 1000 --create-home --shell /bin/bash agent",
-        "ENTRYPOINT [\"/usr/sbin/sshd\", \"-D\", \"-e\"]",
-    ] {
-        assert!(REMOTE_DOCKERFILE.contains(needle), "remote.Dockerfile lacks {needle:?}");
-    }
-    assert_eq!(REMOTE_USER, "agent");
+fn the_remote_image_carries_the_node_of_the_worker_image() {
+    let stage = node_stage(DOCKERFILE);
+    assert!(stage.iter().any(|line| line.starts_with("ARG NODE_VERSION=")), "{DOCKERFILE}");
+    assert_eq!(stage, node_stage(crate::worker::docker::DOCKERFILE));
+    let copy = DOCKERFILE
+        .find("COPY --from=node /opt/node/ /usr/local/")
+        .expect("the image takes the Node of the stage");
+    let revision = DOCKERFILE.find(&format!("ARG {REVISION_BUILD_ARG}")).unwrap();
+    assert!(copy < revision, "the Node layer comes after the revision");
 }
 
 /// The remote container shares nothing with its worker: its create names no share, no volume and no port.
@@ -72,33 +83,125 @@ fn the_remote_create_argv_declares_the_name_and_the_image_alone() {
     );
 }
 
-/// The first `ensure_remote_image` builds from a context that holds the Dockerfile alone, and pulls nothing. The
-/// next one finds the image and builds nothing.
+/// The first `ensure_remote_image` tries the registry, and when the pull fails it builds from a context that holds
+/// the Dockerfile and the entrypoint, and keeps both logs. The next one finds the image and neither pulls nor builds.
 #[tokio::test]
-async fn the_remote_image_is_built_once_and_never_pulled() {
+async fn the_remote_image_is_pulled_or_else_built_once() {
     let fixture = Fixture::docker();
     let backend = docker(&fixture);
     let tag = backend.ensure_remote_image(&ctx()).await.unwrap();
     assert_eq!(tag, backend.remote_image_tag());
-    let builds = || fixture.fake.calls().into_iter().filter(|call| call.starts_with("build ")).count();
-    assert_eq!(builds(), 1);
+    let digest = tag.rsplit(':').next().unwrap();
+    let reference = format!("registry.jetbrains.team/p/ij/containers-public/air-ui-worker-remote:{digest}");
+    assert_eq!(backend.remote_reference(&tag).as_deref(), Some(reference.as_str()));
+    assert!(fixture.fake.saw_call_containing(&format!("pull {reference}")));
+    assert!(fixture.settings.docker_remote_pull_log_path().exists());
+    assert_eq!(count(&fixture, "build "), 1);
     assert!(
         fixture
             .fake
             .saw_call_containing(&format!("build --tag {tag} --build-arg AIR_BASE_IMAGE="))
     );
-    let context = fixture
-        .settings
-        .runtime_root
-        .join("docker-context")
-        .join(tag.rsplit(':').next().unwrap());
-    assert_eq!(std::fs::read_to_string(context.join("Dockerfile")).unwrap(), REMOTE_DOCKERFILE);
-    assert_eq!(std::fs::read_dir(&context).unwrap().count(), 1);
+    let context = fixture.settings.runtime_root.join("docker-context").join(digest);
+    assert_eq!(std::fs::read_to_string(context.join("Dockerfile")).unwrap(), DOCKERFILE);
+    assert_eq!(std::fs::read_to_string(context.join("air-remote")).unwrap(), ENTRYPOINT);
+    assert_eq!(std::fs::read_dir(&context).unwrap().count(), 2);
     assert!(fixture.settings.docker_remote_build_log_path().exists());
+    // The logs of the worker image are not the logs of this image.
+    assert!(!fixture.settings.docker_pull_log_path().exists());
+    assert!(!fixture.settings.docker_build_log_path().exists());
 
     assert_eq!(backend.ensure_remote_image(&ctx()).await.unwrap(), tag);
-    assert_eq!(builds(), 1, "a present image is built again");
-    assert!(!fixture.fake.saw_call_containing("pull "), "{:#?}", fixture.fake.calls());
+    assert_eq!(count(&fixture, "build "), 1, "a present image is built again");
+    assert_eq!(count(&fixture, "pull "), 1, "a present image is pulled again");
+    // Nothing is published unless the operator asks.
+    assert!(!fixture.fake.saw_call_containing("buildx "));
+}
+
+/// A registry that holds the tag serves the remote container: the pulled reference is checked against the tag digest
+/// through its revision label and tagged with the local name. Nothing is built.
+#[tokio::test]
+async fn a_registry_remote_image_that_says_the_digest_is_pulled_and_not_built() {
+    let fixture = Fixture::docker();
+    let backend = docker(&fixture);
+    let tag = backend.remote_image_tag();
+    let digest = tag.rsplit(':').next().unwrap().to_owned();
+    fixture.fake.answer(Answer::PullExit, "0");
+    fixture.fake.answer(Answer::ImageRevision, format!("{digest}\n"));
+    assert_eq!(backend.ensure_remote_image(&ctx()).await.unwrap(), tag);
+    let reference = backend.remote_reference(&tag).unwrap();
+    let calls = fixture.fake.calls();
+    assert!(calls.contains(&format!("pull {reference}")), "{calls:#?}");
+    assert!(
+        calls.contains(&format!(
+            "image inspect --format {{{{index .Config.Labels \"{REVISION_LABEL}\"}}}} {reference}"
+        )),
+        "{calls:#?}"
+    );
+    assert!(calls.contains(&format!("tag {reference} {tag}")), "{calls:#?}");
+    assert!(!calls.iter().any(|call| call.starts_with("build ")), "{calls:#?}");
+    assert!(backend.image_present(&ctx(), &tag).await.unwrap());
+    assert!(!fixture.settings.docker_remote_build_log_path().exists());
+}
+
+/// A pulled remote image whose revision label is not the tag digest is not trusted: the image is built.
+#[tokio::test]
+async fn a_pulled_remote_image_whose_label_is_not_the_digest_is_built() {
+    let fixture = Fixture::docker();
+    let backend = docker(&fixture);
+    let tag = backend.remote_image_tag();
+    fixture.fake.answer(Answer::PullExit, "0");
+    fixture.fake.answer(Answer::ImageRevision, "deadbeefcafe\n");
+    assert_eq!(backend.ensure_remote_image(&ctx()).await.unwrap(), tag);
+    let reference = backend.remote_reference(&tag).unwrap();
+    let calls = fixture.fake.calls();
+    assert!(calls.contains(&format!("image rm {reference}")), "{calls:#?}");
+    assert!(!calls.contains(&format!("tag {reference} {tag}")), "{calls:#?}");
+    assert_eq!(count(&fixture, "build "), 1);
+}
+
+/// `AIR_VM_DOCKER_PUSH` makes the controller build the remote image, even over a present tag, never pull, and publish
+/// the tag for both platforms under the registry reference, from the same context and build arguments. A publish
+/// that fails is the refusal of the operator, with the push log of this image named.
+#[tokio::test]
+async fn a_remote_image_build_pushes_when_asked() {
+    let fixture = Fixture::docker_builder().env("AIR_VM_DOCKER_PUSH", "1").build();
+    fixture.fake.answer(Answer::ImagePresent, "");
+    fixture.fake.answer(Answer::PullExit, "0");
+    let backend = docker(&fixture);
+    let tag = backend.ensure_remote_image(&ctx()).await.unwrap();
+    let reference = backend.remote_reference(&tag).unwrap();
+    let publish = assert_built_then_published(&fixture.fake, &reference);
+    assert!(
+        publish
+            .iter()
+            .any(|word| word == &format!("{REVISION_BUILD_ARG}={}", tag.rsplit(':').next().unwrap()))
+    );
+    assert!(fixture.settings.docker_remote_push_log_path().exists());
+    assert!(!fixture.settings.docker_push_log_path().exists());
+
+    fixture.fake.forget_calls();
+    fixture.fake.answer(Answer::PushExit, "1");
+    let refusal = docker(&fixture).ensure_remote_image(&ctx()).await.unwrap_err();
+    assert_eq!(refusal.code, "docker_push_failed");
+    assert!(
+        refusal
+            .message
+            .contains(&fixture.settings.docker_remote_push_log_path().display().to_string()),
+        "{}",
+        refusal.message
+    );
+}
+
+/// `AIR_VM_DOCKER_REGISTRY=off` is a controller that builds the remote image and never talks to a registry.
+#[tokio::test]
+async fn a_registry_of_off_pulls_no_remote_image() {
+    let fixture = Fixture::docker_builder().env("AIR_VM_DOCKER_REGISTRY", "off").build();
+    let backend = docker(&fixture);
+    backend.ensure_remote_image(&ctx()).await.unwrap();
+    assert_eq!(count(&fixture, "pull "), 0);
+    assert_eq!(count(&fixture, "build "), 1);
+    assert!(!fixture.settings.docker_remote_pull_log_path().exists());
 }
 
 /// A worker without a remote container: the remote container is created, recorded and started. The next call keeps
@@ -169,39 +272,87 @@ async fn the_remote_container_stops_and_goes_with_its_record() {
     assert_eq!(calls_about_the_remote(&fixture).len(), before);
 }
 
-/// The public key of the worker travels on stdin into the one file that the SSH server reads.
+/// The access names the account, the address that the engine gave the container, and the two keys that the
+/// container made. One `docker exec` reads both key files, and no call writes into the container.
 #[tokio::test]
-async fn the_key_of_the_worker_is_the_authorized_key_of_the_remote_account() {
+async fn the_access_is_the_address_and_the_keys_that_the_container_made() {
     let fixture = Fixture::docker();
     let backend = docker(&fixture);
-    backend
-        .authorize_remote_key(&ctx(), WORKER, "ssh-ed25519 AAAAkey air-worker\n")
-        .await
-        .unwrap();
-    assert!(
-        fixture.fake.saw_call_containing(&format!(
-            "exec -i {REMOTE} /bin/sh -c umask 077 && cat > /home/agent/.ssh/authorized_keys && chown agent:agent \
-             /home/agent/.ssh/authorized_keys"
-        )),
-        "{:#?}",
-        fixture.fake.calls()
-    );
-}
-
-#[test]
-fn the_address_is_the_first_one_that_the_engine_names() {
-    assert_eq!(first_address("172.17.0.3 \n"), Some("172.17.0.3".parse().unwrap()));
-    assert_eq!(first_address(" 10.0.0.7 172.17.0.3 "), Some("10.0.0.7".parse().unwrap()));
-    assert_eq!(first_address("\n"), None);
-    assert_eq!(first_address("running/0"), None);
-}
-
-#[test]
-fn the_host_key_is_the_type_and_the_key_without_the_comment() {
+    backend.ensure_remote_container(&ctx(), WORKER).await.unwrap();
+    fixture.fake.forget_calls();
+    fixture.fake.answer(Answer::ExecStdout, KEY_FILES);
+    fixture.fake.answer(Answer::ContainerAddress, "172.17.0.3 \n");
+    let access = backend.remote_access(&ctx(), WORKER).await.unwrap();
     assert_eq!(
-        host_key_of("ssh-ed25519 AAAAC3Nza root@buildkitsandbox\n").as_deref(),
-        Some("ssh-ed25519 AAAAC3Nza")
+        access,
+        RemoteAccess {
+            user: "agent".to_owned(),
+            host: "172.17.0.3".to_owned(),
+            host_name: REMOTE.to_owned(),
+            host_key: "ssh-ed25519 AAAAhost".to_owned(),
+            client_key: "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaA==\n-----END OPENSSH PRIVATE KEY-----\n".to_owned(),
+        }
     );
-    assert_eq!(host_key_of("ssh-ed25519\n"), None);
-    assert_eq!(host_key_of(""), None);
+    let calls = fixture.fake.calls();
+    assert_eq!(
+        calls.first().map(String::as_str),
+        Some("exec air-docker-1-remote /bin/cat /etc/air-remote/host_key.pub /etc/air-remote/client_key"),
+        "{calls:#?}"
+    );
+    assert_eq!(count(&fixture, "exec "), 1, "{calls:#?}");
+}
+
+/// A remote container whose entrypoint made no keys is refused after the budget, and the refusal names the log of the
+/// container. A read that the engine fails counts as no keys too.
+#[tokio::test]
+async fn a_remote_container_without_keys_is_refused_with_its_log_named() {
+    let fixture = Fixture::docker();
+    let backend = docker(&fixture);
+    backend.ensure_remote_container(&ctx(), WORKER).await.unwrap();
+    let budget = Duration::from_millis(1);
+    for (stdout, exit) in [("", "1"), ("ssh-ed25519 AAAAhost\n", "0"), (KEY_FILES, "1")] {
+        fixture.fake.answer(Answer::ExecStdout, stdout);
+        fixture.fake.answer(Answer::ExecExit, exit);
+        let refusal = backend.remote_keys(&ctx(), WORKER, budget, budget).await.unwrap_err();
+        assert_eq!(refusal.code, "remote_container_unreachable", "{stdout:?} and exit {exit}");
+        assert!(refusal.message.contains(&format!("logs {REMOTE}")), "{}", refusal.message);
+        assert!(!refusal.message.contains("said"), "{}", refusal.message);
+    }
+    // What the last read said on stderr is the cause, so the refusal carries it.
+    fixture
+        .fake
+        .answer(Answer::ExecStderr, "cat: /etc/air-remote/client_key: No such file or directory\n");
+    let refusal = backend.remote_keys(&ctx(), WORKER, budget, budget).await.unwrap_err();
+    assert!(
+        refusal
+            .message
+            .contains("; the last read said: cat: /etc/air-remote/client_key: No such file or directory; `"),
+        "{}",
+        refusal.message
+    );
+}
+
+/// A read that comes before the keys repeats, so the first start of a container needs no pause before the read.
+#[tokio::test]
+async fn the_read_of_the_keys_repeats_until_the_container_made_them() {
+    let fixture = Fixture::docker();
+    let backend = docker(&fixture);
+    backend.ensure_remote_container(&ctx(), WORKER).await.unwrap();
+    fixture.fake.forget_calls();
+    // A container that made its host key and not yet the key of its client.
+    fixture
+        .fake
+        .answer(Answer::ExecStdout, "ssh-ed25519 AAAAhost root@air-docker-1-remote\n");
+    let poll = Duration::from_millis(20);
+    let context = ctx();
+    let read = backend.remote_keys(&context, WORKER, Duration::from_secs(30), poll);
+    let container = async {
+        // The second read starts after the first one ended, so the first one saw no keys.
+        while count(&fixture, "exec ") < 2 {
+            tokio::time::sleep(poll).await;
+        }
+        fixture.fake.answer(Answer::ExecStdout, KEY_FILES);
+    };
+    let (keys, ()) = tokio::join!(read, container);
+    assert_eq!(keys.unwrap().0, "ssh-ed25519 AAAAhost");
 }

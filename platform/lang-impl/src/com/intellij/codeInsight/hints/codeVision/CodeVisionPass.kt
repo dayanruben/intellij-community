@@ -94,7 +94,7 @@ class CodeVisionPass(
                 emptyList()
               }
             }
-            CodeVisionFusCollector.reportCodeVisionProviderDuration(editor, file.language, duration, provider::class.java)
+            CodeVisionHistogramReporter.reportCodeVisionProviderDuration(editor, file.language, duration, provider::class.java)
             providerIdToLenses[provider.id] = DaemonBoundCodeVisionCacheService.CodeVisionWithStamp(results,
                                                                                                     modificationTracker.modificationCount)
           }
@@ -114,7 +114,7 @@ class CodeVisionPass(
                              editor: Editor,
                              providerIdToLenses: Map<String, DaemonBoundCodeVisionCacheService.CodeVisionWithStamp>) {
       val cacheService = DaemonBoundCodeVisionCacheService.getInstance(project)
-      for ((providerId, results) in providerIdToLenses) {
+      for ([providerId, results] in providerIdToLenses) {
         cacheService.storeVisionDataForEditor(editor, providerId, results)
       }
     }

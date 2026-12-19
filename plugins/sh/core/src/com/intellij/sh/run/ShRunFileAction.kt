@@ -4,6 +4,7 @@ package com.intellij.sh.run
 import com.intellij.codeWithMe.ClientId
 import com.intellij.codeWithMe.asContextElement
 import com.intellij.ide.TrustedFiles
+import com.intellij.openapi.actionSystem.ActionPlaces
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.CommonDataKeys
@@ -16,6 +17,10 @@ import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.util.NlsActions
+import com.intellij.openapi.util.NlsSafe
+import com.intellij.openapi.util.registry.Registry
+import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.toNioPathOrNull
 import com.intellij.platform.eel.EelDescriptor
@@ -24,13 +29,13 @@ import com.intellij.platform.eel.path.EelPathException
 import com.intellij.platform.eel.provider.asEelPath
 import com.intellij.platform.eel.provider.getEelDescriptor
 import com.intellij.psi.PsiFile
+import com.intellij.sh.ShBundle
 import com.intellij.sh.parser.ShShebangParserUtil
 import com.intellij.sh.psi.ShFile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import org.jetbrains.annotations.ApiStatus
-import java.nio.file.InvalidPathException
 import java.nio.file.Path
 
 /**
@@ -52,6 +57,10 @@ class ShRunFileAction : DumbAwareAction(), ActionRemoteBehaviorSpecification.Bac
 
   override fun update(e: AnActionEvent) {
     e.presentation.isEnabledAndVisible = isEnabled(e)
+    if (e.place == ActionPlaces.EDITOR_GUTTER_POPUP) {
+      val file = e.getData(CommonDataKeys.PSI_FILE) ?: return
+      e.presentation.setText(gutterPopupText(file.name), false)
+    }
   }
 
   override fun actionPerformed(e: AnActionEvent) {
@@ -82,13 +91,13 @@ class ShRunFileAction : DumbAwareAction(), ActionRemoteBehaviorSpecification.Bac
 
   private class Request(val command: String, val workingDirectory: String)
 
-  private fun buildRequest(project: Project, virtualFile: VirtualFile, isShellFile: Boolean, shebang: String?): Request? {
+  private suspend fun buildRequest(project: Project, virtualFile: VirtualFile, isShellFile: Boolean, shebang: String?): Request? {
     val projectDescriptor = project.getEelDescriptor()
     val nioPath = virtualFile.toNioPathOrNull()
     val scriptPath = toEelPath(virtualFile, nioPath, projectDescriptor) ?: return null
     val (interpreter, interpreterOptions) = when {
       shebang != null -> ShShebangParserUtil.parseInterpreterAndOptions(shebang).let { it.first to it.second }
-      isShellFile -> toTargetPath(getDefaultShellExecutable(project)) to ""
+      isShellFile -> getDefaultShellPath(project).toString() to ""
       // A file of another language with a `#!` first line runs by its own shebang.
       else -> "" to ""
     }
@@ -109,7 +118,7 @@ class ShRunFileAction : DumbAwareAction(), ActionRemoteBehaviorSpecification.Bac
 
     private val LOG = logger<ShRunFileAction>()
 
-    private fun isEnabled(e: AnActionEvent): Boolean {
+    internal fun isEnabled(e: AnActionEvent): Boolean {
       if (e.project == null) return false
       val file = e.getData(CommonDataKeys.PSI_FILE) ?: return false
       val virtualFile = file.virtualFile
@@ -117,6 +126,11 @@ class ShRunFileAction : DumbAwareAction(), ActionRemoteBehaviorSpecification.Bac
       if (ApplicationManager.getApplication().getService(ShRunner::class.java) == null) return false
       if (ShRunnerAdditionalCondition.EP.extensionsIfPointIsRegistered.any { it.isRunningProhibitedForFile(file) }) return false
       return file is ShFile || startsWithShebang(file)
+    }
+
+    private fun gutterPopupText(fileName: @NlsSafe String): @NlsActions.ActionText String {
+      val name = StringUtil.trimMiddle(fileName, Registry.intValue("run.configuration.max.name.length", 80))
+      return ShBundle.message("action.runShellFileAction.gutter.text", name)
     }
 
     /** Reads the document rather than the PSI tree, which is cheap and works for any text file; a binary file has no document. */
@@ -137,23 +151,6 @@ class ShRunFileAction : DumbAwareAction(), ActionRemoteBehaviorSpecification.Bac
       catch (e: NoSuchElementException) {
         LOG.warn("Cannot map ${virtualFile.path} to its environment", e)
         null
-      }
-    }
-
-    /** [getDefaultShell] answers with a nio path; a routed one is converted to the target spelling. */
-    private fun toTargetPath(path: String): String {
-      if (path.isEmpty()) return path
-      return try {
-        Path.of(path).asEelPath().toString()
-      }
-      catch (e: InvalidPathException) {
-        path
-      }
-      catch (e: EelPathException) {
-        path
-      }
-      catch (e: NoSuchElementException) {
-        path
       }
     }
   }

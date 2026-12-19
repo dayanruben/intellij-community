@@ -1,5 +1,7 @@
 package com.intellij.terminal.frontend.toolwindow.impl
 
+// @spec community/plugins/terminal/openspec/specs/startup/spec.md
+
 import com.intellij.codeWithMe.ClientId
 import com.intellij.codeWithMe.asContextElement
 import com.intellij.diagnostic.rethrowControlFlowException
@@ -16,6 +18,7 @@ import com.intellij.terminal.frontend.toolwindow.TerminalToolWindowTabsManager
 import com.intellij.terminal.frontend.toolwindow.getTerminalTab
 import com.intellij.terminal.frontend.view.TerminalView
 import com.intellij.ui.ExperimentalUI
+import com.intellij.ui.content.Content
 import com.intellij.ui.content.ContentManager
 import com.intellij.util.concurrency.annotations.RequiresEdt
 import com.intellij.util.execution.ParametersListUtil
@@ -34,6 +37,7 @@ import org.jetbrains.plugins.terminal.startup.TerminalProcessType
 import org.jetbrains.plugins.terminal.util.getNow
 import org.jetbrains.plugins.terminal.util.terminalProjectScope
 import org.jetbrains.plugins.terminal.view.shellIntegration.TerminalCommandBlock
+import kotlin.io.path.pathString
 
 private val LOG = fileLogger()
 
@@ -138,4 +142,38 @@ internal fun TerminalView.getRunningProcessExecutableForFus(): String? {
 @RequiresEdt
 internal fun ContentManager.getTerminalTabs(): List<TerminalToolWindowTab> {
   return contentsRecursively.mapNotNull { it.getTerminalTab() }
+}
+
+/**
+ * The current directory of the Reworked terminal tab in [content]: the directory of the running process, else the
+ * requested directory. For a pending tab, it is the stored directory.
+ * Returns `null` for a Classic tab, because its directory takes up to 2 s to get.
+ * See decision 2026-12-15-ijpl-264142-a-new-tab-starts-in-the-current-directory, D3.
+ */
+@RequiresEdt
+internal fun getTerminalCurrentDirectory(content: Content): String? {
+  val tab = content.getTerminalTab()
+  if (tab != null) {
+    return getTerminalCurrentDirectory(tab)
+  }
+  return content.getPendingTerminalTab()?.workingDirectory
+}
+
+/** The directory of the running process of [tab], else its requested directory. */
+@RequiresEdt
+internal fun getTerminalCurrentDirectory(tab: TerminalToolWindowTab): String? {
+  return tab.view.workingDirectoryFlow.value?.pathString ?: tab.processOptions.workingDirectory
+}
+
+/**
+ * The working directory of a new tab in [contentManager]: the current directory of its selected tab, see
+ * [getTerminalCurrentDirectory] and decision 2026-12-15-ijpl-264142-a-new-tab-starts-in-the-current-directory, D1.
+ * Returns `null` when [TerminalOptionsProvider.openNewTabInCurrentDirectory] is off, when no tab is selected, or when
+ * the directory is unknown. Then the Start directory applies.
+ */
+@RequiresEdt
+internal fun getNewTabWorkingDirectory(contentManager: ContentManager?): String? {
+  if (!TerminalOptionsProvider.instance.openNewTabInCurrentDirectory) return null
+  val content = contentManager?.selectedContent ?: return null
+  return getTerminalCurrentDirectory(content)
 }

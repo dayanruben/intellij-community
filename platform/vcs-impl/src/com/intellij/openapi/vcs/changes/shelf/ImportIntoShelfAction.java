@@ -1,4 +1,4 @@
-// Copyright 2000-2023 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
+// Copyright 2000-2026 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package com.intellij.openapi.vcs.changes.shelf;
 
 import com.intellij.openapi.actionSystem.ActionUpdateThread;
@@ -49,7 +49,8 @@ public final class ImportIntoShelfAction extends DumbAwareAction {
   public static List<ShelvedChangeList> importPatchesToShelf(@NotNull Project project) {
     final FileChooserDescriptor descriptor = new FileChooserDescriptor(true, true, false, false, false, true);
     List<ShelvedChangeList> addedLists = new ArrayList<>();
-    FileChooser.chooseFiles(descriptor, project, null, files -> {
+    List<VirtualFile> files = List.of(FileChooser.chooseFiles(descriptor, project, null));
+    if (!files.isEmpty()) {
       //gatherPatchFiles
       final ProgressManager pm = ProgressManager.getInstance();
       final ShelveChangesManager shelveChangesManager = ShelveChangesManager.getInstance(project);
@@ -58,12 +59,12 @@ public final class ImportIntoShelfAction extends DumbAwareAction {
       final boolean filesFound = pm.runProcessWithProgressSynchronously(
         () -> patchTypeFiles.addAll(shelveChangesManager.gatherPatchFiles(files)),
         VcsBundle.message("looking.for.patch.files"), true, project);
-      if (!filesFound || patchTypeFiles.isEmpty()) return;
+      if (!filesFound || patchTypeFiles.isEmpty()) return addedLists;
       if (!patchTypeFiles.equals(files)) {
         final String message = patchTypeFiles.size() == 1 ? VcsBundle.message("shelve.import.one.patch.file.prompt", patchTypeFiles.get(0).getPath()) :
                                VcsBundle.message("shelve.import.patches.prompt", patchTypeFiles.size());
         final int toImport = Messages.showYesNoDialog(project, message, VcsBundle.message("import.patches"), Messages.getQuestionIcon());
-        if (Messages.NO == toImport) return;
+        if (Messages.NO == toImport) return addedLists;
       }
       pm.runProcessWithProgressSynchronously(() -> {
         final List<VcsException> exceptions = new ArrayList<>();
@@ -71,7 +72,7 @@ public final class ImportIntoShelfAction extends DumbAwareAction {
           shelveChangesManager.importChangeLists(patchTypeFiles, e1 -> exceptions.add(e1));
         addedLists.addAll(lists);
         if (!lists.isEmpty()) {
-          ShelvedChangesViewManager.getInstance(project).activateView(lists.get(lists.size() - 1));
+          ShelvedChangesViewManager.getInstance(project).activateView(lists.getLast());
         }
         if (!exceptions.isEmpty()) {
           AbstractVcsHelper.getInstance(project).showErrors(exceptions, VcsBundle.message("patch.import.to.shelf.tab"));
@@ -80,7 +81,7 @@ public final class ImportIntoShelfAction extends DumbAwareAction {
           VcsBalloonProblemNotifier.showOverChangesView(project, VcsBundle.message("patch.import.no.patches.found.warning"), MessageType.WARNING);
         }
       }, VcsBundle.message("import.patches.into.shelf"), true, project);
-    });
+    }
     return addedLists;
   }
 }

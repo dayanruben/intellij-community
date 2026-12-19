@@ -1,5 +1,7 @@
 package com.intellij.terminal.frontend.action
 
+// @spec community/plugins/terminal/openspec/specs/startup/spec.md
+
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.AnAction
@@ -16,6 +18,7 @@ import com.intellij.openapi.ui.popup.ListPopup
 import com.intellij.openapi.ui.popup.util.PopupUtil
 import com.intellij.openapi.util.NlsActions
 import com.intellij.openapi.util.NlsSafe
+import com.intellij.terminal.frontend.toolwindow.impl.getNewTabWorkingDirectory
 import com.intellij.terminal.frontend.toolwindow.impl.requestOpenTerminalTab
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -124,11 +127,13 @@ internal class TerminalNewPredefinedSessionAction : DumbAwareAction() {
   ) : DumbAwareAction(presentableName, null, icon) {
     override fun actionPerformed(e: AnActionEvent) {
       val project = e.project ?: return
+      val contentManager = e.getData(PlatformDataKeys.TOOL_WINDOW_CONTENT_MANAGER)
       requestOpenTerminalTab(
         project,
         shellCommand = myCommand,
+        workingDirectory = getNewTabWorkingDirectory(contentManager),
         tabName = templateText,
-        contentManager = e.getData(PlatformDataKeys.TOOL_WINDOW_CONTENT_MANAGER),
+        contentManager = contentManager,
         startupFusInfo = TerminalStartupFusInfo(TerminalTabOpeningWay.START_NEW_PREDEFINED_SESSION),
       )
     }

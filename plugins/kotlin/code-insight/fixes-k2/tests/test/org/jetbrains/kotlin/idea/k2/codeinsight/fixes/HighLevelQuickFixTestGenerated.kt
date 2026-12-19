@@ -1969,6 +1969,12 @@ abstract class HighLevelQuickFixTestGenerated {
         }
 
         @Test
+        @TestMetadata("commentBeforeAnnotationAfterValue.kt")
+        fun testCommentBeforeAnnotationAfterValue() {
+            runTest("../../../idea/tests/testData/quickfix/addInlineToValueClass/commentBeforeAnnotationAfterValue.kt")
+        }
+
+        @Test
         @TestMetadata("explicitInline.kt")
         fun testExplicitInline() {
             runTest("../../../idea/tests/testData/quickfix/addInlineToValueClass/explicitInline.kt")
@@ -3646,6 +3652,12 @@ abstract class HighLevelQuickFixTestGenerated {
         }
 
         @Test
+        @TestMetadata("replaceReceiverCommentInParenthesizedReceiver.kt")
+        fun testReplaceReceiverCommentInParenthesizedReceiver() {
+            runTest("../../../idea/tests/testData/quickfix/companionBlocksAndObjects/replaceReceiverCommentInParenthesizedReceiver.kt")
+        }
+
+        @Test
         @TestMetadata("replaceReceiverCompanionExtension.kt")
         fun testReplaceReceiverCompanionExtension() {
             runTest("../../../idea/tests/testData/quickfix/companionBlocksAndObjects/replaceReceiverCompanionExtension.kt")
@@ -3655,6 +3667,12 @@ abstract class HighLevelQuickFixTestGenerated {
         @TestMetadata("replaceReceiverCompanionObjectMemberOutsideClass.kt")
         fun testReplaceReceiverCompanionObjectMemberOutsideClass() {
             runTest("../../../idea/tests/testData/quickfix/companionBlocksAndObjects/replaceReceiverCompanionObjectMemberOutsideClass.kt")
+        }
+
+        @Test
+        @TestMetadata("replaceReceiverEndOfLineCommentInParenthesizedReceiver.kt")
+        fun testReplaceReceiverEndOfLineCommentInParenthesizedReceiver() {
+            runTest("../../../idea/tests/testData/quickfix/companionBlocksAndObjects/replaceReceiverEndOfLineCommentInParenthesizedReceiver.kt")
         }
 
         @Test
@@ -11021,6 +11039,12 @@ abstract class HighLevelQuickFixTestGenerated {
         @TestMetadata("replaceIsCheckWithNullCheckInWhen.kt")
         fun testReplaceIsCheckWithNullCheckInWhen() {
             runTest("../../../idea/tests/testData/quickfix/expressions/replaceIsCheckWithNullCheckInWhen.kt")
+        }
+
+        @Test
+        @TestMetadata("replaceIsCheckWithNullCheckInWhenKeepsCommentAboveBranch.kt")
+        fun testReplaceIsCheckWithNullCheckInWhenKeepsCommentAboveBranch() {
+            runTest("../../../idea/tests/testData/quickfix/expressions/replaceIsCheckWithNullCheckInWhenKeepsCommentAboveBranch.kt")
         }
 
         @Test

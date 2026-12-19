@@ -5,7 +5,7 @@
 //! reached:
 //!
 //! - **the image** is built from `community/tools/vm/docker/Dockerfile` and its entrypoint `air-display`, both embedded here.
-//!   The tag is a digest of what the image is built from ([`image_tag_for`]), so a change to the Dockerfile, the
+//!   The tag is a digest of what the image is built from ([`tag_for`]), so a change to the Dockerfile, the
 //!   entrypoint, the base pin or [`GUEST_PACKAGES`] builds a new image, and no stale image can answer for a new
 //!   tree. The image installs the packages and the pinned Node, and its entrypoint starts the display, so the boot
 //!   only installs the agent and runs `validate-guest` ([`validate_argv`]). Before a build, the controller pulls the
@@ -58,8 +58,8 @@ use avl_host_sys::guest::share_mount_path;
 use avl_host_sys::lock::LockManager;
 use avl_host_sys::share::{SHARE_MODE, SharedFolder, shares};
 use avl_host_sys::{Captured, Ctx, ProbeExit, ProbeOutput, ProcError, Runner, SpawnOptions, probe_unanswered};
+use avl_wire::image::{BASE_BUILD_ARG, REVISION_BUILD_ARG, REVISION_LABEL, registry_reference, revision_format, tag_digest, tag_for};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest as _, Sha256};
 use tokio::sync::OnceCell;
 
 use crate::worker::container::{AppleContainer, BUILDER_MEMORY, container_missing, is_not_found};
@@ -190,15 +190,6 @@ pub(crate) fn validate_argv(settings: &Config) -> Vec<String> {
 
 /// The build argument that carries [`GUEST_PACKAGES`]. The Dockerfile must read it, and a unit test holds it to that.
 pub(crate) const PACKAGES_BUILD_ARG: &str = "AIR_GUEST_PACKAGES";
-
-/// The build argument that carries the pinned base image.
-pub(crate) const BASE_BUILD_ARG: &str = "AIR_BASE_IMAGE";
-
-/// The build argument that carries the tag digest into [`REVISION_LABEL`].
-pub(crate) const REVISION_BUILD_ARG: &str = "AIR_IMAGE_REVISION";
-
-/// The OCI label that holds the tag digest. A pulled image is checked against it before a worker runs on it.
-pub(crate) const REVISION_LABEL: &str = "org.opencontainers.image.revision";
 
 /// The platforms a publish builds the tag for, as one image index: an arm64 host and an x86_64 host. The local build
 /// is for the engine's own platform only; the publish builds both, so a pull on either kind of host finds its half
@@ -770,7 +761,7 @@ impl Docker {
 
     /// The image every worker of this checkout runs: `<AIR_VM_DOCKER_IMAGE>:<12 hex digits>`.
     pub(crate) fn image_tag(&self) -> String {
-        image_tag_for(
+        tag_for(
             &self.settings.docker_image,
             DOCKERFILE,
             ENTRYPOINT,
@@ -827,6 +818,11 @@ impl Docker {
     /// The Docker dialect only: the Apple dialect publishes the image archive to the file mirror
     /// ([`Docker::save_argv`], [`Docker::upload_argv`]).
     pub(crate) fn publish_argv(&self, tag: &str, remote: &str, context: &Path) -> Vec<String> {
+        self.publish_argv_of(remote, self.build_arguments(tag), context)
+    }
+
+    /// [`Docker::publish_argv`] of an image with the `--build-arg` pairs `build_arguments`.
+    fn publish_argv_of(&self, remote: &str, build_arguments: Vec<String>, context: &Path) -> Vec<String> {
         let platforms = PUBLISHED_PLATFORMS.join(",");
         let mut argv = self.command(&[
             "buildx",
@@ -838,7 +834,7 @@ impl Docker {
             "--tag",
             remote,
         ]);
-        argv.extend(self.build_arguments(tag));
+        argv.extend(build_arguments);
         argv.push(context.to_string_lossy().into_owned());
         argv
     }
@@ -855,13 +851,14 @@ impl Docker {
         ]
     }
 
-    /// The registry reference of the image tag, `<registry>/<repository>:<digest>`, or `None` when the registry
-    /// is off. The digest is the whole pin: the same tag names the same bytes at the registry and on the engine.
+    /// The registry reference of the image tag `<repository>:<digest>`, `<registry>/<repository>:<digest>`, or `None`
+    /// when the registry is off. The digest is the whole pin: the same tag names the same bytes at the registry and
+    /// on the engine.
     pub(crate) fn remote_reference(&self, tag: &str) -> Option<String> {
         self.settings
             .docker_registry
             .as_ref()
-            .map(|registry| format!("{registry}/{}:{}", self.settings.docker_image, tag_digest(tag)))
+            .map(|registry| registry_reference(registry, tag))
     }
 
     /// `docker pull` of a registry reference. The Docker dialect only: the Apple dialect pulls from the file mirror.
@@ -961,13 +958,7 @@ impl Docker {
     /// the whole JSON, and [`Docker::revision_of`] reads the label from it.
     pub(crate) fn revision_argv(&self, reference: &str) -> Vec<String> {
         match self.dialect() {
-            Dialect::Docker => self.command(&[
-                "image",
-                "inspect",
-                "--format",
-                &format!("{{{{index .Config.Labels {REVISION_LABEL:?}}}}}"),
-                reference,
-            ]),
+            Dialect::Docker => self.command(&["image", "inspect", "--format", &revision_format(), reference]),
             Dialect::AppleContainer => self.command(&["image", "inspect", reference]),
         }
     }
@@ -1092,7 +1083,10 @@ impl Docker {
     async fn pull(&self, ctx: &Ctx, tag: &str) -> Result<bool, Refusal> {
         match self.dialect() {
             Dialect::Docker => match self.remote_reference(tag) {
-                Some(remote) => self.pull_from_registry(ctx, tag, &remote).await,
+                Some(remote) => {
+                    self.pull_from_registry(ctx, tag, &remote, &self.settings.docker_pull_log_path())
+                        .await
+                }
                 None => Ok(false),
             },
             Dialect::AppleContainer => match self.mirror_url(tag) {
@@ -1102,17 +1096,16 @@ impl Docker {
         }
     }
 
-    /// Pulls `remote`, checks its revision label against the tag digest, and tags it with the local name. Answers
-    /// whether the engine now has the local tag.
+    /// Pulls `remote` with its output in `log`, checks its revision label against the tag digest, and tags it with
+    /// the local name. Answers whether the engine now has the local tag.
     ///
     /// `false` is a pull that failed, or an image that does not say the digest, and both leave a note: the failed
     /// pull names its log, and the mismatch (`docker_image_mismatch`) names both digests and is removed from the
     /// engine, so no later `image inspect` finds it. A refusal is a host problem, a missing CLI or an interrupt.
-    async fn pull_from_registry(&self, ctx: &Ctx, tag: &str, remote: &str) -> Result<bool, Refusal> {
-        let log = self.settings.docker_pull_log_path();
-        remove_if_present(&log)?;
+    async fn pull_from_registry(&self, ctx: &Ctx, tag: &str, remote: &str, log: &Path) -> Result<bool, Refusal> {
+        remove_if_present(log)?;
         self.note(None, format!("pulling the Docker image {remote} (log: {})", log.display()));
-        if !self.fetch_into_log(ctx, &self.pull_argv(remote), &log).await? {
+        if !self.fetch_into_log(ctx, &self.pull_argv(remote), log).await? {
             return Ok(false);
         }
         if !self.revision_matches(ctx, tag, remote, remote).await? {
@@ -1214,7 +1207,11 @@ impl Docker {
     async fn publish(&self, ctx: &Ctx, tag: &str, context: &Path) -> Result<(), Refusal> {
         match self.dialect() {
             Dialect::Docker => match self.remote_reference(tag) {
-                Some(remote) => self.publish_to_registry(ctx, tag, &remote, context).await,
+                Some(remote) => {
+                    let argv = self.publish_argv(tag, &remote, context);
+                    self.publish_to_registry(ctx, &remote, &argv, &self.settings.docker_push_log_path())
+                        .await
+                }
                 None => Ok(()),
             },
             Dialect::AppleContainer => match self.mirror_url(tag) {
@@ -1224,12 +1221,11 @@ impl Docker {
         }
     }
 
-    /// Builds the tag for every published platform and pushes the index as `remote`. A failure is
-    /// `docker_push_failed`: the operator asked for the publish, so a publish that did not happen is not a build
-    /// that succeeded.
-    async fn publish_to_registry(&self, ctx: &Ctx, tag: &str, remote: &str, context: &Path) -> Result<(), Refusal> {
-        let log = self.settings.docker_push_log_path();
-        remove_if_present(&log)?;
+    /// Runs the publish `argv`, which builds an image for every published platform and pushes the index as `remote`,
+    /// with its output in `log`. A failure is `docker_push_failed`: the operator asked for the publish, so a publish
+    /// that did not happen is not a build that succeeded.
+    async fn publish_to_registry(&self, ctx: &Ctx, remote: &str, argv: &[String], log: &Path) -> Result<(), Refusal> {
+        remove_if_present(log)?;
         self.note(
             None,
             format!(
@@ -1240,14 +1236,9 @@ impl Docker {
             ),
         );
         self.runner
-            .checked_to_file(
-                ctx,
-                &self.publish_argv(tag, remote, context),
-                &log,
-                &log_options(DOCKER_PUBLISH_TIMEOUT),
-            )
+            .checked_to_file(ctx, argv, log, &log_options(DOCKER_PUBLISH_TIMEOUT))
             .await
-            .map_err(|error| push_failed(error, &log))
+            .map_err(|error| push_failed(error, log))
             .map(drop)
     }
 
@@ -1639,30 +1630,6 @@ pub(crate) fn with_cli_plugin_directory(existing: Option<&[u8]>, directory: &Pat
     };
     object.insert("cliPluginsExtraDirs".to_owned(), serde_json::json!([directory]));
     (serde_json::Value::Object(object), replaced)
-}
-
-/// The image tag for a repository and the inputs of the image, as a pure function so a test can vary one input.
-///
-/// The digest covers every byte the image is built from: the Dockerfile, the entrypoint, the pinned base and the
-/// package list. The list is sorted, so a reordered list gives the same tag. A NUL separates the inputs, so text
-/// moved from one input to the next gives another digest. Twelve hex digits, as Docker
-/// shortens an image id.
-pub(crate) fn image_tag_for(repository: &str, dockerfile: &str, entrypoint: &str, base_image: &str, packages: &[&str]) -> String {
-    let mut sorted = packages.to_vec();
-    sorted.sort_unstable();
-    let mut hash = Sha256::new();
-    for part in [dockerfile, entrypoint, base_image] {
-        hash.update(part.as_bytes());
-        hash.update([0]);
-    }
-    hash.update(sorted.join(" ").as_bytes());
-    let digest = hex::encode(hash.finalize());
-    format!("{repository}:{}", &digest[..12])
-}
-
-/// The digest half of an image tag: what follows the last `:`.
-fn tag_digest(tag: &str) -> &str {
-    tag.rsplit(':').next().unwrap_or(tag)
 }
 
 /// The spawn options of a command whose output is a log: the diagnostics join it, and it stays on failure.

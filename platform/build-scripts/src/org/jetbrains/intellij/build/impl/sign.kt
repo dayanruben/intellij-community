@@ -22,17 +22,11 @@ import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.intellij.build.BuildContext
 import org.jetbrains.intellij.build.BuildOptions
-import org.jetbrains.intellij.build.io.AddDirEntriesMode
-import org.jetbrains.intellij.build.io.PackageIndexBuilder
-import org.jetbrains.intellij.build.io.WRITE_OPEN_OPTION
 import org.jetbrains.intellij.build.io.ZipEntryProcessorResult
 import org.jetbrains.intellij.build.io.readZipFile
-import org.jetbrains.intellij.build.io.writeToFileChannelFully
-import org.jetbrains.intellij.build.io.writeZipUsingTempFile
 import org.jetbrains.intellij.build.telemetry.TraceManager.spanBuilder
 import org.jetbrains.intellij.build.telemetry.use
 import java.nio.ByteBuffer
-import java.nio.channels.FileChannel
 import java.nio.channels.SeekableByteChannel
 import java.nio.file.FileVisitResult
 import java.nio.file.Files
@@ -95,73 +89,21 @@ internal fun collectMacSigningInputs(root: Path): MacSigningInputs {
 private const val MACH_O_MAGIC_SIZE = 4
 
 private fun signAndRepackZipIfMacSignaturesAreMissing(zip: Path, context: BuildContext) {
-  val filesToBeSigned = LinkedHashMap<String, Path>()
-  forEachUnsignedMacEntry(zip) { name, data ->
-    val fileToBeSigned = Files.createTempFile(context.paths.tempDir, name.replace('/', '-').takeLast(128), "")
-    FileChannel.open(fileToBeSigned, WRITE_OPEN_OPTION).use { fileChannel ->
-      writeToFileChannelFully(fileChannel, data)
-    }
-    filesToBeSigned[name] = fileToBeSigned
-  }
-
-  if (filesToBeSigned.isEmpty()) {
+  if (!context.isMacCodeSignEnabled) {
     return
   }
 
-  signMacBinaries(filesToBeSigned.values.toList(), context, checkPermissions = false)
-
-  copyZipReplacing(origin = zip, entries = filesToBeSigned, lastModifiedTimeInSeconds = context.options.buildDateInSeconds)
-
-  for (file in filesToBeSigned.values) {
-    Files.deleteIfExists(file)
+  var hasUnsignedMacEntry = false
+  forEachUnsignedMacEntry(zip) { _, _ ->
+    hasUnsignedMacEntry = true
   }
-}
-
-/**
- * Signs the Windows binaries of the IDE home [home] that the signing of its `bin` directory leaves out: each `.exe` and
- * `.dll` file below `lib` and `plugins`, see [signWindowsBinaries]. Bazel signs the binaries inside the jars.
- *
- * A macOS home needs it too: a plugin can hold the Windows files of every platform, as async-profiler holds the agent of
- * each remote target. The legacy Windows builder checks the OS distribution and `bin`, not the complete home. This check
- * also finds `.exe` and `.dll` files under `lib` and `plugins`, including shared files that legacy can leave unsigned.
- */
-internal fun signWindowsBinariesOutsideBin(home: Path, context: BuildContext) {
-  val files = ArrayList<Path>()
-  for (dirName in listOf("lib", "plugins")) {
-    val dir = home.resolve(dirName)
-    if (!Files.isDirectory(dir)) {
-      continue
-    }
-    Files.walkFileTree(dir, object : SimpleFileVisitor<Path>() {
-      override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
-        if (attrs.isRegularFile && isWindowsBinaryName(file.fileName.toString())) {
-          files.add(file)
-        }
-        return FileVisitResult.CONTINUE
-      }
-    })
+  if (!hasUnsignedMacEntry) {
+    return
   }
-  files.sort()
-  signWindowsBinaries(files, context)
-}
 
-/**
- * Signs each Windows PE file of [files] without a valid signature, see [isUnsignedWindowsBinary], and returns the signed
- * files. A valid signature from any signer stays as it is. The legacy build may replace third-party signatures for
- * pre-signed libraries and Windows plugin binaries.
- */
-internal fun signWindowsBinaries(files: Collection<Path>, context: BuildContext): List<Path> {
-  val unsigned = files.filter(::isUnsignedWindowsBinary)
-  Span.current().setAttribute(AttributeKey.stringArrayKey("unsignedWindowsBinaries"), unsigned.map { it.toString() })
-  if (unsigned.isNotEmpty()) {
-    context.signFiles(unsigned, WINDOWS_REPLACING_SIGN_OPTIONS)
-  }
-  return unsigned
+  context.proprietaryBuildTools.signTool.signNativeJar(library = zip, out = zip, overlay = false, context = context)
+  Files.setLastModifiedTime(zip, FileTime.from(context.options.buildDateInSeconds, TimeUnit.SECONDS))
 }
-
-/** The sign options of a Windows binary without a valid signature. The new signature replaces an invalid one. */
-private val WINDOWS_REPLACING_SIGN_OPTIONS: PersistentMap<String, String>
-  get() = BuildOptions.WIN_SIGN_OPTIONS.putAll(mapOf("contentType" to "application/x-exe", "jsign_replace" to "true"))
 
 /**
  * Calls [consumer] with the name and the data of each entry of [zip] that is a Mach-O binary without a signature, see
@@ -201,36 +143,6 @@ private val MACH_O_MAGICS: Set<Int> = java.util.Set.of(
   0xCAFEBABE.toInt(), 0xBEBAFECA.toInt(), // FAT_MAGIC, FAT_CIGAM
   0xCAFEBABF.toInt(), 0xBFBAFECA.toInt(), // FAT_MAGIC_64, FAT_CIGAM_64
 )
-
-private fun isWindowsBinaryName(name: String): Boolean = name.endsWith(".exe") || name.endsWith(".dll")
-
-/**
- * Rewrites the zip [origin] with the file of [entries] in place of each entry of the same name. The package index of the zip
- * is written again. [lastModifiedTimeInSeconds], when given, becomes the modification time of the zip.
- */
-internal fun copyZipReplacing(origin: Path, entries: Map<String, Path>, lastModifiedTimeInSeconds: Long?) {
-  spanBuilder("replacing unsigned entries in zip")
-    .setAttribute("zip", origin.toString())
-    .setAttribute(AttributeKey.stringArrayKey("unsigned"), entries.keys.toList())
-    .use {
-      val packageIndexBuilder = PackageIndexBuilder(AddDirEntriesMode.NONE)
-      writeZipUsingTempFile(file = origin, packageIndexBuilder) { zipWriter ->
-        readZipFile(origin) { name, dataSupplier ->
-          packageIndexBuilder.addFile(name)
-          if (entries.containsKey(name)) {
-            zipWriter.file(name, entries.getValue(name))
-          }
-          else {
-            zipWriter.uncompressedData(name, dataSupplier())
-          }
-          ZipEntryProcessorResult.CONTINUE
-        }
-      }
-      if (lastModifiedTimeInSeconds != null) {
-        Files.setLastModifiedTime(origin, FileTime.from(lastModifiedTimeInSeconds, TimeUnit.SECONDS))
-      }
-    }
-}
 
 internal fun macSigningOptions(contentType: String, context: BuildContext): PersistentMap<String, String> {
   val certificateID = context.proprietaryBuildTools.signTool.macOsCodesignIdentity?.certificateID

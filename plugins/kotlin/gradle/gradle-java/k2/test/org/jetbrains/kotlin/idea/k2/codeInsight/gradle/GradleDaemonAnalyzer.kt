@@ -49,29 +49,30 @@ abstract class GradleDaemonAnalyzer(
     private val virtualFileFilter = FileTreeAccessFilter()
 
     fun checkHighlighting(project: Project, editor: Editor) {
+        val psiFile = checkNotNull(PsiDocumentManager.getInstance(project).getPsiFile(editor.document)) {
+            "No PSI file for the document of $editor"
+        }
+        val data = ExpectedHighlightingData(editor.document, checkWarnings, false, checkInfos)
+        data.init()
         runInEdtAndWait {
-            val psiFile = checkNotNull(PsiDocumentManager.getInstance(project).getPsiFile(editor.document)) {
-                "No PSI file for the document of $editor"
-            }
-            val data = ExpectedHighlightingData(editor.document, checkWarnings, false, checkInfos)
-            data.init()
             PsiDocumentManager.getInstance(project).commitAllDocuments()
+        }
 
-            // The highlighting fails when it loads the tree of a Java file, as in DaemonAnalyzerTestCase
-            PsiManagerEx.getInstanceEx(project).setAssertOnFileLoadingFilter(virtualFileFilter, rootDisposable)
-            try {
-                val infos = doHighlighting(project, psiFile, editor)
-                val text = editor.document.text
+        // The highlighting fails when it loads the tree of a Java file, as in DaemonAnalyzerTestCase
+        PsiManagerEx.getInstanceEx(project).setAssertOnFileLoadingFilter(virtualFileFilter, rootDisposable)
+        try {
+            val infos = doHighlighting(project, psiFile, editor)
+            val text = editor.document.text
+            runInEdtAndWait {
                 performGenericHighlightingAndLineMarkersChecks(project, psiFile, infos, text)
                 performAdditionalChecksAfterHighlighting(editor)
-            } finally {
-                PsiManagerEx.getInstanceEx(project).setAssertOnFileLoadingFilter(VirtualFileFilter.NONE, rootDisposable)
             }
+        } finally {
+            PsiManagerEx.getInstanceEx(project).setAssertOnFileLoadingFilter(VirtualFileFilter.NONE, rootDisposable)
         }
     }
 
     private fun doHighlighting(project: Project, psiFile: PsiFile, editor: Editor): List<HighlightInfo> {
-        PsiDocumentManager.getInstance(project).commitAllDocuments()
         val toIgnore = if (testLineMarkers) intArrayOf() else intArrayOf(Pass.LINE_MARKERS, Pass.SLOW_LINE_MARKERS)
         val infos = CodeInsightTestFixtureImpl.instantiateAndRun(psiFile, editor, toIgnore, false, true)
         val document = checkNotNull(PsiDocumentManager.getInstance(project).getDocument(psiFile))
@@ -196,8 +197,8 @@ internal fun configureEditorByExistingFile(
  *
  * Note that it's different from physical file used in project during test run (which is usually a copy in temporary folder)
  *
- * All inheritors of GradleImportingTestCase should normally have PsiFiles with properly attached UserData to them
- * (see [org.jetbrains.kotlin.idea.codeInsight.gradle.KotlinGradleImportingTestCase.configureByFiles])
+ * The project files of a Gradle importing test normally have this user data
+ * (see [org.jetbrains.kotlin.idea.codeInsight.gradle.fixtures.KotlinGradleImportingTestFixture.configureByFiles])
  */
 internal val VirtualFile.testDataFileByUserData: File
     get() {

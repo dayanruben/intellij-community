@@ -8,10 +8,12 @@ This tool runs installer validation checks and self-contained distribution primi
 - Use `--key=value` for values and `--flag` for flags.
 - `junk-files` checks the root path and its entries for `__MACOSX` and `.DS_Store`, in any ASCII case. It does not
   follow symbolic links.
-- `native-signatures` reads each `.jar` file below the root. It does not follow symbolic links and does not open a jar
-  inside a jar. An entry is a problem when `nativesig` gives it a kind and the state `Unsigned`, or when `nativesig`
-  refuses it. The check reads only the head of each entry, and the whole entry only when `nativesig::may_have_kind`
-  accepts the head. It skips `.class` entries.
+- `native-signatures` reads each loose file and each `.jar` file below the root. It does not follow symbolic links and
+  does not open a jar inside a jar. A loose file is a problem when `nativesig::home_kind` gives it a kind (Mach-O,
+  `*.exe`, `*.dll`, or `bin/**/*.ps1`) and `nativesig::state` gives `Unsigned` or refuses it. A jar entry is a problem
+  when `nativesig::kind` gives it a kind and `nativesig::state` gives `Unsigned` or refuses it. The check reads only the
+  head first, and the whole file or entry only when `nativesig::may_have_home_kind` / `nativesig::may_have_kind` accepts
+  the head. It skips `.class` files and entries.
 - `check-class-files` checks `.class`, `.jar`, and `.zip` files below a directory. It follows symbolic links and reads
   nested archives.
 - Each `--rules` value names one JSON file. The files are read in order.
@@ -26,6 +28,8 @@ This tool runs installer validation checks and self-contained distribution primi
 - `help-plugin` writes the offline help plugin archive `--out=<file>` from `--product-name` or `--application-info`,
   `--build-number` or `--build-number-file`, `--main-jar` (jar or classes directory), optional `--lib-jar`, and help
   resource directories (`--topics`, `--search`, optional `--images`, optional `--zh-cn-topics` and `--zh-cn-search`).
+- `keymap-plugins` writes the six keymap plugin archives into `--out=<dir>` from the `<keymap>.xml` files in
+  `--keymaps=<dir>` and `--build-number=<value>`.
 - `sign-native-jar` signs unsigned macOS and Windows binaries of `--library=<jar>` or `--candidates=<zip>` with
   `--sign-client`, `--sign-options`, and `--sign-credentials`, and writes either an overlay zip (`--overlay=<zip>`) or a
   signed jar (`--out=<jar>`, with `--library`).
@@ -65,18 +69,19 @@ legacy Kotlin generator:
 |---|---|---|
 | No command, an unknown command, a positional argument, an unknown option, or an option in the wrong form | command dispatch or `cli` | The error names the command or argument. |
 | Missing `--dir`, missing `--rules`, an empty `--out`, an unsupported `--format`, or an unsupported `--kinds` | command dispatch | The command prints its usage (or JSON error when `--format=json`). |
-| Missing `--spec`, `--dir`, `--file`, `--main-jar`, `--topics`, `--search`, `--out`, `--sign-client`, `--sign-options`, or `--sign-credentials` | command dispatch | The command prints its usage (or JSON error when `--format=json`). |
+| Missing `--spec`, `--dir`, `--file`, `--keymaps`, `--main-jar`, `--topics`, `--search`, `--out`, `--sign-client`, `--sign-options`, or `--sign-credentials` | command dispatch | The command prints its usage (or JSON error when `--format=json`). |
 | Mutually exclusive options (`--application-info`/`--product-name`, `--build-number`/`--build-number-file`, `--library`/`--candidates`, `--overlay`/`--out`, `--candidates` with `--out`, unpaired `--zh-cn-*`) | command dispatch | The error names the conflicting options. |
 | A rule file that is not valid JSON or has an unknown field | `check-class-files` | The error names the rule file. |
 | One version prefix in more than one rule file | `check-class-files` | The error names both files and the prefix. |
 | An invalid Java version, a class version above its rule, or a version rule that matches no class | `check-class-files` | The error names the rule or class path. |
 | An invalid class file, a damaged archive, or a class path with a forbidden sub-path | `check-class-files` | The error names the file or class path. |
 | A root that is not a directory, a jar that is not a ZIP archive, or an entry that cannot be read | `native-signatures` | The error names the path. |
-| A jar entry that is a macOS or a Windows binary without a signature, or a signable entry that `nativesig` refuses | `native-signatures` | The error lists each entry as `<jar>!/<entry>`, sorted, with the jar relative to the root. A refused entry has the reason. |
+| A loose file or jar entry that is a macOS, Windows or `bin/**/*.ps1` file without a signature, or a signable file that `nativesig` refuses | `native-signatures` | The error lists each loose file as `<path>` and each jar entry as `<jar>!/<entry>`, sorted, relative to the root. A refused entry has the reason. |
 | A root or entry named `__MACOSX` or `.DS_Store`, in any ASCII case | `junk-files` | The error lists every matching path. |
 | Invalid JSON spec, empty `buildNumber`, missing `pluginXml`/`pluginXmlFile`, missing zip, or invalid bundle definition | `plugin-repository-xml` | The error names the offending path or field. |
 | Missing or unreadable archive file | `blockmap` | The error names the archive path. |
 | Empty `--build-number-file`, invalid `ApplicationInfo.xml`, or directory name mismatch with `--expected-directory` | `help-plugin` | The error names the file or mismatched name. |
+| Missing `<keymap>.xml` file or `--build-number` without a dot | `keymap-plugins` | The error names the missing file or invalid build number. |
 | `--overlay` resolving to the same file as `--library` or `--candidates`, signing client failure, or unsigned client output (without `--allow-unsigned`) | `sign-native-jar` | The error names the path or entry and leaves the input untouched. |
 
 The command does not create its output file when a check fails. Bazel also removes action outputs before it runs the command.

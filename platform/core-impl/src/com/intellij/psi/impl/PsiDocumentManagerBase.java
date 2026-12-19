@@ -671,18 +671,19 @@ public abstract class PsiDocumentManagerBase extends PsiDocumentManagerEx implem
       }
     }
     if (commitKind instanceof DocumentCommitKind.Lightweight) {
-      // A lightweight commit does not publish, so it must not end the pending state of the main timeline and must not
-      // move the smart pointers, which are not versioned. It records its own baseline instead, and it must do that
-      // before `contentsSynchronized` below, because the content of a view provider is the last committed text of the
-      // current timeline.
+      // A lightweight commit does not publish, so it must not end the pending state of the main timeline.
+      // It records its own baseline instead, and it must do that before `contentsSynchronized` below,
+      // because the content of a view provider is the last committed text of the current timeline.
       DocumentCommitKind.Lightweight lightweight = (DocumentCommitKind.Lightweight)commitKind;
+      DocumentUncommittedStateManager.Baseline previous = myUncommittedState.getCurrentBaseline(document);
       myUncommittedState.recordForkedCommit(document, lightweight.getFrozen(), lightweight.getEventWatermark());
+      updatePointersInLightweightCommit(document, previous, lightweight);
     }
     else {
       publishCommit(document, "reparse");
-      if (virtualFile != null) {
-        SmartPointerManagerEx.getInstanceEx(myProject).updatePointerTargetsAfterReparse(virtualFile);
-      }
+    }
+    if (virtualFile != null) {
+      SmartPointerManagerEx.getInstanceEx(myProject).updatePointerTargetsAfterReparse(virtualFile);
     }
     // The current providers can differ from committedViewProviders only by a provider that appeared during the commit.
     // For example, findFile() in fastenBelts() or in a PSI listener can create one.
@@ -701,6 +702,19 @@ public abstract class PsiDocumentManagerBase extends PsiDocumentManagerEx implem
       if (!runnable.run()) return false;
     }
     return true;
+  }
+
+  private void updatePointersInLightweightCommit(@NotNull Document document,
+                                                 @Nullable DocumentUncommittedStateManager.Baseline previous,
+                                                 DocumentCommitKind.Lightweight lightweight) {
+    if (previous != null) {
+      // The committed ranges of the smart pointers are versioned, so this moves them only in the current timeline.
+      // The forked PSI does not include the events after the watermark.
+      List<DocumentEvent> events = previous.getEventsUntil(lightweight.getEventWatermark());
+      if (!events.isEmpty()) {
+        SmartPointerManagerEx.getInstanceEx(myProject).updatePointers(document, previous.getFrozen(), events);
+      }
+    }
   }
 
   @ApiStatus.Internal
@@ -1441,7 +1455,10 @@ public abstract class PsiDocumentManagerBase extends PsiDocumentManagerEx implem
       return false;
     }
     document.putUserData(LAST_COMMIT_REASON, reason);
-    SmartPointerManagerEx.getInstanceEx(myProject).updatePointers(document, baseline.getFrozen(), baseline.getEventsSince());
+    List<DocumentEvent> events = baseline.getEventsSince();
+    if (!events.isEmpty()) {
+      SmartPointerManagerEx.getInstanceEx(myProject).updatePointers(document, baseline.getFrozen(), events);
+    }
     return true;
   }
 

@@ -8,6 +8,7 @@ import com.intellij.openapi.editor.impl.event.DocumentEventImpl
 import com.intellij.openapi.util.Segment
 import com.intellij.openapi.util.TextRange
 import com.intellij.openapi.util.UnfairTextRange
+import com.intellij.psi.impl.source.tree.mvcc.VersionedPsiReference
 
 /**
  * A utility class responsible for caching and updating text ranges in response to document changes.
@@ -19,30 +20,33 @@ internal class MarkerCache(
 
   /**
    * temporary cache of ranges that is recreated and dropped on each document commit.
+   * The cache is versioned, because a forked timeline has its own committed ranges and events.
    */
-  private var myMarkerRanges: MarkerRanges? = null
+  private val myMarkerRanges = VersionedPsiReference<MarkerRanges>()
 
   private fun getUpdatedMarkers(frozen: FrozenDocument, events: List<DocumentEventImpl>): MarkerRanges {
     val eventCount = events.size
     assert(eventCount > 0)
 
-    val cache = myMarkerRanges
-    if (cache != null && cache.myEventCount == eventCount) return cache
+    val cache = myMarkerRanges.get()
+    val validCache = cache != null && cache.myInitialFrozen === frozen
+    if (validCache && cache.myEventCount == eventCount) return cache
 
-    val answer = if (cache != null && cache.myEventCount < eventCount) {
+    val answer = if (validCache && cache.myEventCount < eventCount) {
       // apply only the new events
       cache.applyEvents(events.subList(cache.myEventCount, eventCount))
     }
     else {
-      // cache is either missing or corresponds to a newer event (contains "future").
+      // cache is missing, built for a different baseline, or ahead of eventCount.
       // apply all events from scratch.
       val infos = myPointers.getSortedInfos()
-      val markers = createMarkers(infos)
-      val initial = MarkerRanges(0, frozen, infos, markers)
+      val states = Array(infos.size) { infos[it].currentState() }
+      val markers = createMarkers(infos, states)
+      val initial = MarkerRanges(0, frozen, frozen, infos, states, markers)
       initial.applyEvents(events)
     }
 
-    myMarkerRanges = answer
+    myMarkerRanges.set(answer)
     return answer
   }
 
@@ -59,22 +63,22 @@ internal class MarkerCache(
       }
     }
 
-    myMarkerRanges = null
+    myMarkerRanges.set(null)
     return sorted
   }
 
   /**
    * infers the up-to-date range for the given segment in the given containingFile, and the frozen document after applying the given events.
    */
-  fun getUpdatedRange(info: SelfElementInfo, frozen: FrozenDocument, events: List<DocumentEvent>): TextRange? {
+  fun getUpdatedRange(info: SelfElementInfo, state: SelfElementState, frozen: FrozenDocument, events: List<DocumentEvent>): TextRange? {
     @Suppress("UNCHECKED_CAST")
     val struct = getUpdatedMarkers(frozen, events as List<DocumentEventImpl>)
-    val updated = struct.findManualMarker(info) ?: return null
+    val updated = struct.findManualMarker(info, state) ?: return null
     return UnfairTextRange(updated.startOffset, updated.endOffset)
   }
 
   fun rangeChanged() {
-    myMarkerRanges = null
+    myMarkerRanges.set(null)
   }
 
   /**
@@ -87,6 +91,10 @@ internal class MarkerCache(
      */
     val myEventCount: Int,
     /**
+     * The initial committed document baseline from which [myResultDocument] was computed.
+     */
+    val myInitialFrozen: FrozenDocument,
+    /**
      * The document state after applying [myEventCount] events.
      */
     val myResultDocument: FrozenDocument,
@@ -96,6 +104,8 @@ internal class MarkerCache(
      * The list is sorted by [SelfElementInfoComparator].
      */
     val mySortedInfos: List<SelfElementInfo>,
+    /** The states of [mySortedInfos] that the sort and [myMarkers] are based on. */
+    val myStates: Array<SelfElementState?>,
     /**
      * Manual markers for [mySortedInfos].
      * Their state is updated by applying [myEventCount] events.
@@ -131,15 +141,25 @@ internal class MarkerCache(
           }
         }
       }
-      return MarkerRanges(myEventCount + events.size, frozen, mySortedInfos, resultMarkers)
+      return MarkerRanges(myEventCount + events.size, myInitialFrozen, frozen, mySortedInfos, myStates, resultMarkers)
     }
 
     /**
-     * Finds the manual marker for the given [SelfElementInfo].
+     * Finds the manual marker for [info], whose current state is [state].
      */
-    fun findManualMarker(info: SelfElementInfo): ManualRangeMarker? {
-      val i = mySortedInfos.binarySearch(info, INFO_COMPARATOR)
-      return if (i >= 0) myMarkers[i] else null
+    fun findManualMarker(info: SelfElementInfo, state: SelfElementState): ManualRangeMarker? {
+      var low = 0
+      var high = mySortedInfos.size - 1
+      while (low <= high) {
+        val mid = (low + high) ushr 1
+        val cmp = compareStates(mySortedInfos[mid], myStates[mid], info, state)
+        when {
+          cmp < 0 -> low = mid + 1
+          cmp > 0 -> high = mid - 1
+          else -> return myMarkers[mid]
+        }
+      }
+      return null
     }
   }
 
@@ -154,35 +174,41 @@ internal class MarkerCache(
    */
   private class SelfElementInfoComparator : Comparator<SelfElementInfo> {
     override fun compare(info1: SelfElementInfo, info2: SelfElementInfo): Int {
-      var o1 = info1.psiStartOffset
-      var o2 = info2.psiStartOffset
-      if (o1 < 0 || o2 < 0) return if (o1 >= 0) -1 else if (o2 >= 0) 1 else 0 // infos without range go after infos with range
-
-      if (o1 != o2) return if (o1 > o2) 1 else -1
-
-      o1 = info1.psiEndOffset
-      o2 = info2.psiEndOffset
-      if (o1 != o2) return if (o1 > o2) 1 else -1
-
-      return (if (info1.isGreedy) 1 else 0) - (if (info2.isGreedy) 1 else 0)
+      return compareStates(info1, info1.currentState(), info2, info2.currentState())
     }
   }
 
   companion object {
     val INFO_COMPARATOR: Comparator<SelfElementInfo> = SelfElementInfoComparator()
 
-    private fun createMarkers(infos: List<SelfElementInfo>): Array<ManualRangeMarker?> {
+    /** Compares two infos as [INFO_COMPARATOR] does, by the given states of the infos. */
+    fun compareStates(info1: SelfElementInfo, state1: SelfElementState?, info2: SelfElementInfo, state2: SelfElementState?): Int {
+      val start1 = state1?.startOffset ?: -1
+      val start2 = state2?.startOffset ?: -1
+      if (start1 < 0 || start2 < 0) return if (start1 >= 0) -1 else if (start2 >= 0) 1 else 0 // infos without range go after infos with range
+
+      if (start1 != start2) return if (start1 > start2) 1 else -1
+
+      val end1 = state1!!.endOffset
+      val end2 = state2!!.endOffset
+      if (end1 != end2) return if (end1 > end2) 1 else -1
+
+      return (if (info1.isGreedy(state1)) 1 else 0) - (if (info2.isGreedy(state2)) 1 else 0)
+    }
+
+    private fun createMarkers(infos: List<SelfElementInfo>, states: Array<SelfElementState?>): Array<ManualRangeMarker?> {
       val markers = arrayOfNulls<ManualRangeMarker>(infos.size)
       var i = 0
       while (i < markers.size) {
         val info = infos[i]
-        val greedy = info.isGreedy
-        val start = info.psiStartOffset
-        val end = info.psiEndOffset
+        val state = states[i]
+        val greedy = info.isGreedy(state)
+        val start = state?.startOffset ?: -1
+        val end = state?.endOffset ?: -1
         markers[i] = ManualRangeMarker(start, end, greedy, greedy, !greedy, null)
 
         i++
-        while (i < markers.size && rangeEquals(infos[i], start, end, greedy)) {
+        while (i < markers.size && rangeEquals(infos[i], states[i], start, end, greedy)) {
           markers[i] = markers[i - 1]
           i++
         }
@@ -190,8 +216,8 @@ internal class MarkerCache(
       return markers
     }
 
-    private fun rangeEquals(info: SelfElementInfo, start: Int, end: Int, greedy: Boolean): Boolean {
-      return start == info.psiStartOffset && end == info.psiEndOffset && greedy == info.isGreedy
+    private fun rangeEquals(info: SelfElementInfo, state: SelfElementState?, start: Int, end: Int, greedy: Boolean): Boolean {
+      return start == (state?.startOffset ?: -1) && end == (state?.endOffset ?: -1) && greedy == info.isGreedy(state)
     }
 
     /**

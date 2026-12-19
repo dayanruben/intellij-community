@@ -10,10 +10,12 @@ import com.intellij.openapi.util.LowMemoryWatcher
 import com.intellij.openapi.util.Segment
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.PsiElement
+import com.intellij.psi.impl.source.tree.mvcc.InternalPsiVersioning
 import com.intellij.util.CommonProcessors
 import com.intellij.util.Processor
 import com.intellij.util.SmartList
 import com.intellij.util.containers.SmartHashSet
+import it.unimi.dsi.fastutil.ints.IntArrays
 import org.jetbrains.annotations.ApiStatus
 import org.jetbrains.annotations.TestOnly
 import org.jetbrains.annotations.VisibleForTesting
@@ -117,7 +119,8 @@ class SmartPointerTracker(initialModCount: Long) {
   @Synchronized
   internal fun updateMarkers(frozen: FrozenDocument, events: List<DocumentEvent>) {
     val stillSorted = markerCache.updateMarkers(frozen, events)
-    if (!stillSorted) {
+    // A versioned reader does not sort the shared list, so its ranges do not change the order of the main timeline.
+    if (!stillSorted && !InternalPsiVersioning.isInsideVersioningButNotLocks()) {
       mySorted = false
     }
   }
@@ -127,10 +130,11 @@ class SmartPointerTracker(initialModCount: Long) {
   @Synchronized
   internal fun getUpdatedRange(
     info: SelfElementInfo,
+    state: SelfElementState,
     document: FrozenDocument,
     events: List<DocumentEvent>,
   ): Segment? {
-    return markerCache.getUpdatedRange(info, document, events)
+    return markerCache.getUpdatedRange(info, state, document, events)
   }
 
   /** Moves the stub-based [info] to the range of the AST [element] and marks the cached ranges as changed. */
@@ -157,9 +161,12 @@ class SmartPointerTracker(initialModCount: Long) {
   @JvmName("updatePointerTargetsAfterReparse")
   @Synchronized
   internal fun updatePointerTargetsAfterReparse() {
+    val inVersionedEnv = InternalPsiVersioning.isInsideVersioningButNotLocks()
     selfInfoList.processAlivePointers { pointer ->
       if (pointer !is SmartPsiFileRangePointerImpl) {
-        updatePointerTarget(pointer, pointer.psiRange)
+        if (!inVersionedEnv || (pointer.selfInfo as? AnchorElementInfo)?.isStubBased != true) {
+          updatePointerTarget(pointer, pointer.psiRange)
+        }
       }
       true
     }
@@ -200,10 +207,17 @@ class SmartPointerTracker(initialModCount: Long) {
     }
   }
 
-  /** Returns the self-pointer infos that have a range, sorted by [MarkerCache.INFO_COMPARATOR]. */
+  /**
+   * Returns the self-pointer infos that have a range, sorted by [MarkerCache.INFO_COMPARATOR].
+   * The ranges are versioned. A versioned reader (frozen snapshot or forked timeline) sorts a copy by its own ranges,
+   * and the order of the shared list stays as it is.
+   */
   @JvmName("getSortedInfos")
   @Synchronized
   internal fun getSortedInfos(): List<SelfElementInfo> {
+    if (InternalPsiVersioning.isInsideVersioningButNotLocks()) {
+      return getSortedInfosNoPersisting()
+    }
     ensureSorted()
 
     val infos = ArrayList<SelfElementInfo>(selfInfoList.size)
@@ -215,6 +229,28 @@ class SmartPointerTracker(initialModCount: Long) {
       true
     }
     return infos
+  }
+
+  /**
+   * Same as [getSortedInfos], but does not forcefully sort the list.
+   * The overhead on repeated sorting is not significant, as the list is close to linear.
+   * The sort reads the versioned state of each info once, not in each comparison.
+   */
+  private fun getSortedInfosNoPersisting(): List<SelfElementInfo> {
+    val infos = ArrayList<SelfElementInfo>(selfInfoList.size)
+    val states = ArrayList<SelfElementState>(selfInfoList.size)
+    selfInfoList.processAlivePointers { pointer ->
+      val info = pointer.selfInfo
+      val state = info.currentState()
+      if (state != null && state.hasRange) {
+        infos.add(info)
+        states.add(state)
+      }
+      true
+    }
+    val order = IntArray(infos.size) { it }
+    IntArrays.mergeSort(order) { i, j -> MarkerCache.compareStates(infos[i], states[i], infos[j], states[j]) }
+    return order.map { infos[it] }
   }
 
   /** Returns the infos of all live pointers: the self-pointers, with or without a range, and the file pointers. */

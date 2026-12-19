@@ -9,7 +9,8 @@ GOTO :CMDSCRIPT
 # Downloads and executes accio with version pinning and checksum verification.
 # The archives are the assets of a GitHub release of JetBrains/accio, mirrored to intellij-build-dependencies.
 # The cache redirector cannot read the internal GitHub repository, so the mirror is necessary.
-# An accio on the PATH wins over the pin when its version is at or above the pin: a developer build stays the one in use.
+# An accio on the PATH wins over the pin when its version is at or above the pin, or when --version marks a (source) build:
+# a developer build stays the one in use.
 # An older one gets one note on stderr, and the pinned accio runs. A cache file holds the version of the accio on the PATH.
 # It stays valid while it is newer than the binary and the directory of the binary, so a normal call starts no extra process.
 # ACCIO_WRAPPER_ACTIVE stops a loop when that accio is this wrapper.
@@ -30,8 +31,8 @@ GOTO :CMDSCRIPT
 
 set -eu
 
-TOOL_VERSION="0.94.0-de370b8"
-ACCIO_ARCHIVE_VERSION="v0.94.0"
+TOOL_VERSION="0.100.0-bcc0253"
+ACCIO_ARCHIVE_VERSION="v0.100.0"
 
 # Exit code 0 when version $1 is at or above version $2 (major.minor.patch). An unparsable version is older.
 accio_at_least() {
@@ -60,7 +61,8 @@ if [ -z "${ACCIO_WRAPPER_ACTIVE:-}" ] && accio_local="$(command -v accio 2>/dev/
   accio_version=
   accio_probed=
   if [ -n "$accio_cache" ] \
-    && read -r accio_cached_version accio_cached_path 2>/dev/null < "$accio_cache" \
+    && read -r accio_cached_fmt accio_cached_version accio_cached_path 2>/dev/null < "$accio_cache" \
+    && [ "$accio_cached_fmt" = v2 ] \
     && [ "$accio_cached_path" = "$accio_local" ] \
     && [ "$accio_cache" -nt "$accio_local" ] \
     && [ "$accio_cache" -nt "${accio_local%/*}" ]; then
@@ -72,16 +74,17 @@ if [ -z "${ACCIO_WRAPPER_ACTIVE:-}" ] && accio_local="$(command -v accio 2>/dev/
 '
     accio_version="${accio_version%%"$accio_nl"*}"
     case "$accio_version" in
+      "accio "?*" (source)"|"accio "?*" (source) "*) accio_version=source ;;
       "accio "?*) accio_version="${accio_version#accio }"; accio_version="${accio_version%% *}"; accio_version="${accio_version%%-*}" ;;
       *) accio_version= ;;
     esac
     if [ -z "$accio_version" ]; then accio_version=none; fi
     if [ -n "$accio_cache" ]; then
-      { mkdir -p "${accio_cache%/*}" && printf '%s %s\n' "$accio_version" "$accio_local" > "$accio_cache.$$" \
+      { mkdir -p "${accio_cache%/*}" && printf 'v2 %s %s\n' "$accio_version" "$accio_local" > "$accio_cache.$$" \
         && mv -f "$accio_cache.$$" "$accio_cache"; } 2>/dev/null || rm -f "$accio_cache.$$" 2>/dev/null || true
     fi
   fi
-  if accio_at_least "$accio_version" "$accio_pin"; then
+  if [ "$accio_version" = source ] || accio_at_least "$accio_version" "$accio_pin"; then
     export ACCIO_WRAPPER_ACTIVE=1
     exec "$accio_local" "$@"
   fi
@@ -95,12 +98,12 @@ export TOOL_NAME="accio"
 export TOOL_VERSION
 
 # SHA-256 checksums for each platform
-export TOOL_CHECKSUM_LINUX_X64="145111055f65327ee2bc5beb423347cfcddd474ca8f0c00007c9508ac730a5bb"
-export TOOL_CHECKSUM_LINUX_ARM64="dd4f89c8107bab02fdacbd0ae3922733c105dec25fbcad1dbc9d6da47ed7cbca"
-export TOOL_CHECKSUM_WINDOWS_X64="9e67c16009e1ac7c5ca47d1730be0b38734cee7a4e63eb2508149ba18f70e1b8"
-export TOOL_CHECKSUM_WINDOWS_ARM64="1aa3ea74738eac76572857d317063b0998176ebe8365f92fbe00e87a338c49d4"
-export TOOL_CHECKSUM_MACOS_X64="d6e17fae1546c33a5205b7825306cabc2af1c3f4e220495816f2002d66eba202"
-export TOOL_CHECKSUM_MACOS_ARM64="e70fa04ec512eecaa41900a3df22be1fffeeb46650e40687cd8909fd8acbc393"
+export TOOL_CHECKSUM_LINUX_X64="02cc9c00b41f0f2a64a7894d9a910120b90f218eca2b4d2e798400f11b349e41"
+export TOOL_CHECKSUM_LINUX_ARM64="447f4fef05eb9cb262410ce12c73b5556efff539855f8b4594030ffff4b935b4"
+export TOOL_CHECKSUM_WINDOWS_X64="305e9b7557538cb34a41080cfc5565beca67ee3c2ca0b63b0d5deb69707238d6"
+export TOOL_CHECKSUM_WINDOWS_ARM64="31011a9d8229d2b658dcf2b592e9a2c8bccb7da908a2e77b4947627988354322"
+export TOOL_CHECKSUM_MACOS_X64="18ff56e1eec4181f466cae285e5311937191695fe288234cbb37ec270eca2c9d"
+export TOOL_CHECKSUM_MACOS_ARM64="3a8c06fd3c439c7ded37c1a5e9c4f25ded6012e41817b5a7a0079019905e9161"
 
 # Download URLs (intellij-build-dependencies through the cache redirector)
 base="https://cache-redirector.jetbrains.com/files/ij/intellij-build-dependencies/accio/${TOOL_VERSION}/accio-${ACCIO_ARCHIVE_VERSION}"
@@ -130,10 +133,10 @@ REM IMPORTANT: After updating TOOL_VERSION or checksums, you MUST run:
 REM   set TOOL_VERIFY_ALL_PLATFORMS=1 && community\tools\accio.cmd
 REM to verify all platform checksums before committing.
 
-set "TOOL_VERSION=0.94.0-de370b8"
-set "ACCIO_ARCHIVE_VERSION=v0.94.0"
+set "TOOL_VERSION=0.100.0-bcc0253"
+set "ACCIO_ARCHIVE_VERSION=v0.100.0"
 
-REM An accio.exe on the PATH wins over the pin when its version is at or above the pin.
+REM An accio.exe on the PATH wins over the pin when its version is at or above the pin, or when --version marks a (source) build.
 REM A cache file holds its version by path, size and time, so a normal call starts no extra process.
 REM Only cmd builtins and goto: a ( ) block breaks on a path with (x86).
 if defined ACCIO_WRAPPER_ACTIVE goto :ACCIO_PINNED
@@ -148,19 +151,20 @@ set "ACCIO_VERSION="
 set "ACCIO_PROBED="
 if not defined ACCIO_CACHE goto :ACCIO_PROBE
 if not exist "%ACCIO_CACHE%" goto :ACCIO_PROBE
-for /f "usebackq tokens=1-3* delims=;" %%a in ("%ACCIO_CACHE%") do if "%%d"=="%ACCIO_LOCAL%" if "%%b;%%c"=="%ACCIO_STAMP%" set "ACCIO_VERSION=%%a"
+for /f "usebackq tokens=1-4* delims=;" %%a in ("%ACCIO_CACHE%") do if "%%a"=="v2" if "%%e"=="%ACCIO_LOCAL%" if "%%c;%%d"=="%ACCIO_STAMP%" set "ACCIO_VERSION=%%b"
 if defined ACCIO_VERSION goto :ACCIO_COMPARE
 
 :ACCIO_PROBE
 set "ACCIO_PROBED=1"
 set "ACCIO_VERSION=none"
-for /f "tokens=1,2" %%a in ('call "%ACCIO_LOCAL%" --version ^<nul 2^>nul') do if "%%a"=="accio" set "ACCIO_VERSION=%%b"
+for /f "tokens=1,2,3" %%a in ('call "%ACCIO_LOCAL%" --version ^<nul 2^>nul') do if "%%a"=="accio" set "ACCIO_VERSION=%%b" & if "%%c"=="(source)" set "ACCIO_VERSION=source"
 if not defined ACCIO_CACHE goto :ACCIO_COMPARE
 for %%D in ("%ACCIO_CACHE%") do if not exist "%%~dpD" mkdir "%%~dpD" 2>nul
-2>nul >"%ACCIO_CACHE%.tmp" echo %ACCIO_VERSION%;%ACCIO_STAMP%;%ACCIO_LOCAL%
+2>nul >"%ACCIO_CACHE%.tmp" echo v2;%ACCIO_VERSION%;%ACCIO_STAMP%;%ACCIO_LOCAL%
 move /y "%ACCIO_CACHE%.tmp" "%ACCIO_CACHE%" >nul 2>nul
 
 :ACCIO_COMPARE
+if "%ACCIO_VERSION%"=="source" goto :ACCIO_RUN_LOCAL
 REM Compare major.minor.patch. An unparsable version is older.
 set "ACCIO_A1="
 set "ACCIO_A2="
@@ -187,12 +191,12 @@ REM accio configuration
 set "TOOL_NAME=accio"
 
 REM SHA-256 checksums for each platform
-set "TOOL_CHECKSUM_LINUX_X64=145111055f65327ee2bc5beb423347cfcddd474ca8f0c00007c9508ac730a5bb"
-set "TOOL_CHECKSUM_LINUX_ARM64=dd4f89c8107bab02fdacbd0ae3922733c105dec25fbcad1dbc9d6da47ed7cbca"
-set "TOOL_CHECKSUM_WINDOWS_X64=9e67c16009e1ac7c5ca47d1730be0b38734cee7a4e63eb2508149ba18f70e1b8"
-set "TOOL_CHECKSUM_WINDOWS_ARM64=1aa3ea74738eac76572857d317063b0998176ebe8365f92fbe00e87a338c49d4"
-set "TOOL_CHECKSUM_MACOS_X64=d6e17fae1546c33a5205b7825306cabc2af1c3f4e220495816f2002d66eba202"
-set "TOOL_CHECKSUM_MACOS_ARM64=e70fa04ec512eecaa41900a3df22be1fffeeb46650e40687cd8909fd8acbc393"
+set "TOOL_CHECKSUM_LINUX_X64=02cc9c00b41f0f2a64a7894d9a910120b90f218eca2b4d2e798400f11b349e41"
+set "TOOL_CHECKSUM_LINUX_ARM64=447f4fef05eb9cb262410ce12c73b5556efff539855f8b4594030ffff4b935b4"
+set "TOOL_CHECKSUM_WINDOWS_X64=305e9b7557538cb34a41080cfc5565beca67ee3c2ca0b63b0d5deb69707238d6"
+set "TOOL_CHECKSUM_WINDOWS_ARM64=31011a9d8229d2b658dcf2b592e9a2c8bccb7da908a2e77b4947627988354322"
+set "TOOL_CHECKSUM_MACOS_X64=18ff56e1eec4181f466cae285e5311937191695fe288234cbb37ec270eca2c9d"
+set "TOOL_CHECKSUM_MACOS_ARM64=3a8c06fd3c439c7ded37c1a5e9c4f25ded6012e41817b5a7a0079019905e9161"
 
 REM Download URLs (intellij-build-dependencies through the cache redirector)
 set "ACCIO_BASE_URL=https://cache-redirector.jetbrains.com/files/ij/intellij-build-dependencies/accio/%TOOL_VERSION%/accio-%ACCIO_ARCHIVE_VERSION%"

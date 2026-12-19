@@ -12,6 +12,7 @@ import com.jetbrains.plugin.structure.intellij.plugin.IdePluginManager
 import io.opentelemetry.api.common.AttributeKey
 import io.opentelemetry.api.common.Attributes
 import io.opentelemetry.api.trace.Span
+import kotlinx.serialization.Serializable
 import org.apache.commons.compress.archivers.zip.Zip64Mode
 import org.jetbrains.intellij.build.BuildContext
 import org.jetbrains.intellij.build.BuildOptions
@@ -33,7 +34,6 @@ import org.jetbrains.intellij.build.impl.PluginLayout
 import org.jetbrains.intellij.build.impl.PluginRepositorySpec
 import org.jetbrains.intellij.build.impl.SUPPORTED_DISTRIBUTIONS
 import org.jetbrains.intellij.build.impl.buildHelpPlugin
-import org.jetbrains.intellij.build.impl.buildKeymapPlugin
 import org.jetbrains.intellij.build.impl.buildPublishedPlatformVariantResources
 import org.jetbrains.intellij.build.impl.dir
 import org.jetbrains.intellij.build.impl.executableFileUnixMode
@@ -42,6 +42,7 @@ import org.jetbrains.intellij.build.impl.handleCustomPlatformSpecificAssets
 import org.jetbrains.intellij.build.impl.nonBundledPluginsStageDir
 import org.jetbrains.intellij.build.impl.projectStructureMapping.DistributionFileEntry
 import org.jetbrains.intellij.build.impl.regularFileUnixMode
+import org.jetbrains.intellij.build.impl.runDistInstallerJson
 import org.jetbrains.intellij.build.impl.runDistInstallerPrimitive
 import org.jetbrains.intellij.build.impl.validateCoScramblePluginsAreNotPublished
 import org.jetbrains.intellij.build.impl.withDistInstallerTempDirectory
@@ -49,7 +50,6 @@ import org.jetbrains.intellij.build.io.ZipArchiver
 import org.jetbrains.intellij.build.io.archiveDir
 import org.jetbrains.intellij.build.io.writeNewFile
 import org.jetbrains.intellij.build.io.writeNewZipWithoutIndex
-import org.jetbrains.intellij.build.mapConcurrent
 import org.jetbrains.intellij.build.telemetry.TraceManager.spanBuilder
 import org.jetbrains.intellij.build.telemetry.use
 import java.nio.file.FileSystems
@@ -116,6 +116,7 @@ private fun buildNonBundledPlugins(
 
   // buildPlugins pluginBuilt listener is called concurrently
   val pluginSpecs = ConcurrentLinkedQueue<PluginRepositorySpec>()
+  val archivesForBlockMap = ConcurrentLinkedQueue<Path>()
   val isPluginArchiveEnabled = !context.isStepSkipped(BuildOptions.ARCHIVE_PLUGINS)
   val prepareCustomPluginRepository = context.productProperties.productLayout.prepareCustomPluginRepositoryForPublishedPlugins && isPluginArchiveEnabled
   val isPluginValidationEnabled = !isUpdateFromSources && !context.isStepSkipped(BuildOptions.VALIDATE_PLUGINS_TO_BE_PUBLISHED)
@@ -215,10 +216,11 @@ private fun buildNonBundledPlugins(
           source = pluginDirOrFile,
           target = destFile,
           compress = compressPluginArchive,
-          withBlockMap = compressPluginArchive,
           context = context,
-          distInstallerTool = distInstallerTool,
         )
+        if (compressPluginArchive) {
+          archivesForBlockMap.add(destFile)
+        }
 
         if (isPluginValidationEnabled) {
           validatePublishedPlugin(file = destFile, mainModule = pluginBuildResult.mainModule, context = context)
@@ -228,6 +230,13 @@ private fun buildNonBundledPlugins(
       entries
     }
   }.flatten()
+
+  if (archivesForBlockMap.isNotEmpty()) {
+    val files = archivesForBlockMap.sorted()
+    spanBuilder("build plugin blockmaps").setAttribute("count", files.size.toLong()).use {
+      buildBlockMaps(files = files, tool = distInstallerTool.value)
+    }
+  }
 
   val helpPluginSpec = buildHelpPlugin(
     pluginVersion = context.pluginBuildNumber,
@@ -336,8 +345,6 @@ private fun archivePlugin(
   optimizedZip: Boolean,
   executables: List<String>,
   fileModes: Map<String, Int>,
-  withBlockMap: Boolean,
-  distInstallerTool: Lazy<Path>,
   context: BuildContext,
 ) {
   spanBuilder("archive plugin")
@@ -355,11 +362,6 @@ private fun archivePlugin(
         context = context,
       )
     }
-  if (withBlockMap) {
-    spanBuilder("build plugin blockmap").setAttribute("file", target.toString()).use {
-      buildBlockMap(target, distInstallerTool.value)
-    }
-  }
 }
 
 /**
@@ -408,35 +410,94 @@ private fun archivePlugin(
   }
 }
 
+@Serializable
+private class KeymapPluginReportEntry(
+  @JvmField val zip: String,
+  @JvmField val pluginXml: String,
+)
+
+@Serializable
+private class KeymapPluginsReport(
+  @JvmField val plugins: List<KeymapPluginReportEntry>,
+)
+
 internal fun buildKeymapPlugins(targetDir: Path, context: BuildContext): List<Pair<Path, ByteArray>> {
   val keymapDir = context.paths.communityHomeDir.resolve("platform/platform-resources/src/keymaps")
-  Files.createDirectories(targetDir)
   return spanBuilder("build keymap plugins").use {
-    listOf(
-      arrayOf("Mac OS X", "Mac OS X 10.5+"),
-      arrayOf("Default for GNOME"),
-      arrayOf("Default for KDE"),
-      arrayOf("Default for XWin"),
-      arrayOf("Emacs"),
-      arrayOf("Sublime Text", "Sublime Text (Mac OS X)"),
-    ).mapConcurrent { keymaps ->
-      buildKeymapPlugin(keymaps = keymaps, buildNumber = context.buildNumber, targetDir = targetDir, keymapDir = keymapDir)
+    buildKeymapPlugins(
+      tool = NativeBinaryDownloader.getDistTool(context, "dist-installer"),
+      keymapDir = keymapDir,
+      buildNumber = context.buildNumber,
+      targetDir = targetDir,
+    )
+  }
+}
+
+internal fun buildKeymapPlugins(
+  tool: Path,
+  keymapDir: Path,
+  buildNumber: String,
+  targetDir: Path,
+): List<Pair<Path, ByteArray>> {
+  Files.createDirectories(targetDir)
+  val report = withDistInstallerTempDirectory { directory ->
+    runDistInstallerJson(
+      tool = tool,
+      command = "keymap-plugins",
+      arguments = listOf(
+        "--keymaps=$keymapDir",
+        "--build-number=$buildNumber",
+        "--out=$targetDir",
+      ),
+      directory = directory,
+      serializer = KeymapPluginsReport.serializer(),
+    )
+  }
+  return report.plugins.map { Path.of(it.zip) to it.pluginXml.encodeToByteArray() }
+}
+
+/**
+ * Builds blockmap and hash files for [files] using `dist-installer blockmap` in command-line-bounded batches.
+ */
+internal fun buildBlockMaps(files: Collection<Path>, tool: Path) {
+  val chunks = chunkBlockMapArguments(files.toList())
+  if (chunks.isEmpty()) {
+    return
+  }
+  withDistInstallerTempDirectory { directory ->
+    for (arguments in chunks) {
+      runDistInstallerPrimitive(
+        tool = tool,
+        command = "blockmap",
+        arguments = arguments,
+        directory = directory,
+      )
     }
   }
 }
 
-/**
- * Builds a blockmap and hash files for a plugin using `dist-installer blockmap`.
- */
-internal fun buildBlockMap(file: Path, tool: Path) {
-  withDistInstallerTempDirectory { directory ->
-    runDistInstallerPrimitive(
-      tool = tool,
-      command = "blockmap",
-      arguments = listOf("--file=$file"),
-      directory = directory,
-    )
+internal fun chunkBlockMapArguments(files: List<Path>, maxCommandLineLength: Int = 24_000): List<List<String>> {
+  if (files.isEmpty()) {
+    return emptyList()
   }
+  val chunks = ArrayList<List<String>>()
+  var current = ArrayList<String>()
+  var currentLength = 0
+  for (file in files) {
+    val argument = "--file=$file"
+    val addedLength = argument.length + 1
+    if (current.isNotEmpty() && currentLength + addedLength > maxCommandLineLength) {
+      chunks.add(current)
+      current = ArrayList()
+      currentLength = 0
+    }
+    current.add(argument)
+    currentLength += addedLength
+  }
+  if (current.isNotEmpty()) {
+    chunks.add(current)
+  }
+  return chunks
 }
 
 /**

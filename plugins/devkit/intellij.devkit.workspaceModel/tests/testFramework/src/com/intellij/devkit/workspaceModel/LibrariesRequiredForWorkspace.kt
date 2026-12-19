@@ -18,8 +18,8 @@ import com.jetbrains.rd.util.string.IPrintable
 import org.jetbrains.annotations.ApiStatus
 import org.jetbrains.kotlin.K1Deprecation
 import org.jetbrains.kotlin.config.KotlinModuleKind
-import org.jetbrains.kotlin.idea.test.KotlinLightCodeInsightFixtureTestCaseBase.assertNotNull
 import kotlin.script.experimental.api.SourceCode
+import org.junit.jupiter.api.Assertions.assertNotNull
 
 internal object LibrariesRequiredForWorkspace {
   val workspaceStorage = ModuleLibrary("intellij.platform.workspace.storage")
@@ -36,6 +36,7 @@ internal object LibrariesRequiredForWorkspace {
   private val gradleToolingExtension = ModuleLibrary("intellij.gradle.toolingExtension")
   private val gradleExternalSystemImpl = ModuleLibrary("intellij.platform.externalSystem.impl")
   private val pyCommon = ModuleLibrary("intellij.python.community.common")
+  private val pyToolsCommon = ModuleLibrary("intellij.python.pytools.common")
   private val cidrProjectModel = ModuleLibrary("intellij.cidr.projectModel")
   private val cidrPsiBase = ModuleLibrary("intellij.cidr.psi.base")
   private val cidrUtilExecution = ModuleLibrary("intellij.cidr.util.execution")
@@ -91,7 +92,7 @@ internal object LibrariesRequiredForWorkspace {
         listOf(gradle, gradleToolingExtension)
       }
       "intellij.python.pyproject" -> {
-        listOf(pyCommon)
+        listOf(pyCommon, pyToolsCommon)
       }
       "intellij.clion.openfolder" -> {
         listOf(cidrProjectModel)
@@ -164,7 +165,7 @@ private fun getSharedClassesRootVirtualFile(): VirtualFile {
   val classesPathUrl = VfsUtil.pathToUrl(PathUtil.getJarPathForClass(WorkspaceEntity::class.java))
   val classesRootVirtualFile = VirtualFileManager.getInstance().refreshAndFindFileByUrl(classesPathUrl)
   val sharedClassesRootVirtualFile = classesRootVirtualFile?.parent
-  assertNotNull("Cannot find $sharedClassesRootVirtualFile. Possibly, project was not compiled", sharedClassesRootVirtualFile)
+  assertNotNull(sharedClassesRootVirtualFile, "Cannot find $sharedClassesRootVirtualFile. Possibly, project was not compiled")
   return sharedClassesRootVirtualFile!!
 }
 
@@ -182,11 +183,11 @@ private fun addDependencyFromCompilationOutput(model: ModifiableRootModel, libra
   val modifiableModel = library.modifiableModel
   val classesPathUrl = VfsUtil.pathToUrl(PathUtil.getJarPathForClass(baseClass))
   var classesRootVirtualFile = VirtualFileManager.getInstance().refreshAndFindFileByUrl(classesPathUrl)
-  assertNotNull("Cannot find $classesPathUrl", classesRootVirtualFile)
+  assertNotNull(classesRootVirtualFile, "Cannot find $classesPathUrl")
 
   if (classesRootVirtualFile!!.isFile && classesRootVirtualFile.extension == "jar") {
     classesRootVirtualFile = JarFileSystem.getInstance().getJarRootForLocalFile(classesRootVirtualFile)
-    assertNotNull("Cannot convert $classesPathUrl to a jar VirtualFile", classesRootVirtualFile)
+    assertNotNull(classesRootVirtualFile, "Cannot convert $classesPathUrl to a jar VirtualFile")
     VfsUtil.markDirtyAndRefresh(false, true, true, classesRootVirtualFile)
     modifiableModel.addRoot(classesRootVirtualFile!!, OrderRootType.CLASSES)
   }
@@ -207,19 +208,19 @@ private fun addDependencyFromCompilationOutput(model: ModifiableRootModel, libra
   if (mapping != null) {
     val jar = mapping["production/$classpathFolder"] ?: error("No jar found for $classpathFolder production classes")
     classpathRootVirtualFile = VirtualFileManager.getInstance().refreshAndFindFileByUrl(VfsUtil.pathToUrl(jar))
-    assertNotNull("Cannot find $classpathFolder in production classes jars. Possibly, project was partially compiled", classpathRootVirtualFile)
+    assertNotNull(classpathRootVirtualFile, "Cannot find $classpathFolder in production classes jars. Possibly, project was partially compiled")
   }
   else {
     val sharedClassesRootVirtualFile = getSharedClassesRootVirtualFile()
     classpathRootVirtualFile = sharedClassesRootVirtualFile.children?.find { it.name == classpathFolder }
-    assertNotNull("Cannot find $classpathFolder in $sharedClassesRootVirtualFile. Possibly, project was partially compiled", classpathRootVirtualFile)
+    assertNotNull(classpathRootVirtualFile, "Cannot find $classpathFolder in $sharedClassesRootVirtualFile. Possibly, project was partially compiled")
   }
   VfsUtil.markDirtyAndRefresh(false, true, true, classpathRootVirtualFile)
 
   if (classpathRootVirtualFile!!.isFile && classpathRootVirtualFile.extension == "jar") {
     val file = classpathRootVirtualFile
     classpathRootVirtualFile = JarFileSystem.getInstance().getJarRootForLocalFile(file)
-    assertNotNull("Cannot convert $file to a jar VirtualFile", classpathRootVirtualFile)
+    assertNotNull(classpathRootVirtualFile, "Cannot convert $file to a jar VirtualFile")
     VfsUtil.markDirtyAndRefresh(false, true, true, classpathRootVirtualFile)
   }
 

@@ -1,5 +1,4 @@
 // Copyright 2000-2025 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
-@file:JvmName("JarBuilder")
 package org.jetbrains.intellij.build
 
 import io.opentelemetry.api.common.AttributeKey
@@ -38,9 +37,26 @@ internal interface NativeFileHandler {
 
   fun isNative(name: String): Boolean
 
-  fun isCompatibleWithTargetPlatform(name: String): Boolean
+  /**
+   * Signs all unsigned macOS native entries of [sourceFile] in one batch and returns a map of entry name to signed bytes.
+   */
+  fun signLibraryEntries(sourceFile: Path): Map<String, ByteArray> = emptyMap()
+}
 
-  fun sign(name: String, dataSupplier: () -> ByteBuffer): Path?
+internal class NativeLibraryOverlay(
+  private val sourceFile: Path,
+  private val nativeFileHandler: NativeFileHandler,
+) {
+  private var loaded = false
+  private var signedEntries: Map<String, ByteArray> = emptyMap()
+
+  fun signedContent(name: String): ByteArray? {
+    if (!loaded && isMacNativeCandidate(name)) {
+      loaded = true
+      signedEntries = nativeFileHandler.signLibraryEntries(sourceFile)
+    }
+    return signedEntries.get(name)
+  }
 }
 
 fun buildJar(targetFile: Path, sources: List<Source>, compress: Boolean = false, jarName: String = targetFile.fileName.toString()) {
@@ -233,6 +249,8 @@ private fun handleZipSource(
     }
   }
 
+  val nativeOverlay = if (nativeFileHandler == null) null else NativeLibraryOverlay(sourceFile, nativeFileHandler)
+
   readZipFile(sourceFile) { name, dataSupplier ->
     if (name == listOfEntitiesFileName) {
       filesToMerge.add(Charsets.UTF_8.decode(dataSupplier()))
@@ -265,17 +283,8 @@ private fun handleZipSource(
       }
       else {
         packageIndexBuilder?.addFile(name)
-
-        // sign it
-        val file = nativeFileHandler.sign(name, dataSupplier)
-        if (file == null) {
-          val data = dataSupplier()
-          writeZipData(data)
-        }
-        else {
-          zipCreator.file(name, file)
-          Files.delete(file)
-        }
+        val signedBytes = nativeOverlay!!.signedContent(name)
+        writeZipData(if (signedBytes != null) ByteBuffer.wrap(signedBytes) else dataSupplier())
       }
     }
     else {
@@ -284,6 +293,14 @@ private fun handleZipSource(
     }
     ZipEntryProcessorResult.CONTINUE
   }
+}
+
+private fun isMacNativeCandidate(name: String): Boolean {
+  return !name.endsWith(".dll") &&
+         !name.endsWith(".exe") &&
+         !name.contains("/linux/") &&
+         !name.contains("/linux-") &&
+         !name.contains("icudtl.dat")
 }
 
 /**

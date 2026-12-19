@@ -9,6 +9,7 @@ import com.intellij.platform.eel.provider.getEelDescriptor
 import com.intellij.platform.eel.provider.utils.EelPathUtils
 import com.intellij.sh.ShBundle
 import com.intellij.sh.ShLanguage
+import com.intellij.sh.run.ShCommandShell
 import com.intellij.sh.run.ShCommandTitleUtil
 import com.intellij.sh.run.ShSelectedTerminalRunner
 import com.intellij.util.PathUtil
@@ -22,13 +23,27 @@ internal class ShMarkdownRunner : MarkdownCodeFenceRunner {
   override fun isApplicable(language: Language?): Boolean =
     language != null && (language.`is`(ShLanguage.INSTANCE) || language.id == "PowerShell")
 
+  override fun hasRunConfiguration(): Boolean = true
+
+  override fun modifyRunConfiguration(command: String, project: Project, context: MarkdownRunnerContext) {
+    runMarkdownCommandIfTrusted(project) {
+      val fenceLanguage = context.fenceLanguage?.let(CodeFenceLanguageGuesser::languageOf)
+      context.withWorkingDirectory(project) { directory ->
+        project.service<ShMarkdownRunConfigurations>().edit(
+          command, toTerminalWorkingDirectory(project, directory), configurationName(context.sourceFileUrl, fenceLanguage), ShCommandShell.of(fenceLanguage),
+        )
+      }
+      true
+    }
+  }
+
   override fun run(command: String, project: Project, context: MarkdownRunnerContext): Boolean {
     val selectedTerminalRunner = project.getService(ShSelectedTerminalRunner::class.java) ?: return false
     return runMarkdownCommandIfTrusted(project) {
       val title = ShCommandTitleUtil.getTitle(command)
       val sourceFileUrl = context.sourceFileUrl
       val fenceLanguage = context.fenceLanguage?.let(CodeFenceLanguageGuesser::languageOf)
-      val shell = fenceLanguage?.lowercase()?.takeIf { it == "bash" || it == "sh" || it == "zsh" }
+      val shell = ShCommandShell.of(fenceLanguage)
       fun addConfiguration(workingDirectory: String) {
         project.service<ShMarkdownRunConfigurations>().add(command, workingDirectory, configurationName(sourceFileUrl, fenceLanguage), shell)
       }
@@ -62,6 +77,17 @@ internal class ShMarkdownRunner : MarkdownCodeFenceRunner {
   }
 
   override fun title(): String = ShBundle.message("sh.markdown.runner.title")
+
+  /** Names the language of the block, as the UX-3913 design does: `bash` gives "Run Bash Snippet", and `pwsh` gives "Run PowerShell Snippet". */
+  override fun title(fenceLanguage: String): String {
+    val language = if (CodeFenceLanguageGuesser.guessLanguageForExecution(fenceLanguage)?.id == "PowerShell") {
+      "PowerShell"
+    }
+    else {
+      CodeFenceLanguageGuesser.languageOf(fenceLanguage).lowercase().replaceFirstChar { it.titlecase() }
+    }
+    return ShBundle.message("sh.markdown.runner.title.language", language)
+  }
 
   private fun configurationName(sourceFileUrl: String, fenceLanguage: String?): @NlsSafe String {
     val fileName = PathUtil.getFileName(sourceFileUrl)

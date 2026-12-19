@@ -6,15 +6,24 @@ import com.intellij.execution.RunManager
 import com.intellij.execution.actions.ConfigurationContext
 import com.intellij.execution.actions.RunConfigurationProducer
 import com.intellij.execution.impl.callNewConfigurationCreated
+import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.readAction
+import com.intellij.openapi.progress.impl.CoreProgressManager
 import com.intellij.testFramework.common.timeoutRunBlocking
 import com.intellij.testFramework.junit5.RegistryKey
 import com.intellij.testFramework.junit5.TestApplication
+import com.intellij.testFramework.junit5.fixture.disposableFixture
 import com.intellij.testFramework.junit5.fixture.moduleFixture
 import com.intellij.testFramework.junit5.fixture.projectFixture
 import com.intellij.testFramework.junit5.fixture.psiFileFixture
 import com.intellij.testFramework.junit5.fixture.sourceRootFixture
+import com.intellij.testFramework.registerOrReplaceServiceInstance
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.withContext
 import org.assertj.core.api.Assertions.assertThat
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 
 private const val NEW_EDITOR_REGISTRY_KEY = "sh.run.configuration.new.editor"
@@ -29,8 +38,67 @@ internal class ShRunConfigurationTemplateTest {
   }
 
   private val project get() = projectFixture.get()
+  private val disposable by disposableFixture()
+  private val defaultShell = FakeDefaultShellPathProvider()
 
   private val factory get() = ShConfigurationType.getInstance().configurationFactories.single()
+
+  @BeforeEach
+  fun setUp() {
+    project.registerOrReplaceServiceInstance(ShDefaultShellPathProvider::class.java, defaultShell, disposable)
+  }
+
+  @Test
+  fun `the template has no interpreter and does not ask for the default shell`() {
+    assertThat(createTemplate().interpreterPath).isEmpty()
+    assertThat(defaultShell.calls.get()).isZero()
+  }
+
+  @Test
+  fun `on the EDT, a new configuration gets the default shell, and the terminal is not asked on the EDT`(): Unit = timeoutRunBlocking {
+    val configuration = withContext(Dispatchers.EDT) { createNewConfiguration() }
+
+    assertThat(configuration.interpreterPath).isEqualTo(FAKE_DEFAULT_SHELL)
+    assertThat(defaultShell.callsOnEdt.get()).describedAs("calls of the default shell on the EDT").isZero()
+  }
+
+  @Test
+  fun `a cancel of the progress gives a new configuration an empty interpreter at once, also when the lookup does not return`(): Unit = timeoutRunBlocking {
+    val answer = CompletableDeferred<Unit>()
+    defaultShell.answer = answer
+    try {
+      val creation = async(Dispatchers.EDT) { createNewConfiguration() }
+      defaultShell.called.await()
+      CoreProgressManager.getCurrentIndicators().single { it.isModal }.cancel()
+
+      assertThat(creation.await().interpreterPath).isEmpty()
+    }
+    finally {
+      answer.complete(Unit)
+    }
+  }
+
+  @Test
+  fun `a new configuration keeps the interpreter of the template`() {
+    val template = RunManager.getInstance(project).getConfigurationTemplate(factory).configuration as ShRunConfiguration
+    val oldInterpreterPath = template.interpreterPath
+    template.interpreterPath = "/bin/template-shell"
+    try {
+      assertThat(createNewConfiguration().interpreterPath).isEqualTo("/bin/template-shell")
+      assertThat(defaultShell.calls.get()).isZero()
+    }
+    finally {
+      template.interpreterPath = oldInterpreterPath
+    }
+  }
+
+  @Test
+  fun `a configuration from the context menu of a shell file without a shebang gets the default shell`(): Unit = timeoutRunBlocking {
+    val configuration = readAction { createConfigurationFromContext() }
+
+    assertThat(configuration.interpreterPath).isEqualTo(FAKE_DEFAULT_SHELL)
+    assertThat(configuration.interpreterOptions).isEmpty()
+  }
 
   @Test
   @RegistryKey(key = NEW_EDITOR_REGISTRY_KEY, value = "true")
@@ -64,18 +132,20 @@ internal class ShRunConfigurationTemplateTest {
   fun `a configuration from a script file has the Script run kind for a template with the Command run kind`(): Unit = timeoutRunBlocking {
     val script = scriptFixture.get()
     val configuration = withTemplateRunKind(executeScriptFile = false) {
-      readAction {
-        val context = ConfigurationContext.createEmptyContextForLocation(PsiLocation(script))
-        // The project of the fixture stays in the dumb mode, and getProducers() skips the producer in the dumb mode.
-        RunConfigurationProducer.EP_NAME.extensionList
-          .single { it.configurationType == ShConfigurationType.getInstance() }
-          .createConfigurationFromContext(context)!!
-          .configuration as ShRunConfiguration
-      }
+      readAction { createConfigurationFromContext() }
     }
 
     assertThat(configuration.isExecuteScriptFile).isTrue()
     assertThat(configuration.scriptPath).isEqualTo(script.virtualFile.path)
+  }
+
+  private fun createConfigurationFromContext(): ShRunConfiguration {
+    val context = ConfigurationContext.createEmptyContextForLocation(PsiLocation(scriptFixture.get()))
+    // The project of the fixture stays in the dumb mode, and getProducers() skips the producer in the dumb mode.
+    return RunConfigurationProducer.EP_NAME.extensionList
+      .single { it.configurationType == ShConfigurationType.getInstance() }
+      .createConfigurationFromContext(context)!!
+      .configuration as ShRunConfiguration
   }
 
   private fun createTemplate(): ShRunConfiguration {

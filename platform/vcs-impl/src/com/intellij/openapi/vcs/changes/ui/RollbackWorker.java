@@ -5,7 +5,6 @@ import com.intellij.history.ActivityId;
 import com.intellij.history.LocalHistory;
 import com.intellij.history.LocalHistoryAction;
 import com.intellij.openapi.application.ApplicationManager;
-import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.progress.ProgressIndicator;
@@ -100,6 +99,7 @@ public class RollbackWorker {
 
       LocalHistoryAction action = activityId != null ? LocalHistory.getInstance().startAction(localHistoryActionName, activityId) : null;
 
+      List<Change> otherChanges = revertPartialChanges(changes, honorExcludedFromCommit);
       final Runnable afterRefresh = () -> {
         if (action != null) action.finish();
         LocalHistory.getInstance().putSystemLabel(myProject, localHistoryActionName, -1);
@@ -107,7 +107,7 @@ public class RollbackWorker {
         InvokeAfterUpdateMode updateMode = myInvokedFromModalContext ?
                                            InvokeAfterUpdateMode.SYNCHRONOUS_CANCELLABLE :
                                            InvokeAfterUpdateMode.SILENT;
-        changeListManager.invokeAfterUpdate(() -> {
+        Runnable callback = () -> {
           for (LocalChangeList list : affectedChangelists) {
             changeListManager.scheduleAutomaticEmptyChangeListDeletion(list);
           }
@@ -115,10 +115,11 @@ public class RollbackWorker {
           if (afterVcsRefreshInAwt != null) {
             afterVcsRefreshInAwt.run();
           }
-        }, updateMode, VcsBundle.message("changes.refresh.changelists.after.update"), ModalityState.current());
+        };
+        @Nls String title = VcsBundle.message("changes.refresh.changelists.after.update");
+        changeListManager.invokeAfterUpdate(callback, updateMode, title, /* expedite */ !otherChanges.isEmpty());
       };
 
-      List<Change> otherChanges = revertPartialChanges(changes, honorExcludedFromCommit);
       if (otherChanges.isEmpty()) {
         WaitForProgressToShow.runOrInvokeLaterAboveProgress(afterRefresh, null, myProject);
         return;

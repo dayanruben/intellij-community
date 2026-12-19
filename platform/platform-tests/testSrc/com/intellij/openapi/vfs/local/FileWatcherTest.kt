@@ -5,7 +5,7 @@ import com.intellij.concurrency.JobScheduler
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.PathManager
 import com.intellij.openapi.application.runWriteAction
-import com.intellij.openapi.diagnostic.logger
+import com.intellij.openapi.diagnostic.thisLogger
 import com.intellij.openapi.util.SystemInfo
 import com.intellij.openapi.util.io.IoTestUtil.assumeSymLinkCreationIsSupported
 import com.intellij.openapi.util.io.IoTestUtil.assumeWindows
@@ -21,6 +21,7 @@ import com.intellij.openapi.vfs.WatchRoots
 import com.intellij.openapi.vfs.impl.local.FileWatcher
 import com.intellij.openapi.vfs.impl.local.LocalFileSystemImpl
 import com.intellij.openapi.vfs.impl.local.NativeFileWatcherImpl
+import com.intellij.openapi.vfs.impl.local.NewNativeFileWatcherImpl
 import com.intellij.openapi.vfs.impl.local.WatchRootsServiceImpl
 import com.intellij.openapi.vfs.local.FileWatcherTestUtil.INTER_RESPONSE_DELAY
 import com.intellij.openapi.vfs.local.FileWatcherTestUtil.NATIVE_PROCESS_DELAY
@@ -32,15 +33,19 @@ import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess
 import com.intellij.testFramework.RunAll
 import com.intellij.testFramework.TestLoggerFactory
 import com.intellij.testFramework.VfsTestUtil
+import com.intellij.testFramework.junit5.RegistryKey
 import com.intellij.testFramework.junit5.TestApplication
 import com.intellij.testFramework.junit5.TestDisposable
-import com.intellij.testFramework.rules.TempDirectoryExtension
+import com.intellij.testFramework.junit5.fixture.vfsDeletedTempPathFixture
 import com.intellij.testFramework.runInEdtAndWait
+import com.intellij.testFramework.utils.io.createDirectory
+import com.intellij.testFramework.utils.io.createFile
 import com.intellij.util.TimeoutUtil
 import com.intellij.util.concurrency.Semaphore
 import com.intellij.util.system.LowLevelLocalMachineAccess
 import com.intellij.util.system.OS
 import org.assertj.core.api.Assertions.assertThat
+import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -48,10 +53,10 @@ import org.junit.jupiter.api.Assertions.assertNotSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInfo
-import org.junit.jupiter.api.extension.RegisterExtension
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -66,20 +71,47 @@ import kotlin.io.path.createDirectories
 import kotlin.io.path.createFile
 import kotlin.io.path.deleteExisting
 import kotlin.io.path.deleteRecursively
+import kotlin.io.path.exists
 import kotlin.io.path.name
 import kotlin.io.path.pathString
 import kotlin.io.path.writeText
+import kotlin.reflect.KClass
 
-@OptIn(ExperimentalPathApi::class, LowLevelLocalMachineAccess::class)
+class FileWatcherTest : FileWatcherTestBase(implClass = NativeFileWatcherImpl::class, watchDelay = 0, eventDelay = 250)
+
+@RegistryKey("vfs.new.fsnotifier.implementation", "true")
+class NewFileWatcherTest : FileWatcherTestBase(implClass = NewNativeFileWatcherImpl::class, watchDelay = 10, eventDelay = 10) {
+  companion object {
+    @JvmStatic
+    @BeforeAll fun setUpLibrary() {
+      //todo download the library
+      val path = "${PathManager.getCommunityHomePath()}/native/FileWatcher/target/debug/${System.mapLibraryName("fsnotifier")}"
+      assumeTrue(Path.of(path).exists())
+      System.setProperty("idea.fsnotifier.library.path", path)
+    }
+
+    @JvmStatic
+    @AfterAll fun tearDown() {
+      System.clearProperty("idea.fsnotifier.library.path")
+    }
+  }
+}
+
 @TestApplication
-class FileWatcherTest {
+@OptIn(ExperimentalPathApi::class, LowLevelLocalMachineAccess::class)
+abstract class FileWatcherTestBase(
+  private val implClass: KClass<out PluggableFileWatcher>,
+  private val watchDelay: Long,
+  private val eventDelay: Long,
+) {
   //<editor-fold desc="Set up / tear down">
-  private val LOG = logger<FileWatcherTest>()
+  private val LOG = thisLogger()
 
   @TestDisposable
   lateinit var testRootDisposable: Disposable
 
-  @JvmField @RegisterExtension val tempDir = TempDirectoryExtension()
+  private val tempDirFixture = vfsDeletedTempPathFixture()
+  private val tempDir: Path get() = tempDirFixture.get()
 
   private lateinit var fs: LocalFileSystem
   private lateinit var vfsTempDir: VirtualFile
@@ -92,18 +124,18 @@ class FileWatcherTest {
 
   @BeforeEach fun setUp(testInfo: TestInfo) {
     val testName = testInfo.testMethod.get().name.removePrefix("test")
-    TestLoggerFactory.enableTraceLogging(testRootDisposable, NativeFileWatcherImpl::class.java, FileWatcherTest::class.java)
+    TestLoggerFactory.enableTraceLogging(testRootDisposable, implClass.java, this::class.java)
     LOG.debug("================== setting up ${testName} ==================")
 
     fs = LocalFileSystem.getInstance()
-    vfsTempDir = refresh(tempDir.rootPath)
+    vfsTempDir = refresh(tempDir)
 
     runInEdtAndWait { fs.refresh(false) }
     runInEdtAndWait { fs.refresh(false) }
 
     watcher = (fs as LocalFileSystemImpl).fileWatcher
     assertFalse(watcher.isOperational)
-    watchedPaths += tempDir.rootPath.toString()
+    watchedPaths += tempDir.toString()
     watcher.startup(
       { path ->
         if (path == FileWatcher.RESET || path != FileWatcher.OTHER && watchedPaths.any { path.startsWith(it) }) {
@@ -111,7 +143,7 @@ class FileWatcherTest {
           if (path == FileWatcher.RESET) resetHappened.set(true)
         }
       },
-      NativeFileWatcherImpl::class.java
+      implClass.java
     )
     wait { !watcher.isOperational }
 
@@ -126,7 +158,7 @@ class FileWatcherTest {
       { scheduledJob.getAndSet(null)?.cancel(false) },
       {
         if (this::watcher.isInitialized) {
-          watcher.shutdown(NativeFileWatcherImpl::class.java)
+          watcher.shutdown(implClass.java)
           wait { watcher.isOperational }
         }
       },
@@ -143,14 +175,14 @@ class FileWatcherTest {
   //</editor-fold>
 
   @Test fun testWatchRequestConvention() {
-    val dir = tempDir.newDirectoryPath("dir")
+    val dir = tempDir.createDirectory("dir")
     val r1 = watch(dir)
     val r2 = watch(dir)
     assertNotSame(r1, r2)
   }
 
   @Test fun testFileRoot() {
-    val files = arrayOf(tempDir.newFileNio("test1.txt"), tempDir.newFileNio("test2.txt"))
+    val files = arrayOf(tempDir.createFile("test1.txt"), tempDir.createFile("test2.txt"))
     files.forEach { refresh(it) }
     files.forEach { watch(it, recursive = false) }
 
@@ -160,7 +192,7 @@ class FileWatcherTest {
   }
 
   @Test fun testFileRootRecursive() {
-    val files = arrayOf(tempDir.newFileNio("test1.txt"), tempDir.newFileNio("test2.txt"))
+    val files = arrayOf(tempDir.createFile("test1.txt"), tempDir.createFile("test2.txt"))
     files.forEach { refresh(it) }
     files.forEach { watch(it, recursive = true) }
 
@@ -172,7 +204,7 @@ class FileWatcherTest {
   @Test fun testNonCanonicallyNamedFileRoot() {
     assumeTrue(!SystemInfo.isFileSystemCaseSensitive, "case-insensitive FS only")
 
-    val file = tempDir.newFileNio("test.txt")
+    val file = tempDir.createFile("test.txt")
     refresh(file)
 
     watch(Path.of(file.toString().uppercase(Locale.US)))
@@ -182,7 +214,7 @@ class FileWatcherTest {
   }
 
   @Test fun testDirectoryRecursive() {
-    val top = tempDir.newDirectoryPath("top")
+    val top = tempDir.createDirectory("top")
     val sub = top.resolve("sub")
     val file = sub.resolve("test.txt")
     refresh(top)
@@ -197,9 +229,9 @@ class FileWatcherTest {
   }
 
   @Test fun testDirectoryFlat() {
-    val top = tempDir.newDirectoryPath("top")
-    val watchedFile = tempDir.newFileNio("top/test.txt")
-    val unwatchedFile = tempDir.newFileNio("top/sub/test.txt")
+    val top = tempDir.createDirectory("top")
+    val watchedFile = tempDir.createFile("top/test.txt")
+    val unwatchedFile = tempDir.createFile("top/sub/test.txt")
     refresh(top)
 
     watch(top, recursive = false)
@@ -208,11 +240,11 @@ class FileWatcherTest {
   }
 
   @Test fun testDirectoryMixed() {
-    val top = tempDir.newDirectoryPath("top")
-    val sub = tempDir.newDirectoryPath("top/sub2")
-    val unwatchedFile = tempDir.newFileNio("top/sub1/test.txt")
-    val watchedFile1 = tempDir.newFileNio("top/test.txt")
-    val watchedFile2 = tempDir.newFileNio("top/sub2/sub/test.txt")
+    val top = tempDir.createDirectory("top")
+    val sub = tempDir.createDirectory("top/sub2")
+    val unwatchedFile = tempDir.createFile("top/sub1/test.txt")
+    val watchedFile1 = tempDir.createFile("top/test.txt")
+    val watchedFile2 = tempDir.createFile("top/sub2/sub/test.txt")
     refresh(top)
 
     watch(top, recursive = false)
@@ -224,9 +256,9 @@ class FileWatcherTest {
   }
 
   @Test fun testDirectoryScopeSwitching() {
-    val top = tempDir.newDirectoryPath("top")
-    val topFile = tempDir.newFileNio("top/test.txt")
-    val subFile = tempDir.newFileNio("top/sub/test.txt")
+    val top = tempDir.createDirectory("top")
+    val topFile = tempDir.createFile("top/test.txt")
+    val subFile = tempDir.createFile("top/sub/test.txt")
     val files = arrayOf(topFile, subFile)
     refresh(top)
 
@@ -247,12 +279,12 @@ class FileWatcherTest {
   }
 
   @Test fun testMove() {
-    val top = tempDir.newDirectoryPath("top")
-    val srcFile = tempDir.newFileNio("top/src/f")
-    val srcDir = tempDir.newDirectoryPath("top/src/sub")
-    tempDir.newFileNio("top/src/sub/f1")
-    tempDir.newFileNio("top/src/sub/f2")
-    val dst = tempDir.newDirectoryPath("top/dst")
+    val top = tempDir.createDirectory("top")
+    val srcFile = tempDir.createFile("top/src/f")
+    val srcDir = tempDir.createDirectory("top/src/sub")
+    tempDir.createFile("top/src/sub/f1")
+    tempDir.createFile("top/src/sub/f2")
+    val dst = tempDir.createDirectory("top/dst")
     val dstFile = dst.resolve(srcFile.fileName)
     val dstDir = dst.resolve(srcDir.fileName)
     refresh(top)
@@ -263,8 +295,8 @@ class FileWatcherTest {
   }
 
   @Test fun testIncorrectPath() {
-    val root = tempDir.newDirectoryPath("root")
-    val file = tempDir.newFileNio("root/file.zip")
+    val root = tempDir.createDirectory("root")
+    val file = tempDir.createFile("root/file.zip")
     val pseudoDir = file.resolveSibling("sub/zip")
     refresh(root)
 
@@ -273,12 +305,12 @@ class FileWatcherTest {
   }
 
   @Test fun testDirectoryOverlapping() {
-    val top = tempDir.newDirectoryPath("top")
-    val topFile = tempDir.newFileNio("top/file1.txt")
-    val sub = tempDir.newDirectoryPath("top/sub")
-    val subFile = tempDir.newFileNio("top/sub/file2.txt")
-    val side = tempDir.newDirectoryPath("side")
-    val sideFile = tempDir.newFileNio("side/file3.txt")
+    val top = tempDir.createDirectory("top")
+    val topFile = tempDir.createFile("top/file1.txt")
+    val sub = tempDir.createDirectory("top/sub")
+    val subFile = tempDir.createFile("top/sub/file2.txt")
+    val side = tempDir.createDirectory("side")
+    val sideFile = tempDir.createFile("side/file3.txt")
     refresh(top)
     refresh(side)
 
@@ -316,11 +348,11 @@ class FileWatcherTest {
   @Test fun testSymbolicLinkIntoFlatRoot() {
     assumeSymLinkCreationIsSupported()
 
-    val root = tempDir.newDirectoryPath("root")
-    val cDir = tempDir.newDirectoryPath("root/A/B/C")
+    val root = tempDir.createDirectory("root")
+    val cDir = tempDir.createDirectory("root/A/B/C")
     val aLink = Files.createSymbolicLink(root.resolve("aLink"), root.resolve("A"))
-    val flatWatchedFile = tempDir.newFileNio("root/aLink/test.txt")
-    val fileOutsideFlatWatchRoot = tempDir.newFileNio("root/A/B/C/test.txt")
+    val flatWatchedFile = tempDir.createFile("root/aLink/test.txt")
+    val fileOutsideFlatWatchRoot = tempDir.createFile("root/A/B/C/test.txt")
     refresh(root)
 
     watch(aLink, recursive = false)
@@ -332,8 +364,8 @@ class FileWatcherTest {
   @Test fun testMultipleSymbolicLinkPathsToFile() {
     assumeSymLinkCreationIsSupported()
 
-    val root = tempDir.newDirectoryPath("root")
-    val file = tempDir.newFileNio("root/A/B/C/test.txt")
+    val root = tempDir.createDirectory("root")
+    val file = tempDir.createFile("root/A/B/C/test.txt")
     val bLink = Files.createSymbolicLink(root.resolve("b-link"), root.resolve("A/B"))
     val cLink = Files.createSymbolicLink(root.resolve("c-link"), root.resolve("A/B/C"))
     refresh(root)
@@ -350,8 +382,8 @@ class FileWatcherTest {
   @Test fun testSymbolicLinkWatchRoot() {
     assumeSymLinkCreationIsSupported()
 
-    val top = tempDir.newDirectoryPath("top")
-    val file = tempDir.newFileNio("top/dir1/dir2/dir3/test.txt")
+    val top = tempDir.createDirectory("top")
+    val file = tempDir.createFile("top/dir1/dir2/dir3/test.txt")
     val link = Files.createSymbolicLink(top.resolve("link"), top.resolve("dir1/dir2"))
     val fileLink = top.resolve("link/dir3/test.txt")
     refresh(top)
@@ -365,8 +397,8 @@ class FileWatcherTest {
   @Test fun testSymbolicLinkAboveWatchRoot() {
     assumeSymLinkCreationIsSupported()
 
-    val top = tempDir.newDirectoryPath("top")
-    val file = tempDir.newFileNio("top/dir1/dir2/dir3/test.txt")
+    val top = tempDir.createDirectory("top")
+    val file = tempDir.createFile("top/dir1/dir2/dir3/test.txt")
     val link = Files.createSymbolicLink(top.resolve("link"), top.resolve("dir1/dir2"))
     val watchRoot = link.resolve("dir3")
     val fileLink = watchRoot.resolve(file.fileName)
@@ -381,8 +413,8 @@ class FileWatcherTest {
   @Test fun testJunctionWatchRoot() {
     assumeWindows()
 
-    val top = tempDir.newDirectoryPath("top")
-    val file = tempDir.newFileNio("top/dir1/dir2/dir3/test.txt")
+    val top = tempDir.createDirectory("top")
+    val file = tempDir.createFile("top/dir1/dir2/dir3/test.txt")
     val junctionPath = "${top}/link"
     val junction = createJunction("${top}/dir1/dir2", junctionPath).toPath()
     try {
@@ -402,8 +434,8 @@ class FileWatcherTest {
   @Test fun testJunctionAboveWatchRoot() {
     assumeWindows()
 
-    val top = tempDir.newDirectoryPath("top")
-    val file = tempDir.newFileNio("top/dir1/dir2/dir3/test.txt")
+    val top = tempDir.createDirectory("top")
+    val file = tempDir.createFile("top/dir1/dir2/dir3/test.txt")
     val junctionPath = "${top}/link"
     createJunction("${top}/dir1/dir2", junctionPath)
     try {
@@ -425,8 +457,8 @@ class FileWatcherTest {
   @Test fun testSymlinkBelowWatchRoot() {
     assumeSymLinkCreationIsSupported()
 
-    val top = tempDir.newDirectoryPath("top")
-    val file = tempDir.newFileNio("top/dir1/dir2/dir3/test.txt")
+    val top = tempDir.createDirectory("top")
+    val file = tempDir.createFile("top/dir1/dir2/dir3/test.txt")
     val link = Files.createSymbolicLink(top.resolve("link"), top.resolve("dir1/dir2"))
     val fileLink = link.resolve("dir3/${file.fileName}")
     refresh(top)
@@ -440,9 +472,9 @@ class FileWatcherTest {
   @Test fun testExcludedSymlinkBelowWatchRoot() {
     assumeSymLinkCreationIsSupported()
 
-    val target = tempDir.newDirectoryPath("target")
-    val file = tempDir.newFileNio("target/dir/test.txt")
-    val top = tempDir.newDirectoryPath("top")
+    val target = tempDir.createDirectory("target")
+    val file = tempDir.createFile("target/dir/test.txt")
+    val top = tempDir.createDirectory("top")
     val link = Files.createSymbolicLink(top.resolve("link"), target)
 
     val watchRoots = WatchRoots.getInstance() as WatchRootsServiceImpl
@@ -451,15 +483,15 @@ class FileWatcherTest {
     refresh(top)
 
     watch(top)
-    assertEvents({ file.writeText("content") }, mapOf())
+    assertEvents({ file.writeText("content") }, mapOf(), timeout = SHORT_PROCESS_DELAY)
   }
 
   @Test fun testCircularSymlinkBelowWatchRoot() {
     assumeSymLinkCreationIsSupported()
 
-    val top = tempDir.newDirectoryPath("top")
-    val topA = tempDir.newDirectoryPath("top/a")
-    val file = tempDir.newFileNio("top/dir1/dir2/dir3/test.txt")
+    val top = tempDir.createDirectory("top")
+    val topA = tempDir.createDirectory("top/a")
+    val file = tempDir.createFile("top/dir1/dir2/dir3/test.txt")
     val link = Files.createSymbolicLink(topA.resolve("link"), top.resolve("dir1/dir2"))
     val link2 = Files.createSymbolicLink(file.resolveSibling("dir4"), topA)
     val fileLink = link.resolve("dir3/${file.fileName}")
@@ -481,8 +513,8 @@ class FileWatcherTest {
   @Test fun testSymlinkBelowWatchRootCreation() {
     assumeSymLinkCreationIsSupported()
 
-    val top = tempDir.newDirectoryPath("top")
-    val file = tempDir.newFileNio("top/dir1/dir2/dir3/test.txt")
+    val top = tempDir.createDirectory("top")
+    val file = tempDir.createFile("top/dir1/dir2/dir3/test.txt")
     val link = top.resolve("link")
     val fileLink = link.resolve("dir3/${file.fileName}")
     refresh(top)
@@ -499,8 +531,8 @@ class FileWatcherTest {
   @Test fun testJunctionBelowWatchRoot() {
     assumeWindows()
 
-    val top = tempDir.newDirectoryPath("top")
-    val file = tempDir.newFileNio("top/dir1/dir2/dir3/test.txt")
+    val top = tempDir.createDirectory("top")
+    val file = tempDir.createFile("top/dir1/dir2/dir3/test.txt")
     val link = createJunction("${top}/dir1/dir2", "${top}/link").toPath()
     val fileLink = link.resolve("dir3/${file.fileName}")
     refresh(top)
@@ -514,8 +546,8 @@ class FileWatcherTest {
   @Test fun testJunctionBelowWatchRootCreation() {
     assumeWindows()
 
-    val top = tempDir.newDirectoryPath("top")
-    val file = tempDir.newFileNio("top/dir1/dir2/dir3/test.txt")
+    val top = tempDir.createDirectory("top")
+    val file = tempDir.createFile("top/dir1/dir2/dir3/test.txt")
     val link = top.resolve("link")
     val fileLink = link.resolve("dir3/${file.fileName}")
     refresh(top)
@@ -532,8 +564,8 @@ class FileWatcherTest {
   @Test fun testSubst() {
     assumeWindows()
 
-    val target = tempDir.newDirectoryPath("top")
-    val file = tempDir.newFileNio("top/sub/test.txt")
+    val target = tempDir.createDirectory("top")
+    val file = tempDir.createFile("top/sub/test.txt")
 
     performTestOnWindowsSubst(target.toString()) { substRoot ->
       val substRoot = substRoot.toPath()
@@ -564,10 +596,10 @@ class FileWatcherTest {
   }
 
   @Test fun testDirectoryRecreation() {
-    val root = tempDir.newDirectoryPath("root")
-    val dir = tempDir.newDirectoryPath("root/dir")
-    val file1 = tempDir.newFileNio("root/dir/file1.txt")
-    val file2 = tempDir.newFileNio("root/dir/file2.txt")
+    val root = tempDir.createDirectory("root")
+    val dir = tempDir.createDirectory("root/dir")
+    val file1 = tempDir.createFile("root/dir/file1.txt")
+    val file2 = tempDir.createFile("root/dir/file2.txt")
     refresh(root)
 
     watch(root)
@@ -582,9 +614,9 @@ class FileWatcherTest {
   }
 
   @Test fun testWatchRootRecreation() {
-    val root = tempDir.newDirectoryPath("root")
-    val file1 = tempDir.newFileNio("root/file1.txt")
-    val file2 = tempDir.newFileNio("root/file2.txt")
+    val root = tempDir.createDirectory("root")
+    val file1 = tempDir.createFile("root/file1.txt")
+    val file2 = tempDir.createFile("root/file2.txt")
     refresh(root)
 
     watch(root)
@@ -598,21 +630,21 @@ class FileWatcherTest {
       mapOf(file1 to 'U', file2 to 'U')
     )
     // ensuring the events still come after the root is restored
-    assertEvents({ arrayOf (file1, file2).forEach { it.writeText("…") } }, mapOf(file1 to 'U', file2 to 'U'))
+    assertEvents({ arrayOf (file1, file2).forEach { it.writeText("…") } }, mapOf(file1 to 'U', file2 to 'U'), SHORT_PROCESS_DELAY)
   }
 
   @Test fun testWatchNonExistingRoot() {
-    val top = tempDir.rootPath.resolve("top")
-    val root = tempDir.rootPath.resolve("top/d1/d2/d3/root")
-    refresh(tempDir.rootPath)
+    val top = tempDir.resolve("top")
+    val root = tempDir.resolve("top/d1/d2/d3/root")
+    refresh(tempDir)
 
     watch(root)
     assertEvents({ root.createDirectories() }, mapOf(top to 'C'))
   }
 
   @Test fun testWatchRootRenameRemove() {
-    val top = tempDir.newDirectoryPath("top")
-    val root = tempDir.newDirectoryPath("top/d1/d2/d3/root")
+    val top = tempDir.createDirectory("top")
+    val root = tempDir.createDirectory("top/d1/d2/d3/root")
     val root2 = top.resolve("root2")
     refresh(top)
 
@@ -626,10 +658,10 @@ class FileWatcherTest {
   }
 
   @Test fun testSwitchingToFsRoot() {
-    val top = tempDir.newDirectoryPath("top")
-    val root = tempDir.newDirectoryPath("top/root")
-    val file1 = tempDir.newFileNio("top/1.txt")
-    val file2 = tempDir.newFileNio("top/root/2.txt")
+    val top = tempDir.createDirectory("top")
+    val root = tempDir.createDirectory("top/root")
+    val file1 = tempDir.createFile("top/1.txt")
+    val file2 = tempDir.createFile("top/root/2.txt")
     refresh(top)
     val fsRoot = top.root
     assertTrue(Files.isDirectory(fsRoot), "can't guess root of ${top}")
@@ -650,8 +682,8 @@ class FileWatcherTest {
   @Test fun testLineBreaksInName() {
     assumeTrue(OS.isGenericUnix(), "Unix-only")
 
-    val root = tempDir.newDirectoryPath("root")
-    val file = tempDir.newFileNio("root/weird\ndir\nname/weird\nfile\nname")
+    val root = tempDir.createDirectory("root")
+    val file = tempDir.createFile("root/weird\ndir\nname/weird\nfile\nname")
     refresh(root)
 
     watch(root)
@@ -661,8 +693,8 @@ class FileWatcherTest {
   @Test fun testHiddenFiles() {
     assumeWindows()
 
-    val root = tempDir.newDirectoryPath("root")
-    val file = tempDir.newFileNio("root/dir/file")
+    val root = tempDir.createDirectory("root")
+    val file = tempDir.createFile("root/dir/file")
     refresh(root)
 
     watch(root)
@@ -672,8 +704,8 @@ class FileWatcherTest {
   @Test fun testFileCaseChange() {
     assumeTrue(!SystemInfo.isFileSystemCaseSensitive, "case-insensitive FS only")
 
-    val root = tempDir.newDirectoryPath("root")
-    val file = tempDir.newFileNio("root/file.txt")
+    val root = tempDir.createDirectory("root")
+    val file = tempDir.createFile("root/file.txt")
     val newFile = file.resolveSibling("File.txt")
     refresh(root)
 
@@ -682,17 +714,17 @@ class FileWatcherTest {
   }
 
   // the following tests verify the same scenarios with an active file watcher (prevents explicit marking of refreshed paths)
-  @Test fun testPartialRefresh(): Unit = LocalFileSystemTest.doTestPartialRefresh(tempDir.newDirectoryPath("top"))
-  @Test fun testInterruptedRefresh(): Unit = LocalFileSystemTest.doTestInterruptedRefresh(tempDir.newDirectoryPath("top"))
-  @Test fun testRefreshAndFindFile(): Unit = LocalFileSystemTest.doTestRefreshAndFindFile(tempDir.newDirectoryPath("top"))
-  @Test fun testRefreshEquality(): Unit = LocalFileSystemTest.doTestRefreshEquality(tempDir.newDirectoryPath("top"))
+  @Test fun testPartialRefresh(): Unit = LocalFileSystemTest.doTestPartialRefresh(tempDir.createDirectory("top"))
+  @Test fun testInterruptedRefresh(): Unit = LocalFileSystemTest.doTestInterruptedRefresh(tempDir.createDirectory("top"))
+  @Test fun testRefreshAndFindFile(): Unit = LocalFileSystemTest.doTestRefreshAndFindFile(tempDir.createDirectory("top"))
+  @Test fun testRefreshEquality(): Unit = LocalFileSystemTest.doTestRefreshEquality(tempDir.createDirectory("top"))
 
   @Test fun testUnicodePaths() {
     val name = getUnicodeName()
     assumeTrue(name != null, "Unicode names not supported")
 
-    val root = tempDir.newDirectoryPath(name!!)
-    val file = tempDir.newFileNio("${name}/${name}.txt")
+    val root = tempDir.createDirectory(name!!)
+    val file = tempDir.createFile("${name}/${name}.txt")
     refresh(root)
     watch(root)
 
@@ -702,9 +734,9 @@ class FileWatcherTest {
   @Test fun testDisplacementByIsomorphicTree() {
     assumeFalse(OS.CURRENT == OS.macOS, "macOS-incompatible")
 
-    val top = tempDir.newDirectoryPath("top")
-    val root = tempDir.newDirectoryPath("top/root")
-    val file = tempDir.newFileNio("top/root/middle/file.txt")
+    val top = tempDir.createDirectory("top")
+    val root = tempDir.createDirectory("top/root")
+    val file = tempDir.createFile("top/root/middle/file.txt")
     file.writeText("original content")
     val root_copy = top.resolve("root_copy")
     root.copyToRecursively(root_copy, followLinks = false, overwrite = false)
@@ -721,10 +753,10 @@ class FileWatcherTest {
   }
 
   @Test fun testWatchRootReplacement() {
-    val root1 = tempDir.newDirectoryPath("top/root1")
-    val root2 = tempDir.newDirectoryPath("top/root2")
-    val file1 = tempDir.newFileNio("top/root1/file.txt")
-    val file2 = tempDir.newFileNio("top/root2/file.txt")
+    val root1 = tempDir.createDirectory("top/root1")
+    val root2 = tempDir.createDirectory("top/root2")
+    val file1 = tempDir.createFile("top/root1/file.txt")
+    val file2 = tempDir.createFile("top/root2/file.txt")
     refresh(file1)
     refresh(file2)
 
@@ -736,7 +768,7 @@ class FileWatcherTest {
   }
 
   @Test fun testPermissionUpdate() {
-    val file = tempDir.newFileNio("test.txt")
+    val file = tempDir.createFile("test.txt")
     val vFile = refresh(file)
     assertTrue(vFile.isWritable)
 
@@ -748,7 +780,7 @@ class FileWatcherTest {
   }
 
   @Test fun testSyncRefreshNonWatchedFile() {
-    val file = tempDir.newFileNio("test.txt")
+    val file = tempDir.createFile("test.txt")
     val vFile = refresh(file)
     file.writeText("new content")
     assertThat(VfsTestUtil.print(VfsTestUtil.getEvents { vFile.refresh(false, false) })).containsOnly("U : ${vFile.path}")
@@ -761,6 +793,7 @@ class FileWatcherTest {
 
   //<editor-fold desc="Helpers">
   private fun watch(root: Path, recursive: Boolean = true, isManual: Boolean = false): LocalFileSystem.WatchRequest {
+    TimeoutUtil.sleep(watchDelay)
     val request = fs.addRootToWatch(root.toString(), recursive)!!
     wait { watcher.isSettingRoots }
     assertThat(watcher.manualWatchRoots).let { if (isManual) it.contains(root.toString()) else it.doesNotContain(root.toString()) }
@@ -775,7 +808,7 @@ class FileWatcherTest {
 
   private fun assertEvents(action: () -> Unit, expectedOps: Map<Path, Char>, timeout: Long = NATIVE_PROCESS_DELAY) {
     LOG.debug("** waiting for ${expectedOps}")
-    TimeoutUtil.sleep(250)
+    TimeoutUtil.sleep(eventDelay)
     resetHappened.set(false)
     scheduledJob.getAndSet(null)?.cancel(false)
     watcherEvents.down()

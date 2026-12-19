@@ -13,7 +13,7 @@ use pretty_assertions::assert_eq;
 
 use super::*;
 use crate::worker::hypervisor::is_unsupported;
-use crate::worker::testing::{Fixture, assert_probe_unanswered, ctx, docker};
+use crate::worker::testing::{Fixture, assert_built_then_published, assert_probe_unanswered, ctx, docker};
 
 fn strings(words: &[&str]) -> Vec<String> {
     words.iter().map(|word| (*word).to_owned()).collect()
@@ -487,32 +487,6 @@ fn a_second_checkout_declares_the_same_container() {
 
 // --- the image -----------------------------------------------------------------------------------------------
 
-/// The tag is a digest of every input, so a change to any of them builds a new image, and it is stable: the same
-/// inputs never build twice. A reordered package list is the same image.
-#[test]
-fn the_image_tag_is_a_stable_digest_of_what_the_image_is_built_from() {
-    let packages = ["xvfb", "fluxbox"];
-    let tag = image_tag_for("air-ui-worker", "FROM x", "#!/bin/sh", "ubuntu@sha256:1", &packages);
-    let (repository, digest) = tag.split_once(':').unwrap();
-    assert_eq!(repository, "air-ui-worker");
-    assert_eq!(digest.len(), 12);
-    assert!(digest.bytes().all(|byte| byte.is_ascii_hexdigit()), "{digest}");
-    assert_eq!(
-        tag,
-        image_tag_for("air-ui-worker", "FROM x", "#!/bin/sh", "ubuntu@sha256:1", &["fluxbox", "xvfb"])
-    );
-    for other in [
-        image_tag_for("air-ui-worker", "FROM y", "#!/bin/sh", "ubuntu@sha256:1", &packages),
-        image_tag_for("air-ui-worker", "FROM x", "#!/bin/bash", "ubuntu@sha256:1", &packages),
-        image_tag_for("air-ui-worker", "FROM x", "#!/bin/sh", "ubuntu@sha256:2", &packages),
-        image_tag_for("air-ui-worker", "FROM x", "#!/bin/sh", "ubuntu@sha256:1", &["xvfb"]),
-        // Text moved from one input into the next is another digest.
-        image_tag_for("air-ui-worker", "FROM x#!", "/bin/sh", "ubuntu@sha256:1", &packages),
-    ] {
-        assert_ne!(other, tag);
-    }
-}
-
 /// The image installs the one package list of a Linux worker. The build carries every entry of it, and the
 /// embedded Dockerfile reads both build arguments, so neither half can drop the list without a failing test.
 #[test]
@@ -749,34 +723,7 @@ async fn a_build_pushes_when_asked() {
     let backend = docker(&fixture);
     let tag = backend.ensure_image(&ctx()).await.unwrap();
     let remote = backend.remote_reference(&tag).unwrap();
-    let argvs = fixture.fake.argvs();
-    let position = |verb: &str| {
-        argvs
-            .iter()
-            .position(|argv| argv.first().is_some_and(|word| word == verb))
-            .unwrap_or_else(|| panic!("no {verb:?} call in {argvs:#?}"))
-    };
-    assert!(!argvs.iter().any(|argv| argv.first().is_some_and(|word| word == "pull")));
-    assert!(position("build") < position("buildx"));
-    let build = &argvs[position("build")];
-    let publish = &argvs[position("buildx")];
-    let context = build.last().unwrap();
-    let expected: Vec<String> = [
-        "buildx",
-        "build",
-        "--platform",
-        "linux/arm64,linux/amd64",
-        "--provenance=false",
-        "--push",
-        "--tag",
-        &remote,
-    ]
-    .map(str::to_owned)
-    .into_iter()
-    .chain(build[3..build.len() - 1].iter().cloned())
-    .chain(std::iter::once(context.clone()))
-    .collect();
-    assert_eq!(publish, &expected);
+    let publish = assert_built_then_published(&fixture.fake, &remote);
     assert!(
         publish
             .iter()

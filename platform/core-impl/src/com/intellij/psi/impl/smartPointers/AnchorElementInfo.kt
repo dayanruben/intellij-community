@@ -12,6 +12,7 @@ import com.intellij.psi.PsiAnchor
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
 import com.intellij.psi.impl.source.PsiFileWithStubSupport
+import com.intellij.psi.impl.source.tree.mvcc.InternalPsiVersioning
 import com.intellij.psi.tree.IElementType
 import kotlin.concurrent.Volatile
 
@@ -55,21 +56,29 @@ internal class AnchorElementInfo : SelfElementInfo {
   private val stubId: Int
     get() = myStubElementTypeAndId.toInt()
 
+  internal val isStubBased: Boolean
+    get() = stubId != -1
+
   override fun restoreElement(manager: SmartPointerManagerEx): PsiElement? {
+    if (InternalPsiVersioning.isInsideVersioningButNotLocks()) {
+      // At this point, it is not allowed to touch stubs in versioned environment, and the PSI restoration should be performed by syntax trees
+      // since AnchorElementInfo extends SelfElementInfo, we can directly reuse the functionality provided by the parent class
+      return restoreElement(manager, insideVersioning = true)
+    }
     val typeAndId = myStubElementTypeAndId
     val stubId = typeAndId.toInt()
     if (stubId == -1) {
-      return super.restoreElement(manager)
+      return restoreElement(manager, insideVersioning = false)
     }
 
-    val file = restoreFile(manager) as? PsiFileWithStubSupport ?: return null
+    val file = restoreFile(manager, insideVersioning = false) as? PsiFileWithStubSupport ?: return null
     val index = (typeAndId shr 32).toShort()
     val stubElementType = IElementType.find(index)
     return PsiAnchor.restoreFromStubIndex(file, stubId, stubElementType, false)
   }
 
   override fun pointsToTheSameElementAs(other: SmartPointerElementInfo, manager: SmartPointerManagerEx): Boolean {
-    if (other !is AnchorElementInfo) {
+    if (other !is AnchorElementInfo || InternalPsiVersioning.isInsideVersioningButNotLocks()) {
       return super.pointsToTheSameElementAs(other, manager)
     }
 
@@ -94,10 +103,14 @@ internal class AnchorElementInfo : SelfElementInfo {
   }
 
   override fun fastenBelt(manager: SmartPointerManagerEx) {
-    if (this.stubId != -1) {
+    ensureTreeRange(manager)
+    super.fastenBelt(manager)
+  }
+
+  private fun ensureTreeRange(manager: SmartPointerManagerEx) {
+    if (this.stubId != -1 && !InternalPsiVersioning.isInsideVersioningButNotLocks()) {
       switchToTree(manager)
     }
-    super.fastenBelt(manager)
   }
 
   private fun switchToTree(manager: SmartPointerManagerEx) {
@@ -112,16 +125,12 @@ internal class AnchorElementInfo : SelfElementInfo {
   }
 
   override fun getRange(manager: SmartPointerManagerEx): Segment? {
-    if (this.stubId != -1) {
-      switchToTree(manager)
-    }
+    ensureTreeRange(manager)
     return super.getRange(manager)
   }
 
   override fun getPsiRange(manager: SmartPointerManagerEx): TextRange? {
-    if (this.stubId != -1) {
-      switchToTree(manager)
-    }
+    ensureTreeRange(manager)
     return super.getPsiRange(manager)
   }
 

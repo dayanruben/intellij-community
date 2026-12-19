@@ -3,9 +3,9 @@ package com.intellij.openapi.wm.impl.status
 
 import com.intellij.accessibility.AccessibilityUtils
 import com.intellij.codeWithMe.ClientId
+import com.intellij.diagnostic.rethrowControlFlowException
 import com.intellij.ide.HelpTooltipManager
 import com.intellij.ide.IdeEventQueue
-import com.intellij.ide.impl.ProjectUtil
 import com.intellij.ide.soundSignals.ProgressSoundSignalTracker
 import com.intellij.ide.welcomeScreen.WelcomeUtils
 import com.intellij.internal.statistic.eventLog.events.FusInputEvent
@@ -21,6 +21,7 @@ import com.intellij.openapi.actionSystem.UiDataProvider
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.ModalityState
+import com.intellij.openapi.application.UI
 import com.intellij.openapi.application.UiWithModelAccess
 import com.intellij.openapi.application.WriteIntentReadAction
 import com.intellij.openapi.application.asContextElement
@@ -61,12 +62,13 @@ import com.intellij.openapi.wm.StatusBarWidget.MultipleTextValuesPresentation
 import com.intellij.openapi.wm.StatusBarWidget.TextPresentation
 import com.intellij.openapi.wm.StatusBarWidgetFactory
 import com.intellij.openapi.wm.TextWidgetPresentation
-import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.openapi.wm.WidgetPresentation
 import com.intellij.openapi.wm.WidgetPresentationDataContext
 import com.intellij.openapi.wm.WidgetPresentationFactory
 import com.intellij.openapi.wm.ex.ProgressIndicatorEx
 import com.intellij.openapi.wm.ex.StatusBarEx
+import com.intellij.openapi.wm.impl.installItemsFocusTraversal
+import com.intellij.openapi.wm.impl.restoreFocusFromPart
 import com.intellij.openapi.wm.impl.status.TextPanel.WithIconAndArrows
 import com.intellij.openapi.wm.impl.status.widget.StatusBarWidgetSettings
 import com.intellij.openapi.wm.impl.status.widget.StatusBarWidgetsActionGroup
@@ -105,17 +107,25 @@ import com.intellij.ui.util.height
 import com.intellij.util.EventDispatcher
 import com.intellij.util.IconUtil
 import com.intellij.util.concurrency.annotations.RequiresEdt
+import com.intellij.util.ui.EDT
 import com.intellij.util.ui.EdtInvocationManager
 import com.intellij.util.ui.JBInsets
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.StartupUiUtil
 import com.intellij.util.ui.UIUtil
 import com.intellij.util.ui.accessibility.AccessibleContextDelegate
-import com.intellij.util.ui.table.ComponentsListFocusTraversalPolicy
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -130,6 +140,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.takeWhile
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -137,7 +148,6 @@ import org.jetbrains.annotations.ApiStatus
 import org.jetbrains.annotations.ApiStatus.Internal
 import org.jetbrains.annotations.Nls
 import java.awt.AWTEvent
-import java.awt.AWTKeyStroke
 import java.awt.BorderLayout
 import java.awt.Color
 import java.awt.Component
@@ -160,7 +170,8 @@ import java.awt.event.KeyEvent
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import java.awt.image.BufferedImage
-import java.lang.ref.WeakReference
+import java.util.EnumSet
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.function.Supplier
 import javax.accessibility.Accessible
 import javax.accessibility.AccessibleContext
@@ -179,6 +190,7 @@ import javax.swing.UIManager
 import javax.swing.border.Border
 import javax.swing.border.CompoundBorder
 import javax.swing.event.HyperlinkListener
+import kotlin.coroutines.CoroutineContext
 import kotlin.math.max
 
 private const val UI_CLASS_ID = "IdeStatusBarUI"
@@ -194,7 +206,8 @@ private val minIconHeight: Int
  * Interface for widgets that can be recreated for child status bars (detached windows).
  * Preferred over [StatusBarWidget.Multiframe] as it provides full context for recreation.
  */
-internal interface ChildStatusBarWidget {
+@Internal
+interface ChildStatusBarWidget {
   fun createForChild(childStatusBar: IdeStatusBarImpl): StatusBarWidget
 }
 
@@ -238,7 +251,6 @@ open class IdeStatusBarImpl @Internal constructor(
   private val listeners = EventDispatcher.create(StatusBarListener::class.java)
 
   private val progressFlow = MutableSharedFlow<ProgressSetChangeEvent>(replay = 1, extraBufferCapacity = Int.MAX_VALUE)
-  private var restoreFocusTargetRef: WeakReference<Component>? = null
 
   @Internal
   companion object {
@@ -681,6 +693,7 @@ open class IdeStatusBarImpl @Internal constructor(
       Disposer.register(disposable, toolWindowWidget)
       toolWindowWidgetComponent.border = if (SystemInfoRt.isMac) JBUI.Borders.empty(2, 0, 2, 4) else JBUI.Borders.empty()
       leftPanel().add(toolWindowWidgetComponent)
+      syncLeftPanel()
     }
 
     updateUI()
@@ -696,17 +709,8 @@ open class IdeStatusBarImpl @Internal constructor(
       }
     }, coroutineScope)
 
-    isFocusCycleRoot = true
-    isFocusTraversalPolicyProvider = true
-    focusTraversalPolicy = StatusBarFocusTraversalPolicy()
-    val kfm = KeyboardFocusManager.getCurrentKeyboardFocusManager()
-    setFocusTraversalKeys(KeyboardFocusManager.FORWARD_TRAVERSAL_KEYS,
-                          kfm.getDefaultFocusTraversalKeys(KeyboardFocusManager.FORWARD_TRAVERSAL_KEYS) +
-                          AWTKeyStroke.getAWTKeyStroke(KeyEvent.VK_RIGHT, 0))
-    setFocusTraversalKeys(KeyboardFocusManager.BACKWARD_TRAVERSAL_KEYS,
-                          kfm.getDefaultFocusTraversalKeys(KeyboardFocusManager.BACKWARD_TRAVERSAL_KEYS) +
-                          AWTKeyStroke.getAWTKeyStroke(KeyEvent.VK_LEFT, 0))
-    DumbAwareAction.create { restoreFocusToPreviousComponent() }
+    installItemsFocusTraversal(this, ::getFocusableAndEnabledWidgets)
+    DumbAwareAction.create { restoreFocusFromPart(this) }
       .registerCustomShortcutSet(KeyEvent.VK_ESCAPE, 0, this)
   }
 
@@ -809,6 +813,148 @@ open class IdeStatusBarImpl @Internal constructor(
     }
   }
 
+  /**
+   * Mounts [widget] on `Dispatchers.UI` at [position] with [order], and propagates it to child status bars.
+   * Removes and disposes [widget] and its child clones on `Dispatchers.UI` when [coroutineScope] or a status bar closes.
+   */
+  @Internal
+  fun addWidget(
+    coroutineScope: CoroutineScope,
+    widget: StatusBarWidget,
+    position: Position = Position.RIGHT,
+    order: LoadingOrder = LoadingOrder.ANY,
+  ): Job {
+    val entry = CoroutineWidgetEntry(
+      id = widget.ID(),
+      position = position,
+      order = order,
+      parent = this,
+      createForParent = { widget },
+      createForChild = { child ->
+        when (widget) {
+          is ChildStatusBarWidget -> widget.createForChild(child)
+          is StatusBarWidget.Multiframe -> widget.copy()
+          else -> null
+        }
+      },
+    )
+    return mountCoroutineWidgetEntry(
+      coroutineScope = coroutineScope,
+      entry = entry,
+      disposeUnmounted = { Disposer.dispose(widget) },
+    )
+  }
+
+  /**
+   * Mounts a custom component widget on this status bar and each child status bar on `Dispatchers.UI`.
+   * Gives each status bar its own [CoroutineScope] and [Disposable] in [createComponent], and skips `null` results.
+   * Cancels that scope and disposes that [Disposable] on `Dispatchers.UI` when [coroutineScope] or that status bar closes.
+   */
+  @Internal
+  fun addWidget(
+    coroutineScope: CoroutineScope,
+    id: String,
+    position: Position = Position.RIGHT,
+    order: LoadingOrder = LoadingOrder.ANY,
+    createComponent: (CoroutineScope, Disposable) -> JComponent?,
+  ): Job {
+    val entry = CoroutineWidgetEntry(
+      id = id,
+      position = position,
+      order = order,
+      parent = this,
+      createForParent = { instantiateComponentStatusBarWidget(id, createComponent) },
+      createForChild = { instantiateComponentStatusBarWidget(id, createComponent) },
+    )
+    return mountCoroutineWidgetEntry(
+      coroutineScope = coroutineScope,
+      entry = entry,
+      disposeUnmounted = null,
+    )
+  }
+
+  @OptIn(DelicateCoroutinesApi::class)
+  private fun mountCoroutineWidgetEntry(
+    coroutineScope: CoroutineScope,
+    entry: CoroutineWidgetEntry,
+    disposeUnmounted: (() -> Unit)?,
+  ): Job {
+    val uiContext = Dispatchers.UI + ModalityState.any().asContextElement()
+    return coroutineScope.launch(uiContext + CoroutineName("StatusBarWidget(${entry.id})"), start = CoroutineStart.ATOMIC) {
+      val callerJob = coroutineContext.job
+      var registered = false
+      var parentGuardJob: Job? = null
+      try {
+        if (!isActive || !this@IdeStatusBarImpl.coroutineScope.isActive) {
+          return@launch
+        }
+        registered = true
+        childManager.registerCoroutineWidget(entry)
+        entry.mountOnParent()
+        childManager.mountCoroutineWidgetOnChildren(entry)
+        parentGuardJob = this@IdeStatusBarImpl.coroutineScope.launch(
+          uiContext + CoroutineName("StatusBarWidgetParentGuard(${entry.id})"),
+          start = CoroutineStart.ATOMIC,
+        ) {
+          try {
+            awaitCancellation()
+          }
+          finally {
+            callerJob.cancel()
+            withContext(NonCancellable) {
+              withContext(uiContext) {
+                childManager.unregisterCoroutineWidget(entry)
+              }
+              entry.closeAndJoinAll(uiContext)
+            }
+          }
+        }
+        awaitCancellation()
+      }
+      finally {
+        withContext(NonCancellable) {
+          parentGuardJob?.cancelAndJoin()
+          withContext(uiContext) {
+            if (registered) {
+              childManager.unregisterCoroutineWidget(entry)
+            }
+            else {
+              disposeUnmounted?.invoke()
+            }
+          }
+          if (registered) {
+            entry.closeAndJoinAll(uiContext)
+          }
+        }
+      }
+    }
+  }
+
+  @RequiresEdt
+  @Internal
+  fun setWidgetOrder(id: String, order: LoadingOrder) {
+    setWidgetOrders(mapOf(id to order))
+  }
+
+  @RequiresEdt
+  @Internal
+  fun setWidgetOrders(orders: Map<String, LoadingOrder>) {
+    if (orders.isEmpty()) return
+    childManager.updateCoroutineWidgetOrders(orders)
+    val touchedPositions = EnumSet.noneOf(Position::class.java)
+    for ((id, order) in orders) {
+      val bean = widgetRegistry.get(id) ?: continue
+      if (bean.order != order) {
+        bean.order = order
+        touchedPositions.add(bean.position)
+      }
+    }
+    for (position in touchedPositions) {
+      sortWidgets(position)
+    }
+    childManager.updateAll { it.setWidgetOrders(orders) }
+  }
+
   @RequiresEdt
   @Internal
   fun addWidget(widget: StatusBarWidget, anchor: LoadingOrder) {
@@ -897,12 +1043,41 @@ open class IdeStatusBarImpl @Internal constructor(
     return sorted
   }
 
+  @RequiresEdt
+  internal fun sortWidgets(position: Position) {
+    when (position) {
+      Position.RIGHT -> sortRightWidgets()
+      Position.LEFT -> sortLeftWidgets()
+      Position.CENTER -> {}
+    }
+  }
+
+  private fun sortLeftWidgets() {
+    val panel = leftPanel ?: return
+    val sorted = widgetRegistry.filterByPosition(Position.LEFT)
+    LoadingOrder.sortByLoadingOrder(sorted)
+    var changed = false
+    for ((index, item) in sorted.withIndex()) {
+      val component = (item as? WidgetBean ?: continue).component
+      if (component.parent === panel && panel.getComponent(index) !== component) {
+        panel.setComponentZOrder(component, index)
+        changed = true
+      }
+    }
+    if (changed) {
+      panel.revalidate()
+      panel.repaint()
+    }
+  }
+
   private fun sortRightWidgets() {
     val sorted = buildSortedRightWidgets()
 
     for ((index, item) in sorted.withIndex()) {
       setRightWidgetGridX((item as? WidgetBean ?: continue).component, index)
     }
+    rightPanel.revalidate()
+    rightPanel.repaint()
   }
 
   private fun setRightWidgetGridX(component: JComponent, index: Int) {
@@ -918,22 +1093,29 @@ open class IdeStatusBarImpl @Internal constructor(
 
   //=== CORE: Add widget to THIS status bar only (no propagation) ===
   @RequiresEdt
-  internal fun addWidgetToSelf(bean: WidgetBean, parentDisposable: Disposable? = null) {
+  internal fun addWidgetToSelf(bean: WidgetBean, parentDisposable: Disposable? = null, registerDisposable: Boolean = true) {
     LOG.debug { "addWidgetToSelf: ${bean.widget.ID()}" }
+
+    val existing = widgetRegistry.remove(bean.widget.ID())
+    if (existing != null && existing.widget !== bean.widget) {
+      detachWidgetBeanFromSelf(existing)
+      Disposer.dispose(existing.widget)
+    }
 
     widgetRegistry.put(bean.widget.ID(), bean)
     registerFocusableWidget(bean.widget, bean.component)
 
-    val effectiveDisposable = parentDisposable ?: disposable
-    Disposer.register(effectiveDisposable, bean.widget)
+    if (registerDisposable) {
+      val effectiveDisposable = parentDisposable ?: disposable
+      Disposer.register(effectiveDisposable, bean.widget)
+    }
     bean.widget.install(this)
 
     val panel = getTargetPanel(bean.position)
-    if (bean.position == Position.LEFT && panel.componentCount == 0) {
-      bean.component.border = if (SystemInfoRt.isMac) JBUI.Borders.empty(2, 0, 2, 4) else JBUI.Borders.empty()
-    }
-
     panel.add(bean.component)
+    if (bean.position == Position.LEFT) {
+      syncLeftPanel()
+    }
     // A widget component has its own mouse listeners, so right-clicks on it don't bubble to the status bar's own
     // `PopupHandler`. Install the same context menu directly on the widget so it still shows on right-click, while
     // letting the event reach toolkit `AWTEventListener`s (unlike the previous global-dispatcher approach).
@@ -981,24 +1163,6 @@ open class IdeStatusBarImpl @Internal constructor(
     component.actionMap.put(STATUS_BAR_WIDGET_ACTIVATE, activate)
   }
 
-  private fun restoreFocusToPreviousComponent() {
-    val project = ProjectUtil.getProjectForComponent(this) ?: return
-    val savedFocus = restoreFocusTargetRef?.get()
-    restoreFocusTargetRef = null
-    if (savedFocus != null && savedFocus.isShowing && savedFocus.isEnabled) {
-      IdeFocusManager.getGlobalInstance().requestFocusInProject(savedFocus, project)
-      return
-    }
-
-    val toolWindowManager = ToolWindowManager.getInstance(project)
-    toolWindowManager.activateEditorComponent()
-    SwingUtilities.invokeLater {
-      if (!toolWindowManager.isEditorComponentActive) {
-        KeyboardFocusManager.getCurrentKeyboardFocusManager().clearGlobalFocusOwner()
-      }
-    }
-  }
-
   //=== PUBLIC API: Add widget + propagate to all children ===
   @RequiresEdt
   private fun addWidget(widget: StatusBarWidget, position: Position, anchor: LoadingOrder) {
@@ -1008,10 +1172,7 @@ open class IdeStatusBarImpl @Internal constructor(
     }
 
     addWidgetToSelf(WidgetBean(widget, position, component, anchor))
-
-    if (position == Position.RIGHT) {
-      sortRightWidgets()
-    }
+    sortWidgets(position)
 
     // Propagate to all existing children
     childManager.propagateToAll(widget, position, anchor)
@@ -1031,13 +1192,25 @@ open class IdeStatusBarImpl @Internal constructor(
     var panel = leftPanel
     if (panel == null) {
       panel = JPanel()
-      panel.border = JBUI.Borders.empty(0, 4, 0, 1)
       panel.layout = BoxLayout(panel, BoxLayout.X_AXIS)
       panel.isOpaque = false
-      add(panel, BorderLayout.WEST)
       leftPanel = panel
+      syncLeftPanel()
+      add(panel, BorderLayout.WEST)
     }
     return panel
+  }
+
+  private fun syncLeftPanel() {
+    val panel = leftPanel ?: return
+    if (panel.componentCount == 0) {
+      panel.border = JBUI.Borders.empty()
+      panel.isVisible = false
+    }
+    else {
+      panel.border = JBUI.Borders.empty(0, 4, 0, 4)
+      panel.isVisible = true
+    }
   }
 
   override fun setInfo(s: String?) {
@@ -1250,19 +1423,48 @@ open class IdeStatusBarImpl @Internal constructor(
 
   override fun removeWidget(id: String) {
     EdtInvocationManager.invokeLaterIfNeeded {
+      doRemoveWidget(id)
+    }
+  }
+
+  @RequiresEdt
+  internal fun unmountCoroutineWidgetInstance(widget: StatusBarWidget) {
+    val id = widget.ID()
+    if (widgetRegistry.getWidget(id) === widget) {
       val bean = widgetRegistry.remove(id)
       if (bean != null) {
-        effectRenderer.clearIfMatches(bean.component)
-
-        val targetPanel = getTargetPanel(bean.position)
-        targetPanel.remove(bean.component)
-        recreateLayoutIfIsEmptyRightPanel(targetPanel)
-        targetPanel.revalidate()
+        detachWidgetBeanFromSelf(bean)
         Disposer.dispose(bean.widget)
         fireWidgetRemoved(id)
       }
-      childManager.updateAll { it.removeWidget(id) }
     }
+  }
+
+  @RequiresEdt
+  private fun doRemoveWidget(id: String) {
+    val bean = widgetRegistry.remove(id)
+    if (bean != null) {
+      detachWidgetBeanFromSelf(bean)
+      Disposer.dispose(bean.widget)
+      fireWidgetRemoved(id)
+    }
+    childManager.updateAll { it.doRemoveWidget(id) }
+  }
+
+  @RequiresEdt
+  private fun detachWidgetBeanFromSelf(bean: WidgetBean) {
+    effectRenderer.clearIfMatches(bean.component)
+
+    val targetPanel = getTargetPanel(bean.position)
+    targetPanel.remove(bean.component)
+    recreateLayoutIfIsEmptyRightPanel(targetPanel)
+    if (bean.position == Position.LEFT) {
+      syncLeftPanel()
+    }
+    targetPanel.revalidate()
+    targetPanel.repaint()
+    revalidate()
+    repaint()
   }
 
   private fun recreateLayoutIfIsEmptyRightPanel(panel: JPanel) {
@@ -1301,15 +1503,10 @@ open class IdeStatusBarImpl @Internal constructor(
   @Internal
   fun getWidgetComponent(id: String): JComponent? = widgetRegistry.getComponent(id)
 
-  internal fun focusFirstWidget() {
-    if (currentFocusOwner()?.isSameOrDescendingFrom(this) == true) {
-      return
-    }
-
-    val component = getFocusableAndEnabledWidgets().firstOrNull() ?: return
-    val focusOwner = currentFocusOwner()
-    restoreFocusTargetRef = if (focusOwner == null) null else WeakReference(focusOwner)
+  internal fun focusFirstWidget(): Boolean {
+    val component = getFocusableAndEnabledWidgets().firstOrNull() ?: return false
     IdeFocusManager.getGlobalInstance().requestFocusInProject(component, project)
+    return true
   }
 
   internal fun getFocusableWidgetComponents(): List<JComponent> {
@@ -1378,7 +1575,7 @@ open class IdeStatusBarImpl @Internal constructor(
     listeners.addListener(listener, parentDisposable)
   }
 
-  private fun fireWidgetAdded(widget: StatusBarWidget, anchor: String?) {
+  internal fun fireWidgetAdded(widget: StatusBarWidget, anchor: String?) {
     listeners.multicaster.widgetAdded(widget, anchor)
   }
 
@@ -1388,18 +1585,6 @@ open class IdeStatusBarImpl @Internal constructor(
 
   private fun fireWidgetRemoved(id: String) {
     listeners.multicaster.widgetRemoved(id)
-  }
-
-  private inner class StatusBarFocusTraversalPolicy : ComponentsListFocusTraversalPolicy(true) {
-    override fun getOrderedComponents(): List<Component> = getFocusableAndEnabledWidgets()
-
-    override fun getComponentAfter(aContainer: Container, aComponent: Component): Component? =
-      super.getComponentAfter(aContainer, aComponent) ?: getFirstComponent(aContainer)
-
-    override fun getComponentBefore(aContainer: Container, aComponent: Component): Component? =
-      super.getComponentBefore(aContainer, aComponent) ?: getLastComponent(aContainer)
-
-    override fun getDefaultComponent(aContainer: Container): Component? = null
   }
 
   private fun registerCloneTasks() {
@@ -1420,6 +1605,209 @@ open class IdeStatusBarImpl @Internal constructor(
     override fun getAccessibleRole(): AccessibleRole = AccessibilityUtils.GROUPED_ELEMENTS
 
     override fun getAccessibleDescription(): String? = getInfo()
+  }
+}
+
+@RequiresEdt
+private fun instantiateComponentStatusBarWidget(
+  id: String,
+  createComponent: (CoroutineScope, Disposable) -> JComponent?,
+): StatusBarWidget? {
+  val barWidgetScope = CoroutineScope(
+    SupervisorJob() +
+    Dispatchers.UI +
+    ModalityState.any().asContextElement() +
+    CoroutineName("StatusBarWidgetComponent($id)")
+  )
+  val barWidgetDisposable = Disposer.newDisposable("StatusBarWidgetComponent($id)")
+  val component = try {
+    createComponent(barWidgetScope, barWidgetDisposable)
+  }
+  catch (e: Throwable) {
+    barWidgetScope.cancel()
+    Disposer.dispose(barWidgetDisposable)
+    rethrowControlFlowException(e)
+    LOG.error("Failed to create status bar widget $id", e)
+    return null
+  }
+  if (component == null) {
+    barWidgetScope.cancel()
+    Disposer.dispose(barWidgetDisposable)
+    return null
+  }
+  return ComponentStatusBarWidget(
+    id = id,
+    component = component,
+    scope = barWidgetScope,
+    disposable = barWidgetDisposable,
+  )
+}
+
+private class ComponentStatusBarWidget(
+  private val id: String,
+  private val component: JComponent,
+  private val scope: CoroutineScope,
+  private val disposable: Disposable,
+) : CustomStatusBarWidget {
+  private val closed = AtomicBoolean()
+
+  override fun ID(): String = id
+
+  override fun getComponent(): JComponent = component
+
+  override fun dispose() {
+    closeOnUi()
+  }
+
+  @RequiresEdt
+  fun closeOnUi() {
+    if (!closed.compareAndSet(false, true)) return
+    scope.cancel()
+    Disposer.dispose(disposable)
+  }
+
+  suspend fun joinScope() {
+    scope.coroutineContext.job.join()
+  }
+}
+
+internal class CoroutineWidgetEntry(
+  val id: String,
+  val position: Position,
+  var order: LoadingOrder,
+  private val parent: IdeStatusBarImpl,
+  private val createForParent: () -> StatusBarWidget?,
+  private val createForChild: (IdeStatusBarImpl) -> StatusBarWidget?,
+) {
+  private val mounts = LinkedHashMap<IdeStatusBarImpl, BarWidgetMount>()
+  private var closed = false
+
+  @RequiresEdt
+  fun mountOnParent() {
+    val widget = createWidgetSafely { createForParent() } ?: return
+    if (closed || !parent.coroutineScope.isActive) {
+      Disposer.dispose(widget)
+      return
+    }
+    mountWidget(bar = parent, widget = widget, sort = true)
+  }
+
+  @RequiresEdt
+  fun mountOnChild(child: IdeStatusBarImpl, sort: Boolean) {
+    if (closed || !child.coroutineScope.isActive) {
+      return
+    }
+    val widget = createWidgetSafely { createForChild(child) } ?: return
+    if (closed || !child.coroutineScope.isActive) {
+      Disposer.dispose(widget)
+      return
+    }
+    mountWidget(bar = child, widget = widget, sort = sort)
+  }
+
+  suspend fun closeAndJoinAll(uiContext: CoroutineContext) {
+    val activeMounts = withContext(uiContext) {
+      closed = true
+      val snapshot = mounts.values.toList()
+      mounts.clear()
+      for (mount in snapshot) {
+        mount.unmountNowOnUi()
+      }
+      snapshot
+    }
+    for (mount in activeMounts) {
+      mount.barJob.cancelAndJoin()
+      if (mount.widget is ComponentStatusBarWidget) {
+        mount.widget.joinScope()
+      }
+    }
+  }
+
+  private inline fun createWidgetSafely(factory: () -> StatusBarWidget?): StatusBarWidget? {
+    return try {
+      factory()
+    }
+    catch (e: Throwable) {
+      rethrowControlFlowException(e)
+      LOG.error("Failed to create status bar widget $id", e)
+      null
+    }
+  }
+
+  @OptIn(DelicateCoroutinesApi::class)
+  @RequiresEdt
+  private fun mountWidget(bar: IdeStatusBarImpl, widget: StatusBarWidget, sort: Boolean) {
+    val mountDisposable = Disposer.newDisposable("StatusBarWidgetMount(${widget.ID()})")
+    Disposer.register(mountDisposable, widget)
+    val component = try {
+      wrap(widget).also { wrapped ->
+        if (wrapped is StatusBarWidgetWrapper) {
+          wrapped.beforeUpdate()
+        }
+      }
+    }
+    catch (e: Throwable) {
+      Disposer.dispose(mountDisposable)
+      rethrowControlFlowException(e)
+      LOG.error("Failed to wrap status bar widget ${widget.ID()}", e)
+      return
+    }
+
+    val bean = WidgetBean(
+      widget = widget,
+      position = position,
+      component = component,
+      order = order,
+      isCoroutineMounted = true,
+    )
+    bar.addWidgetToSelf(bean, registerDisposable = false)
+    if (sort) {
+      bar.sortWidgets(position)
+    }
+    if (bar === parent) {
+      bar.fireWidgetAdded(widget = widget, anchor = order.toString())
+    }
+
+    val uiContext = Dispatchers.UI + ModalityState.any().asContextElement()
+    val mount = BarWidgetMount(bar = bar, widget = widget, mountDisposable = mountDisposable)
+    mounts[bar] = mount
+    mount.barJob = bar.coroutineScope.launch(
+      uiContext + CoroutineName("StatusBarMountedWidget(${widget.ID()})"),
+      start = CoroutineStart.ATOMIC,
+    ) {
+      try {
+        awaitCancellation()
+      }
+      finally {
+        withContext(NonCancellable) {
+          withContext(uiContext) {
+            if (mounts[bar] === mount) {
+              mounts.remove(bar)
+            }
+            mount.unmountNowOnUi()
+          }
+          if (widget is ComponentStatusBarWidget) {
+            widget.joinScope()
+          }
+        }
+      }
+    }
+  }
+
+  private class BarWidgetMount(
+    val bar: IdeStatusBarImpl,
+    val widget: StatusBarWidget,
+    private val mountDisposable: Disposable,
+  ) {
+    private val unmounted = AtomicBoolean()
+    lateinit var barJob: Job
+
+    @RequiresEdt
+    fun unmountNowOnUi() {
+      if (!unmounted.compareAndSet(false, true)) return
+      bar.unmountCoroutineWidgetInstance(widget)
+      Disposer.dispose(mountDisposable)
+    }
   }
 }
 

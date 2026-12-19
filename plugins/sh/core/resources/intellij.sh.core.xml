@@ -72,6 +72,8 @@
   </extensions>
 
   <actions>
-    <action id="runShellFileAction" class="com.intellij.sh.run.ShRunFileAction" use-shortcut-of="RunClass"/>
+    <action id="runShellFileAction" class="com.intellij.sh.run.ShRunFileAction" icon="AllIcons.Actions.Execute"
+            use-shortcut-of="RunClass"/>
+    <action id="modifyShellRunConfigurationAction" class="com.intellij.sh.run.ShModifyRunConfigurationAction"/>
   </actions>
 </idea-plugin>

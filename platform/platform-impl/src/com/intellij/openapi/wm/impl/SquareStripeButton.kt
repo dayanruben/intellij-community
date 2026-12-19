@@ -8,6 +8,8 @@ import com.intellij.ide.actions.ActivateToolWindowAction
 import com.intellij.ide.actions.ToolWindowMoveAction
 import com.intellij.ide.ui.UISettings
 import com.intellij.ide.ui.UISettingsListener
+import com.intellij.ide.ui.laf.darcula.DarculaNewUIUtil
+import com.intellij.ide.ui.laf.darcula.DarculaUIUtil
 import com.intellij.openapi.actionSystem.ActionButtonComponent
 import com.intellij.openapi.actionSystem.ActionGroup
 import com.intellij.openapi.actionSystem.ActionManager
@@ -15,6 +17,7 @@ import com.intellij.openapi.actionSystem.ActionPlaces
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.actionSystem.CustomShortcutSet
 import com.intellij.openapi.actionSystem.DataSink
 import com.intellij.openapi.actionSystem.ExperimentalIconRendering
 import com.intellij.openapi.actionSystem.PlatformDataKeys
@@ -22,6 +25,8 @@ import com.intellij.openapi.actionSystem.Presentation
 import com.intellij.openapi.actionSystem.Toggleable
 import com.intellij.openapi.actionSystem.UiDataProvider
 import com.intellij.openapi.actionSystem.impl.ActionButton
+import com.intellij.openapi.keymap.KeymapUtil
+import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.DumbAwareToggleAction
 import com.intellij.openapi.util.ScalableIcon
 import com.intellij.openapi.wm.ToolWindowAnchor
@@ -51,6 +56,7 @@ import com.intellij.ui.icons.toStrokeIcon
 import com.intellij.ui.paint.use
 import com.intellij.ui.paint.useCopy
 import com.intellij.util.concurrency.SynchronizedClearableLazy
+import com.intellij.util.ui.JBInsets
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import java.awt.Color
@@ -60,9 +66,13 @@ import java.awt.FontMetrics
 import java.awt.GradientPaint
 import java.awt.Graphics
 import java.awt.Rectangle
+import java.awt.event.KeyEvent
 import java.awt.event.MouseEvent
 import java.awt.image.BufferedImage
 import java.util.function.Supplier
+import javax.accessibility.AccessibleContext
+import javax.accessibility.AccessibleState
+import javax.accessibility.AccessibleStateSet
 import javax.swing.Icon
 import javax.swing.UIManager
 import kotlin.math.abs
@@ -72,6 +82,38 @@ internal abstract class AbstractSquareStripeButton(
   minimumSize: Supplier<Dimension>? = null
 ) :
   ActionButton(action, presentation, ActionPlaces.TOOLWINDOW_TOOLBAR_BAR, minimumSize ?: Supplier { getStripeToolbarButtonSize(false) }) {
+
+  init {
+    isFocusable = true
+    isRequestFocusEnabled = false
+    DumbAwareAction.create { activateByKey() }
+      .registerCustomShortcutSet(CustomShortcutSet(KeyEvent.VK_SPACE, KeyEvent.VK_ENTER), this)
+  }
+
+  protected open fun activateByKey() {
+    click()
+  }
+
+  override fun processKeyEvent(e: KeyEvent) {
+    // On Space release, ActionButton would click a second time and close the tool window that activateByKey just opened
+    if (e.id == KeyEvent.KEY_RELEASED && e.keyCode == KeyEvent.VK_SPACE) {
+      return
+    }
+    super.processKeyEvent(e)
+  }
+
+  override fun paintComponent(g: Graphics) {
+    super.paintComponent(g)
+    if (!isFocusOwner) {
+      return
+    }
+
+    val rect = Rectangle(size)
+    JBInsets.removeFrom(rect, insets)
+    JBInsets.removeFrom(rect, SquareStripeButtonLook.getIconPadding(this))
+    val arc = JBUI.CurrentTheme.Toolbar.stripeButtonArc(UISettings.getInstance().compactMode)
+    DarculaNewUIUtil.drawRoundedRectangle(g, rect, JBUI.CurrentTheme.Focus.focusColor(), arc.float, DarculaUIUtil.BW.float)
+  }
 
   protected fun doInit(popupBuilder: () -> ActionGroup) {
     setLook(SquareStripeButtonLook(this))
@@ -179,6 +221,10 @@ internal class SquareStripeButton(val toolWindow: ToolWindowImpl, private var sy
 
   fun isFocused(): Boolean = toolWindow.isActive
 
+  override fun activateByKey() {
+    toolWindow.toolWindowManager.activated(toolWindow, ToolWindowEventSource.SquareStripeButton)
+  }
+
   fun resetDrop() {
     resetMouseState()
   }
@@ -194,6 +240,22 @@ internal class SquareStripeButton(val toolWindow: ToolWindowImpl, private var sy
     HelpTooltip.setMasterPopupOpenCondition(this) { !((parent as? AbstractDroppableStripe)?.isDroppingButton() ?: false) }
 
     setOrUpdateShowName(ResizeStripeManager.isShowNames())
+  }
+
+  override fun getAccessibleContext(): AccessibleContext {
+    if (accessibleContext == null) {
+      accessibleContext = object : AccessibleActionButton() {
+        // ActionButton reports a selected button as both pressed and checked. We can keep only pressed to avoid extra state announcement.
+        override fun getAccessibleStateSet(): AccessibleStateSet =
+          super.getAccessibleStateSet().apply { remove(AccessibleState.CHECKED) }
+
+        override fun getAccessibleDescription(): String? {
+          return super.getAccessibleDescription()
+                 ?: KeymapUtil.getFirstKeyboardShortcutText(ActivateToolWindowAction.Manager.getActionIdForToolWindow(toolWindow.id)).ifEmpty { null }
+        }
+      }
+    }
+    return accessibleContext
   }
 
   override fun checkSkipPressForEvent(e: MouseEvent): Boolean = e.button != MouseEvent.BUTTON1
