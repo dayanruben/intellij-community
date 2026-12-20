@@ -1,4 +1,4 @@
-// Copyright 2000-2025 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
+// Copyright 2000-2026 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package com.intellij.java.codeserver.core;
 
 import com.intellij.psi.ExternallyDefinedPsiElement;
@@ -77,19 +77,28 @@ public final class JavaPsiVariableUtil {
           parent instanceof PsiDeconstructionPattern) {
         continue;
       }
-      if (parent instanceof PsiPrefixExpression && ((PsiPrefixExpression)parent).getOperationTokenType().equals(JavaTokenType.EXCL)) {
+      if (parent instanceof PsiPrefixExpression prefixExpression && prefixExpression.getOperationTokenType().equals(JavaTokenType.EXCL)) {
         hint = hint.invert();
         continue;
       }
       if (parent instanceof PsiPolyadicExpression expression) {
         IElementType tokenType = expression.getOperationTokenType();
-        if (tokenType.equals(JavaTokenType.ANDAND) || tokenType.equals(JavaTokenType.OROR)) {
+        if (tokenType.equals(JavaTokenType.ANDAND)) {
           PatternResolveState targetHint = PatternResolveState.fromBoolean(tokenType.equals(JavaTokenType.OROR));
           if (hint == targetHint) {
             for (PsiExpression operand : expression.getOperands()) {
               if (operand == lastParent) break;
               operand.processDeclarations(proc, hint.putInto(ResolveState.initial()), null, pattern);
             }
+          }
+          continue;
+        }
+        else if (tokenType.equals(JavaTokenType.OROR)) { // JLS 6.3.1.2
+          PatternResolveState targetHint = PatternResolveState.fromBoolean(tokenType.equals(JavaTokenType.OROR));
+          if (hint == targetHint) {
+            PsiExpression firstOperand = expression.getOperands()[0];
+            if (firstOperand == lastParent) break;
+            firstOperand.processDeclarations(proc, hint.putInto(ResolveState.initial()), null, pattern);
           }
           continue;
         }
@@ -122,8 +131,8 @@ public final class JavaPsiVariableUtil {
     PsiVariable oldVariable = null;
     PsiElement declarationScope = null;
     if (variable instanceof PsiLocalVariable || variable instanceof PsiPatternVariable ||
-        variable instanceof PsiParameter &&
-        ((declarationScope = ((PsiParameter)variable).getDeclarationScope()) instanceof PsiCatchSection ||
+        variable instanceof PsiParameter parameter &&
+        ((declarationScope = parameter.getDeclarationScope()) instanceof PsiCatchSection ||
          declarationScope instanceof PsiForeachStatement ||
          declarationScope instanceof PsiLambdaExpression)) {
       PsiElement scope =
@@ -147,8 +156,8 @@ public final class JavaPsiVariableUtil {
       else if (declarationScope instanceof PsiLambdaExpression) {
         oldVariable = findSameNameSibling(variable);
       }
-      else if (variable instanceof PsiPatternVariable) {
-        oldVariable = findSamePatternVariableInBranches((PsiPatternVariable)variable);
+      else if (variable instanceof PsiPatternVariable patternVariable) {
+        oldVariable = findSamePatternVariableInBranches(patternVariable);
       }
     }
     else if (variable instanceof PsiField field) {

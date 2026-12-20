@@ -7,9 +7,12 @@ use appinfo::ApplicationInfo;
 use component::layout::LocalLayout;
 
 use super::{
-    CheckNsisZipOutcome, ConfigNsiParams, WindowsArch, amend_version_number, check_build_number, check_nsis_zip,
-    compare_zip_with_extracted_dir, generate_nsis_file_lists, render_config_nsi,
+    ConfigNsiParams, WindowsArch, amend_version_number, check_build_number, check_nsis_zip, escape_nsis_oname, format_uninstaller_copy_cmd,
+    format_uninstaller_sign_cmd, generate_nsis_file_lists, render_config_nsi, stage_placeholder_installer_list,
 };
+use crate::nsis_reader::NsisCompression;
+use crate::nsis_reader::tests::write_synthetic_nsis_exe;
+use crate::nsis_repack::encode_placeholder;
 use crate::test_support::runfile;
 use crate::zip_archive::{ZipArchiveOptions, write_zip_archive};
 
@@ -129,23 +132,20 @@ fn build_number_and_version_amendment() {
 }
 
 #[test]
-fn compare_zip_with_extracted_dir_detects_matches_and_differences() {
+fn check_nsis_zip_detects_matches_and_differences() {
     let temp = testkit::TempDir::new();
     let export = temp.path().join("export");
     let layout = temp.path().join("local-layout.json");
-    write_win_export(
-        &export,
-        &layout,
-        &[
-            ("bin/goland64.exe", b"launcher-bytes", true),
-            ("lib/app.jar", b"jar-payload-0123456789", false),
-            (
-                "product-info.json",
-                br#"{"dataDirectoryName":"GoLand2027.1","launch":[{"launcherPath":"bin/goland64.exe"}]}"#,
-                false,
-            ),
-        ],
-    );
+    let files: &[(&str, &[u8], bool)] = &[
+        ("bin/goland64.exe", b"launcher-bytes", true),
+        ("lib/app.jar", b"jar-payload-0123456789", false),
+        (
+            "product-info.json",
+            br#"{"dataDirectoryName":"GoLand2027.1","launch":[{"launcherPath":"bin/goland64.exe"}]}"#,
+            false,
+        ),
+    ];
+    write_win_export(&export, &layout, files);
     let zip = temp.path().join("goland.win.zip");
     write_zip_archive(&ZipArchiveOptions {
         export: &export,
@@ -159,73 +159,114 @@ fn compare_zip_with_extracted_dir_detects_matches_and_differences() {
     })
     .unwrap();
 
-    let extracted = temp.path().join("extracted");
-    fs::create_dir_all(extracted.join("bin")).unwrap();
-    fs::create_dir_all(extracted.join("lib")).unwrap();
-    fs::write(extracted.join("bin/goland64.exe"), b"launcher-bytes").unwrap();
-    fs::write(extracted.join("lib/app.jar"), b"jar-payload-0123456789").unwrap();
-    fs::write(
-        extracted.join("product-info.json"),
-        br#"{"dataDirectoryName":"GoLand2027.1","launch":[{"launcherPath":"bin/goland64.exe"}]}"#,
-    )
-    .unwrap();
-
-    assert_eq!(compare_zip_with_extracted_dir(&zip, &extracted).unwrap(), 3);
+    let exe = temp.path().join("goland.exe");
+    let matching: &[(&str, &[u8])] = &[
+        ("bin/goland64.exe", b"launcher-bytes"),
+        ("lib/app.jar", b"jar-payload-0123456789"),
+        (
+            "product-info.json",
+            br#"{"dataDirectoryName":"GoLand2027.1","launch":[{"launcherPath":"bin/goland64.exe"}]}"#,
+        ),
+    ];
+    write_synthetic_nsis_exe(&exe, matching, NsisCompression::Zlib, false, 4096);
+    assert_eq!(check_nsis_zip(&exe, &zip).unwrap(), 3);
 
     // Extra file in EXE fails.
-    fs::write(extracted.join("extra.txt"), b"unexpected").unwrap();
-    let err = compare_zip_with_extracted_dir(&zip, &extracted).unwrap_err();
+    let with_extra: &[(&str, &[u8])] = &[
+        ("bin/goland64.exe", b"launcher-bytes"),
+        ("lib/app.jar", b"jar-payload-0123456789"),
+        (
+            "product-info.json",
+            br#"{"dataDirectoryName":"GoLand2027.1","launch":[{"launcherPath":"bin/goland64.exe"}]}"#,
+        ),
+        ("extra.txt", b"unexpected"),
+    ];
+    write_synthetic_nsis_exe(&exe, with_extra, NsisCompression::Zlib, false, 0);
+    let err = check_nsis_zip(&exe, &zip).unwrap_err();
     assert!(err.to_string().contains("Files present only in EXE:\n  extra.txt"));
-    fs::remove_file(extracted.join("extra.txt")).unwrap();
 
-    // Modified file fails.
-    fs::write(extracted.join("lib/app.jar"), b"different-payload-1234").unwrap();
-    let err = compare_zip_with_extracted_dir(&zip, &extracted).unwrap_err();
+    // Modified file (including +1 extra byte in NSIS) fails.
+    let with_modified: &[(&str, &[u8])] = &[
+        ("bin/goland64.exe", b"launcher-bytes"),
+        ("lib/app.jar", b"jar-payload-0123456789!"),
+        (
+            "product-info.json",
+            br#"{"dataDirectoryName":"GoLand2027.1","launch":[{"launcherPath":"bin/goland64.exe"}]}"#,
+        ),
+    ];
+    write_synthetic_nsis_exe(&exe, with_modified, NsisCompression::Zlib, false, 0);
+    let err = check_nsis_zip(&exe, &zip).unwrap_err();
     assert!(err.to_string().contains("Files with different content:\n  lib/app.jar"));
 
     // Missing file fails.
-    fs::remove_file(extracted.join("lib/app.jar")).unwrap();
-    let err = compare_zip_with_extracted_dir(&zip, &extracted).unwrap_err();
+    let with_missing: &[(&str, &[u8])] = &[
+        ("bin/goland64.exe", b"launcher-bytes"),
+        (
+            "product-info.json",
+            br#"{"dataDirectoryName":"GoLand2027.1","launch":[{"launcherPath":"bin/goland64.exe"}]}"#,
+        ),
+    ];
+    write_synthetic_nsis_exe(&exe, with_missing, NsisCompression::Zlib, false, 0);
+    let err = check_nsis_zip(&exe, &zip).unwrap_err();
     assert!(err.to_string().contains("Files present only in ZIP:\n  lib/app.jar"));
-}
 
-#[test]
-fn check_nsis_zip_respects_allow_missing_7z_flag() {
-    let temp = testkit::TempDir::new();
-    let exe = temp.path().join("fake.exe");
-    let zip = temp.path().join("fake.zip");
-    fs::write(&exe, b"mz").unwrap();
-    fs::write(&zip, b"pk").unwrap();
-
-    if super::find_seven_zip().is_none() {
-        assert_eq!(
-            check_nsis_zip(&exe, &zip, None, true).unwrap(),
-            CheckNsisZipOutcome::SkippedMissing7z
-        );
-        check_nsis_zip(&exe, &zip, None, false).unwrap_err();
-    }
+    // Real makensis LZMA installer matches matching ZIP archive.
+    let lzma_export = temp.path().join("lzma-export");
+    let lzma_layout = temp.path().join("lzma-layout.json");
+    let hello_bytes = b"Hello NSIS world!\n".repeat(10);
+    let nested_bytes: Vec<u8> = (0u8..=255).cycle().take(1024).collect();
+    write_win_export(
+        &lzma_export,
+        &lzma_layout,
+        &[
+            ("hello.txt", &hello_bytes, false),
+            ("empty.bin", b"", false),
+            ("sub/$dir/nested.dat", &nested_bytes, false),
+            ("product-info.json", br#"{"launch":[]}"#, false),
+        ],
+    );
+    // Drop product-info.json from ZIP check by writing a minimal ZIP matching the fixture directly via write_zip_archive
+    // is tested above; verify mismatch reporting on the real LZMA fixture too.
+    let lzma_zip = temp.path().join("lzma.win.zip");
+    write_zip_archive(&ZipArchiveOptions {
+        export: &lzma_export,
+        layout: &lzma_layout,
+        root: "",
+        mtime: PINNED_MTIME,
+        without_runtime: None,
+        excluded_runtime_paths: &[],
+        compression_level: 6,
+        out: &lzma_zip,
+    })
+    .unwrap();
+    let fixture = testkit::testdata_dir().join("sample_nsis_lzma.exe");
+    let err = check_nsis_zip(&fixture, &lzma_zip).unwrap_err();
+    assert!(err.to_string().contains("Files present only in ZIP:\n  product-info.json"));
+    assert!(!err.to_string().contains("Files with different content:"));
+    assert!(!err.to_string().contains("Files present only in EXE:"));
 }
 
 #[cfg(unix)]
 #[test]
 fn build_nsis_installer_invokes_fake_makensis_and_signs_outputs() {
+    use std::fs::File;
+    use std::io::Read as _;
     use std::os::unix::fs::PermissionsExt as _;
 
-    use super::{NsisOptions, NsisSigning, build_nsis_installer};
+    use super::{NsisOptions, NsisSigning, build_nsis_installer_with_self_exe};
+    use crate::nsis_reader::NsisArchive;
 
     let temp = testkit::TempDir::new();
     let export = temp.path().join("export");
     let layout = temp.path().join("local-layout.json");
+    let launcher_bytes = b"launcher-payload-".repeat(80);
+    let product_info_bytes = br#"{"dataDirectoryName":"GoLand2027.1","launch":[{"launcherPath":"bin/goland64.exe"}]}"#;
     write_win_export(
         &export,
         &layout,
         &[
-            ("bin/goland64.exe", b"launcher", true),
-            (
-                "product-info.json",
-                br#"{"dataDirectoryName":"GoLand2027.1","launch":[{"launcherPath":"bin/goland64.exe"}]}"#,
-                false,
-            ),
+            ("bin/goland64.exe", &launcher_bytes, true),
+            ("product-info.json", product_info_bytes, false),
         ],
     );
 
@@ -293,6 +334,48 @@ cat "$last" >> "$signed_dir/$name"
     .unwrap();
     fs::set_permissions(&fake_signer, fs::Permissions::from_mode(0o755)).unwrap();
 
+    let fake_self = temp.path().join("fake-linux-archive.sh");
+    fs::write(
+        &fake_self,
+        r#"#!/bin/sh
+set -eu
+[ "$1" = "sign-uninstaller" ]
+shift
+target=""
+copy_out=""
+work_dir=""
+client=""
+opts=""
+creds=""
+for arg in "$@"; do
+  case "$arg" in
+    --target=*) target="${arg#--target=}" ;;
+    --copy-out=*) copy_out="${arg#--copy-out=}" ;;
+    --work-dir=*) work_dir="${arg#--work-dir=}" ;;
+    --sign-client=*) client="${arg#--sign-client=}" ;;
+    --sign-options=*) opts="${arg#--sign-options=}" ;;
+    --sign-credentials=*) creds="${arg#--sign-credentials=}" ;;
+    *) echo "unexpected arg: $arg" >&2; exit 1 ;;
+  esac
+done
+[ -n "$target" ] && [ -n "$copy_out" ] && [ -n "$work_dir" ] && [ -n "$client" ] && [ -f "$opts" ] && [ -f "$creds" ]
+mkdir -p "$work_dir/signed"
+mv -f "$target" "$work_dir/Uninstall.exe"
+# Load credentials from file since makensis must not receive secrets in its env.
+while IFS='=' read -r k v; do
+  case "$k" in
+    SERVICE_ACCOUNT_NAME) export SERVICE_ACCOUNT_NAME="$v" ;;
+    SERVICE_ACCOUNT_TOKEN) export SERVICE_ACCOUNT_TOKEN="$v" ;;
+  esac
+done < "$creds"
+"$client" "-signed-files-dir=$work_dir/signed" "$work_dir/Uninstall.exe"
+cp -f "$work_dir/signed/Uninstall.exe" "$copy_out"
+mv -f "$work_dir/signed/Uninstall.exe" "$target"
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&fake_self, fs::Permissions::from_mode(0o755)).unwrap();
+
     let nsis_dir = temp.path().join("nsis");
     fs::create_dir_all(nsis_dir.join("Bin")).unwrap();
     let os = match std::env::consts::OS {
@@ -305,33 +388,59 @@ cat "$last" >> "$signed_dir/$name"
         "aarch64" => "aarch64",
         other => panic!("unexpected ARCH {other}"),
     };
+    let fake_exe_template = temp.path().join("fake-makensis-output.exe");
+    let ph0 = encode_placeholder(0);
+    let ph1 = encode_placeholder(1);
+    write_synthetic_nsis_exe(
+        &fake_exe_template,
+        &[
+            // Directory "" comes before "bin" in BTreeMap order, so product-info.json is placeholder 0 and bin/goland64.exe is 1.
+            ("product-info.json", &ph0),
+            ("bin/goland64.exe", &ph1),
+        ],
+        NsisCompression::Uncompressed,
+        false,
+        0,
+    );
+
     let fake_makensis = nsis_dir.join("Bin").join(format!("makensis-{os}-{arch}"));
     fs::write(
         &fake_makensis,
-        r#"#!/bin/sh
+        format!(
+            r#"#!/bin/sh
 set -eu
+if env | grep -Eq '^(SERVICE_ACCOUNT_NAME=test-user|SERVICE_ACCOUNT_TOKEN=test-secret)$'; then
+  echo "secrets leaked into makensis env" >&2
+  exit 1
+fi
 out_dir=""
 out_file=""
 script=""
 for arg in "$@"; do
   case "$arg" in
-    -DOUT_DIR=*) out_dir="${arg#-DOUT_DIR=}" ;;
-    -DOUT_FILE=*) out_file="${arg#-DOUT_FILE=}" ;;
+    -DOUT_DIR=*) out_dir="${{arg#-DOUT_DIR=}}" ;;
+    -DOUT_FILE=*) out_file="${{arg#-DOUT_FILE=}}" ;;
     *.nsi) script="$arg" ;;
   esac
 done
 conf_dir="$(dirname "$script")"
-grep -q '${IMAGES_LOCATION}/' "$script"
+grep -q '${{IMAGES_LOCATION}}/' "$script"
 grep -q '; overridden' "$conf_dir/customInstallActions.nsi"
 grep -q '!define INSTALLER_ARCH 34404' "$conf_dir/config.nsi"
+grep -q '^SetDatablockOptimize off$' "$conf_dir/config.nsi"
+grep -q '^SetCompress off$' "$conf_dir/idea_win.nsh"
+grep -q '^SetCompress auto$' "$conf_dir/idea_win.nsh"
+[ ! -e "$conf_dir/sign-uninstaller.sh" ]
+[ ! -e "$conf_dir/sign-uninstaller.cmd" ]
 uninst_cmd="$(sed -n 's/^!uninstfinalize "\(.*\)"$/\1/p' "$conf_dir/config.nsi")"
 tmp_uninst="$conf_dir/temp-uninst.exe"
 printf 'UNINST-RAW' > "$tmp_uninst"
 run_cmd="$(printf '%s' "$uninst_cmd" | sed "s|%1|$tmp_uninst|g")"
 sh -c "$run_cmd"
-printf 'EXE-RAW:' > "$out_dir/$out_file.exe"
-cat "$tmp_uninst" >> "$out_dir/$out_file.exe"
+cp -f '{}' "$out_dir/$out_file.exe"
 "#,
+            fake_exe_template.display()
+        ),
     )
     .unwrap();
     fs::set_permissions(&fake_makensis, fs::Permissions::from_mode(0o755)).unwrap();
@@ -341,111 +450,188 @@ cat "$tmp_uninst" >> "$out_dir/$out_file.exe"
     let exe_signed_list = temp.path().join("result/exe.signed.txt");
     let uninst_signed_list = temp.path().join("result/uninst.signed.txt");
 
-    build_nsis_installer(&NsisOptions {
-        export: &export,
-        layout: &layout,
-        nsis_dir: &nsis_dir,
-        nsis_conf_dir: &nsis_conf_dir,
-        images: &[images_dir],
-        custom_nsi_files: &[custom_nsi],
-        application_info: &app_info,
-        build_number_file: &build_number,
-        mtime: PINNED_MTIME,
-        arch: WindowsArch::X64,
-        base_file_name: "goland",
-        product_code: "GO",
-        associate_ipr: false,
-        file_associations: &["go".to_owned()],
-        full_name_override: None,
-        alternative_full_name: None,
-        uninstall_feedback_url: None,
-        install_dir_name_override: None,
-        system_selector_override: None,
-        excluded_runtime_paths: &[],
-        out: &out_exe,
-        uninstaller_out: Some(&out_uninst),
-        signing: Some(NsisSigning {
-            client: &fake_signer,
-            options: &sign_options,
-            credentials: &credentials,
-            signed_files_out: Some(&exe_signed_list),
-            uninstaller_signed_files_out: Some(&uninst_signed_list),
-        }),
-    })
+    build_nsis_installer_with_self_exe(
+        &NsisOptions {
+            export: &export,
+            layout: &layout,
+            nsis_dir: &nsis_dir,
+            nsis_conf_dir: &nsis_conf_dir,
+            images: &[images_dir],
+            custom_nsi_files: &[custom_nsi],
+            application_info: &app_info,
+            build_number_file: &build_number,
+            mtime: PINNED_MTIME,
+            arch: WindowsArch::X64,
+            base_file_name: "goland",
+            product_code: "GO",
+            associate_ipr: false,
+            file_associations: &["go".to_owned()],
+            full_name_override: None,
+            alternative_full_name: None,
+            uninstall_feedback_url: None,
+            install_dir_name_override: None,
+            system_selector_override: None,
+            excluded_runtime_paths: &[],
+            out: &out_exe,
+            uninstaller_out: Some(&out_uninst),
+            signing: Some(NsisSigning {
+                client: &fake_signer,
+                options: &sign_options,
+                credentials: &credentials,
+                signed_files_out: Some(&exe_signed_list),
+                uninstaller_signed_files_out: Some(&uninst_signed_list),
+            }),
+        },
+        &fake_self,
+    )
     .unwrap();
 
     assert_eq!(fs::read(&out_uninst).unwrap(), b"SIGNED:UNINST-RAW");
-    assert_eq!(fs::read(&out_exe).unwrap(), b"SIGNED:EXE-RAW:SIGNED:UNINST-RAW");
+    let signed_exe_bytes = fs::read(&out_exe).unwrap();
+    let repacked_exe_bytes = signed_exe_bytes.strip_prefix(b"SIGNED:").expect("expected fake signer prefix");
+    let repacked_copy = temp.path().join("repacked-stripped.exe");
+    fs::write(&repacked_copy, repacked_exe_bytes).unwrap();
+    let archive = NsisArchive::open(&repacked_copy).unwrap();
+    let names: Vec<&str> = archive.files().iter().map(|entry| entry.path.as_str()).collect();
+    assert_eq!(names, ["bin/goland64.exe", "product-info.json"]);
+    let mut handle = File::open(&repacked_copy).unwrap();
+    for (expected_path, expected_bytes) in [
+        ("bin/goland64.exe", launcher_bytes.as_slice()),
+        ("product-info.json", product_info_bytes.as_slice()),
+    ] {
+        let entry = archive.files().iter().find(|item| item.path == expected_path).unwrap();
+        let mut actual = Vec::new();
+        archive
+            .open_entry_reader(&mut handle, entry, expected_bytes.len() as u64)
+            .unwrap()
+            .read_to_end(&mut actual)
+            .unwrap();
+        assert_eq!(actual, expected_bytes, "mismatch for {expected_path}");
+    }
     assert_eq!(fs::read_to_string(&exe_signed_list).unwrap(), "goland.exe\n");
     assert_eq!(fs::read_to_string(&uninst_signed_list).unwrap(), "Uninstall-GO-amd64.exe\n");
 }
 
-#[cfg(unix)]
 #[test]
-fn check_nsis_zip_strips_nsis_metadata_using_7z() {
-    use std::os::unix::fs::PermissionsExt as _;
-
+fn stage_placeholder_installer_list_computes_add_size_and_bypasses_empty_files() {
     let temp = testkit::TempDir::new();
-    let export = temp.path().join("export");
-    let layout = temp.path().join("local-layout.json");
-    write_win_export(
-        &export,
-        &layout,
-        &[
-            ("bin/goland64.exe", b"launcher", true),
-            ("product-info.json", br#"{"launch":[]}"#, false),
-        ],
-    );
-    let zip = temp.path().join("goland.win.zip");
-    write_zip_archive(&ZipArchiveOptions {
-        export: &export,
-        layout: &layout,
-        root: "",
-        mtime: PINNED_MTIME,
-        without_runtime: None,
-        excluded_runtime_paths: &[],
-        compression_level: 6,
-        out: &zip,
-    })
-    .unwrap();
+    let files_dir = temp.path().join("files");
+    fs::create_dir_all(&files_dir).unwrap();
 
-    let fake_exe = temp.path().join("goland.exe");
-    fs::write(&fake_exe, b"exe").unwrap();
+    let specs = [("a.txt", 0usize), ("b.txt", 1), ("c.txt", 1024), ("d.txt", 1025)];
+    let mut file_list = Vec::new();
+    for (name, len) in specs {
+        let path = files_dir.join(name);
+        fs::write(&path, vec![b'x'; len]).unwrap();
+        file_list.push((name.to_owned(), path));
+    }
 
-    let fake_7z = temp.path().join("fake-7z.sh");
-    fs::write(
-        &fake_7z,
-        r#"#!/bin/sh
-set -eu
-mkdir -p '$PLUGINSDIR' bin
-printf 'plugin' > '$PLUGINSDIR/UAC.dll'
-printf 'uninst' > bin/Uninstall.exe
-printf 'uninst-nsis' > bin/Uninstall.exe.nsis
-printf 'launcher' > bin/goland64.exe
-printf '{"launch":[]}' > product-info.json
-"#,
-    )
-    .unwrap();
-    fs::set_permissions(&fake_7z, fs::Permissions::from_mode(0o755)).unwrap();
+    let placeholders_dir = temp.path().join("placeholders");
+    fs::create_dir_all(&placeholders_dir).unwrap();
+    let (installer, replacements) = stage_placeholder_installer_list(&file_list, &placeholders_dir).unwrap();
 
-    let outcome = check_nsis_zip(&fake_exe, &zip, Some(&fake_7z), false).unwrap();
-    assert_eq!(outcome, CheckNsisZipOutcome::Checked(2));
+    // 0 -> bypassed (0 KiB), 1 -> 0 KiB, 1024 -> 0 KiB, 1025 -> 1 KiB => summed AddSize 1.
+    assert!(installer.starts_with("SetCompress off\nAddSize 1\n"), "installer:\n{installer}");
+    assert!(installer.ends_with("\nSetCompress auto\n"), "installer:\n{installer}");
+    assert_eq!(replacements.len(), 3);
+    assert_eq!(replacements[0], files_dir.join("b.txt"));
+    assert_eq!(replacements[1], files_dir.join("c.txt"));
+    assert_eq!(replacements[2], files_dir.join("d.txt"));
+
+    // 0-byte file bypasses placeholder staging and uses its real path directly.
+    assert!(installer.contains(&format!("File \"{}\"\n", files_dir.join("a.txt").display())));
+    assert!(!installer.contains("/oname=a.txt"));
+
+    for (index, name) in ["b.txt", "c.txt", "d.txt"].into_iter().enumerate() {
+        let placeholder_path = placeholders_dir.join("b0").join(format!("p{index}"));
+        assert!(
+            installer.contains(&format!("File \"/oname={name}\" \"{}\"\n", placeholder_path.display())),
+            "missing placeholder command for {name} in:\n{installer}"
+        );
+        assert_eq!(fs::read(&placeholder_path).unwrap(), encode_placeholder(index));
+    }
+
+    // When all non-empty files are <= 1024 bytes, extra_size_kb is 0 and AddSize is omitted.
+    let small_placeholders = temp.path().join("placeholders-small");
+    fs::create_dir_all(&small_placeholders).unwrap();
+    let (small_installer, small_replacements) = stage_placeholder_installer_list(&file_list[..3], &small_placeholders).unwrap();
+    assert_eq!(small_replacements.len(), 2);
+    assert!(!small_installer.contains("AddSize"), "installer:\n{small_installer}");
 }
 
 #[test]
-fn uninstfinalize_command_uses_nsis_windows_quotes_on_windows_and_posix_quotes_on_unix() {
-    use super::{format_uninstaller_copy_cmd, format_uninstaller_sign_cmd};
+fn stage_placeholder_installer_list_escapes_oname_and_splits_buckets() {
+    assert_eq!(escape_nsis_oname("plain.txt"), "plain.txt");
+    assert_eq!(escape_nsis_oname(r#"cost$100"quote".txt"#), r#"cost$$100$\"quote$\".txt"#);
 
-    let win_script = Path::new(r"C:\work dir\sign-uninstaller.cmd");
-    assert_eq!(
-        format_uninstaller_sign_cmd(win_script, true),
-        r#"$\"C:\work dir\sign-uninstaller.cmd$\" $\"%1$\""#,
+    let temp = testkit::TempDir::new();
+    let files_dir = temp.path().join("files");
+    fs::create_dir_all(&files_dir).unwrap();
+
+    let mut file_list = Vec::new();
+    for i in 0..10usize {
+        let src = files_dir.join(format!("src_{i}.bin"));
+        fs::write(&src, vec![b'a'; 2048]).unwrap();
+        let rel = if i == 0 {
+            "sub/item$0\"q\".bin".to_owned()
+        } else {
+            format!("sub/item_{i:02}.bin")
+        };
+        file_list.push((rel, src));
+    }
+
+    let placeholders_dir = temp.path().join("placeholders");
+    fs::create_dir_all(&placeholders_dir).unwrap();
+    let (installer, replacements) = stage_placeholder_installer_list(&file_list, &placeholders_dir).unwrap();
+
+    assert_eq!(replacements.len(), 10);
+    // Each 2048-byte file adds 2048/1024 - 1 = 1 KiB => 10 KiB total.
+    assert!(installer.starts_with("SetCompress off\nAddSize 10\n"), "installer:\n{installer}");
+    assert!(
+        installer.contains(r#"File "/oname=item$$0$\"q$\".bin""#),
+        "missing escaped /oname in:\n{installer}"
     );
 
-    let unix_script = Path::new("/tmp/it's $dir/sign-uninstaller.sh");
+    assert!(placeholders_dir.join("b0").is_dir());
+    assert!(placeholders_dir.join("b1").is_dir());
+    assert!(!placeholders_dir.join("b2").exists());
+    for index in 0..10usize {
+        let bucket = index / 8;
+        let placeholder_path = placeholders_dir.join(format!("b{bucket}")).join(format!("p{index}"));
+        let bytes = fs::read(&placeholder_path).unwrap();
+        assert_eq!(bytes.len(), 24);
+        assert_eq!(bytes, encode_placeholder(index));
+    }
+}
+
+#[test]
+fn uninstfinalize_command_invokes_sign_uninstaller_with_windows_cmd_quotes_and_unix_posix_quotes() {
+    let win_cmd = format_uninstaller_sign_cmd(
+        Path::new(r"C:\tools dir\linux-archive.exe"),
+        Path::new(r"C:\out dir\Uninstall.exe"),
+        Path::new(r"C:\work dir\sign-uninstaller\"),
+        Path::new(r"C:\tools\codesign-client.exe"),
+        Path::new(r"C:\cfg\sign-options.txt"),
+        Path::new(r"C:\cfg\creds.txt"),
+        true,
+    );
     assert_eq!(
-        format_uninstaller_sign_cmd(unix_script, false),
-        "'/tmp/it'\\''s $dir/sign-uninstaller.sh' '%1'",
+        win_cmd,
+        r#"$\"$\"C:\tools dir\linux-archive.exe$\" sign-uninstaller $\"--target=%1$\" $\"--copy-out=C:\out dir\Uninstall.exe$\" $\"--work-dir=C:\work dir\sign-uninstaller\\$\" $\"--sign-client=C:\tools\codesign-client.exe$\" $\"--sign-options=C:\cfg\sign-options.txt$\" $\"--sign-credentials=C:\cfg\creds.txt$\"$\""#,
+    );
+
+    let unix_cmd = format_uninstaller_sign_cmd(
+        Path::new("/tmp/it's $dir/linux-archive"),
+        Path::new("/tmp/o'ut $dir/Uninstall.exe"),
+        Path::new("/tmp/work dir/sign-uninstaller"),
+        Path::new("/tmp/client 'bin'/codesign-client"),
+        Path::new("/tmp/cfg/sign-options.txt"),
+        Path::new("/tmp/cfg/creds.txt"),
+        false,
+    );
+    assert_eq!(
+        unix_cmd,
+        "'/tmp/it'\\''s $dir/linux-archive' 'sign-uninstaller' '--target=%1' '--copy-out=/tmp/o'\\''ut $dir/Uninstall.exe' '--work-dir=/tmp/work dir/sign-uninstaller' '--sign-client=/tmp/client '\\''bin'\\''/codesign-client' '--sign-options=/tmp/cfg/sign-options.txt' '--sign-credentials=/tmp/cfg/creds.txt'",
     );
 
     let win_copy = Path::new(r"C:\out dir\Uninstall.exe");
@@ -463,76 +649,48 @@ fn uninstfinalize_command_uses_nsis_windows_quotes_on_windows_and_posix_quotes_o
 
 #[cfg(unix)]
 #[test]
-fn unix_uninstaller_sign_script_safely_quotes_special_characters() {
+fn unix_uninstfinalize_sign_uninstaller_command_preserves_special_characters_through_shell() {
     use std::os::unix::fs::PermissionsExt as _;
     use std::process::Command;
 
-    use super::{WindowsSignConfig, render_unix_uninstaller_sign_script};
-
     let temp = testkit::TempDir::new();
     let tricky_dir = temp.path().join("dir with $VAR `id` 'quote'");
-    let conf_dir = tricky_dir.join("conf");
-    let signed_dir = conf_dir.join("_signed");
-    let out_dir = tricky_dir.join("out");
-    fs::create_dir_all(&signed_dir).unwrap();
-    fs::create_dir_all(&out_dir).unwrap();
+    fs::create_dir_all(&tricky_dir).unwrap();
 
     let args_log = temp.path().join("args.log");
-    let fake_client = tricky_dir.join("client 'bin' $X.sh");
+    let fake_tool = tricky_dir.join("linux-archive 'bin' $X");
     fs::write(
-        &fake_client,
-        format!(
-            "#!/bin/sh\nset -eu\nprintf '%s\\n' \"$@\" > '{}'\nsigned_dir=\"\"\nfor arg in \"$@\"; do\n  case \"$arg\" in\n    -signed-files-dir=*) signed_dir=\"${{arg#-signed-files-dir=}}\" ;;\n  esac\n  last=\"$arg\"\ndone\nprintf 'SIGNED:' > \"$signed_dir/$(basename \"$last\")\"\ncat \"$last\" >> \"$signed_dir/$(basename \"$last\")\"\n",
-            args_log.display(),
-        ),
+        &fake_tool,
+        format!("#!/bin/sh\nset -eu\nprintf '%s\\n' \"$@\" > '{}'\n", args_log.display()),
     )
     .unwrap();
-    fs::set_permissions(&fake_client, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::set_permissions(&fake_tool, fs::Permissions::from_mode(0o755)).unwrap();
 
-    let sign_config = WindowsSignConfig {
-        content_type: "application/x-exe; name=$foo".to_owned(),
-        extensions: vec![
-            ("jsign_replace".to_owned(), "true".to_owned()),
-            ("note".to_owned(), "a $b 'c' d".to_owned()),
-        ],
-    };
-    let uninstaller_copy = out_dir.join("Uninstall 'GO'.exe");
-    let server_url = "https://sign.example.test/api?a=1&b=$2&c='3'";
-    let script_body = render_unix_uninstaller_sign_script(
-        &conf_dir,
-        &fake_client,
-        &sign_config,
-        Some(server_url),
-        &signed_dir,
-        &uninstaller_copy,
-    );
-    assert!(script_body.contains("'-server-url=https://sign.example.test/api?a=1&b=$2&c='\\''3'\\'''"));
-    assert!(script_body.contains("'-denoted-content-type=application/x-exe; name=$foo'"));
-    assert!(script_body.contains("'-extensions=jsign_replace=true,note=a $b '\\''c'\\'' d'"));
+    let copy_out = tricky_dir.join("Uninstall 'GO'.exe");
+    let work_dir = tricky_dir.join("work $1");
+    let client = tricky_dir.join("codesign-client");
+    let options = tricky_dir.join("sign-options.txt");
+    let credentials = tricky_dir.join("creds.txt");
 
-    let script_path = conf_dir.join("sign-uninstaller.sh");
-    fs::write(&script_path, script_body).unwrap();
-    fs::set_permissions(&script_path, fs::Permissions::from_mode(0o755)).unwrap();
+    let raw_cmd = format_uninstaller_sign_cmd(&fake_tool, &copy_out, &work_dir, &client, &options, &credentials, false);
+    let target = temp.path().join("tmp uninst $1.exe");
+    let resolved_cmd = raw_cmd.replace("%1", &target.display().to_string());
 
-    let temp_uninst = temp.path().join("tmp uninst $1.exe");
-    fs::write(&temp_uninst, b"RAW-UNINST").unwrap();
-
-    let status = Command::new(&script_path).arg(&temp_uninst).status().unwrap();
-    assert!(status.success(), "sign-uninstaller.sh failed with {status}");
-    assert_eq!(fs::read(&temp_uninst).unwrap(), b"SIGNED:RAW-UNINST");
-    assert_eq!(fs::read(&uninstaller_copy).unwrap(), b"SIGNED:RAW-UNINST");
+    let status = Command::new("/bin/sh").args(["-c", &resolved_cmd]).status().unwrap();
+    assert!(status.success(), "shell command failed with {status}");
 
     let recorded = fs::read_to_string(&args_log).unwrap();
     let lines: Vec<&str> = recorded.lines().collect();
     assert_eq!(
         lines,
         vec![
-            "-log-format=text",
-            "-server-url=https://sign.example.test/api?a=1&b=$2&c='3'",
-            "-extensions=jsign_replace=true,note=a $b 'c' d",
-            "-denoted-content-type=application/x-exe; name=$foo",
-            &format!("-signed-files-dir={}", signed_dir.display()),
-            &conf_dir.join("Uninstall.exe").display().to_string(),
+            "sign-uninstaller",
+            &format!("--target={}", target.display()),
+            &format!("--copy-out={}", copy_out.display()),
+            &format!("--work-dir={}", work_dir.display()),
+            &format!("--sign-client={}", client.display()),
+            &format!("--sign-options={}", options.display()),
+            &format!("--sign-credentials={}", credentials.display()),
         ]
     );
 }

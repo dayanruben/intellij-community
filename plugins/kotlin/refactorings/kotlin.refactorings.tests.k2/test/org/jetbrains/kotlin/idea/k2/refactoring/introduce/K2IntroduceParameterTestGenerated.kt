@@ -218,6 +218,12 @@ abstract class K2IntroduceParameterTestGenerated {
             }
 
             @Test
+            @TestMetadata("classCatchParameter.kt")
+            fun testClassCatchParameter() {
+                runTest("testData/introduceParameter/classCatchParameter.kt", ::doIntroduceParameterTest)
+            }
+
+            @Test
             @TestMetadata("classInAnonymousInitializer.kt")
             fun testClassInAnonymousInitializer() {
                 runTest("testData/introduceParameter/classInAnonymousInitializer.kt", ::doIntroduceParameterTest)
@@ -227,6 +233,12 @@ abstract class K2IntroduceParameterTestGenerated {
             @TestMetadata("classInPropertyInitializer.kt")
             fun testClassInPropertyInitializer() {
                 runTest("testData/introduceParameter/classInPropertyInitializer.kt", ::doIntroduceParameterTest)
+            }
+
+            @Test
+            @TestMetadata("classInitBlockLocal.kt")
+            fun testClassInitBlockLocal() {
+                runTest("testData/introduceParameter/classInitBlockLocal.kt", ::doIntroduceParameterTest)
             }
 
             @Test
@@ -287,6 +299,18 @@ abstract class K2IntroduceParameterTestGenerated {
             @TestMetadata("classUsedParameter.kt")
             fun testClassUsedParameter() {
                 runTest("testData/introduceParameter/classUsedParameter.kt", ::doIntroduceParameterTest)
+            }
+
+            @Test
+            @TestMetadata("classWithoutConstructorInitBlockLocal.kt")
+            fun testClassWithoutConstructorInitBlockLocal() {
+                runTest("testData/introduceParameter/classWithoutConstructorInitBlockLocal.kt", ::doIntroduceParameterTest)
+            }
+
+            @Test
+            @TestMetadata("classWithoutPrimaryConstructor.kt")
+            fun testClassWithoutPrimaryConstructor() {
+                runTest("testData/introduceParameter/classWithoutPrimaryConstructor.kt", ::doIntroduceParameterTest)
             }
 
             @Test
@@ -470,6 +494,36 @@ abstract class K2IntroduceParameterTestGenerated {
             }
 
             @Test
+            @TestMetadata("qualifiedPropertyParameter.kt")
+            fun testQualifiedPropertyParameter() {
+                runTest("testData/introduceParameter/qualifiedPropertyParameter.kt", ::doIntroduceParameterTest)
+            }
+
+            @Test
+            @TestMetadata("qualifiedPropertyParameterLabeledThis.kt")
+            fun testQualifiedPropertyParameterLabeledThis() {
+                runTest("testData/introduceParameter/qualifiedPropertyParameterLabeledThis.kt", ::doIntroduceParameterTest)
+            }
+
+            @Test
+            @TestMetadata("qualifiedPropertyParameterOtherInstance.kt")
+            fun testQualifiedPropertyParameterOtherInstance() {
+                runTest("testData/introduceParameter/qualifiedPropertyParameterOtherInstance.kt", ::doIntroduceParameterTest)
+            }
+
+            @Test
+            @TestMetadata("qualifiedPropertyParameterOtherReceiver.kt")
+            fun testQualifiedPropertyParameterOtherReceiver() {
+                runTest("testData/introduceParameter/qualifiedPropertyParameterOtherReceiver.kt", ::doIntroduceParameterTest)
+            }
+
+            @Test
+            @TestMetadata("qualifiedPropertyParameterThis.kt")
+            fun testQualifiedPropertyParameterThis() {
+                runTest("testData/introduceParameter/qualifiedPropertyParameterThis.kt", ::doIntroduceParameterTest)
+            }
+
+            @Test
             @TestMetadata("quotedName.kt")
             fun testQuotedName() {
                 runTest("testData/introduceParameter/quotedName.kt", ::doIntroduceParameterTest)
@@ -539,6 +593,24 @@ abstract class K2IntroduceParameterTestGenerated {
             @TestMetadata("substituteDelegationCallsNoTempVar.kt")
             fun testSubstituteDelegationCallsNoTempVar() {
                 runTest("testData/introduceParameter/substituteDelegationCallsNoTempVar.kt", ::doIntroduceParameterTest)
+            }
+
+            @Test
+            @TestMetadata("substituteDispatchReceiverInOtherExtension.kt")
+            fun testSubstituteDispatchReceiverInOtherExtension() {
+                runTest("testData/introduceParameter/substituteDispatchReceiverInOtherExtension.kt", ::doIntroduceParameterTest)
+            }
+
+            @Test
+            @TestMetadata("substituteDispatchReceiverShadowedByLocal.kt")
+            fun testSubstituteDispatchReceiverShadowedByLocal() {
+                runTest("testData/introduceParameter/substituteDispatchReceiverShadowedByLocal.kt", ::doIntroduceParameterTest)
+            }
+
+            @Test
+            @TestMetadata("substituteDispatchReceiverTwice.kt")
+            fun testSubstituteDispatchReceiverTwice() {
+                runTest("testData/introduceParameter/substituteDispatchReceiverTwice.kt", ::doIntroduceParameterTest)
             }
 
             @Test
@@ -650,6 +722,36 @@ abstract class K2IntroduceParameterTestGenerated {
             }
 
             @Test
+            @TestMetadata("varargOfArrays.kt")
+            fun testVarargOfArrays() {
+                runTest("testData/introduceParameter/varargOfArrays.kt", ::doIntroduceParameterTest)
+            }
+
+            @Test
+            @TestMetadata("varargOfGenericType.kt")
+            fun testVarargOfGenericType() {
+                runTest("testData/introduceParameter/varargOfGenericType.kt", ::doIntroduceParameterTest)
+            }
+
+            @Test
+            @TestMetadata("varargOfNotImportedType.kt")
+            fun testVarargOfNotImportedType() {
+                runTest("testData/introduceParameter/varargOfNotImportedType.kt", ::doIntroduceParameterTest)
+            }
+
+            @Test
+            @TestMetadata("varargUsedInValue.kt")
+            fun testVarargUsedInValue() {
+                runTest("testData/introduceParameter/varargUsedInValue.kt", ::doIntroduceParameterTest)
+            }
+
+            @Test
+            @TestMetadata("varargUsedTwiceWithSideEffects.kt")
+            fun testVarargUsedTwiceWithSideEffects() {
+                runTest("testData/introduceParameter/varargUsedTwiceWithSideEffects.kt", ::doIntroduceParameterTest)
+            }
+
+            @Test
             @TestMetadata("varargs.kt")
             fun testVarargs() {
                 runTest("testData/introduceParameter/varargs.kt", ::doIntroduceParameterTest)
@@ -697,15 +799,39 @@ abstract class K2IntroduceParameterTestGenerated {
         }
 
         @Test
+        @TestMetadata("javaConstructorSuperCall.java")
+        fun testJavaConstructorSuperCall() {
+            runTest("testData/introduceJavaParameter/javaConstructorSuperCall.java", ::doIntroduceJavaParameterTest)
+        }
+
+        @Test
         @TestMetadata("javaMethod.java")
         fun testJavaMethod() {
             runTest("testData/introduceJavaParameter/javaMethod.java", ::doIntroduceJavaParameterTest)
         }
 
         @Test
+        @TestMetadata("javaMethodField.java")
+        fun testJavaMethodField() {
+            runTest("testData/introduceJavaParameter/javaMethodField.java", ::doIntroduceJavaParameterTest)
+        }
+
+        @Test
+        @TestMetadata("javaMethodLiteral.java")
+        fun testJavaMethodLiteral() {
+            runTest("testData/introduceJavaParameter/javaMethodLiteral.java", ::doIntroduceJavaParameterTest)
+        }
+
+        @Test
         @TestMetadata("javaMethodOverridingKotlinFunctionWithUsages.java")
         fun testJavaMethodOverridingKotlinFunctionWithUsages() {
             runTest("testData/introduceJavaParameter/javaMethodOverridingKotlinFunctionWithUsages.java", ::doIntroduceJavaParameterTest)
+        }
+
+        @Test
+        @TestMetadata("javaMethodThis.java")
+        fun testJavaMethodThis() {
+            runTest("testData/introduceJavaParameter/javaMethodThis.java", ::doIntroduceJavaParameterTest)
         }
     }
 

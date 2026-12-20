@@ -3,6 +3,7 @@ anyhow
 block_buffer
 cfg_if
 cli
+codesign
 const_oid
 cpufeatures
 crc32fast
@@ -13,6 +14,7 @@ equivalent
 filemeta
 filetime
 flate2
+foldhash
 fscopy
 hashbrown
 hybrid_array

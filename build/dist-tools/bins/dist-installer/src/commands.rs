@@ -8,11 +8,15 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result, anyhow, bail};
+use codesign::ClientOptions;
 use nativesign::overlay::Input as OverlayInput;
 use nativesign::signing::KindFilter;
 use serde::Serialize;
 
-use crate::primitives::{BuildNumberSource, HelpPluginRequest, ProductSource, SignNativeJarRequest, SignNativeJarTarget};
+use crate::primitives::{
+    BuildNumberSource, HelpPluginRequest, ProductSource, SignNativeJarRequest, SignNativeJarTarget, SignUninstallerCommandRequest,
+    SignUninstallerOptions,
+};
 use crate::{class_files, junk_files, native_signatures, primitives, searchable_options};
 
 const USAGE: &str = "usage: dist-installer <command> [options]
@@ -37,11 +41,20 @@ const USAGE: &str = "usage: dist-installer <command> [options]
                                                   write the six keymap plugin zips into --out
   sign-native-jar (--library=<jar> | --candidates=<zip>) (--overlay=<zip> | --out=<jar>)
                   --sign-client=<exe> --sign-options=<file> --sign-credentials=<file>
-                  [--kinds=all|mac|windows] [--allow-unsigned] [--signed-files=<list>] [--format=text|json]
+                  [--kinds=all|mac|windows] [--allow-unsigned] [--signed-files=<list>]
+                  [--cache-dir=<dir>] [--format=text|json]
                                                   sign unsigned native entries of a jar into an overlay or signed jar
-  searchable-options --options=<dir> --layout=<file> --application-info-module=<module>
-                     (--home=<dir> | --home-spec=<file>) [--base=<dir>]... --out=<dir> [--format=text|json]
-                                                  inject searchable options into distribution jars";
+  sign-uninstaller --target=<file> --copy-out=<file> --work-dir=<dir> --sign-client=<exe>
+                   (--sign-options=<file> | --content-type=<mime> [--extension=<k=v>]...)
+                   [--sign-credentials=<file>] [--format=text|json]
+                                                  sign an NSIS uninstaller, copy it to --copy-out, and restore --target
+  searchable-options (--spec=<file> | --options=<dir> --layout=<file> --application-info-module=<module>
+                     (--home=<dir> | --home-spec=<file>) [--base=<dir>]... --out=<dir>) [--format=text|json]
+                                                  inject searchable options into distribution jars
+  tar-gz --out=<file> --root=<name> --dir=<dir>... [--exec-glob=<glob>]... --mtime=<seconds> [--format=text|json]
+                                                  pack directories into a deterministic POSIX .tar.gz archive
+  zip-dir --out=<file> [--root=<prefix>] --dir=<dir>... [--store] [--mtime=<seconds>] [--format=text|json]
+                                                  pack directories into a deterministic .zip archive";
 
 const JUNK_FILES_USAGE: &str = "usage: dist-installer junk-files --dir=<dir> [--out=<file>] [--format=text|json]
 
@@ -124,7 +137,7 @@ Writes the six keymap plugin zips into --out from the <keymap>.xml files in --ke
 const SIGN_NATIVE_JAR_USAGE: &str =
     "usage: dist-installer sign-native-jar (--library=<jar> | --candidates=<zip>) (--overlay=<zip> | --out=<jar>)
     --sign-client=<exe> --sign-options=<file> --sign-credentials=<file>
-    [--kinds=all|mac|windows] [--allow-unsigned] [--signed-files=<list>] [--format=text|json]
+    [--kinds=all|mac|windows] [--allow-unsigned] [--signed-files=<list>] [--cache-dir=<dir>] [--format=text|json]
 
 Signs unsigned native entries of a jar or candidate zip and writes an overlay zip or a signed jar.
 
@@ -138,14 +151,36 @@ Signs unsigned native entries of a jar or candidate zip and writes an overlay zi
   --kinds=all|mac|windows     optional: native binary kinds to sign, default all
   --allow-unsigned            optional: skip signature verification of signed outputs (development mode only)
   --signed-files=<list>       optional: output text file listing signed entry names
+  --cache-dir=<dir>           optional: content-addressed single-flight disk cache directory (requires --overlay)
   --format=text|json          optional: output format, default text";
 
-const SEARCHABLE_OPTIONS_USAGE: &str = "usage: dist-installer searchable-options --options=<dir> --layout=<file>
-    --application-info-module=<module> (--home=<dir> | --home-spec=<file>) [--base=<dir>]... --out=<dir>
-    [--format=text|json]
+const SIGN_UNINSTALLER_USAGE: &str =
+    "usage: dist-installer sign-uninstaller --target=<file> --copy-out=<file> --work-dir=<dir> --sign-client=<exe>
+    (--sign-options=<file> | --content-type=<mime> [--extension=<k=v>]...)
+    [--sign-credentials=<file>] [--format=text|json]
 
-Writes the jars of an IDE distribution that receive searchable options into --out, preserving any --base trees.
+Moves --target into --work-dir as Uninstall.exe, signs it with --sign-client, copies the signed file to --copy-out,
+and restores it to --target.
 
+  --target=<file>             uninstaller file path supplied by NSIS (%1 in !uninstfinalize)
+  --copy-out=<file>           destination path for the published signed uninstaller copy
+  --work-dir=<dir>            working directory where Uninstall.exe is staged and signed
+  --sign-client=<exe>         path to the JetBrains signing client executable
+  --sign-options=<file>       signing options file (mutually exclusive with --content-type and --extension)
+  --content-type=<mime>       Windows signing content type (mutually exclusive with --sign-options)
+  --extension=<k=v>           optional repeatable: signing client extension (requires --content-type)
+  --sign-credentials=<file>   optional: credentials file; when omitted, --sign-client inherits the process environment
+  --format=text|json          optional: output format, default text";
+
+const SEARCHABLE_OPTIONS_USAGE: &str = "usage:
+  dist-installer searchable-options --spec=<file> [--format=text|json]
+  dist-installer searchable-options --options=<dir> --layout=<file> --application-info-module=<module>
+    (--home=<dir> | --home-spec=<file>) [--base=<dir>]... --out=<dir> [--format=text|json]
+
+Injects searchable options into jars. With --spec, rewrites each listed jar in place. Otherwise writes updated jars
+into --out, preserving any --base trees.
+
+  --spec=<file>                       JSON array of { jar, entries: [{ name, file }] } for in-place injection
   --options=<dir>                     output directory of traverseUI containing content.json
   --layout=<file>                     runtime module repository layout JSON
   --application-info-module=<module>  core plugin module whose jar receives com.intellij options
@@ -154,6 +189,31 @@ Writes the jars of an IDE distribution that receive searchable options into --ou
   --base=<dir>                        optional repeatable replacement tree copied into --out before injection
   --out=<dir>                         output replacement tree directory
   --format=text|json                  optional: output format, default text";
+
+const TAR_GZ_USAGE: &str = "usage: dist-installer tar-gz --out=<file> --root=<name> --dir=<dir>...
+    [--exec-glob=<glob>]... --mtime=<seconds> [--format=text|json]
+
+Packs one or more directories into a deterministic POSIX .tar.gz archive under --root using parallel gzip compression.
+
+  --out=<file>        output .tar.gz archive path
+  --root=<name>       single-segment root directory name inside the archive
+  --dir=<dir>         repeatable: source directory to pack
+  --exec-glob=<glob>  optional repeatable: Java glob pattern (without glob:) for files marked executable (0755)
+  --mtime=<seconds>   modification time of every entry, in seconds since the Unix epoch
+  --format=text|json  optional: output format, default text";
+
+const ZIP_DIR_USAGE: &str = "usage: dist-installer zip-dir --out=<file> [--root=<prefix>] --dir=<dir>...
+    [--store] [--mtime=<seconds>] [--format=text|json]
+
+Packs one or more directories into a deterministic .zip archive in parallel batches. Follows symbolic links and writes
+linked files and directories as regular files. Fails on broken or cyclic symbolic links.
+
+  --out=<file>        output .zip archive path
+  --root=<prefix>     optional: relative slash-separated root prefix inside the archive
+  --dir=<dir>         repeatable: source directory to pack
+  --store             optional: store entries uncompressed (level 0) instead of deflate
+  --mtime=<seconds>   optional: modification time of every entry in seconds since the Unix epoch, default 0
+  --format=text|json  optional: output format, default text";
 
 /// The exit outcome of one command run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -433,6 +493,7 @@ fn dispatch_command(command: &str, arguments: Vec<OsString>, output: &mut dyn Wr
             let sign_options = required(&mut options, "--sign-options", SIGN_NATIVE_JAR_USAGE)?;
             let credentials = required(&mut options, "--sign-credentials", SIGN_NATIVE_JAR_USAGE)?;
             let signed_files = optional_path(&mut options, "--signed-files", SIGN_NATIVE_JAR_USAGE)?;
+            let cache_dir = optional_path(&mut options, "--cache-dir", SIGN_NATIVE_JAR_USAGE)?;
             let kinds = kind_filter(&mut options, SIGN_NATIVE_JAR_USAGE)?;
             let allow_unsigned = options.flag("--allow-unsigned")?;
             let format = output_format(&mut options, SIGN_NATIVE_JAR_USAGE)?;
@@ -442,12 +503,19 @@ fn dispatch_command(command: &str, arguments: Vec<OsString>, output: &mut dyn Wr
                 (Some(library), None, Some(overlay), None) => SignNativeJarTarget::Overlay {
                     input: OverlayInput::Library(library),
                     overlay,
+                    cache_dir,
                 },
                 (None, Some(candidates), Some(overlay), None) => SignNativeJarTarget::Overlay {
                     input: OverlayInput::Candidates(candidates),
                     overlay,
+                    cache_dir,
                 },
-                (Some(library), None, None, Some(out)) => SignNativeJarTarget::SignedJar { library, out },
+                (Some(library), None, None, Some(out)) => {
+                    if cache_dir.is_some() {
+                        bail!("--cache-dir requires --overlay and cannot be combined with --out\n{SIGN_NATIVE_JAR_USAGE}");
+                    }
+                    SignNativeJarTarget::SignedJar { library, out }
+                }
                 (None, Some(_), None, Some(_)) => {
                     bail!("--candidates requires --overlay and cannot be combined with --out\n{SIGN_NATIVE_JAR_USAGE}")
                 }
@@ -469,15 +537,66 @@ fn dispatch_command(command: &str, arguments: Vec<OsString>, output: &mut dyn Wr
             };
             finish_primitive("sign-native-jar", format, primitives::sign_native_jar(&request), output)
         }
+        "sign-uninstaller" => {
+            let mut options = cli::parse(arguments)?;
+            if options.flag("--help")? {
+                writeln!(output, "{SIGN_UNINSTALLER_USAGE}")?;
+                return Ok(Outcome::Passed);
+            }
+            let target = required(&mut options, "--target", SIGN_UNINSTALLER_USAGE)?;
+            let copy_out = required(&mut options, "--copy-out", SIGN_UNINSTALLER_USAGE)?;
+            let work_dir = required(&mut options, "--work-dir", SIGN_UNINSTALLER_USAGE)?;
+            let client = required(&mut options, "--sign-client", SIGN_UNINSTALLER_USAGE)?;
+            let sign_options_file = optional_path(&mut options, "--sign-options", SIGN_UNINSTALLER_USAGE)?;
+            let content_type = optional_string(&mut options, "--content-type", SIGN_UNINSTALLER_USAGE)?;
+            let raw_extensions = options
+                .take_all("--extension")
+                .map_err(|error| anyhow!("{error:#}\n{SIGN_UNINSTALLER_USAGE}"))?;
+            let credentials = optional_path(&mut options, "--sign-credentials", SIGN_UNINSTALLER_USAGE)?;
+            let format = output_format(&mut options, SIGN_UNINSTALLER_USAGE)?;
+            finish(options, SIGN_UNINSTALLER_USAGE)?;
+
+            let sign_options = match (sign_options_file, content_type) {
+                (Some(path), None) => {
+                    if !raw_extensions.is_empty() {
+                        bail!("--sign-options cannot be combined with --extension\n{SIGN_UNINSTALLER_USAGE}");
+                    }
+                    SignUninstallerOptions::File(path)
+                }
+                (None, Some(content_type)) => {
+                    let extensions = raw_extensions
+                        .iter()
+                        .map(|raw| ClientOptions::parse_extension(raw))
+                        .collect::<Result<Vec<_>>>()
+                        .map_err(|error| anyhow!("{error:#}\n{SIGN_UNINSTALLER_USAGE}"))?;
+                    SignUninstallerOptions::Inline { content_type, extensions }
+                }
+                (Some(_), Some(_)) => {
+                    bail!("--sign-options and --content-type are mutually exclusive\n{SIGN_UNINSTALLER_USAGE}")
+                }
+                (None, None) => bail!("--sign-options or --content-type is required\n{SIGN_UNINSTALLER_USAGE}"),
+            };
+
+            let request = SignUninstallerCommandRequest {
+                target,
+                copy_out,
+                work_dir,
+                client,
+                options: sign_options,
+                credentials,
+            };
+            finish_primitive("sign-uninstaller", format, primitives::sign_uninstaller(&request), output)
+        }
         "searchable-options" => {
             let mut options = cli::parse(arguments)?;
             if options.flag("--help")? {
                 writeln!(output, "{SEARCHABLE_OPTIONS_USAGE}")?;
                 return Ok(Outcome::Passed);
             }
-            let options_dir = required(&mut options, "--options", SEARCHABLE_OPTIONS_USAGE)?;
-            let layout = required(&mut options, "--layout", SEARCHABLE_OPTIONS_USAGE)?;
-            let application_info_module = required_string(&mut options, "--application-info-module", SEARCHABLE_OPTIONS_USAGE)?;
+            let spec = optional_path(&mut options, "--spec", SEARCHABLE_OPTIONS_USAGE)?;
+            let options_dir = optional_path(&mut options, "--options", SEARCHABLE_OPTIONS_USAGE)?;
+            let layout = optional_path(&mut options, "--layout", SEARCHABLE_OPTIONS_USAGE)?;
+            let application_info_module = optional_string(&mut options, "--application-info-module", SEARCHABLE_OPTIONS_USAGE)?;
             let home_dir = optional_path(&mut options, "--home", SEARCHABLE_OPTIONS_USAGE)?;
             let home_spec = optional_path(&mut options, "--home-spec", SEARCHABLE_OPTIONS_USAGE)?;
             let bases: Vec<PathBuf> = options
@@ -486,10 +605,38 @@ fn dispatch_command(command: &str, arguments: Vec<OsString>, output: &mut dyn Wr
                 .into_iter()
                 .map(PathBuf::from)
                 .collect();
-            let out = required(&mut options, "--out", SEARCHABLE_OPTIONS_USAGE)?;
+            let out = optional_path(&mut options, "--out", SEARCHABLE_OPTIONS_USAGE)?;
             let format = output_format(&mut options, SEARCHABLE_OPTIONS_USAGE)?;
             finish(options, SEARCHABLE_OPTIONS_USAGE)?;
 
+            if let Some(spec_file) = spec {
+                if options_dir.is_some()
+                    || layout.is_some()
+                    || application_info_module.is_some()
+                    || home_dir.is_some()
+                    || home_spec.is_some()
+                    || !bases.is_empty()
+                    || out.is_some()
+                {
+                    bail!(
+                        "--spec cannot be combined with --options, --layout, --application-info-module, --home, --home-spec, --base, or --out\n{SEARCHABLE_OPTIONS_USAGE}"
+                    );
+                }
+                return finish_primitive("searchable-options", format, searchable_options::run_spec(&spec_file), output);
+            }
+
+            let Some(options_dir) = options_dir else {
+                bail!("--options (or --spec) is required\n{SEARCHABLE_OPTIONS_USAGE}");
+            };
+            let Some(layout) = layout else {
+                bail!("--layout is required\n{SEARCHABLE_OPTIONS_USAGE}");
+            };
+            let Some(application_info_module) = application_info_module else {
+                bail!("--application-info-module is required\n{SEARCHABLE_OPTIONS_USAGE}");
+            };
+            let Some(out) = out else {
+                bail!("--out is required\n{SEARCHABLE_OPTIONS_USAGE}");
+            };
             let home = match (home_dir, home_spec) {
                 (Some(dir), None) => searchable_options::HomeInput::Directory(dir),
                 (None, Some(spec)) => searchable_options::HomeInput::Spec(spec),
@@ -505,6 +652,48 @@ fn dispatch_command(command: &str, arguments: Vec<OsString>, output: &mut dyn Wr
                 out,
             };
             finish_primitive("searchable-options", format, searchable_options::run(&request), output)
+        }
+        "tar-gz" => {
+            let mut options = cli::parse(arguments)?;
+            if options.flag("--help")? {
+                writeln!(output, "{TAR_GZ_USAGE}")?;
+                return Ok(Outcome::Passed);
+            }
+            let out = required(&mut options, "--out", TAR_GZ_USAGE)?;
+            let root = required_string(&mut options, "--root", TAR_GZ_USAGE)?;
+            let dirs = required_paths(&mut options, "--dir", TAR_GZ_USAGE)?;
+            let executable_globs = options
+                .take_all("--exec-glob")
+                .map_err(|error| anyhow!("{error:#}\n{TAR_GZ_USAGE}"))?;
+            let mtime = required_u64(&mut options, "--mtime", TAR_GZ_USAGE)?;
+            let format = output_format(&mut options, TAR_GZ_USAGE)?;
+            finish(options, TAR_GZ_USAGE)?;
+            finish_primitive(
+                "tar-gz",
+                format,
+                primitives::write_tar_gz(&dirs, &root, &executable_globs, mtime, &out),
+                output,
+            )
+        }
+        "zip-dir" => {
+            let mut options = cli::parse(arguments)?;
+            if options.flag("--help")? {
+                writeln!(output, "{ZIP_DIR_USAGE}")?;
+                return Ok(Outcome::Passed);
+            }
+            let out = required(&mut options, "--out", ZIP_DIR_USAGE)?;
+            let root = optional_string(&mut options, "--root", ZIP_DIR_USAGE)?.unwrap_or_default();
+            let dirs = required_paths(&mut options, "--dir", ZIP_DIR_USAGE)?;
+            let store = options.flag("--store")?;
+            let mtime = optional_u64(&mut options, "--mtime", ZIP_DIR_USAGE)?.unwrap_or(0);
+            let format = output_format(&mut options, ZIP_DIR_USAGE)?;
+            finish(options, ZIP_DIR_USAGE)?;
+            finish_primitive(
+                "zip-dir",
+                format,
+                primitives::write_zip_dir(&dirs, &root, store, mtime, &out),
+                output,
+            )
         }
         _ => bail!("unknown command '{command}'\n{USAGE}"),
     }
@@ -627,6 +816,37 @@ fn optional_path(options: &mut cli::Options, name: &str, usage: &str) -> Result<
         Some(value) if value.is_empty() => bail!("{name} must not be empty\n{usage}"),
         Some(value) => Ok(Some(PathBuf::from(value))),
     }
+}
+
+fn required_paths(options: &mut cli::Options, name: &str, usage: &str) -> Result<Vec<PathBuf>> {
+    let values = options.take_all(name).map_err(|error| anyhow!("{error:#}\n{usage}"))?;
+    if values.is_empty() {
+        bail!("at least one {name} is required\n{usage}");
+    }
+    let mut paths = Vec::with_capacity(values.len());
+    for value in values {
+        if value.is_empty() {
+            bail!("{name} must not be empty\n{usage}");
+        }
+        paths.push(PathBuf::from(value));
+    }
+    Ok(paths)
+}
+
+fn required_u64(options: &mut cli::Options, name: &str, usage: &str) -> Result<u64> {
+    let raw = required_string(options, name, usage)?;
+    raw.parse::<u64>()
+        .with_context(|| format!("{name}={raw:?} is not a non-negative integer\n{usage}"))
+}
+
+fn optional_u64(options: &mut cli::Options, name: &str, usage: &str) -> Result<Option<u64>> {
+    let Some(raw) = optional_string(options, name, usage)? else {
+        return Ok(None);
+    };
+    let parsed = raw
+        .parse::<u64>()
+        .with_context(|| format!("{name}={raw:?} is not a non-negative integer\n{usage}"))?;
+    Ok(Some(parsed))
 }
 
 fn kind_filter(options: &mut cli::Options, usage: &str) -> Result<KindFilter> {

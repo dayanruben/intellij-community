@@ -1,6 +1,7 @@
 // Copyright 2000-2024 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package com.intellij.openapi.vfs.newvfs.persistent;
 
+import com.intellij.ide.plugins.CurrentProductMode;
 import com.intellij.ide.startup.ServiceNotReadyException;
 import com.intellij.openapi.application.PathManager;
 import com.intellij.openapi.diagnostic.Logger;
@@ -62,7 +63,19 @@ public final class FSRecords {
    *
    * @see FileRegionAllocatorFactory
    */
-  private static final boolean SKIP_FILE_REGION_ZEROING = getBooleanProperty("vfs.storages.skip-file-region-zeroing", true);
+  private static final boolean SKIP_FILE_REGION_ZEROING = getBooleanProperty(
+    "vfs.storages.skip-file-region-zeroing",
+    // For Light it is very important to start ASAP, while for Monolith 10-100 ms is less important than long-run stability
+    CurrentProductMode.INSTANCE.getValue().isLight()
+  );
+
+  private static final boolean SKIP_FSYNC_ON_START = getBooleanProperty(
+    "vfs.storages.skip-fsync-on-start",
+    // fsync() on start is needed to keep 'wasClosedProperly'-like statuses even across OS crashes -- less important for Light,
+    // which care less about long-run VFS persistence, and more about quick startup. fsync() could add 10-100ms overhead on startup,
+    // especially on MacOS there it seems to involve hardware SSD flush
+    CurrentProductMode.INSTANCE.getValue().isLight()
+  );
 
 
   /**
@@ -116,16 +129,23 @@ public final class FSRecords {
   public static synchronized FSRecordsImpl connect(@NotNull FSRecordsImpl.ErrorHandler errorHandler) throws UncheckedIOException {
     FSRecordsImpl oldImpl = impl;
     if (oldImpl != null && !oldImpl.isClosed()) {
-      //MAYBE RC: provide reconnect()
       throw new IllegalStateException(
         "Can't connect default VFS instance -- default VFS instance is already set up" +
         " and not yet disposed. " +
         "Current instance: " + oldImpl
       );
     }
-    MMappedFileStorageFactory mmappedStorageDefaults = MMappedFileStorageFactory.withDefaults()
-      .pageRegionAllocator(SKIP_FILE_REGION_ZEROING ? FileRegionAllocatorFactory.SPARSE : FileRegionAllocatorFactory.ZERO_FILLING);
-    FSRecordsImpl _impl = FSRecordsImpl.connect(getCacheDir(), errorHandler, mmappedStorageDefaults);
+
+    LOG.info("SKIP_FILE_REGION_ZEROING: " + SKIP_FILE_REGION_ZEROING + ", SKIP_FSYNC_ON_START: " + SKIP_FSYNC_ON_START);
+
+    FSRecordsImpl _impl = FSRecordsImpl.connect(
+      getCacheDir(),
+      errorHandler,
+      MMappedFileStorageFactory.withDefaults()
+        .pageRegionAllocator(SKIP_FILE_REGION_ZEROING ? FileRegionAllocatorFactory.NATIVE_JDK
+                                                      : FileRegionAllocatorFactory.ZERO_FILLING),
+      /*fsyncOnOpen: */ !SKIP_FSYNC_ON_START
+    );
     impl = _impl;
     return _impl;
   }

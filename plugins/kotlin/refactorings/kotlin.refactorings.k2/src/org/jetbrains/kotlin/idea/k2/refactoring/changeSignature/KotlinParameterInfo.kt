@@ -4,20 +4,24 @@ package org.jetbrains.kotlin.idea.k2.refactoring.changeSignature
 import com.intellij.openapi.util.NlsSafe
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiReference
+import org.jetbrains.kotlin.analysis.api.KaSession
 import org.jetbrains.kotlin.analysis.api.expressions.expectedType
 import org.jetbrains.kotlin.analysis.api.permissions.KaAllowAnalysisFromWriteAction
 import org.jetbrains.kotlin.analysis.api.permissions.KaAllowAnalysisOnEdt
 import org.jetbrains.kotlin.analysis.api.permissions.allowAnalysisFromWriteAction
 import org.jetbrains.kotlin.analysis.api.permissions.allowAnalysisOnEdt
+import org.jetbrains.kotlin.analysis.api.resolution.KaExplicitReceiverValue
 import org.jetbrains.kotlin.analysis.api.resolution.KaImplicitReceiverValue
 import org.jetbrains.kotlin.analysis.api.resolution.resolveSuccessfulSymbol
 import org.jetbrains.kotlin.analysis.api.resolution.simple
 import org.jetbrains.kotlin.analysis.api.session.analyze
 import org.jetbrains.kotlin.analysis.api.symbols.KaCallableSymbol
+import org.jetbrains.kotlin.analysis.api.symbols.KaClassSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaConstructorSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaFunctionSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaPropertySymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaReceiverParameterSymbol
+import org.jetbrains.kotlin.analysis.api.symbols.KaSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaValueParameterSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.containingDeclaration
 import org.jetbrains.kotlin.analysis.api.symbols.symbol
@@ -45,6 +49,7 @@ import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtParameter
 import org.jetbrains.kotlin.psi.KtPrimaryConstructor
 import org.jetbrains.kotlin.psi.KtPsiFactory
+import org.jetbrains.kotlin.psi.KtPsiUtil
 import org.jetbrains.kotlin.psi.KtSimpleNameExpression
 import org.jetbrains.kotlin.psi.KtThisExpression
 import org.jetbrains.kotlin.psi.KtTreeVisitorVoid
@@ -112,6 +117,7 @@ class KotlinParameterInfo(
      *
      * 0, if refers to function's extension receiver in `this` expression
      * Int.MAX_VALUE, if refers to extension's/dispatch's receiver callable
+     * [DISPATCH_RECEIVER_INDEX], if refers to the dispatch receiver of a member extension in a labeled `this` expression
      */
     val defaultValueParameterReferences: MutableMap<PsiReference, Int> = mutableMapOf()
 
@@ -246,6 +252,13 @@ class KotlinParameterInfo(
             analyze(expression) {
                 val target = expression.resolveSuccessfulSymbol()
                 val declarationSymbol = callableDeclaration.symbol as? KaCallableSymbol ?: return null
+                val thisExpression = expression.parent as? KtThisExpression
+                val className = (declarationSymbol.containingDeclaration as? KaClassSymbol)?.name?.asString()
+                if (thisExpression?.instanceReference == expression && declarationSymbol.receiverParameter != null && className != null &&
+                    thisExpression.getLabelName() == className
+                ) {
+                    return DISPATCH_RECEIVER_INDEX
+                }
                 if (target is KaValueParameterSymbol) {
                     if (declarationSymbol is KaFunctionSymbol && target.containingDeclaration == declarationSymbol) {
                         return declarationSymbol.valueParameters.indexOf(target) + (if ((callableDeclaration as? KtCallableDeclaration)?.receiverTypeReference != null) 1 else 0)
@@ -259,7 +272,9 @@ class KotlinParameterInfo(
                     return null
                 }
 
-                if (target is KaPropertySymbol && declarationSymbol is KaConstructorSymbol) {
+                if (target is KaPropertySymbol && declarationSymbol is KaConstructorSymbol &&
+                    isOwnPropertyAccess(expression, declarationSymbol.containingDeclaration)
+                ) {
                     val parameterIndex = declarationSymbol.valueParameters.indexOfFirst { it.primaryConstructorProperty == target }
                     if (parameterIndex >= 0) {
                         return parameterIndex
@@ -287,8 +302,30 @@ class KotlinParameterInfo(
 
             return null
         }
+
+        /**
+         * Whether the property access [expression] has the `this` of [classSymbol] as its dispatch receiver, implicit or explicit, labeled or
+         * not. For example, `a`, `this.a` and `this@A.a` in `class A(val a: Int)` do, `other.a` and `a` in `with(other) { a }` do not.
+         */
+        context(_: KaSession)
+        private fun isOwnPropertyAccess(expression: KtSimpleNameExpression, classSymbol: KaSymbol?): Boolean {
+            return when (val dispatchReceiver = expression.resolveSuccessfulExpressionCall()?.simple?.dispatchReceiver) {
+                is KaImplicitReceiverValue -> dispatchReceiver.symbol == classSymbol
+                is KaExplicitReceiverValue -> {
+                    (KtPsiUtil.safeDeparenthesize(dispatchReceiver.expression) as? KtThisExpression)?.resolveSuccessfulSymbol() == classSymbol
+                }
+                else -> false
+            }
+        }
     }
 }
+
+/**
+ * Marks a reference to the dispatch receiver of a member extension in [KotlinParameterInfo.defaultValueParameterReferences].
+ * For example, in `class A(val a: Int) { fun B.foo() = this@A.a }` the value `this@A.a` uses the instance of `A`. Each call
+ * replaces `this@A` with its own instance of `A`, the way a parameter is replaced with its argument.
+ */
+internal const val DISPATCH_RECEIVER_INDEX: Int = Int.MIN_VALUE
 
 fun defaultValOrVar(callableDescriptor: KtDeclaration): KotlinValVar {
     if (callableDescriptor is KtConstructor<*>) {

@@ -7,7 +7,7 @@ use component::layout::LocalLayout;
 use testkit::{TempDir, permission_bits, read_text, require_absent, require_error, set_mode, write_file};
 
 use crate::home::{CopyJob, ExportLinks, Metadata, plan_home};
-use crate::test_support::{runfile, write_export};
+use crate::test_support::{directory, link, runfile, write_export};
 
 #[test]
 fn the_plan_takes_the_modes_of_the_layout() {
@@ -80,6 +80,60 @@ fn the_plan_refuses_an_export_that_differs_from_the_layout() {
     require_error(
         plan_home(&export, &layout, Metadata::Copy, ExportLinks::Written),
         "the export has the link bin/app.jar, and the layout states no link there",
+    );
+}
+
+#[test]
+fn staged_plan_keeps_a_directory_symlink_staged_as_a_directory() {
+    let temporary = TempDir::new();
+    let export = temporary.path().join("export");
+    let mut layout = write_export(&export);
+    write_file(export.join("plugins/x/framework/nested/lib.dylib"), "dylib");
+    layout.files.push(link("plugins/x/framework", "./real.app/Contents/framework"));
+
+    let plan = plan_home(&export, &layout, Metadata::LeaveOutDev, ExportLinks::Staged).unwrap();
+    assert_eq!(
+        plan.links,
+        [
+            ("bin/app.jar".to_owned(), "../lib/app.jar".to_owned()),
+            ("plugins/x/framework".to_owned(), "./real.app/Contents/framework".to_owned()),
+        ]
+    );
+    assert!(plan.directories.iter().all(|(path, _)| !path.starts_with("plugins/x/framework")));
+    assert!(plan.files.iter().all(|job| !job.path.starts_with("plugins/x/framework")));
+
+    require_error(
+        plan_home(&export, &layout, Metadata::LeaveOutDev, ExportLinks::Written),
+        "the layout states plugins/x/framework as no directory, and the export has a directory",
+    );
+
+    layout.files.retain(|file| file.path != "plugins/x/framework");
+    layout.files.push(runfile("plugins/x/framework", false, None));
+    require_error(
+        plan_home(&export, &layout, Metadata::LeaveOutDev, ExportLinks::Staged),
+        "the layout states plugins/x/framework as no directory, and the export has a directory",
+    );
+}
+
+#[test]
+fn staged_plan_keeps_empty_directories_omitted_by_sandbox_staging() {
+    let temporary = TempDir::new();
+    let export = temporary.path().join("export");
+    let mut layout = write_export(&export);
+    layout
+        .files
+        .push(directory("plugins/remdev-plugin/quiche-native/win32-aarch64", 0o755));
+
+    let plan = plan_home(&export, &layout, Metadata::LeaveOutDev, ExportLinks::Staged).unwrap();
+    let directories: Vec<(&str, u32)> = plan.directories.iter().map(|(path, mode)| (path.as_str(), *mode)).collect();
+    assert!(directories.contains(&("plugins", 0o755)));
+    assert!(directories.contains(&("plugins/remdev-plugin", 0o755)));
+    assert!(directories.contains(&("plugins/remdev-plugin/quiche-native", 0o755)));
+    assert!(directories.contains(&("plugins/remdev-plugin/quiche-native/win32-aarch64", 0o755)));
+
+    require_error(
+        plan_home(&export, &layout, Metadata::LeaveOutDev, ExportLinks::Written),
+        "does not have 1 path(s) of the layout: plugins/remdev-plugin/quiche-native/win32-aarch64",
     );
 }
 

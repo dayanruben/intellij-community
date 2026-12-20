@@ -37,6 +37,7 @@ use avl_wire::runtime::{self, RuntimeFile};
 use avl_wire::session_log;
 use serde::Serialize;
 
+use super::bridge_plugin;
 use super::build_log::BuildLog;
 use super::channel::{self, BOOT_CODE, log};
 use super::evidence::{self, Evidence, Limits, Moment};
@@ -343,6 +344,7 @@ fn run_lane(args: &LaneRunArgs, variable: &dyn Fn(&str) -> Option<String>) -> Re
     })?;
     let descriptor = runtime::parse_runtime_descriptor(&content, &args.descriptor, guest_platform())
         .map_err(|error| AgentRefusal::refused(error.code, error.message))?;
+    bridge_plugin::install(descriptor.ide.bridge_plugin.as_ref());
     let mut launch_inputs = inputs::from_descriptor(&descriptor, &daemon_args)?;
     let build_file = build_txt(&launch_inputs.dist_home, &descriptor.jbr.platform);
     launch_inputs.trace.bazel_outputs = bazel_outputs(variable);
@@ -579,7 +581,7 @@ impl Ending for LaneRunEnding<'_> {
             &self.events,
             green,
             &|id| self.daemon.iteration_dir(id),
-            &rfc_1123(&jiff::Zoned::now()),
+            &rfc_1123(&jiff::ZonedDateTime::now()),
         );
         if !ended.messages.is_empty() {
             let mut out = io::stdout().lock();
@@ -658,7 +660,7 @@ pub(crate) fn budget_problem(events: &[RunEvent], budget: Option<Duration>, vari
     let case = expired.active_execution.as_ref().map_or_else(
         || "between two scenarios".to_owned(),
         |execution| {
-            let class = execution.class_name.as_deref().map(simple_class_name).unwrap_or_default();
+            let class = execution.class_name.as_deref().map_or_default(simple_class_name);
             format!("in {class}.{}", execution.display_name)
         },
     );

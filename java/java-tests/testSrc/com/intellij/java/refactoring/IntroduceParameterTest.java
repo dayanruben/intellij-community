@@ -441,6 +441,43 @@ public class IntroduceParameterTest {
     doTest(IntroduceParameterRefactoring.REPLACE_FIELDS_WITH_GETTERS_ALL, true, false, true, false);
   }
 
+  /**
+   * The parameter goes into the super method, and the body of another overrider of it uses a parameter that the refactoring removes: the
+   * refactoring shows a conflict for each of them.
+   */
+  @Test
+  public void testOverriderUsesRemovedParameter() {
+    doTest(IntroduceParameterRefactoring.REPLACE_FIELDS_WITH_GETTERS_NONE, true, true, false, false,
+           "'B.foo' uses parameter 'a' that is removed\n'B.foo' uses parameter 'b' that is removed");
+  }
+
+  /** Another overrider only passes the removed parameters to the super call, which loses those arguments: no conflict. */
+  @Test
+  public void testOverriderPassesRemovedParametersToSuper() {
+    doTest(IntroduceParameterRefactoring.REPLACE_FIELDS_WITH_GETTERS_NONE, true, true, false, false);
+  }
+
+  /** Another overrider names a removed parameter only in its Javadoc, which loses that tag: no conflict. */
+  @Test
+  public void testOverriderDocumentsRemovedParameter() {
+    doTest(IntroduceParameterRefactoring.REPLACE_FIELDS_WITH_GETTERS_NONE, true, true, false, false);
+  }
+
+  /** An overrider with type parameters of its own gets the parameter type in its own type parameters. */
+  @Test
+  public void testOverriderWithOwnTypeParameter() {
+    doTest(IntroduceParameterRefactoring.REPLACE_FIELDS_WITH_GETTERS_NONE, false, false, false, false);
+  }
+
+  /**
+   * The parameter goes into the super method: the type of the expression of the overrider is written in the type parameters of each
+   * class, the super class and the other overriders.
+   */
+  @Test
+  public void testOverriderWithOwnTypeParameterInSuperMethod() {
+    doTest(IntroduceParameterRefactoring.REPLACE_FIELDS_WITH_GETTERS_NONE, false, true, false, false);
+  }
+
   private void doTestThroughHandler() {
     LightJavaCodeInsightTestFixture myFixture = codeInsightFixture.get();
     myFixture.configureByFile("/refactoring/introduceParameter/before" + myFixture.getTestName(false) + ".java");

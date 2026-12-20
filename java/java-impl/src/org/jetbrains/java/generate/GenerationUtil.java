@@ -6,6 +6,7 @@ import com.intellij.application.options.CodeStyle;
 import com.intellij.codeInsight.generation.PsiElementClassMember;
 import com.intellij.codeInsight.generation.PsiFieldMember;
 import com.intellij.codeInsight.generation.PsiMethodMember;
+import com.intellij.diagnostic.ControlFlowExceptionsKt;
 import com.intellij.java.JavaBundle;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.progress.ProcessCanceledException;
@@ -22,6 +23,8 @@ import com.intellij.psi.util.PsiUtil;
 import com.intellij.util.containers.ContainerUtil;
 import org.apache.velocity.VelocityContext;
 import org.apache.velocity.app.VelocityEngine;
+import org.jetbrains.annotations.ApiStatus;
+import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.java.generate.element.ClassElement;
 import org.jetbrains.java.generate.element.Element;
@@ -39,8 +42,11 @@ import java.io.StringWriter;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 public final class GenerationUtil {
   private static final Logger LOG = Logger.getInstance(GenerationUtil.class);
@@ -170,6 +176,41 @@ public final class GenerationUtil {
                                             boolean useFullyQualifiedName,
                                             boolean useAccessors)
     throws GenerateCodeException {
+    return velocityGenerateCode(clazz, selectedMembers, selectedNotNullMembers, params, contextMap, templateMacro, sortElements,
+                                useFullyQualifiedName, useAccessors, false);
+  }
+
+  /**
+   * The code of a getter or a setter template of the field.
+   * Unlike {@link #velocityGenerateCode}, an element resolves the type of the field at the first read of a property that needs it.
+   * After a change of the field, such an element describes the old field in a part of its properties and the new field in the rest.
+   * The template gets no object of the caller. It must not put an element into an object that lives longer than this call.
+   *
+   * @throws GenerateCodeException is thrown when there is an error generating the code.
+   */
+  @ApiStatus.Internal
+  public static String velocityGenerateAccessorCode(@Nullable PsiClass clazz, @NotNull PsiField field, String templateMacro)
+    throws GenerateCodeException {
+    return velocityGenerateCode(clazz, Collections.singletonList(field), Collections.emptyList(), new HashMap<>(), Collections.emptyMap(),
+                                templateMacro, 0, false, false, true);
+  }
+
+  /**
+   * @param typeOnDemand if true, an element resolves its type at the first read of a property that needs it.
+   *                     A template can put an element into an object that the caller or the project owns, and that object
+   *                     can read the element after a change of the PSI. Thus the public methods resolve the types at once.
+   */
+  private static String velocityGenerateCode(@Nullable PsiClass clazz,
+                                             Collection<? extends PsiMember> selectedMembers,
+                                             Collection<? extends PsiMember> selectedNotNullMembers,
+                                             Map<String, String> params,
+                                             Map<String, Object> contextMap,
+                                             String templateMacro,
+                                             int sortElements,
+                                             boolean useFullyQualifiedName,
+                                             boolean useAccessors,
+                                             boolean typeOnDemand)
+    throws GenerateCodeException {
     if (templateMacro == null) {
       return null;
     }
@@ -180,7 +221,8 @@ public final class GenerationUtil {
 
       // field information
       LOG.debug("Velocity Context - adding fields");
-      final List<FieldElement> fieldElements = ElementUtils.getOnlyAsFieldElements(selectedMembers, selectedNotNullMembers, useAccessors);
+      final List<FieldElement> fieldElements =
+        ElementUtils.getOnlyAsFieldElements(selectedMembers, selectedNotNullMembers, useAccessors, typeOnDemand);
       vc.put("fields", fieldElements);
       if (fieldElements.size() == 1) {
         vc.put("field", fieldElements.get(0));
@@ -190,11 +232,11 @@ public final class GenerationUtil {
 
       // method information
       LOG.debug("Velocity Context - adding methods");
-      vc.put("methods", ElementUtils.getOnlyAsMethodElements(selectedMembers));
+      vc.put("methods", ElementUtils.getOnlyAsMethodElements(selectedMembers, typeOnDemand));
 
       // element information (both fields and methods)
       LOG.debug("Velocity Context - adding members (fields and methods)");
-      List<Element> elements = ElementUtils.getOnlyAsFieldAndMethodElements(selectedMembers, selectedNotNullMembers, useAccessors);
+      List<Element> elements = ElementUtils.getOnlyAsFieldAndMethodElements(selectedMembers, selectedNotNullMembers, useAccessors, typeOnDemand);
       // sort elements if enabled and not using chooser dialog
       if (sortElements != 0 && sortElements < 3) {
         elements.sort(new ElementComparator(sortElements));
@@ -245,9 +287,23 @@ public final class GenerationUtil {
       throw e;
     }
     catch (Exception e) {
+      rethrowControlFlowCause(e);
       throw new GenerateCodeException("Error in Velocity code generator", e);
     }
 
     return StringUtil.convertLineSeparators(sw.getBuffer().toString());
+  }
+
+  /**
+   * Velocity calls the properties and the methods of the context objects by reflection, and it wraps their exceptions,
+   * for example in {@code MethodInvocationException}. A cancellation in such a call is not an error of the template.
+   * This method throws the first control-flow exception in the cause chain of the given exception again.
+   * The chain has no length limit. The set of the visited causes stops the walk in a chain with a cycle.
+   */
+  private static void rethrowControlFlowCause(Exception e) {
+    Set<Throwable> visited = Collections.newSetFromMap(new IdentityHashMap<>());
+    for (Throwable cause = e; cause != null && visited.add(cause); cause = cause.getCause()) {
+      ControlFlowExceptionsKt.rethrowControlFlowException(cause);
+    }
   }
 }

@@ -6,7 +6,7 @@
 //! and directory, and the target of each link. [`plan_home`] checks the export against the layout, and [`copy_plan`]
 //! writes the copy. The updater stages an IDE home with them, and [`stage_home`] writes the home of an installer.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -49,8 +49,11 @@ impl Metadata {
 pub enum ExportLinks {
     /// The export as the composer writes it: each link is a link of the layout.
     Written,
-    /// The export as a sandbox stages it: each file is a link to the file. A link at a file path or at a metadata path of
-    /// the layout is that file, and each other link is a link of the layout.
+    /// The export as a sandbox stages it: each file is a link to the file, a link to a directory can appear as a
+    /// directory of staged entries, and an empty directory of a tree artifact can be omitted by the sandbox. A link at a
+    /// file path or at a metadata path of the layout is that file, a directory at a link path of the layout is that link
+    /// without its staged subtree, an omitted layout directory is kept in the plan with its missing parent directories,
+    /// and each other link is a link of the layout.
     Staged,
 }
 
@@ -115,6 +118,7 @@ pub fn plan_home(export_home: &Path, layout: &LocalLayout, metadata: Metadata, l
     let missing: Vec<&str> = layout
         .files
         .iter()
+        .filter(|file| !(links == ExportLinks::Staged && file.is_directory()))
         .map(|file| file.path.as_str())
         .chain(layout.metadata.iter().map(String::as_str))
         .filter(|path| fs::symlink_metadata(join_slash(export_home, path)).is_err())
@@ -128,7 +132,8 @@ pub fn plan_home(export_home: &Path, layout: &LocalLayout, metadata: Metadata, l
         );
     }
     let mut plan = HomePlan::default();
-    for entry in WalkDir::new(export_home).min_depth(1).sort_by_file_name() {
+    let mut entries = WalkDir::new(export_home).min_depth(1).sort_by_file_name().into_iter();
+    while let Some(entry) = entries.next() {
         let entry = entry.with_context(|| format!("cannot walk {}", export_home.display()))?;
         let Some(path) = entry.path().strip_prefix(export_home).ok().and_then(distpath::slash_path) else {
             bail!("{} is not a UTF-8 path below {}", entry.path().display(), export_home.display());
@@ -138,6 +143,13 @@ pub fn plan_home(export_home: &Path, layout: &LocalLayout, metadata: Metadata, l
         let staged_file = links == ExportLinks::Staged
             && (layout_file.is_some_and(|file| file.symlink_target.is_none() && !file.is_directory()) || layout.metadata.contains(&path));
         if file_type.is_dir() {
+            if links == ExportLinks::Staged
+                && let Some(target) = layout_file.and_then(|file| file.symlink_target.as_ref())
+            {
+                plan.links.push((path, target.clone()));
+                entries.skip_current_dir();
+                continue;
+            }
             if layout_file.is_some_and(|file| !file.is_directory()) {
                 bail!("the layout states {path} as no directory, and the export has a directory");
             }
@@ -160,6 +172,30 @@ pub fn plan_home(export_home: &Path, layout: &LocalLayout, metadata: Metadata, l
             }
         } else {
             bail!("the export has {path}, and the layout does not state it");
+        }
+    }
+    if links == ExportLinks::Staged {
+        let omitted_dirs: Vec<&LocalLayoutFile> = layout
+            .files
+            .iter()
+            .filter(|file| file.is_directory() && fs::symlink_metadata(join_slash(export_home, &file.path)).is_err())
+            .collect();
+        if !omitted_dirs.is_empty() {
+            let mut seen_dirs: BTreeSet<String> = plan.directories.iter().map(|(path, _)| path.clone()).collect();
+            for file in omitted_dirs {
+                for (index, _) in file.path.match_indices('/') {
+                    let parent = &file.path[..index];
+                    if seen_dirs.insert(parent.to_owned()) {
+                        let mode = listed.get(parent).and_then(|entry| entry.mode).unwrap_or(DIRECTORY_MODE);
+                        plan.directories.push((parent.to_owned(), mode & 0o777));
+                    }
+                }
+                if seen_dirs.insert(file.path.clone()) {
+                    let mode = file.mode.unwrap_or(DIRECTORY_MODE);
+                    plan.directories.push((file.path.clone(), mode & 0o777));
+                }
+            }
+            plan.directories.sort_by(|left, right| left.0.cmp(&right.0));
         }
     }
     Ok(plan)

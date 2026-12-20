@@ -7,9 +7,9 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::env;
-use std::ffi::OsString;
 use std::fmt::Write as _;
-use std::fs;
+use std::fs::{self, File};
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -17,6 +17,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, Result, bail};
 use appinfo::ApplicationInfo;
+use codesign::{ClientOptions, Credentials, SignFileRequest};
 use component::layout::read_layout;
 use rayon::prelude::*;
 use walkdir::WalkDir;
@@ -24,15 +25,13 @@ use walkdir::WalkDir;
 use crate::home::{ExportLinks, Metadata, export_home, layout_home_prefix, plan_home};
 use crate::installer::read_build_number;
 use crate::join_slash;
-use crate::zip_archive::{list_zip_entries, zip_entry_matches_file};
+use crate::nsis_reader::{NsisArchive, NsisFileEntry};
+use crate::nsis_repack::{encode_placeholder, repack_nsis_lzma_with_replacements};
+use crate::zip_archive::{ZipEntryLocation, list_zip_entries, zip_entry_matches_reader};
 
 const MAX_PATH: usize = 260;
 const INST_DIR_GUESSED_LENGTH: usize =
     "C:\\Users\\some-reasonably-long-user-name\\AppData\\Local\\JetBrains\\IntelliJ IDEA Community Edition 2024.1.2.SNAPSHOT\\".len() + 10;
-
-const ACCOUNT_NAME: &str = "SERVICE_ACCOUNT_NAME";
-const ACCOUNT_TOKEN: &str = "SERVICE_ACCOUNT_TOKEN";
-const SERVICE_URL: &str = "SERVICE_URL";
 
 /// Target Windows CPU architecture for `INSTALLER_ARCH` in `config.nsi`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,27 +97,13 @@ pub struct NsisOptions<'a> {
     pub signing: Option<NsisSigning<'a>>,
 }
 
-/// Outcome of [`check_nsis_zip`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CheckNsisZipOutcome {
-    Checked(usize),
-    SkippedMissing7z,
-}
-
-#[derive(Debug)]
-struct WindowsSignConfig {
-    content_type: String,
-    extensions: Vec<(String, String)>,
-}
-
-struct Credentials {
-    name: String,
-    token: String,
-    url: Option<String>,
-}
-
 /// Builds the Windows NSIS `.exe` installer (and optional standalone `Uninstall.exe`) from a Bazel Windows export.
 pub fn build_nsis_installer(options: &NsisOptions<'_>) -> Result<()> {
+    let self_exe = env::current_exe().context("cannot determine current executable path")?;
+    build_nsis_installer_with_self_exe(options, &self_exe)
+}
+
+fn build_nsis_installer_with_self_exe(options: &NsisOptions<'_>, self_exe: &Path) -> Result<()> {
     let prefix = layout_home_prefix(options.layout);
     if !prefix.is_empty() {
         bail!("NSIS installer requires a Windows export at the root, not prefix {prefix:?}");
@@ -177,14 +162,30 @@ pub fn build_nsis_installer(options: &NsisOptions<'_>) -> Result<()> {
         fs::write(&idea_nsi_path, patched).with_context(|| format!("cannot write {}", idea_nsi_path.display()))?;
     }
 
-    let (installer_nsh, uninstaller_nsh) = generate_nsis_file_lists(&files);
+    let abs_nsis_dir = std::path::absolute(options.nsis_dir).with_context(|| options.nsis_dir.display().to_string())?;
+    // NSISBI stores per-chunk compressed CRC32 in bytecode entries; keep stock makensis compression for NSISBI,
+    // and use placeholder staging + parallel Rust LZMA repacking for standard NSIS 3 installers.
+    let parallel_repack = !is_nsisbi_dir(&abs_nsis_dir);
+
+    let (installer_nsh, uninstaller_nsh, replacements) = if parallel_repack {
+        let placeholders_dir = work.path.join("placeholders");
+        fs::create_dir_all(&placeholders_dir)?;
+        let (installer_nsh, replacements) = stage_placeholder_installer_list(&files, &placeholders_dir)?;
+        let (_, uninstaller_nsh) = generate_nsis_file_lists(&files);
+        (installer_nsh, uninstaller_nsh, replacements)
+    } else {
+        let (installer_nsh, uninstaller_nsh) = generate_nsis_file_lists(&files);
+        (installer_nsh, uninstaller_nsh, Vec::new())
+    };
     fs::write(nsi_conf_dir.join("idea_win.nsh"), installer_nsh)?;
     fs::write(nsi_conf_dir.join("un_idea_win.nsh"), uninstaller_nsh)?;
 
     let parsed_signing = match options.signing {
         Some(signing) => Some((
             std::path::absolute(signing.client).with_context(|| signing.client.display().to_string())?,
-            read_windows_sign_config(signing.options)?,
+            std::path::absolute(signing.options).with_context(|| signing.options.display().to_string())?,
+            std::path::absolute(signing.credentials).with_context(|| signing.credentials.display().to_string())?,
+            ClientOptions::read_windows(signing.options)?,
             Credentials::read(signing.credentials)?,
             signing,
         )),
@@ -205,14 +206,23 @@ pub fn build_nsis_installer(options: &NsisOptions<'_>) -> Result<()> {
 
     let uninstaller_sign_cmd = match (&uninstaller_abs, &parsed_signing) {
         (None, _) => "echo uninstaller not published".to_owned(),
-        (Some(uninstaller_copy), Some((client, sign_config, credentials, _))) => {
-            let script = prepare_uninstaller_sign_script(&nsi_conf_dir, client, sign_config, credentials.url.as_deref(), uninstaller_copy)?;
-            format_uninstaller_sign_cmd(&script, cfg!(windows))
+        (Some(uninstaller_copy), Some((client, sign_options_path, credentials_path, _, _, _))) => {
+            let abs_self_exe = std::path::absolute(self_exe).with_context(|| self_exe.display().to_string())?;
+            let uninstaller_work_dir = work.path.join("sign-uninstaller");
+            format_uninstaller_sign_cmd(
+                &abs_self_exe,
+                uninstaller_copy,
+                &uninstaller_work_dir,
+                client,
+                sign_options_path,
+                credentials_path,
+                cfg!(windows),
+            )
         }
         (Some(uninstaller_copy), None) => format_uninstaller_copy_cmd(uninstaller_copy, cfg!(windows)),
     };
 
-    let config_nsi = render_config_nsi(&ConfigNsiParams {
+    let mut config_nsi = render_config_nsi(&ConfigNsiParams {
         arch: options.arch,
         images_dir: &images_dir,
         app: &app,
@@ -227,6 +237,11 @@ pub fn build_nsis_installer(options: &NsisOptions<'_>) -> Result<()> {
         system_selector: &system_selector,
         uninstaller_sign_cmd: &uninstaller_sign_cmd,
     });
+    if parallel_repack {
+        // Every staged placeholder is 24 bytes; `SetDatablockOptimize on` (the default) linearly compares every
+        // equal-sized chunk in `makensis`, turning thousands of placeholders into O(N^2) work.
+        config_nsi.push_str("SetDatablockOptimize off\n");
+    }
     fs::write(nsi_conf_dir.join("config.nsi"), config_nsi)?;
 
     let custom_mtime = UNIX_EPOCH + Duration::from_secs(options.mtime);
@@ -241,7 +256,6 @@ pub fn build_nsis_installer(options: &NsisOptions<'_>) -> Result<()> {
             .with_context(|| format!("cannot set mtime on {}", destination.display()))?;
     }
 
-    let abs_nsis_dir = std::path::absolute(options.nsis_dir).with_context(|| options.nsis_dir.display().to_string())?;
     let makensis = resolve_makensis_binary(&abs_nsis_dir, &work.path)?;
     let out_stem = "installer";
     let mut command = Command::new(&makensis);
@@ -259,9 +273,6 @@ pub fn build_nsis_installer(options: &NsisOptions<'_>) -> Result<()> {
             .arg(format!("-DOUT_FILE={out_stem}"))
             .env("NSISDIR", &abs_nsis_dir)
             .env("LC_CTYPE", "C.UTF-8");
-    }
-    if let Some((_, _, credentials, _)) = &parsed_signing {
-        command.env(ACCOUNT_NAME, &credentials.name).env(ACCOUNT_TOKEN, &credentials.token);
     }
     command.arg(nsi_conf_dir.join("idea.nsi")).current_dir(&work.path);
 
@@ -287,15 +298,30 @@ pub fn build_nsis_installer(options: &NsisOptions<'_>) -> Result<()> {
         bail!("Windows uninstaller is missing: {}", uninstaller_copy.display());
     }
 
+    let final_unsigned_exe = if parallel_repack {
+        let repacked_exe = out_dir.join(format!("{out_stem}.repacked.exe"));
+        repack_nsis_lzma_with_replacements(&built_exe, &repacked_exe, &replacements)
+            .with_context(|| format!("cannot parallel-compress NSIS installer {}", built_exe.display()))?;
+        repacked_exe
+    } else {
+        built_exe
+    };
+
     if let Some(parent) = options.out.parent()
         && !parent.as_os_str().is_empty()
     {
         fs::create_dir_all(parent).with_context(|| format!("cannot create {}", parent.display()))?;
     }
 
-    if let Some((client, sign_config, credentials, signing)) = &parsed_signing {
+    if let Some((client, _, _, client_options, credentials, signing)) = &parsed_signing {
         let sign_dir = work.path.join("sign-exe");
-        let signed_exe = sign_windows_exe(client, sign_config, credentials, &sign_dir, &built_exe)?;
+        let signed_exe = codesign::sign_file(&SignFileRequest {
+            client,
+            options: client_options,
+            credentials: Some(credentials),
+            work_dir: &sign_dir,
+            file: &final_unsigned_exe,
+        })?;
         copy_replace(&signed_exe, options.out)?;
         if let Some(list_path) = signing.signed_files_out {
             write_single_signed_name(list_path, options.out)?;
@@ -304,109 +330,73 @@ pub fn build_nsis_installer(options: &NsisOptions<'_>) -> Result<()> {
             write_single_signed_name(list_path, uninstaller_path)?;
         }
     } else {
-        copy_replace(&built_exe, options.out)?;
+        copy_replace(&final_unsigned_exe, options.out)?;
     }
     Ok(())
 }
 
-/// Verifies that unpacking `exe` with `7z x -bd` yields the exact same files and bytes as `zip`
+/// Verifies that the files embedded in the NSIS `exe` installer are byte-identical to `zip`
 /// (excluding NSIS-only `$PLUGINSDIR`, `bin/Uninstall.exe`, and `bin/Uninstall.exe.nsis`).
-pub fn check_nsis_zip(exe: &Path, zip: &Path, seven_zip: Option<&Path>, allow_missing_7z: bool) -> Result<CheckNsisZipOutcome> {
-    let tool = match seven_zip {
-        Some(path) => Some(path.to_path_buf()),
-        None => find_seven_zip(),
-    };
-    let Some(seven_zip_bin) = tool else {
-        if allow_missing_7z {
-            return Ok(CheckNsisZipOutcome::SkippedMissing7z);
-        }
-        bail!("7z is required on PATH to validate {} against {}", exe.display(), zip.display());
-    };
+pub fn check_nsis_zip(exe: &Path, zip: &Path) -> Result<usize> {
+    let archive = NsisArchive::open(exe)?;
+    let nsis_by_path: BTreeMap<&str, &NsisFileEntry> = archive.files().iter().map(|entry| (entry.path.as_str(), entry)).collect();
 
-    let abs_exe = std::path::absolute(exe).with_context(|| exe.display().to_string())?;
-    let work = WorkDir::create("homearchive-check-nsis")?;
-    let output = Command::new(&seven_zip_bin)
-        .args(["x", "-bd"])
-        .arg(&abs_exe)
-        .current_dir(&work.path)
-        .output()
-        .with_context(|| format!("cannot run {}", seven_zip_bin.display()))?;
-    if !output.status.success() {
-        bail!(
-            "{} x -bd {} failed with {}:\n{}{}",
-            seven_zip_bin.display(),
-            abs_exe.display(),
-            output.status,
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
-
-    let plugins_dir = work.path.join("$PLUGINSDIR");
-    if plugins_dir.exists() {
-        fs::remove_dir_all(&plugins_dir).with_context(|| format!("cannot remove {}", plugins_dir.display()))?;
-    }
-    for nsis_file in ["bin/Uninstall.exe.nsis", "bin/Uninstall.exe"] {
-        let path = join_slash(&work.path, nsis_file);
-        if path.exists() {
-            fs::remove_file(&path).with_context(|| format!("cannot remove {}", path.display()))?;
-        }
-    }
-
-    let checked_count = compare_zip_with_extracted_dir(zip, &work.path)?;
-    Ok(CheckNsisZipOutcome::Checked(checked_count))
-}
-
-/// Compares all file entries in `zip` against all regular files in `extracted_dir`.
-pub(crate) fn compare_zip_with_extracted_dir(zip: &Path, extracted_dir: &Path) -> Result<usize> {
-    let entries: Vec<_> = list_zip_entries(zip)?
+    let zip_entries: Vec<_> = list_zip_entries(zip)?
         .into_iter()
         .filter(|entry| !entry.name.ends_with('/'))
         .collect();
-    let expected_names: HashSet<&str> = entries.iter().map(|entry| entry.name.as_str()).collect();
+    let zip_names: HashSet<&str> = zip_entries.iter().map(|entry| entry.name.as_str()).collect();
 
-    let comparisons: Vec<Result<Option<(&str, bool)>>> = entries
-        .par_iter()
-        .map(|entry| {
-            let file_in_exe = join_slash(extracted_dir, &entry.name);
-            if !file_in_exe.is_file() {
-                return Ok(Some((entry.name.as_str(), true)));
-            }
-            if zip_entry_matches_file(zip, entry, &file_in_exe)? {
-                Ok(None)
-            } else {
-                Ok(Some((entry.name.as_str(), false)))
-            }
-        })
+    let mut extra_in_zip: Vec<String> = zip_entries
+        .iter()
+        .filter(|entry| !nsis_by_path.contains_key(entry.name.as_str()))
+        .map(|entry| entry.name.clone())
+        .collect();
+    extra_in_zip.sort();
+
+    let mut extra_in_exe: Vec<String> = archive
+        .files()
+        .iter()
+        .filter(|entry| !zip_names.contains(entry.path.as_str()))
+        .map(|entry| entry.path.clone())
+        .collect();
+    extra_in_exe.sort();
+
+    let shared: Vec<(&ZipEntryLocation, &NsisFileEntry)> = zip_entries
+        .iter()
+        .filter_map(|zip_entry| nsis_by_path.get(zip_entry.name.as_str()).map(|&nsis_entry| (zip_entry, nsis_entry)))
         .collect();
 
-    let mut extra_in_zip = Vec::new();
+    let comparisons: Vec<Result<Option<&str>>> = shared
+        .par_iter()
+        .map_init(
+            || -> Result<(File, File)> {
+                let exe_file = File::open(exe).with_context(|| format!("cannot open {}", exe.display()))?;
+                let zip_file = File::open(zip).with_context(|| format!("cannot open {}", zip.display()))?;
+                Ok((exe_file, zip_file))
+            },
+            |handles, &(zip_entry, nsis_entry)| {
+                let (exe_file, zip_file) = match handles {
+                    Ok(pair) => pair,
+                    Err(error) => return Err(anyhow::anyhow!("{error:#}")),
+                };
+                let nsis_reader = archive.open_entry_reader(exe_file, nsis_entry, zip_entry.uncompressed_size)?;
+                if zip_entry_matches_reader(zip_file, zip, zip_entry, nsis_reader)? {
+                    Ok(None)
+                } else {
+                    Ok(Some(zip_entry.name.as_str()))
+                }
+            },
+        )
+        .collect();
+
     let mut differ = Vec::new();
     for item in comparisons {
-        if let Some((path, only_in_zip)) = item? {
-            if only_in_zip {
-                extra_in_zip.push(path.to_owned());
-            } else {
-                differ.push(path.to_owned());
-            }
+        if let Some(path) = item? {
+            differ.push(path.to_owned());
         }
     }
-    extra_in_zip.sort();
     differ.sort();
-
-    let mut extra_in_exe = Vec::new();
-    for entry in WalkDir::new(extracted_dir).min_depth(1).sort_by_file_name() {
-        let entry = entry.with_context(|| format!("cannot walk {}", extracted_dir.display()))?;
-        if !entry.file_type().is_file() {
-            continue;
-        }
-        let Some(relative) = entry.path().strip_prefix(extracted_dir).ok().and_then(distpath::slash_path) else {
-            bail!("non-UTF-8 path in extracted installer: {}", entry.path().display());
-        };
-        if !expected_names.contains(relative.as_str()) {
-            extra_in_exe.push(relative);
-        }
-    }
 
     if !extra_in_zip.is_empty() || !extra_in_exe.is_empty() || !differ.is_empty() {
         let mut message = String::new();
@@ -431,16 +421,87 @@ pub(crate) fn compare_zip_with_extracted_dir(zip: &Path, extracted_dir: &Path) -
         bail!("{message}");
     }
 
-    Ok(entries.len())
+    Ok(zip_entries.len())
 }
 
-/// Generates `(idea_win.nsh, un_idea_win.nsh)` matching `NsisFileListGenerator.kt`.
-pub(crate) fn generate_nsis_file_lists(files: &[(String, PathBuf)]) -> (String, String) {
-    let mut directory_to_files: BTreeMap<String, Vec<(String, PathBuf)>> = BTreeMap::new();
-    let mut relative_paths: Vec<String> = Vec::with_capacity(files.len());
+/// Generates `idea_win.nsh` referencing 24-byte placeholder files so 32-bit `makensis` stays far below its
+/// 2 GiB datablock limit and finishes in under a second while preserving exact file names, timestamps, and section size.
+fn stage_placeholder_installer_list(files: &[(String, PathBuf)], placeholders_dir: &Path) -> Result<(String, Vec<PathBuf>)> {
+    let directory_to_files = group_files_by_directory(files);
 
+    let mut replacements: Vec<PathBuf> = Vec::with_capacity(files.len());
+    let mut staged_entries: Vec<(usize, PathBuf, Option<SystemTime>)> = Vec::with_capacity(files.len());
+    let mut extra_size_kb = 0u64;
+
+    let mut body = String::new();
+    for (dir, dir_files) in &directory_to_files {
+        if dir_files.is_empty() {
+            continue;
+        }
+        body.push('\n');
+        let file_names: Vec<&str> = dir_files.iter().map(|(name, _)| name.as_str()).collect();
+        let mut dir_specs: Vec<(String, PathBuf, Option<PathBuf>)> = Vec::with_capacity(dir_files.len());
+        for (file_name, abs_path) in dir_files {
+            let meta = fs::metadata(abs_path).with_context(|| format!("cannot stat {}", abs_path.display()))?;
+            let real_size = meta.len();
+            if real_size == 0 {
+                dir_specs.push((file_name.clone(), abs_path.clone(), None));
+            } else {
+                let replacement_index = replacements.len();
+                replacements.push(abs_path.clone());
+                extra_size_kb = extra_size_kb.saturating_add(real_size.div_ceil(1024).saturating_sub(1));
+                // On Unix, `makensis` enumerates and stats every entry in the parent directory for each `File` command
+                // (emulating case-insensitive `FindFirstFile`), so keep placeholder directories tiny to avoid O(K^2) stat storms.
+                let bucket = replacement_index / 8;
+                let placeholder_path = placeholders_dir.join(format!("b{bucket}")).join(format!("p{replacement_index}"));
+                staged_entries.push((replacement_index, placeholder_path.clone(), meta.modified().ok()));
+                dir_specs.push((file_name.clone(), abs_path.clone(), Some(placeholder_path)));
+            }
+        }
+        write_with_long_path_support(&mut body, Some(dir.as_str()), &file_names, |out| {
+            let escaped = escape_win_path(dir);
+            if dir.is_empty() {
+                out.push_str("SetOutPath \"$INSTDIR\"\n");
+            } else {
+                let _ = writeln!(out, "SetOutPath \"$INSTDIR\\{escaped}\"");
+            }
+            for (file_name, abs_path, placeholder_path) in &dir_specs {
+                if let Some(placeholder) = placeholder_path {
+                    let oname = escape_nsis_oname(file_name);
+                    let _ = writeln!(out, "File \"/oname={oname}\" \"{}\"", placeholder.display());
+                } else {
+                    let _ = writeln!(out, "File \"{}\"", abs_path.display());
+                }
+            }
+        });
+    }
+
+    let num_buckets = staged_entries.len().div_ceil(8);
+    for bucket in 0..num_buckets {
+        fs::create_dir_all(placeholders_dir.join(format!("b{bucket}")))?;
+    }
+    staged_entries.par_iter().try_for_each(|(index, path, mtime)| -> Result<()> {
+        let mut file = File::create(path).with_context(|| format!("cannot create placeholder {}", path.display()))?;
+        file.write_all(&encode_placeholder(*index))?;
+        if let Some(modified) = mtime {
+            let _ = file.set_modified(*modified);
+        }
+        Ok(())
+    })?;
+
+    let mut installer = String::with_capacity(body.len() + 64);
+    installer.push_str("SetCompress off\n");
+    if extra_size_kb > 0 {
+        let _ = writeln!(installer, "AddSize {extra_size_kb}");
+    }
+    installer.push_str(&body);
+    installer.push_str("\nSetCompress auto\n");
+    Ok((installer, replacements))
+}
+
+fn group_files_by_directory(files: &[(String, PathBuf)]) -> BTreeMap<String, Vec<(String, PathBuf)>> {
+    let mut directory_to_files: BTreeMap<String, Vec<(String, PathBuf)>> = BTreeMap::new();
     for (relative_path, abs_path) in files {
-        relative_paths.push(relative_path.clone());
         let (dir, file_name) = match relative_path.rsplit_once('/') {
             Some((dir, name)) => (dir.to_owned(), name.to_owned()),
             None => (String::new(), relative_path.clone()),
@@ -451,10 +512,16 @@ pub(crate) fn generate_nsis_file_lists(files: &[(String, PathBuf)]) -> (String, 
             .push((file_name, abs_path.clone()));
         register_parent_directories(&dir, &mut directory_to_files);
     }
-
     for list in directory_to_files.values_mut() {
         list.sort_by(|first, second| first.0.cmp(&second.0));
     }
+    directory_to_files
+}
+
+/// Generates `(idea_win.nsh, un_idea_win.nsh)` matching `NsisFileListGenerator.kt`.
+pub(crate) fn generate_nsis_file_lists(files: &[(String, PathBuf)]) -> (String, String) {
+    let directory_to_files = group_files_by_directory(files);
+    let mut relative_paths: Vec<String> = files.iter().map(|(path, _)| path.clone()).collect();
     relative_paths.sort();
 
     let mut installer = String::new();
@@ -516,6 +583,10 @@ fn register_parent_directories(dir: &str, directory_to_files: &mut BTreeMap<Stri
 
 fn escape_win_path(path: &str) -> String {
     path.replace('/', "\\").replace('$', "$$")
+}
+
+fn escape_nsis_oname(file_name: &str) -> String {
+    file_name.replace('$', "$$").replace('"', "$\\\"")
 }
 
 fn write_with_long_path_support(out: &mut String, relative_path: Option<&str>, files: &[&str], write_body: impl FnOnce(&mut String)) {
@@ -702,6 +773,10 @@ fn stage_images(images: &[PathBuf], images_dir: &Path) -> Result<()> {
     Ok(())
 }
 
+fn is_nsisbi_dir(nsis_dir: &Path) -> bool {
+    nsis_dir.join("Stubs").join("lzma-amd64-unicode").is_file()
+}
+
 fn resolve_makensis_binary(nsis_dir: &Path, work_dir: &Path) -> Result<PathBuf> {
     let ext = if cfg!(windows) {
         ".exe"
@@ -749,232 +824,90 @@ fn prepare_unix_makensis(nsis_dir: &Path, work_dir: &Path, suffix: &str) -> Resu
     }
 }
 
-fn read_windows_sign_config(path: &Path) -> Result<WindowsSignConfig> {
-    let text = fs::read_to_string(path).with_context(|| format!("cannot read signing options {}", path.display()))?;
-    let mut content_type = None;
-    let mut extensions = Vec::new();
-    for line in text.lines() {
-        if line.is_empty() {
-            continue;
-        }
-        let Some((key, value)) = line.split_once('=') else {
-            continue;
-        };
-        match key {
-            "windows-content-type" => content_type = Some(value.to_owned()),
-            "windows-extension" => {
-                if let Some((name, val)) = value.split_once('=') {
-                    extensions.push((name.to_owned(), val.to_owned()));
-                }
+fn nsis_posix_single_quote(value: &str) -> String {
+    let escaped = value.replace('"', "$\\\"");
+    format!("'{}'", escaped.replace('\'', "'\\''"))
+}
+
+fn nsis_windows_quote(value: &str) -> String {
+    let mut quoted = String::from("$\\\"");
+    let mut backslashes = 0usize;
+    for ch in value.chars() {
+        if ch == '\\' {
+            backslashes += 1;
+        } else if ch == '"' {
+            for _ in 0..=(backslashes * 2) {
+                quoted.push('\\');
             }
-            _ => {}
+            quoted.push_str("$\\\"");
+            backslashes = 0;
+        } else {
+            for _ in 0..backslashes {
+                quoted.push('\\');
+            }
+            backslashes = 0;
+            quoted.push(ch);
         }
     }
-    let content_type = content_type.with_context(|| format!("{} has no windows-content-type", path.display()))?;
-    Ok(WindowsSignConfig { content_type, extensions })
-}
-
-impl Credentials {
-    fn read(path: &Path) -> Result<Self> {
-        let text = fs::read_to_string(path).with_context(|| {
-            format!(
-                "cannot read signing credentials {}, which must state {ACCOUNT_NAME} and {ACCOUNT_TOKEN}",
-                path.display()
-            )
-        })?;
-        let (mut name, mut token, mut url) = (None, None, None);
-        for line in text.lines().filter(|line| !line.trim().is_empty()) {
-            let Some((key, value)) = line.split_once('=') else {
-                bail!("signing credentials {} hold a line that is not key=value", path.display());
-            };
-            let value = value.trim();
-            if value.is_empty() {
-                continue;
-            }
-            match key.trim() {
-                ACCOUNT_NAME => name = Some(value.to_owned()),
-                ACCOUNT_TOKEN => token = Some(value.to_owned()),
-                SERVICE_URL => url = Some(value.to_owned()),
-                other => bail!("signing credentials {} state unknown key {other}", path.display()),
-            }
-        }
-        match (name, token) {
-            (Some(name), Some(token)) => Ok(Self { name, token, url }),
-            _ => bail!(
-                "signing credentials {} do not state {ACCOUNT_NAME} and {ACCOUNT_TOKEN}",
-                path.display()
-            ),
-        }
+    for _ in 0..(backslashes * 2) {
+        quoted.push('\\');
     }
+    quoted.push_str("$\\\"");
+    quoted
 }
 
-fn posix_single_quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "'\\''"))
-}
-
-fn format_uninstaller_sign_cmd(script: &Path, windows: bool) -> String {
+fn format_uninstaller_sign_cmd(
+    tool: &Path,
+    copy_out: &Path,
+    work_dir: &Path,
+    client: &Path,
+    options: &Path,
+    credentials: &Path,
+    windows: bool,
+) -> String {
+    let copy_arg = format!("--copy-out={}", copy_out.display());
+    let work_arg = format!("--work-dir={}", work_dir.display());
+    let client_arg = format!("--sign-client={}", client.display());
+    let options_arg = format!("--sign-options={}", options.display());
+    let credentials_arg = format!("--sign-credentials={}", credentials.display());
     if windows {
-        format!("$\\\"{}$\\\" $\\\"%1$\\\"", script.display())
+        // NSIS runs `!uninstfinalize` via `cmd.exe /C`, which strips the first and last quote when
+        // multiple quoted arguments are present; wrapping the entire command in extra outer quotes
+        // preserves all inner argument quotes.
+        format!(
+            "$\\\"{} sign-uninstaller {} {} {} {} {} {}$\\\"",
+            nsis_windows_quote(&tool.display().to_string()),
+            nsis_windows_quote("--target=%1"),
+            nsis_windows_quote(&copy_arg),
+            nsis_windows_quote(&work_arg),
+            nsis_windows_quote(&client_arg),
+            nsis_windows_quote(&options_arg),
+            nsis_windows_quote(&credentials_arg),
+        )
     } else {
-        format!("{} '%1'", posix_single_quote(&script.display().to_string()))
+        let args = [
+            tool.display().to_string(),
+            "sign-uninstaller".to_owned(),
+            "--target=%1".to_owned(),
+            copy_arg,
+            work_arg,
+            client_arg,
+            options_arg,
+            credentials_arg,
+        ];
+        args.iter().map(|arg| nsis_posix_single_quote(arg)).collect::<Vec<_>>().join(" ")
     }
 }
 
 fn format_uninstaller_copy_cmd(uninstaller_copy: &Path, windows: bool) -> String {
     if windows {
-        format!("COPY /B /Y $\\\"%1$\\\" $\\\"{}$\\\"", uninstaller_copy.display())
-    } else {
-        format!("cp -f '%1' {}", posix_single_quote(&uninstaller_copy.display().to_string()))
-    }
-}
-
-fn render_unix_uninstaller_sign_script(
-    nsi_conf_dir: &Path,
-    client: &Path,
-    sign_config: &WindowsSignConfig,
-    server_url: Option<&str>,
-    signed_dir: &Path,
-    uninstaller_copy: &Path,
-) -> String {
-    let conf_uninst = posix_single_quote(&nsi_conf_dir.join("Uninstall.exe").display().to_string());
-    let signed_uninst = posix_single_quote(&signed_dir.join("Uninstall.exe").display().to_string());
-    let copy_path = posix_single_quote(&uninstaller_copy.display().to_string());
-    let client_path = posix_single_quote(&client.display().to_string());
-    let signed_flag = posix_single_quote(&format!("-signed-files-dir={}", signed_dir.display()));
-    let ct_flag = posix_single_quote(&format!("-denoted-content-type={}", sign_config.content_type));
-
-    let mut args = vec![client_path, "'-log-format=text'".to_owned()];
-    if let Some(url) = server_url {
-        args.push(posix_single_quote(&format!("-server-url={url}")));
-    }
-    if !sign_config.extensions.is_empty() {
-        let joined = sign_config
-            .extensions
-            .iter()
-            .map(|(k, v)| format!("{k}={v}"))
-            .collect::<Vec<_>>()
-            .join(",");
-        args.push(posix_single_quote(&format!("-extensions={joined}")));
-    }
-    args.push(ct_flag);
-    args.push(signed_flag);
-    args.push(conf_uninst.clone());
-
-    format!(
-        "#!/bin/sh\n\
-set -eu\n\
-mv -f \"$1\" {conf_uninst}\n\
-{}\n\
-cp -f {signed_uninst} {copy_path}\n\
-mv -f {signed_uninst} \"$1\"\n",
-        args.join(" "),
-    )
-}
-
-fn prepare_uninstaller_sign_script(
-    nsi_conf_dir: &Path,
-    client: &Path,
-    sign_config: &WindowsSignConfig,
-    server_url: Option<&str>,
-    uninstaller_copy: &Path,
-) -> Result<PathBuf> {
-    let signed_dir = nsi_conf_dir.join("_signed");
-    fs::create_dir_all(&signed_dir)?;
-
-    let script_path = nsi_conf_dir.join(if cfg!(windows) {
-        "sign-uninstaller.cmd"
-    } else {
-        "sign-uninstaller.sh"
-    });
-    let content = if cfg!(windows) {
-        let extensions_flag = if sign_config.extensions.is_empty() {
-            String::new()
-        } else {
-            let joined = sign_config
-                .extensions
-                .iter()
-                .map(|(k, v)| format!("{k}={v}"))
-                .collect::<Vec<_>>()
-                .join(",");
-            format!(" -extensions={joined}")
-        };
-        let server_flag = server_url.map_or_else(String::new, |url| format!(" -server-url={url}"));
         format!(
-            "@ECHO OFF\r\n\
-MOVE /Y \"%1\" \"{conf}\\Uninstall.exe\"\r\n\
-\"{client}\" -log-format=text{server_flag}{extensions_flag} -denoted-content-type={ct} -signed-files-dir=\"{signed}\" \"{conf}\\Uninstall.exe\"\r\n\
-IF ERRORLEVEL 1 EXIT /B %ERRORLEVEL%\r\n\
-COPY /B /Y \"{signed}\\Uninstall.exe\" \"{copy}\"\r\n\
-MOVE /Y \"{signed}\\Uninstall.exe\" \"%1\"\r\n",
-            conf = nsi_conf_dir.display(),
-            client = client.display(),
-            ct = sign_config.content_type,
-            signed = signed_dir.display(),
-            copy = uninstaller_copy.display(),
+            "COPY /B /Y $\\\"%1$\\\" {}",
+            nsis_windows_quote(&uninstaller_copy.display().to_string())
         )
     } else {
-        render_unix_uninstaller_sign_script(nsi_conf_dir, client, sign_config, server_url, &signed_dir, uninstaller_copy)
-    };
-    fs::write(&script_path, content).with_context(|| format!("cannot write {}", script_path.display()))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        fs::set_permissions(&script_path, fs::Permissions::from_mode(0o755))?;
+        format!("cp -f '%1' {}", nsis_posix_single_quote(&uninstaller_copy.display().to_string()))
     }
-    Ok(script_path)
-}
-
-fn sign_windows_exe(
-    client: &Path,
-    sign_config: &WindowsSignConfig,
-    credentials: &Credentials,
-    directory: &Path,
-    exe_path: &Path,
-) -> Result<PathBuf> {
-    let signed_dir = directory.join("signed");
-    fs::create_dir_all(&signed_dir)?;
-    let mut command = Command::new(client);
-    command
-        .arg("-log-format=text")
-        .arg(format!("-signed-files-dir={}", signed_dir.display()))
-        .arg(format!("-denoted-content-type={}", sign_config.content_type));
-    if let Some(url) = &credentials.url {
-        command.arg(format!("-server-url={url}"));
-    }
-    if !sign_config.extensions.is_empty() {
-        let joined = sign_config
-            .extensions
-            .iter()
-            .map(|(k, v)| format!("{k}={v}"))
-            .collect::<Vec<_>>()
-            .join(",");
-        command.arg(format!("-extensions={joined}"));
-    }
-    command
-        .arg(exe_path)
-        .current_dir(directory)
-        .env(ACCOUNT_NAME, &credentials.name)
-        .env(ACCOUNT_TOKEN, &credentials.token);
-
-    let output = command
-        .output()
-        .with_context(|| format!("cannot run signing client {}", client.display()))?;
-    if !output.status.success() {
-        bail!(
-            "signing client exited with {}:\n{}{}",
-            output.status,
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
-    let Some(name) = exe_path.file_name() else {
-        bail!("installer path has no file name: {}", exe_path.display());
-    };
-    let signed = signed_dir.join(name);
-    if !signed.is_file() {
-        bail!("signing client wrote no {}", signed.display());
-    }
-    Ok(signed)
 }
 
 fn copy_replace(source: &Path, destination: &Path) -> Result<()> {
@@ -996,24 +929,6 @@ fn write_single_signed_name(list_path: &Path, file: &Path) -> Result<()> {
         fs::create_dir_all(parent)?;
     }
     fs::write(list_path, format!("{name}\n")).with_context(|| format!("cannot write {}", list_path.display()))
-}
-
-fn find_seven_zip() -> Option<PathBuf> {
-    let path_var: OsString = env::var_os("PATH")?;
-    let candidates: &[&str] = if cfg!(windows) {
-        &["7z.exe", "7zz.exe", "7za.exe"]
-    } else {
-        &["7z", "7zz", "7za"]
-    };
-    for candidate in candidates {
-        for dir in env::split_paths(&path_var) {
-            let full = dir.join(candidate);
-            if full.is_file() {
-                return Some(full);
-            }
-        }
-    }
-    None
 }
 
 struct WorkDir {

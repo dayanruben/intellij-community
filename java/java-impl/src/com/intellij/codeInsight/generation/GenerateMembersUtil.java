@@ -95,9 +95,11 @@ import com.intellij.util.Function;
 import com.intellij.util.IncorrectOperationException;
 import com.intellij.util.ObjectUtils;
 import com.intellij.util.VisibilityUtil;
+import com.intellij.util.text.CharArrayUtil;
 import com.intellij.util.containers.ContainerUtil;
 import com.intellij.util.text.UniqueNameGenerator;
 import com.siyeh.ig.psiutils.CommentTracker;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Contract;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -115,6 +117,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 public final class GenerateMembersUtil {
@@ -881,6 +884,23 @@ public final class GenerateMembersUtil {
                                                       boolean ignoreInvalidTemplate,
                                                       @NotNull GetterSetterGenerationOptions options,
                                                       @NotNull TemplatesManager templatesManager) {
+    boolean isGetter = templatesManager instanceof GetterTemplatesManager;
+    PsiMethod draft = generatePrototypeDraft(field, psiClass, ignoreInvalidTemplate, options, templatesManager, null);
+    return finishPrototype(field, draft, isGetter, options);
+  }
+
+  /**
+   * The first step of a getter or a setter prototype: the method that the template gives.
+   * It has the name and the parameter types of the prototype. {@link #finishPrototype} does the rest.
+   *
+   * @param visibility the visibility modifier that the method gets, or null to keep the modifiers of the template
+   */
+  private static @NotNull PsiMethod generatePrototypeDraft(@NotNull PsiField field,
+                                                           PsiClass psiClass,
+                                                           boolean ignoreInvalidTemplate,
+                                                           @NotNull GetterSetterGenerationOptions options,
+                                                           @NotNull TemplatesManager templatesManager,
+                                                           @PsiModifier.ModifierConstant @Nullable String visibility) {
     Project project = field.getProject();
     PsiElementFactory factory = JavaPsiFacade.getElementFactory(project);
     boolean isGetter = templatesManager instanceof GetterTemplatesManager;
@@ -889,7 +909,7 @@ public final class GenerateMembersUtil {
     String template = (chosenTemplate == null ? templatesManager.getDefaultTemplate() : chosenTemplate).getTemplate();
     Function<String, String> calculateTemplateText =
       currentTemplate ->
-        GenerationUtil.velocityGenerateCode(psiClass, Collections.singletonList(field), new HashMap<>(), currentTemplate, 0, false);
+        GenerationUtil.velocityGenerateAccessorCode(psiClass, field, currentTemplate);
     String methodText;
     try {
       methodText = calculateTemplateText.fun(template);
@@ -906,7 +926,7 @@ public final class GenerateMembersUtil {
 
     PsiMethod result;
     try {
-      result = factory.createMethodFromText(methodText, psiClass);
+      result = factory.createMethodFromText(visibility == null ? methodText : withVisibility(methodText, visibility), psiClass);
     }
     catch (IncorrectOperationException e) {
       if (ignoreInvalidTemplate) {
@@ -917,35 +937,47 @@ public final class GenerateMembersUtil {
         throw new GenerateCodeException(e);
       }
     }
+    if (visibility != null && !visibility.equals(VisibilityUtil.getVisibilityModifier(result.getModifierList()))) {
+      VisibilityUtil.setVisibility(result.getModifierList(), visibility);
+    }
+    return result;
+  }
+
+  private static final Pattern VISIBILITY_MODIFIER = Pattern.compile("\\b(public|protected|private)\\b");
+
+  /**
+   * Puts the visibility modifier into the text of a method, because a change of the parsed method costs more.
+   *
+   * @return the given text if the modifier cannot go before it: the visibility has no keyword, the text does not start
+   * with a modifier or a type, or the text has a visibility modifier already. The caller then changes the parsed method.
+   * A text with a Unicode escape stays too: the lexer reads the escape as its character, and the search for a modifier does not.
+   */
+  private static @NotNull String withVisibility(@NotNull String methodText, @PsiModifier.ModifierConstant @NotNull String visibility) {
+    if (PsiModifier.PACKAGE_LOCAL.equals(visibility) || methodText.contains("\\u")) return methodText;
+    int start = CharArrayUtil.shiftForward(methodText, 0, " \t\n");
+    if (start == methodText.length() || !Character.isJavaIdentifierStart(methodText.charAt(start))) return methodText;
+    if (VISIBILITY_MODIFIER.matcher(methodText).find()) return methodText;
+    return visibility + " " + methodText;
+  }
+
+  /**
+   * The second step of a getter or a setter prototype: the format, the type and the nullability annotations of the field,
+   * {@code @Override}, the visibility and the order of the modifiers.
+   * The step keeps the name of {@code result} and the erasure of its parameter types.
+   */
+  private static @NotNull PsiMethod finishPrototype(@NotNull PsiField field,
+                                                    @NotNull PsiMethod result,
+                                                    boolean isGetter,
+                                                    @NotNull GetterSetterGenerationOptions options) {
+    Project project = field.getProject();
     result = (PsiMethod)CodeStyleManager.getInstance(project).reformat(result);
 
-    PsiModifierListOwner annotationTarget;
-    if (isGetter) {
-      annotationTarget = result;
-    }
-    else {
-      final PsiParameter[] parameters = result.getParameterList().getParameters();
-      annotationTarget = parameters.length == 1 ? parameters[0] : null;
-    }
-    if (annotationTarget != null) {
-      PsiType fieldType = field.getType();
-      String type = options.copyAllAnnotations() ? fieldType.getCanonicalText(true) : getTypeWithNullableAnnotations(factory, field);
-      if (annotationTarget instanceof PsiParameter psiParameter && psiParameter.getTypeElement() != null &&
-          psiParameter.getType().getCanonicalText(false).equals(fieldType.getCanonicalText(false))) {
-        PsiTypeElement typeElementFromText = factory.createTypeElementFromText(type, psiParameter);
-        typeElementFromText = (PsiTypeElement)CodeStyleManager.getInstance(project).reformat(typeElementFromText);
-        psiParameter.getTypeElement().replace(typeElementFromText);
-        NullableNotNullManager.getInstance(project).copyNullableOrNotNullAnnotation(field, annotationTarget);
-      }
-      else if (annotationTarget instanceof PsiMethod psiMethod) {
-        PsiTypeElement returnTypeElement = psiMethod.getReturnTypeElement();
-        if (returnTypeElement != null && returnTypeElement.getType().getCanonicalText(false).equals(fieldType.getCanonicalText(false))) {
-          PsiTypeElement typeElementFromText = factory.createTypeElementFromText(type, psiMethod);
-          typeElementFromText = (PsiTypeElement)CodeStyleManager.getInstance(project).reformat(typeElementFromText);
-          returnTypeElement.replace(typeElementFromText);
-          NullableNotNullManager.getInstance(project).copyNullableOrNotNullAnnotation(field, annotationTarget);
-        }
-      }
+    PsiModifierListOwner annotationTarget = annotationTarget(result, isGetter);
+    PsiTypeElement fieldTypeElement = annotationTarget == null ? null : createFieldTypeElement(field, annotationTarget, options);
+    if (fieldTypeElement != null) {
+      fieldTypeElement = (PsiTypeElement)CodeStyleManager.getInstance(project).reformat(fieldTypeElement);
+      Objects.requireNonNull(typeElementOf(annotationTarget)).replace(fieldTypeElement);
+      NullableNotNullManager.getInstance(project).copyNullableOrNotNullAnnotation(field, annotationTarget);
     }
 
     PsiMethod method = generatePrototype(field, result);
@@ -955,6 +987,125 @@ public final class GenerateMembersUtil {
       new CommentTracker().replace(modifierList, newList);
     }
     return method;
+  }
+
+  /** The element that gets the type and the nullability annotations of the field: a getter, or the only parameter of a setter. */
+  private static @Nullable PsiModifierListOwner annotationTarget(@NotNull PsiMethod prototype, boolean isGetter) {
+    if (isGetter) return prototype;
+    PsiParameter[] parameters = prototype.getParameterList().getParameters();
+    return parameters.length == 1 ? parameters[0] : null;
+  }
+
+  private static @Nullable PsiTypeElement typeElementOf(@NotNull PsiModifierListOwner annotationTarget) {
+    return annotationTarget instanceof PsiParameter parameter ? parameter.getTypeElement()
+                                                               : ((PsiMethod)annotationTarget).getReturnTypeElement();
+  }
+
+  /**
+   * @return the type element with the type text of the field that {@link #finishPrototype} puts in place of the type element
+   * of the target, or null if the target keeps its type element: it has none, or its type is not the type of the field
+   */
+  private static @Nullable PsiTypeElement createFieldTypeElement(@NotNull PsiField field,
+                                                                 @NotNull PsiModifierListOwner annotationTarget,
+                                                                 @NotNull GetterSetterGenerationOptions options) {
+    PsiTypeElement typeElement = typeElementOf(annotationTarget);
+    if (typeElement == null) return null;
+    PsiType targetType = annotationTarget instanceof PsiParameter parameter ? parameter.getType() : typeElement.getType();
+    PsiType fieldType = field.getType();
+    if (!targetType.getCanonicalText(false).equals(fieldType.getCanonicalText(false))) return null;
+    PsiElementFactory factory = JavaPsiFacade.getElementFactory(field.getProject());
+    String type = options.copyAllAnnotations() ? fieldType.getCanonicalText(true) : getTypeWithNullableAnnotations(factory, field);
+    return factory.createTypeElementFromText(type, annotationTarget);
+  }
+
+  /**
+   * A getter or a setter prototype of a field in two steps, for a caller that needs only the signature of most prototypes.
+   * The draft is the method that the template gives, with the visibility modifier of the prototype.
+   * It has the name of the prototype.
+   * {@link #finish()} gives the same method as {@link #generateGetterPrototype} or {@link #generateSetterPrototype}
+   * with {@link GetterSetterGenerationOptions#empty()}. A draft has no other options: a caller with options uses these methods.
+   * It can put the type text of the field in place of the return type of a getter and of the parameter type of a setter.
+   * The text of the field type has no array brackets that follow the field name, so the type can be another one.
+   * For a field with such brackets, the draft is the prototype already. A reader of the draft thus sees the types of the prototype.
+   */
+  @ApiStatus.Internal
+  public static final class PrototypeDraft {
+    private final @NotNull PsiField myField;
+    private final @NotNull PsiMethod myDraft;
+    private final boolean myGetter;
+    private final boolean myFinished;
+
+    private PrototypeDraft(@NotNull PsiField field, @NotNull PsiMethod draft, boolean getter, boolean finished) {
+      myField = field;
+      myDraft = draft;
+      myGetter = getter;
+      myFinished = finished;
+    }
+
+    public @NotNull PsiMethod getDraft() {
+      return myDraft;
+    }
+
+    /** The visibility modifier that the prototype has. */
+    public @PsiModifier.ModifierConstant @NotNull String getVisibility() {
+      return suggestVisibility(myField, false);
+    }
+
+    /** The return type that the prototype has. */
+    public @Nullable PsiType getReturnType() {
+      PsiType draftType = myDraft.getReturnType();
+      if (myFinished) return draftType;
+      PsiTypeElement fieldTypeElement = myGetter ? createFieldTypeElement(myField, myDraft, GetterSetterGenerationOptions.empty()) : null;
+      PsiTypeElement draftTypeElement = myDraft.getReturnTypeElement();
+      if (fieldTypeElement == null || draftType == null || draftTypeElement == null) return draftType;
+      // `finish()` replaces only the type element. The array brackets that follow the parameter list stay.
+      PsiType type = fieldTypeElement.getType();
+      int brackets = draftType.getArrayDimensions() - draftTypeElement.getType().getArrayDimensions();
+      for (int i = 0; i < brackets; i++) {
+        type = type.createArrayType();
+      }
+      return type;
+    }
+
+    /**
+     * @return false if the prototype has another erasure of a parameter type than the draft: {@link #finish()} gives the signature then.
+     * {@link #finish()} replaces only the type element of the parameter, and the array brackets that follow the parameter name
+     * stay. Thus the types of the two type elements tell if the parameter type changes, not the type of the parameter.
+     */
+    public boolean hasSignatureOfPrototype() {
+      if (myFinished) return true;
+      PsiModifierListOwner annotationTarget = myGetter ? null : annotationTarget(myDraft, false);
+      if (!(annotationTarget instanceof PsiParameter parameter)) return true;
+      PsiTypeElement fieldTypeElement = createFieldTypeElement(myField, parameter, GetterSetterGenerationOptions.empty());
+      if (fieldTypeElement == null) return true;
+      PsiTypeElement draftTypeElement = Objects.requireNonNull(parameter.getTypeElement());
+      return TypeConversionUtil.erasure(fieldTypeElement.getType()).equals(TypeConversionUtil.erasure(draftTypeElement.getType()));
+    }
+
+    /** Must be called once at most: the draft becomes the prototype. */
+    public @NotNull PsiMethod finish() {
+      return myFinished ? myDraft : finishPrototype(myField, myDraft, myGetter, GetterSetterGenerationOptions.empty());
+    }
+  }
+
+  /**
+   * @return the draft of the getter or of the setter of the field, with the template of the settings
+   * @throws GenerateCodeException if the template is not valid and {@code ignoreInvalidTemplate} is false
+   */
+  static @NotNull PrototypeDraft generatePrototypeDraft(@NotNull PsiField field, boolean getter, boolean ignoreInvalidTemplate) {
+    TemplatesManager templatesManager = getter ? GetterTemplatesManager.getInstance() : SetterTemplatesManager.getInstance();
+    // A reader of the draft, such as a filter of completion items, can ask for the visibility of the method.
+    PsiMethod draft = generatePrototypeDraft(field, field.getContainingClass(), ignoreInvalidTemplate,
+                                             GetterSetterGenerationOptions.empty(), templatesManager, suggestVisibility(field, false));
+    boolean finished = hasBracketsAfterName(field);
+    return new PrototypeDraft(field, finished ? finishPrototype(field, draft, getter, GetterSetterGenerationOptions.empty()) : draft,
+                              getter, finished);
+  }
+
+  /** {@code String values[]}: the type of the field has more array dimensions than the type of its type element. */
+  private static boolean hasBracketsAfterName(@NotNull PsiField field) {
+    PsiTypeElement typeElement = field.getTypeElement();
+    return typeElement != null && typeElement.getType().getArrayDimensions() != field.getType().getArrayDimensions();
   }
 
   /**
@@ -1003,6 +1154,13 @@ public final class GenerateMembersUtil {
   public static PsiMethod setVisibility(PsiMember member, PsiMethod prototype) {
     if (prototype == null) return null;
 
+    VisibilityUtil.setVisibility(prototype.getModifierList(), suggestVisibility(member, prototype.isConstructor()));
+
+    return prototype;
+  }
+
+  /** The visibility modifier that {@link #setVisibility} gives to the prototype of a member. */
+  private static @PsiModifier.ModifierConstant @NotNull String suggestVisibility(@NotNull PsiMember member, boolean constructor) {
     PsiFile file = member.getContainingFile();
     JavaCodeStyleSettings javaSettings =
       file != null
@@ -1010,18 +1168,12 @@ public final class GenerateMembersUtil {
       : CodeStyle.getProjectOrDefaultSettings(member.getProject()).getCustomSettings(JavaCodeStyleSettings.class);
     String visibility = javaSettings.VISIBILITY;
 
-    @PsiModifier.ModifierConstant String newVisibility;
     final PsiClass containingClass = member.getContainingClass();
     if (VisibilityUtil.ESCALATE_VISIBILITY.equals(visibility)) {
       PsiClass aClass = member instanceof PsiClass ? (PsiClass)member : containingClass;
-      newVisibility = PsiUtil.getSuitableModifierForMember(aClass, prototype.isConstructor());
+      return PsiUtil.getSuitableModifierForMember(aClass, constructor);
     }
-    else {
-      newVisibility = (containingClass != null && containingClass.isRecord()) ? PsiModifier.PUBLIC : visibility;
-    }
-    VisibilityUtil.setVisibility(prototype.getModifierList(), newVisibility);
-
-    return prototype;
+    return (containingClass != null && containingClass.isRecord()) ? PsiModifier.PUBLIC : visibility;
   }
 
   @Contract("_, null -> null; _, !null -> !null")

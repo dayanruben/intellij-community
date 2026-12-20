@@ -29,6 +29,7 @@ clap_builder
 clap_lex
 colorchoice
 const_oid
+constant_time_eq
 cpufeatures
 crc32fast
 crossbeam_deque
@@ -81,7 +82,6 @@ mime_guess
 miniz_oxide
 mio
 monostate
-nix
 notify
 notify_types
 once_cell
@@ -92,6 +92,7 @@ pin_project_lite
 portable_atomic
 portable_atomic_util
 quick_xml
+rand_core
 refusal
 regex
 regex_automata
@@ -131,6 +132,8 @@ utf8parse
 uuid
 walkdir
 want
+xxhash_rust
+zeroize
 zip
 zlib_rs
 zmij

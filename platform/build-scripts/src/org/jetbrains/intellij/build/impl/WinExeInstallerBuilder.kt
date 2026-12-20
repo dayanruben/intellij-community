@@ -7,6 +7,7 @@ import io.opentelemetry.api.trace.Span
 import org.jetbrains.intellij.build.BuildContext
 import org.jetbrains.intellij.build.BuildOptions
 import org.jetbrains.intellij.build.JvmArchitecture
+import org.jetbrains.intellij.build.NativeBinaryDownloader
 import org.jetbrains.intellij.build.OsFamily
 import org.jetbrains.intellij.build.WindowsDistributionCustomizer
 import org.jetbrains.intellij.build.downloadFileToCacheLocation
@@ -183,14 +184,13 @@ private fun prepareConfigurationFiles(nsiConfDir: Path, uninstallerFileName: Str
       "echo uninstaller not published"
     }
     !context.isStepSkipped(BuildOptions.WIN_SIGN_STEP) -> {
-      val signTool = prepareSignTool(nsiConfDir, context, uninstallerCopy)
-      "'${signTool}' '%1'"
+      prepareSignTool(nsiConfDir, context, uninstallerCopy)
     }
     OsFamily.currentOs == OsFamily.WINDOWS -> {
-      $$"COPY /B /Y $\\\"%1$\\\" $\\\"$${uninstallerCopy}$\\\""
+      $$"COPY /B /Y $\\\"%1$\\\" $${nsisWindowsQuote(uninstallerCopy.toString())}"
     }
     else -> {
-      "cp -f '%1' '${uninstallerCopy}'"
+      "cp -f '%1' ${nsisPosixSingleQuote(uninstallerCopy.toString())}"
     }
   }
 
@@ -224,29 +224,59 @@ private fun prepareConfigurationFiles(nsiConfDir: Path, uninstallerFileName: Str
 
 private fun amendVersionNumber(base: String): String = base + ".0".repeat(3 - base.count { it == '.' })
 
-private fun prepareSignTool(nsiConfDir: Path, context: BuildContext, uninstallerCopy: Path): Path {
-  val toolFile =
+private fun prepareSignTool(nsiConfDir: Path, context: BuildContext, uninstallerCopy: Path): String {
+  val signClient =
     context.proprietaryBuildTools.signTool.commandLineClient(context, OsFamily.currentOs, JvmArchitecture.currentJvmArch)
     ?: error("No command line sign tool is configured")
-  val extensions = BuildOptions.WIN_SIGN_OPTIONS.takeIf { it.any() }?.entries?.joinToString(prefix = " -extensions ", separator = ",") { "${it.key}=${it.value}" } ?: ""
-  val scriptFile = Files.writeString(nsiConfDir.resolve("sign-tool.cmd"), when (OsFamily.currentOs) {
-    // moving the file back and forth is required for NSIS to fail if signing didn't happen
-    OsFamily.WINDOWS -> """
-      @ECHO OFF
-      MOVE /Y "%1" "${nsiConfDir}\\Uninstall.exe"
-      "${toolFile}"$extensions -denoted-content-type application/x-exe -signed-files-dir "${nsiConfDir}\\_signed" "${nsiConfDir}\\Uninstall.exe"
-      COPY /B /Y "${nsiConfDir}\\_signed\\Uninstall.exe" "${uninstallerCopy}"
-      MOVE /Y "${nsiConfDir}\\_signed\\Uninstall.exe" "%1"
-      """.trimIndent()
-    else -> $$"""
-      #!/bin/sh
-      set -eux
-      mv -f "$1" "$${nsiConfDir}/Uninstall.exe"
-      "$${toolFile}"$$extensions -denoted-content-type application/x-exe -signed-files-dir "$${nsiConfDir}/_signed" "$${nsiConfDir}/Uninstall.exe"
-      cp -f "$${nsiConfDir}/_signed/Uninstall.exe" "$${uninstallerCopy}"
-      mv -f "$${nsiConfDir}/_signed/Uninstall.exe" "$1"
-      """.trimIndent()
-  })
-  NioFiles.setExecutable(scriptFile)
-  return scriptFile
+  val distInstaller = NativeBinaryDownloader.getDistTool(context, "dist-installer")
+  val args = buildList {
+    add("--target=%1")
+    add("--copy-out=$uninstallerCopy")
+    add("--work-dir=${nsiConfDir.resolve("sign-uninstaller")}")
+    add("--sign-client=$signClient")
+    add("--content-type=application/x-exe")
+    for ((key, value) in BuildOptions.WIN_SIGN_OPTIONS) {
+      add("--extension=$key=$value")
+    }
+  }
+  return if (OsFamily.currentOs == OsFamily.WINDOWS) {
+    // NSIS runs `!uninstfinalize` via `cmd.exe /C`, which strips the first and last quote when
+    // multiple quoted arguments are present; wrapping the entire command in extra outer quotes
+    // preserves all inner argument quotes.
+    val quotedTool = nsisWindowsQuote(distInstaller.toString())
+    val quotedArgs = args.joinToString(separator = " ") { nsisWindowsQuote(it) }
+    "\$\\\"$quotedTool sign-uninstaller $quotedArgs\$\\\""
+  }
+  else {
+    (listOf(distInstaller.toString(), "sign-uninstaller") + args)
+      .joinToString(separator = " ") { nsisPosixSingleQuote(it) }
+  }
+}
+
+private fun nsisPosixSingleQuote(value: String): String {
+  val escaped = value.replace("\"", "\$\\\"")
+  return "'${escaped.replace("'", "'\\''")}'"
+}
+
+private fun nsisWindowsQuote(value: String): String {
+  val quoted = StringBuilder("\$\\\"")
+  var backslashes = 0
+  for (ch in value) {
+    when (ch) {
+      '\\' -> backslashes += 1
+      '"' -> {
+        repeat(backslashes * 2 + 1) { quoted.append('\\') }
+        quoted.append("\$\\\"")
+        backslashes = 0
+      }
+      else -> {
+        repeat(backslashes) { quoted.append('\\') }
+        backslashes = 0
+        quoted.append(ch)
+      }
+    }
+  }
+  repeat(backslashes * 2) { quoted.append('\\') }
+  quoted.append("\$\\\"")
+  return quoted.toString()
 }

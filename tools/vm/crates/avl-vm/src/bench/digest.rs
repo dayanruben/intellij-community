@@ -70,7 +70,7 @@ pub(crate) fn render(summary: &Summary) -> String {
     let commit = short(&summary.git.commit);
     let dirty = if summary.git.dirty { " (dirty)" } else { "" };
     let start = if summary.cold { "cold" } else { "warm" };
-    let max_load = summary.max_load.map(|load| format!(", max load {load}")).unwrap_or_default();
+    let max_load = summary.max_load.map_or_default(|load| format!(", max load {load}"));
     let modules = match summary.additional_modules.len() {
         0 => String::new(),
         count => format!(", with {count} additional modules"),
@@ -458,7 +458,7 @@ pub(crate) fn short(text: &str) -> String {
 pub(crate) fn minute(time: SystemTime, zone: &TimeZone) -> String {
     Timestamp::try_from(time).map_or_else(
         |_| "an unknown time".to_owned(),
-        |timestamp| timestamp.to_zoned(zone.clone()).strftime("%Y-%m-%d %H:%M").to_string(),
+        |timestamp| timestamp.to_zoned_datetime(zone.clone()).strftime("%Y-%m-%d %H:%M").to_string(),
     )
 }
 

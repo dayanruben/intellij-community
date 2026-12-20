@@ -73,16 +73,12 @@ pub fn named_logs(value: &str) -> Result<Vec<NamedLog>, String> {
 
 /// The label of the log of `events`: the name of its thread directory, or its file name without the extension.
 pub fn label_of(events: &Path) -> String {
-    let file_name = events
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
+    let file_name = events.file_name().map_or_default(|name| name.to_string_lossy().into_owned());
     let name = if file_name == EVENTS_FILE {
         events
             .parent()
             .and_then(Path::file_name)
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default()
+            .map_or_default(|name| name.to_string_lossy().into_owned())
     } else {
         file_name.rsplit_once('.').map_or(file_name.clone(), |(stem, _)| stem.to_owned())
     };
@@ -182,10 +178,10 @@ pub fn unpack(archive: &Path, directory: &Path) -> Result<PathBuf, String> {
             .by_index(index)
             .map_err(|error| format!("cannot read entry {index} of the session log {shown}: {error}"))?;
         let Some(relative) = entry.enclosed_name() else {
-            return Err(format!(
-                "the session log {shown} has the entry {}, which leaves its directory",
-                entry.name()
-            ));
+            let name = entry
+                .name()
+                .map_err(|error| format!("cannot read entry {index} of the session log {shown}: {error}"))?;
+            return Err(format!("the session log {shown} has the entry {name}, which leaves its directory"));
         };
         let target = directory.join(relative);
         if entry.is_dir() {

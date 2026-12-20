@@ -341,19 +341,30 @@ final class FieldExtractor {
     List<PsiClass> classes = context.variableToFieldCandidatesContext().classes();
     if (classes.isEmpty()) return new AvailableSettings(List.of());
     PsiClass parentClass = classes.getFirst();
-    return getAvailableSettings(expr, parentClass);
+    return getAvailableSettings(expr, parentClass, myHelper.createOccurrenceManager(expr, parentClass), false);
   }
 
-  @NotNull AvailableSettings getAvailableSettings(@NotNull ToFieldContext.ExpressionContext context) {
-    PsiExpression expr = context.selectedExpr();
-    PsiClass parentClass = context.parentClass();
-    return getAvailableSettings(expr, parentClass);
+  /**
+   * @param occurrenceManager the occurrences of {@code context}, see {@link #createOccurrenceManager}
+   * @param replaceAll        whether every occurrence is replaced, rather than only the selected expression
+   */
+  @NotNull AvailableSettings getAvailableSettings(@NotNull ToFieldContext.ExpressionContext context,
+                                                  @NotNull OccurrenceManager occurrenceManager,
+                                                  boolean replaceAll) {
+    return getAvailableSettings(context.selectedExpr(), context.parentClass(), occurrenceManager, replaceAll);
   }
 
-  private @NotNull AvailableSettings getAvailableSettings(@NotNull PsiExpression expr, @NotNull PsiClass parentClass) {
+  /** The occurrences of the selected expression of {@code context} in its target class, as the legacy handlers find them. */
+  @NotNull OccurrenceManager createOccurrenceManager(@NotNull ToFieldContext.ExpressionContext context) {
+    return myHelper.createOccurrenceManager(context.selectedExpr(), context.parentClass());
+  }
+
+  private @NotNull AvailableSettings getAvailableSettings(@NotNull PsiExpression expr,
+                                                          @NotNull PsiClass parentClass,
+                                                          @NotNull OccurrenceManager occurrenceManager,
+                                                          boolean replaceAll) {
     ArrayList<InitializationPlace> places =
       new ArrayList<>(List.of(InitializationPlace.values()));
-    final OccurrenceManager occurrenceManager = myHelper.createOccurrenceManager(expr, parentClass);
     final PsiExpression[] occurrences = occurrenceManager.getOccurrences();
     final PsiElement anchorStatementIfAll = occurrenceManager.getAnchorStatementForAll();
     PsiElement tempAnchorElement = CommonJavaRefactoringUtil.getParentExpressionAnchorElement(expr);
@@ -383,7 +394,7 @@ final class FieldExtractor {
       places.remove(InitializationPlace.IN_SETUP_METHOD);
     }
 
-    if (!parameters.allowInitInMethod()) {
+    if (!(replaceAll ? parameters.allowInitInMethodIfAll() : parameters.allowInitInMethod())) {
       places.remove(InitializationPlace.IN_CURRENT_METHOD);
     }
     boolean inOnlyConstructor = parameters.currentMethodConstructor() && parentClass.getConstructors().length == 1;
@@ -394,10 +405,28 @@ final class FieldExtractor {
     return new AvailableSettings(places);
   }
 
+  /** @param replaceAll whether every occurrence of the selected expression is replaced, rather than only itself */
   @Nullable PsiField extractField(@NotNull ToFieldContext.ExpressionContext expressionContextContext,
-                                  @NotNull InitializationPlace place) {
-    final OccurrenceManager occurrenceManager =
-      myHelper.createOccurrenceManager(expressionContextContext.selectedExpr(), expressionContextContext.parentClass());
+                                  @NotNull InitializationPlace place,
+                                  boolean replaceAll) {
+    return extractField(expressionContextContext, place, replaceAll, createOccurrenceManager(expressionContextContext), null, null);
+  }
+
+  /**
+   * Creates the field of {@code expressionContextContext} in its target class and replaces the occurrences of {@code occurrenceManager},
+   * or only the selected expression, by references to it.
+   *
+   * @param replaceAll whether every occurrence of {@code occurrenceManager} is replaced, rather than only the selected expression
+   * @param fieldName  the name of the field; null takes the first name that the helper suggests
+   * @param visibility the visibility of the field; null takes the visibility of the helper for the occurrences of
+   *                   {@code occurrenceManager}
+   */
+  @Nullable PsiField extractField(@NotNull ToFieldContext.ExpressionContext expressionContextContext,
+                                  @NotNull InitializationPlace place,
+                                  boolean replaceAll,
+                                  @NotNull OccurrenceManager occurrenceManager,
+                                  @Nullable String fieldName,
+                                  @PsiModifier.ModifierConstant @Nullable String visibility) {
     final PsiExpression[] occurrences = occurrenceManager.getOccurrences();
     final PsiElement anchorStatementIfAll = occurrenceManager.getAnchorStatementForAll();
 
@@ -410,11 +439,14 @@ final class FieldExtractor {
                     anchorStatementIfAll,
                     myHelper.isConstant());
 
-    @PsiModifier.ModifierConstant String visibility = myHelper.getVisibility();
+    @PsiModifier.ModifierConstant String fieldVisibility =
+      visibility != null ? visibility : myHelper.getVisibility(occurrences, expressionContextContext.parentClass());
 
-    SuggestedNameInfo suggestedName = myHelper.getSuggestedNameInfo(expressionContextContext, parameters);
-
-    String name = suggestedName.names.length > 0 ? suggestedName.names[0] : "myField";
+    String name = fieldName;
+    if (name == null) {
+      SuggestedNameInfo suggestedName = myHelper.getSuggestedNameInfo(expressionContextContext, parameters);
+      name = suggestedName.names.length > 0 ? suggestedName.names[0] : "myField";
+    }
 
     boolean declareFinal = place == InitializationPlace.IN_FIELD_DECLARATION ||
                            (place == InitializationPlace.IN_CONSTRUCTOR && !parameters.declareStatic()) ||
@@ -427,8 +459,8 @@ final class FieldExtractor {
                                 .getBoolean(IntroduceConstantDialog.NONNLS_SELECTED_PROPERTY);
 
     BaseExpressionToFieldHandler.Settings settings =
-      new BaseExpressionToFieldHandler.Settings(name, expressionContextContext.selectedExpr(), occurrences, false,
-                                                parameters.declareStatic(), declareFinal, place, visibility, null,
+      new BaseExpressionToFieldHandler.Settings(name, expressionContextContext.selectedExpr(), occurrences, replaceAll,
+                                                parameters.declareStatic(), declareFinal, place, fieldVisibility, null,
                                                 expressionContextContext.tempType(), myHelper.isConstant(),
                                                 expressionContextContext.parentClass(),
                                                 preselectNonNls, false);

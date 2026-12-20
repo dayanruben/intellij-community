@@ -70,9 +70,19 @@ public final class MMappedFileStorage implements Closeable, Flushable, Unmappabl
 
   /// Defines the _default_ page region allocator for all storages
   static final FileRegionAllocatorFactory PAGE_REGION_ALLOCATOR_BY_DEFAULT =
-    getBooleanProperty("MMappedFileStorage.SPARSE_REGION_ALLOCATION_BY_DEFAULT", false) ?
-    FileRegionAllocatorFactory.SPARSE :
-    FileRegionAllocatorFactory.ZERO_FILLING;
+    switch (System.getProperty("MMappedFileStorage.DEFAULT_REGION_ALLOCATION", "ZERO_FILLING")) {
+      case "ZERO_FILLING" -> FileRegionAllocatorFactory.ZERO_FILLING;
+      case "WRITE_BEYOND_EOF" -> FileRegionAllocatorFactory.WRITE_BEYOND_EOF;
+      case "NATIVE_JDK" -> FileRegionAllocatorFactory.NATIVE_JDK;
+      default -> {
+        LOG.warn(
+          "`MMappedFileStorage.DEFAULT_REGION_ALLOCATION` is invalid: [" +
+          System.getProperty("MMappedFileStorage.DEFAULT_REGION_ALLOCATION", "ZERO_FILLING") +
+          "] -> fallback to ZERO_FILLING"
+        );
+        yield FileRegionAllocatorFactory.ZERO_FILLING;
+      }
+    };
 
   /**
    * On .close() check that storage file and parent folder do exist.
@@ -93,7 +103,7 @@ public final class MMappedFileStorage implements Closeable, Flushable, Unmappabl
   private static volatile int openedStoragesCount = 0;
   private static final AtomicInteger totalPagesMapped = new AtomicInteger();
   private static final AtomicLong totalBytesMapped = new AtomicLong();
-  /** total time (nanos) spent inside {@link Page#map(FileRegionAllocatorFactory.FileRegionAllocator, FileChannel, int, Arena)} call */
+  /** total time (nanos) spent inside {@link Page#map(FileRegionAllocatorFactory.FileRegionAllocator, int, Arena)} call */
   private static final AtomicLong totalTimeForPageMapNs = new AtomicLong();
 
   /** Track opened storages to prevent open the same file more than once: Map[absolutePath -> storage] */
@@ -109,7 +119,6 @@ public final class MMappedFileStorage implements Closeable, Flushable, Unmappabl
   private final int pageSizeMask;
   private final int pageSizeBits;
 
-  private final FileChannel channel;
   /** Controls all pages lifespan; 'shared' to make mapped pages accessible from all threads */
   private final Arena pagesArena = Arena.ofShared();
 
@@ -120,12 +129,13 @@ public final class MMappedFileStorage implements Closeable, Flushable, Unmappabl
 
   private final boolean fsyncOnFlush;
 
+  /// Owns the storage file: the storage does all the file IO through it
   private final FileRegionAllocatorFactory.FileRegionAllocator regionAllocator;
 
   /// Have storage resources been released?
-  /// There is a difference between 'closed' and 'resources released': storage is open until `channel.isOpen()`, but it could
-  /// be `!channel.isOpen()` while resources is not yet closed -- e.g. `channel` could be closed from outside this class, by
-  /// `interrupt()`-ing its operations => we need a separate flag
+  /// There is a difference between 'closed' and 'resources released': storage is open until `regionAllocator.isOpen()`, but it
+  /// could be `!regionAllocator.isOpen()` while resources is not yet closed -- e.g. the file could be closed from outside this
+  /// class, by `interrupt()`-ing its operations => we need a separate flag
   private volatile boolean resourcesReleased = false;
   /**
    * Stack trace of {@linkplain #close()} call -- stored to provide more information to 'already closed' exception
@@ -171,7 +181,7 @@ public final class MMappedFileStorage implements Closeable, Flushable, Unmappabl
       if (alreadyExistingStorage != null) {
         if (!alreadyExistingStorage.isOpen()) {
           //ideally, it should be unreachable: storage.close() should remove the storage from openedStorages;
-          // but there are some corner-cases there storage is closed implicitly, but interrupt-ing its .channel
+          // but there are some corner-cases there storage is closed implicitly, but interrupt-ing its file
           // IO, in which case storage.close() may be walked around:
           LOG.warn("Storage[" + absolutePath + "] is closed, but not removed from openedStorages registry " +
                    "=> replace it with the newly opened storage");
@@ -182,8 +192,7 @@ public final class MMappedFileStorage implements Closeable, Flushable, Unmappabl
         }
       }
 
-      channel = FileChannel.open(storagePath, READ, WRITE, CREATE);
-      regionAllocator = pageRegionAllocator.allocatorFor(storagePath, channel);
+      regionAllocator = pageRegionAllocator.open(storagePath);
 
       //map initial pages:
       pages = new Page[pagesCountToMapInitially];
@@ -210,7 +219,7 @@ public final class MMappedFileStorage implements Closeable, Flushable, Unmappabl
   }
 
   public boolean isOpen() {
-    return channel.isOpen();
+    return regionAllocator.isOpen();
   }
 
   /**
@@ -228,11 +237,11 @@ public final class MMappedFileStorage implements Closeable, Flushable, Unmappabl
       //    which is confusing to deal with.
       //    Better to just prohibit such cases: file expansion (=new page allocation) is a relatively rare
       //    event, so this lock is mostly uncontended, so the cost is negligible.
-      long channelSize = channel.size();
-      if ((channelSize & pageSizeMask) != 0) {
-        throw new AssertionError("Bug: [" + storagePath + "].channelSize(=" + channelSize + ") is not pageSize(=" + pageSize + ")-aligned");
+      long fileSize = regionAllocator.size();
+      if ((fileSize & pageSizeMask) != 0) {
+        throw new AssertionError("Bug: [" + storagePath + "].fileSize(=" + fileSize + ") is not pageSize(=" + pageSize + ")-aligned");
       }
-      return channelSize;
+      return fileSize;
     }
   }
 
@@ -305,8 +314,8 @@ public final class MMappedFileStorage implements Closeable, Flushable, Unmappabl
 
   /// Consider using [flush] in more mundane cases
   public void fsync() throws IOException {
-    if (channel.isOpen()) {
-      channel.force(true);
+    if (regionAllocator.isOpen()) {
+      regionAllocator.fsync();
     }
   }
 
@@ -368,7 +377,7 @@ public final class MMappedFileStorage implements Closeable, Flushable, Unmappabl
       synchronized (pagesLock) {
         if (!resourcesReleased) {
           try {
-            channel.close();
+            regionAllocator.close();
           }
           finally {
             if (pagesArena.scope().isAlive()) {
@@ -453,7 +462,7 @@ public final class MMappedFileStorage implements Closeable, Flushable, Unmappabl
 
   private Page pageByIndexLocked(int pageIndex) throws IOException {
     synchronized (pagesLock) {
-      if (!channel.isOpen()) {
+      if (!regionAllocator.isOpen()) {
         ClosedStorageException ex = new ClosedStorageException("Storage already closed");
         if (closeStackTrace != null) {
           ex.addSuppressed(closeStackTrace);
@@ -466,7 +475,7 @@ public final class MMappedFileStorage implements Closeable, Flushable, Unmappabl
       Page page = pages[pageIndex];
 
       if (page == null) {
-        page = new Page(regionAllocator, pageIndex, channel, pagesArena, pageSize, byteOrder());
+        page = new Page(regionAllocator, pageIndex, pagesArena, pageSize, byteOrder());
         pages[pageIndex] = page;
 
         registerMappedPage(pageSize);
@@ -494,19 +503,17 @@ public final class MMappedFileStorage implements Closeable, Flushable, Unmappabl
 
     private Page(@NotNull FileRegionAllocatorFactory.FileRegionAllocator regionAllocator,
                  int pageIndex,
-                 @NotNull FileChannel channel,
                  @NotNull Arena segmentsOwningArena,
                  int pageSize,
                  @NotNull ByteOrder byteOrder) throws IOException {
       this.pageIndex = pageIndex;
       this.pageSize = pageSize;
       this.offsetInFile = pageIndex * (long)pageSize;
-      this.pageSegment = map(regionAllocator, channel, pageSize, segmentsOwningArena);
+      this.pageSegment = map(regionAllocator, pageSize, segmentsOwningArena);
       this.pageBuffer = pageSegment.asByteBuffer().order(byteOrder);
     }
 
     private MemorySegment map(@NotNull FileRegionAllocatorFactory.FileRegionAllocator regionAllocator,
-                              @NotNull FileChannel channel,
                               int pageSize,
                               @NotNull Arena pagesArena) throws IOException {
       //MAYBE RC: this could cause noticeable pauses, hence it may worth to enlarge file in advance, async.
@@ -521,8 +528,7 @@ public final class MMappedFileStorage implements Closeable, Flushable, Unmappabl
 
       long startedAtNs = System.nanoTime();
       try {
-        regionAllocator.ensureRegionAllocated(offsetInFile, pageSize);
-        return channel.map(READ_WRITE, offsetInFile, pageSize, pagesArena);
+        return regionAllocator.mmap(offsetInFile, pageSize, pagesArena);
       }
       finally {
         long timeSpentNs = System.nanoTime() - startedAtNs;
@@ -566,7 +572,7 @@ public final class MMappedFileStorage implements Closeable, Flushable, Unmappabl
     return totalBytesMapped.get();
   }
 
-  /** total time spent inside {@link Page#map(FileRegionAllocatorFactory.FileRegionAllocator, FileChannel, int, Arena)} call (including file expansion/zeroing, if needed) */
+  /** total time spent inside {@link Page#map(FileRegionAllocatorFactory.FileRegionAllocator, int, Arena)} call (including file expansion/zeroing, if needed) */
   public static long totalTimeForPageMap(@NotNull TimeUnit unit) {
     return unit.convert(totalTimeForPageMapNs.get(), NANOSECONDS);
   }
@@ -589,41 +595,116 @@ public final class MMappedFileStorage implements Closeable, Flushable, Unmappabl
   }
 
   /**
-   * How a storage makes the file region of a new page, before it maps the region.
-   * The allocator also decides how the allocation survives an app crash in the middle of it.
+   * How a storage opens its file, and makes the file region of a new page before it maps the region.
+   * The allocator owns the opened file: the storage does all the file IO through it => the allocator
+   * decides how to open the file, how to expand it, and how to deal with e.g. expansion interrupted in
+   * the middle by app crash, etc.
+   * <p/>
+   * By default, it gives no concurrency guarantees -- thread-safety is up to clients
    */
   @ApiStatus.Internal
   public interface FileRegionAllocatorFactory {
-    ///Creates the allocator for the (channel, storagePath): a storage calls it once, as it opens the file
-    @NotNull FileRegionAllocator allocatorFor(@NotNull Path storagePath,
-                                              @NotNull FileChannel channel);
+    /// Opens the storage file, creates it if absent
+    /// @return the allocator that owns the opened file
+    @NotNull FileRegionAllocator open(@NotNull Path storagePath) throws IOException;
 
-    /** The allocator bound to the particular storage file */
-    @FunctionalInterface
-    interface FileRegionAllocator {
+    /// The allocator bound to the particular storage file: owns the opened file until [#close()].
+    interface FileRegionAllocator extends Closeable {
+      /// Maps the `[offsetInFile, offsetInFile+pageSize)` region into memory.
+      /// Ensures the region exists in the file: i.e. expands the file, zeroes the region, if needed -- details are
+      /// implementation specific.
+      ///
+      /// Must not change the part of the region that is already in the file -- unless the allocator knows its previous
+      /// allocation of the region was not finished, so the region was never given out for use.
+      ///
+      /// @return the mapped region, its lifetime is controlled by the `arena`
+      @NotNull MemorySegment mmap(long offsetInFile,
+                                  int pageSize,
+                                  @NotNull Arena arena) throws IOException;
+
+      /// @return the current file size
+      long size() throws IOException;
+
+      /// @return false if the file is closed -- i.e. after [#close()], but also if the file was closed by an interrupt of its IO
+      boolean isOpen();
+
+      /// Force all the file changes to the disk
+      void fsync() throws IOException;
+
+      /// Close the file. Mapped regions stay valid until their arena is closed
+      @Override
+      void close() throws IOException;
+    }
+
+    /// Base for the allocators over a [FileChannel]: a subclass decides only how to allocate a new region.
+    /// A factory opens the channel, so it can choose the open options
+    abstract class FileChannelRegionAllocator implements FileRegionAllocator {
+      protected final @NotNull FileChannel channel;
+
+      protected FileChannelRegionAllocator(@NotNull FileChannel channel) {
+        this.channel = channel;
+      }
+
       /// Ensure the region `[offsetInFile, offsetInFile+pageSize)` exists in the file, and its part beyond the current EOF
-      /// reads as zeros. Must not change the part of the region that is already in the file -- unless the allocator knows
-      /// its previous allocation of the region was not finished, so the region was never given out for use.
-      /// The storage calls it under its pages lock: there are no concurrent calls for the same file
-      void ensureRegionAllocated(long offsetInFile,
-                                 int pageSize) throws IOException;
+      /// reads as zeros: see the contract of [#mmap(long, int, Arena)]
+      protected abstract void ensureRegionAllocated(long offsetInFile,
+                                                    int pageSize) throws IOException;
+
+      @Override
+      public @NotNull MemorySegment mmap(long offsetInFile,
+                                         int pageSize,
+                                         @NotNull Arena arena) throws IOException {
+        //Allocate first: mmap of a region beyond EOF is an 'undefined behavior' (see ZeroFillingRegionAllocatorFactory comments)
+        ensureRegionAllocated(offsetInFile, pageSize);
+        return channel.map(READ_WRITE, offsetInFile, pageSize, arena);
+      }
+
+      @Override
+      public long size() throws IOException {
+        return channel.size();
+      }
+
+      @Override
+      public boolean isOpen() {
+        return channel.isOpen();
+      }
+
+      @Override
+      public void fsync() throws IOException {
+        channel.force(true);
+      }
+
+      @Override
+      public void close() throws IOException {
+        channel.close();
+      }
     }
 
     /// Reliable, but slow for large pages: writes zeros into the whole new region, see [ZeroFillingRegionAllocatorFactory]
     FileRegionAllocatorFactory ZERO_FILLING = new ZeroFillingRegionAllocatorFactory();
 
     /// Fast, but risky: writes a single byte at the end of the new region, so the file could stay sparse, see
-    /// [SparseRegionAllocatorFactory]
-    FileRegionAllocatorFactory SPARSE = new SparseRegionAllocatorFactory();
+    /// [WriteBeyondEOFRegionAllocatorFactory]
+    FileRegionAllocatorFactory WRITE_BEYOND_EOF = new WriteBeyondEOFRegionAllocatorFactory();
+
+    /// Fast, but risky: lets [FileChannel#map] expand the file natively, so the file could stay sparse, see
+    /// [NativeJDKExpansionRegionAllocatorFactory]
+    FileRegionAllocatorFactory NATIVE_JDK = new NativeJDKExpansionRegionAllocatorFactory();
 
     /// Writes zeros into the whole new region, so the FS allocates all its blocks right away.
     /// Uses [RegionAllocationAtomicityLock] to finish the allocation after a crash in the middle of it
     final class ZeroFillingRegionAllocatorFactory implements FileRegionAllocatorFactory {
       @Override
-      public @NotNull FileRegionAllocator allocatorFor(@NotNull Path storagePath,
-                                                       @NotNull FileChannel channel) {
+      public @NotNull FileRegionAllocator open(@NotNull Path storagePath) throws IOException {
         RegionAllocationAtomicityLock regionAllocationAtomicityLock = RegionAllocationAtomicityLock.defaultLock(storagePath);
-        return (offsetInFile, pageSize) -> ensureRegionAllocated(regionAllocationAtomicityLock, channel, offsetInFile, pageSize);
+        FileChannel channel = FileChannel.open(storagePath, READ, WRITE, CREATE);
+        return new FileChannelRegionAllocator(channel) {
+          @Override
+          protected void ensureRegionAllocated(long offsetInFile,
+                                               int pageSize) throws IOException {
+            ZeroFillingRegionAllocatorFactory.ensureRegionAllocated(regionAllocationAtomicityLock, channel, offsetInFile, pageSize);
+          }
+        };
       }
 
       private static void ensureRegionAllocated(@NotNull RegionAllocationAtomicityLock regionAllocationAtomicityLock,
@@ -673,33 +754,90 @@ public final class MMappedFileStorage implements Closeable, Flushable, Unmappabl
       }
     }
 
-    /// Writes a single byte at the end of the new region: expect the FS expands the file up to it.
-    /// This is much faster than [ZeroFillingRegionAllocatorFactory], but the FS can leave the new region unallocated (sparse).
+    /// Writes a single byte at the end of the new region: expect the FS expands (and fill with zeroes) the file up to it.
+    /// Usually it is quite faster than [ZeroFillingRegionAllocatorFactory], but the FS can leave the new region unallocated (sparse).
     /// If a lack of disk space shows up later => an attempt by OS to flush the mmapped page would trigger a SIGBUS -- see the comments
     /// in [ZeroFillingRegionAllocatorFactory#ensureRegionAllocated(RegionAllocationAtomicityLock, FileChannel, long, int)].
     ///
-    /// **BEWARE:** it is assumed that an OS expands the file 'atomically' -- it is either expanded, or not, but never in-between => which is why
-    /// this allocator doesn't use [RegionAllocationAtomicityLock]. If this assumption turns out to be false,
-    /// [RegionAllocationAtomicityLock] may be needed.
-    final class SparseRegionAllocatorFactory implements FileRegionAllocatorFactory {
+    /// Likely behavior on different OSes:
+    /// - Linux: most modern FSes make the region 'sparse' -- i.e. file expansion costs ~nothing (some constant overhead), but disk
+    ///   space is NOT reserved => SIGBUS risk in case of out-of-disk-space in the future;
+    /// - Win/NTFS: likely lazily (asynchronously) fills the region with zeroes, but the disk space is reserved -- so SIGBUS is not
+    ///   an issue, but lazy zeroing could induce some cost later on;
+    /// - macOS/APFS: according to APFS docs, the region remains 'sparse', i.e. costs ~nothing (probably, the last block is still
+    ///   allocated and zeroed?), but disk space is NOT reserved => same SIGBUS risk in case of out-of-disk-space;
+    ///
+    /// **BEWARE:** it is assumed that an OS expands the file 'atomically' -- it is either expanded, or not, but never in-between
+    /// => which is why this allocator doesn't use [RegionAllocationAtomicityLock]. If this assumption turns out to be false,
+    ///  [RegionAllocationAtomicityLock] may be needed.
+    final class WriteBeyondEOFRegionAllocatorFactory implements FileRegionAllocatorFactory {
 
       @Override
-      public @NotNull FileRegionAllocator allocatorFor(@NotNull Path storagePath,
-                                                       @NotNull FileChannel channel) {
-        return (offsetInFile, pageSize) -> {
-          long regionEndOffset = offsetInFile + pageSize;
-          if (channel.size() < regionEndOffset) {
-            ByteBuffer singleZeroByte = ByteBuffer.wrap(new byte[1]);
-            channel.write(singleZeroByte, regionEndOffset - 1);
+      public @NotNull FileRegionAllocator open(@NotNull Path storagePath) throws IOException {
+        FileChannel channel = FileChannel.open(storagePath, READ, WRITE, CREATE);
+        return new FileChannelRegionAllocator(channel) {
+          @Override
+          protected void ensureRegionAllocated(long offsetInFile,
+                                               int pageSize) throws IOException {
+            long regionEndOffset = offsetInFile + pageSize;
+            if (channel.size() < regionEndOffset) {
+              ByteBuffer singleZeroByte = ByteBuffer.wrap(new byte[1]);
+              channel.write(singleZeroByte, regionEndOffset - 1);
+            }
           }
         };
       }
 
       @Override
       public String toString() {
-        return "SPARSE";
+        return "WRITE_BEYOND_EOF";
       }
     }
+
+    /// Does nothing on its own: relies on [FileChannel#map] implementation to expand the file if the region is beyond EOF.
+    ///
+    /// This is an implementation detail: [FileChannel#map] contract doesn't promise file expansion -- quite the opposite,
+    /// it warns about writing beyond current EOF being an 'undefined behavior' -- but the actual JDK's implementation does
+    /// expand the file natively: with `ftruncate` on Unix, and with `SetFileInformationByHandle` on Windows. In both cases
+    /// it seems to be ~the fastest way available to expand the file with 'sparse' region.
+    ///
+    /// **BEWARE:**
+    /// - the new region stays unallocated (sparse) on Linux and macOS/APFS, with the same SIGBUS risk as
+    ///   [WriteBeyondEOFRegionAllocatorFactory];
+    /// - on Win/NTFS a new region is allocated on disk, so no SIGBUS risk on out-of-disk-space, but zeroing is executed lazily/async,
+    ///   so its overhead could still be noticeable later on;
+    /// - the file expansion is a JDK [FileChannel] implementation detail, not its contract: another [FileChannel] implementation
+    ///   (e.g. a future JBR's) could skip expanding the file -- then the mapping beyond EOF becomes an 'undefined behavior';
+    /// - implementation assumes the file expansion is atomic, the same as [WriteBeyondEOFRegionAllocatorFactory] does, so it
+    ///   doesn't use [RegionAllocationAtomicityLock]
+    final class NativeJDKExpansionRegionAllocatorFactory implements FileRegionAllocatorFactory {
+      @Override
+      public @NotNull FileRegionAllocator open(@NotNull Path storagePath) throws IOException {
+        FileChannel channel = FileChannel.open(storagePath, READ, WRITE, CREATE);
+        return new FileChannelRegionAllocator(channel) {
+          @Override
+          protected void ensureRegionAllocated(long offsetInFile,
+                                               int pageSize) {
+            //do nothing: rely on channel.map(READ_WRITE, ...) to expand the file itself
+          }
+        };
+      }
+
+      @Override
+      public String toString() {
+        return "NATIVE_JDK";
+      }
+    }
+
+
+    // There is also an option to expand file with RandomAccessFile.setLength(): it has almost the same native
+    // implementation as we assume for NativeJDKExpansionRegionAllocatorFactory (ftruncate/SetEndOfFile), but
+    // with slightly safer guarantees: .setLength() at least formally promises to expand the file length, while
+    // FileChannel.map() doesn't promise anything like that -- and we know that it does that only from JDK sources
+    // and experiments.
+    // But RandomAccessFile.setLength() has problem: our JBR re-implements java.io via java.nio (to support Eel),
+    // and in that re-implementation .setLength() is re-implemented with plain write(zeroes), same as in
+    // ZeroFillingRegionAllocatorFactory -- so, in JBR this is not better than ZeroFillingRegionAllocatorFactory.
   }
 
   /**
