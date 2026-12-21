@@ -2,6 +2,13 @@
 
 //! Writes and checks `.tar.gz` archives of Linux installers.
 
+mod launch_model;
+mod nsis_export;
+mod tar_export;
+#[cfg(test)]
+mod test_support;
+mod zip_export;
+
 use std::ffi::OsString;
 use std::fs;
 use std::io::Write;
@@ -10,21 +17,26 @@ use std::process::ExitCode;
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use codesign::{ClientOptions, SignUninstallerRequest, WindowsSignOptions};
-use homearchive::installer::{BUILD_NUMBER_PLACEHOLDER, read_build_number};
-use homearchive::linux_archive::{LinuxArchive, check_linux_archive, write_linux_archive};
-use homearchive::nsis::{NsisOptions, NsisSigning, WindowsArch, build_nsis_installer, check_nsis_zip};
-use homearchive::zip_archive::{ZipArchiveOptions, check_zip_archive, mac_zip_root, write_zip_archive};
+use launch_model::read_launch_model;
+use nsis::{
+    NsisAppInfo, NsisBuildNumber, NsisInput, NsisOptions, NsisSigning, NsisSigningMode, WindowsArch, build_nsis_installer, check_nsis_zip,
+};
+use nsis_export::collect_bazel_export_nsis_input;
+use tar_export::{LinuxArchive, check_linux_archive, write_linux_archive};
+use zip_export::{ZipArchiveOptions, check_zip_archive, mac_zip_root, write_zip_archive};
+
+const BUILD_NUMBER_PLACEHOLDER: &str = "@BUILD_NUMBER@";
 
 const WRITE_USAGE: &str =
     "usage: linux-archive --export=<dir> --layout=<file> --root-directory=<name> --build-number=<file> --mtime=<seconds> --out=<file>";
 
 const CHECK_USAGE: &str = "usage: linux-archive check --archive=<file> --export=<dir> --layout=<file> --root-directory=<name> --build-number=<file> [--stamp=<file>]";
 
-const ZIP_USAGE: &str = "usage: linux-archive zip --export=<dir> --layout=<file> [--root-directory=<name> | --mac-application-info=<file>] [--build-number=<file>] --mtime=<seconds> [--without-runtime=<product-info>] [--exclude-runtime=<path>]... [--compression-level=<0-9>] --out=<file>";
+const ZIP_USAGE: &str = "usage: linux-archive zip --export=<dir> --layout=<file> [--root-directory=<name> | --mac-application-info=<file> | --launch-model=<file>] [--build-number=<file>] --mtime=<seconds> [--without-runtime=<product-info>] [--exclude-runtime=<path>]... [--compression-level=<0-9>] --out=<file>";
 
-const CHECK_ZIP_USAGE: &str = "usage: linux-archive check-zip --archive=<file> --export=<dir> --layout=<file> [--root-directory=<name> | --mac-application-info=<file>] [--build-number=<file>] --mtime=<seconds> [--without-runtime=<product-info>] [--exclude-runtime=<path>]... [--stamp=<file>]";
+const CHECK_ZIP_USAGE: &str = "usage: linux-archive check-zip --archive=<file> --export=<dir> --layout=<file> [--root-directory=<name> | --mac-application-info=<file> | --launch-model=<file>] [--build-number=<file>] --mtime=<seconds> [--without-runtime=<product-info>] [--exclude-runtime=<path>]... [--stamp=<file>]";
 
-const NSIS_USAGE: &str = "usage: linux-archive nsis --export=<dir> --layout=<file> --nsis-dir=<dir> --nsis-conf-dir=<dir> --image=<file-or-dir>... [--custom-nsi=<file>]... --application-info=<file> --build-number=<file> --mtime=<seconds> --arch=<x64|aarch64> --base-file-name=<name> --product-code=<code> [--associate-ipr] [--file-association=<ext>]... [--full-name=<name>] [--alternative-full-name=<name>] [--uninstall-feedback-url=<url>] [--install-dir-name=<name>] [--system-selector=<name>] [--exclude-runtime=<path>]... [--uninstaller-out=<file>] [--sign-client=<file> --sign-options=<file> --sign-credentials=<file> [--signed-files=<file>] [--uninstaller-signed-files=<file>]] --out=<file>";
+const NSIS_USAGE: &str = "usage: linux-archive nsis --export=<dir> --layout=<file> --nsis-dir=<dir> --nsis-conf-dir=<dir> --image=<file-or-dir>... [--custom-nsi=<file>]... --application-info=<file> --build-number=<file> --mtime=<seconds> --arch=<x64|aarch64> [--launch-model=<file>] [--base-file-name=<name>] [--product-code=<code>] [--associate-ipr] [--file-association=<ext>]... [--full-name=<name>] [--alternative-full-name=<name>] [--uninstall-feedback-url=<url>] [--install-dir-name=<name>] [--system-selector=<name>] [--exclude-runtime=<path>]... [--uninstaller-out=<file>] [--sign-client=<file> --sign-options=<file> --sign-credentials=<file> [--signed-files=<file>] [--uninstaller-signed-files=<file>]] --out=<file>";
 
 const CHECK_NSIS_ZIP_USAGE: &str = "usage: linux-archive check-nsis-zip --exe=<file> --zip=<file> [--stamp=<file>]";
 
@@ -142,6 +154,7 @@ fn run_zip(arguments: Vec<OsString>, check_mode: bool) -> Result<()> {
     let layout = required(&mut options, "--layout", usage)?;
     let root_directory = options.take("--root-directory")?;
     let mac_app_info = options.take("--mac-application-info")?.map(PathBuf::from);
+    let launch_model = options.take("--launch-model")?.map(PathBuf::from);
     let build_number_file = options.take("--build-number")?.map(PathBuf::from);
     let mtime_raw = options.require("--mtime").map_err(|error| anyhow!("{error:#}\n{usage}"))?;
     let without_runtime = options.take("--without-runtime")?.map(PathBuf::from);
@@ -166,10 +179,29 @@ fn run_zip(arguments: Vec<OsString>, check_mode: bool) -> Result<()> {
             .with_context(|| format!("--compression-level={raw} is not an integer\n{usage}"))?,
         None => 6,
     };
-    let root = match (root_directory, mac_app_info) {
-        (Some(_), Some(_)) => bail!("--root-directory and --mac-application-info are mutually exclusive\n{usage}"),
-        (None, Some(app_info)) => mac_zip_root(&app_info, i64::try_from(mtime).unwrap_or(0))?,
-        (Some(root_dir), None) => {
+    let root = match (root_directory, launch_model, mac_app_info) {
+        (Some(_), Some(_), _) | (Some(_), _, Some(_)) => {
+            bail!("--root-directory cannot be combined with --mac-application-info or --launch-model\n{usage}")
+        }
+        (None, Some(model_path), mac_app_info) => {
+            let model = read_launch_model(&model_path)?;
+            if let Some(mac_root) = model.mac_root_directory_name {
+                if mac_root.ends_with("/Contents") {
+                    mac_root
+                } else {
+                    format!("{mac_root}/Contents")
+                }
+            } else if let Some(app_info) = mac_app_info {
+                mac_zip_root(&app_info, i64::try_from(mtime).unwrap_or(0))?
+            } else {
+                bail!(
+                    "--launch-model {} has no macBundle.rootDirectoryName, so --mac-application-info is required\n{usage}",
+                    model_path.display()
+                );
+            }
+        }
+        (None, None, Some(app_info)) => mac_zip_root(&app_info, i64::try_from(mtime).unwrap_or(0))?,
+        (Some(root_dir), None, None) => {
             if root_dir.contains(BUILD_NUMBER_PLACEHOLDER) {
                 let Some(build_number_file) = build_number_file else {
                     bail!("--root-directory uses {BUILD_NUMBER_PLACEHOLDER}, so --build-number is required\n{usage}");
@@ -179,7 +211,7 @@ fn run_zip(arguments: Vec<OsString>, check_mode: bool) -> Result<()> {
                 root_dir
             }
         }
-        (None, None) => String::new(),
+        (None, None, None) => String::new(),
     };
 
     let request = ZipArchiveOptions {
@@ -219,14 +251,11 @@ fn run_nsis(arguments: Vec<OsString>) -> Result<()> {
     let build_number_file = required(&mut options, "--build-number", NSIS_USAGE)?;
     let mtime_raw = options.require("--mtime").map_err(|error| anyhow!("{error:#}\n{NSIS_USAGE}"))?;
     let arch_raw = options.require("--arch").map_err(|error| anyhow!("{error:#}\n{NSIS_USAGE}"))?;
-    let base_file_name = options
-        .require("--base-file-name")
-        .map_err(|error| anyhow!("{error:#}\n{NSIS_USAGE}"))?;
-    let product_code = options
-        .require("--product-code")
-        .map_err(|error| anyhow!("{error:#}\n{NSIS_USAGE}"))?;
-    let associate_ipr = options.flag("--associate-ipr")?;
-    let file_associations = options.take_all("--file-association")?;
+    let launch_model_path = options.take("--launch-model")?.map(PathBuf::from);
+    let base_file_name = options.take("--base-file-name")?.filter(|value| !value.is_empty());
+    let product_code = options.take("--product-code")?.filter(|value| !value.is_empty());
+    let associate_ipr_flag = options.flag("--associate-ipr")?;
+    let file_associations_cli = options.take_all("--file-association")?;
     let full_name_override = options.take("--full-name")?.filter(|value| !value.is_empty());
     let alternative_full_name = options.take("--alternative-full-name")?.filter(|value| !value.is_empty());
     let uninstall_feedback_url = options.take("--uninstall-feedback-url")?.filter(|value| !value.is_empty());
@@ -242,6 +271,29 @@ fn run_nsis(arguments: Vec<OsString>) -> Result<()> {
     let uninstaller_signed_files_out = options.take("--uninstaller-signed-files")?.map(PathBuf::from);
     finish(options, NSIS_USAGE)?;
 
+    let launch_model = launch_model_path.as_deref().map(read_launch_model).transpose()?;
+    let windows_installer = launch_model.as_ref().and_then(|model| model.windows_installer.as_ref());
+    let Some(base_file_name) = base_file_name.or_else(|| launch_model.as_ref().and_then(|model| model.base_file_name.clone())) else {
+        bail!("--base-file-name is required\n{NSIS_USAGE}");
+    };
+    let Some(product_code) = product_code.or_else(|| launch_model.as_ref().and_then(|model| model.product_code.clone())) else {
+        bail!("--product-code is required\n{NSIS_USAGE}");
+    };
+    let associate_ipr = if associate_ipr_flag {
+        true
+    } else {
+        windows_installer.is_some_and(|wi| wi.associate_ipr)
+    };
+    let file_associations = if file_associations_cli.is_empty() {
+        windows_installer.map_or_else(Vec::new, |wi| wi.file_associations.clone())
+    } else {
+        file_associations_cli
+    };
+    let full_name_override = full_name_override.or_else(|| windows_installer.and_then(|wi| wi.full_name.clone()));
+    let alternative_full_name = alternative_full_name.or_else(|| windows_installer.and_then(|wi| wi.alternative_full_name.clone()));
+    let uninstall_feedback_url = uninstall_feedback_url.or_else(|| windows_installer.and_then(|wi| wi.uninstall_feedback_url.clone()));
+    let install_dir_name_override = install_dir_name_override.or_else(|| windows_installer.and_then(|wi| wi.install_dir_name.clone()));
+
     let mtime: u64 = mtime_raw
         .parse()
         .with_context(|| format!("--mtime={mtime_raw} is not a number of seconds\n{NSIS_USAGE}"))?;
@@ -249,25 +301,29 @@ fn run_nsis(arguments: Vec<OsString>) -> Result<()> {
 
     let signing = match (&sign_client, &sign_options, &sign_credentials) {
         (None, None, None) => None,
-        (Some(client), Some(opts), Some(creds)) => Some(NsisSigning {
+        (Some(client), Some(opts), Some(creds)) => Some(NsisSigningMode::Full(NsisSigning {
             client,
             options: opts,
             credentials: creds,
             signed_files_out: signed_files_out.as_deref(),
             uninstaller_signed_files_out: uninstaller_signed_files_out.as_deref(),
-        }),
+        })),
         _ => bail!("--sign-client, --sign-options, and --sign-credentials must be provided together\n{NSIS_USAGE}"),
     };
 
+    let nsis_input = collect_bazel_export_nsis_input(&export, &layout)?;
     build_nsis_installer(&NsisOptions {
-        export: &export,
-        layout: &layout,
+        input: NsisInput::FileList {
+            files: &nsis_input.files,
+            product_info: nsis_input.product_info.as_deref(),
+        },
         nsis_dir: &nsis_dir,
         nsis_conf_dir: &nsis_conf_dir,
+        community_dir: None,
         images: &images,
         custom_nsi_files: &custom_nsi_files,
-        application_info: &application_info,
-        build_number_file: &build_number_file,
+        app_info: NsisAppInfo::XmlFile(&application_info),
+        build_number: NsisBuildNumber::File(&build_number_file),
         mtime,
         arch,
         base_file_name: &base_file_name,
@@ -280,6 +336,7 @@ fn run_nsis(arguments: Vec<OsString>) -> Result<()> {
         install_dir_name_override: install_dir_name_override.as_deref(),
         system_selector_override: system_selector_override.as_deref(),
         excluded_runtime_paths: &excluded_runtime_paths,
+        log_dir: None,
         out: &out,
         uninstaller_out: uninstaller_out.as_deref(),
         signing,
@@ -381,6 +438,15 @@ fn finish(mut options: cli::Options, usage: &str) -> Result<()> {
         bail!("{usage}");
     }
     Ok(())
+}
+
+fn read_build_number(path: &Path) -> Result<String> {
+    let text = fs::read_to_string(path).with_context(|| format!("cannot read the build number of {}", path.display()))?;
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        bail!("the build number file {} is empty", path.display());
+    }
+    Ok(trimmed.to_owned())
 }
 
 fn archive_root(root_directory: &str, build_number_file: &Path) -> Result<String> {

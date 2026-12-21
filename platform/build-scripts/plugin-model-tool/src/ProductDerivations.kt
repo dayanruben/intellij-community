@@ -11,6 +11,9 @@ import org.jetbrains.intellij.build.impl.BundledPluginModulesResolver
 import org.jetbrains.intellij.build.productLayout.discovery.DiscoveredProduct
 import org.jetbrains.intellij.build.telemetry.TraceManager.spanBuilder
 import org.jetbrains.intellij.build.telemetry.use
+import org.jetbrains.jps.model.module.JpsModule
+import org.jetbrains.jps.util.JpsPathUtil
+import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 
@@ -55,6 +58,22 @@ class ProductDerivation internal constructor(
 }
 
 /**
+ * Whether every content root of [module] lies under [communityRoot].
+ * A module without content roots is not a community module.
+ */
+@ApiStatus.Internal
+fun isCommunityModule(module: JpsModule, communityRoot: Path): Boolean {
+  val urls = module.contentRootsList.urls
+  if (urls.isEmpty()) {
+    return false
+  }
+  val normalizedCommunityRoot = communityRoot.toAbsolutePath().normalize()
+  return urls.all { url ->
+    Path.of(JpsPathUtil.urlToPath(url)).toAbsolutePath().normalize().startsWith(normalizedCommunityRoot)
+  }
+}
+
+/**
  * A new [ProductDerivation] of [projectRoot]. The caller owns it and shares it with its readers.
  *
  * The product discovery loads every `ProductProperties` class from compiled build modules, which [outputProvider]
@@ -71,12 +90,20 @@ fun deriveProducts(projectRoot: Path, outputProvider: ModuleOutputProvider): Pro
       bundledPluginModulesResolver = bundledPluginModulesResolver,
     )
     span.setAttribute("productCount", products.size.toLong())
+    val communityDir = normalizedRoot.resolve("community")
+    val communityModules: List<JpsModule>? = if (Files.isRegularFile(communityDir.resolve(".community.root.marker"))) {
+      outputProvider.getAllModules().filter { isCommunityModule(it, communityDir) }
+    }
+    else {
+      null
+    }
     ProductDerivation(
       products = products,
       platformJars = deriveDistPlatformJars(
         products = products,
         outputProvider = outputProvider,
         bundledPluginModulesResolver = bundledPluginModulesResolver,
+        communityModules = communityModules,
       ),
       bundledPluginModulesResolver = bundledPluginModulesResolver,
       outputProvider = outputProvider,

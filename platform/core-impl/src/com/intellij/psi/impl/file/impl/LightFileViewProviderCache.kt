@@ -15,6 +15,7 @@ import com.intellij.psi.AbstractFileViewProvider
 import com.intellij.psi.FileViewProvider
 import com.intellij.psi.PsiInvalidElementAccessException
 import com.intellij.psi.impl.file.impl.FileManagerImpl.markInvalidated
+import com.intellij.psi.impl.source.resolve.FileContextUtil
 import com.intellij.testFramework.LightVirtualFile
 import com.intellij.util.containers.ContainerUtil
 import com.intellij.util.containers.addIfNotNull
@@ -83,7 +84,7 @@ internal class LightFileViewProviderCache(
     viewProvider: FileViewProvider,
   ) {
     myLightVirtualFiles.add(vFile as LightVirtualFile)
-    checkLightFileHasNoOtherPsi(vFile)
+    checkLightFileHasNoOtherPsi(vFile, viewProvider)
     vFile.putUserData(myPsiHardRefKey, viewProvider)
   }
 
@@ -133,7 +134,7 @@ internal class LightFileViewProviderCache(
 
     val viewProvider = newFileViewProviderFactory.createNewFileViewProvider(vFile, context)
 
-    checkLightFileHasNoOtherPsi(vFile)
+    checkLightFileHasNoOtherPsi(vFile, viewProvider)
     return cacheOrGet(vFile, context, viewProvider)
   }
 
@@ -151,10 +152,15 @@ internal class LightFileViewProviderCache(
     return getRecreationFailureReason(provider)
   }
 
-  private fun checkLightFileHasNoOtherPsi(vFile: VirtualFile) {
+  /**
+   * Reports PSI of [vFile] in another project when [newViewProvider] or the view provider of the other project can change its PSI
+   * without the document. Then the document can take its text from the PSI of the other project.
+   */
+  private fun checkLightFileHasNoOtherPsi(vFile: VirtualFile, newViewProvider: FileViewProvider) {
     val viewProvider = FileDocumentManager.getInstance().findCachedPsiInAnyProject(vFile) ?: return
     val otherProject = viewProvider.getManager().getProject()
     if (otherProject === this.project) return
+    if (!viewProvider.canChangePsiWithoutDocument() && newViewProvider.isEventSystemEnabled) return
 
     val psiFiles = viewProvider.getAllFiles().joinToString(separator = ", ") { f -> "${f.javaClass} [${f.getLanguage()}]" }
 
@@ -163,7 +169,9 @@ internal class LightFileViewProviderCache(
       appendLine("existing project  = $otherProject (disposed=${otherProject.isDisposed}, initialized=${otherProject.isInitialized})")
       appendLine("requested project = ${this@LightFileViewProviderCache.project} (disposed=${project.isDisposed}, initialized=${project.isInitialized})")
       appendLine("light file: class=${vFile.javaClass.name}, length=${vFile.length}, modStamp=${vFile.modificationStamp}, valid=${vFile.isValid}")
-      appendLine("existing provider possiblyInvalidated=${viewProvider.isPossiblyInvalidated()}")
+      appendLine("existing provider possiblyInvalidated=${viewProvider.isPossiblyInvalidated()}, eventSystemEnabled=${viewProvider.isEventSystemEnabled}, " +
+                 "nonPhysicalHost=${viewProvider.hasNonPhysicalHost()}")
+      appendLine("new provider eventSystemEnabled=${newViewProvider.isEventSystemEnabled}")
       appendLine("psiFiles: $psiFiles")
     }
 
@@ -184,5 +192,14 @@ internal class LightFileViewProviderCache(
     )
   }
 }
+
+/**
+ * Whether a PSI change of this provider can skip the document, as in `PomModelImpl.shouldFirePhysicalPsiEvents`.
+ * A provider with PSI that is not created yet has no host, so only its event system counts.
+ */
+private fun FileViewProvider.canChangePsiWithoutDocument(): Boolean = !isEventSystemEnabled || hasNonPhysicalHost()
+
+private fun FileViewProvider.hasNonPhysicalHost(): Boolean =
+  (this as? AbstractFileViewProvider)?.cachedPsiFiles.orEmpty().any { psiFile -> FileContextUtil.getFileContext(psiFile)?.isPhysical == false }
 
 private val LOG = logger<LightFileViewProviderCache>()

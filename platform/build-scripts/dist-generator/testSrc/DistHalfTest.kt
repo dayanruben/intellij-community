@@ -1,6 +1,7 @@
 // Copyright 2000-2026 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package com.intellij.platform.buildScripts.distGenerator
 
+import com.intellij.platform.buildScripts.pluginModelTool.isCommunityModule
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentSetOf
 import org.assertj.core.api.Assertions.assertThat
@@ -12,6 +13,7 @@ import org.jetbrains.intellij.build.impl.BazelTargetsInfo
 import org.jetbrains.jps.model.JpsElementFactory
 import org.jetbrains.jps.model.java.JpsJavaLibraryType
 import org.jetbrains.jps.model.java.JpsJavaModuleType
+import org.jetbrains.jps.util.JpsPathUtil
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
@@ -42,6 +44,7 @@ class DistHalfTest {
     val half = object : DistHalf by CommunityDistHalf {
       override val splitDistributions: Map<String, SplitDistribution> = linkedMapOf(
         "all" to SplitDistribution(updatePlugins = DistUpdatePlugins.ALL, updatePluginHoldOuts = mapOf("intellij.held" to "a reason")),
+        "community" to SplitDistribution(updatePlugins = DistUpdatePlugins.COMMUNITY_ALL),
         "published" to SplitDistribution(updatePlugins = DistUpdatePlugins.PUBLISHED),
         "none" to SplitDistribution(),
       )
@@ -53,17 +56,42 @@ class DistHalfTest {
     val rows = listOf("intellij.published", "intellij.compatible", "intellij.bundled", "intellij.held", "intellij.compatible")
 
     val modules = half.updatePluginModules(
-      properties = mapOf("all" to properties, "published" to properties, "none" to properties),
-      publishedRows = mapOf("all" to rows, "published" to rows, "none" to rows),
+      properties = mapOf("all" to properties, "community" to properties, "published" to properties, "none" to properties),
+      publishedRows = mapOf("all" to rows, "community" to rows, "published" to rows, "none" to rows),
+      isCommunityModule = { it != "intellij.held" },
       bundledPluginModules = { it.productLayout.bundledPluginModules },
     )
 
     assertThat(modules).containsExactly(
       entry("all", listOf("intellij.compatible", "intellij.held", "intellij.published")),
+      entry("community", listOf("intellij.compatible", "intellij.published")),
       entry("published", listOf("intellij.published")),
     )
-    assertThat(CommunityDistHalf.updatePluginModules(emptyMap(), emptyMap()) { emptyList() }).isEmpty()
-    assertThat(CommunityDistHalf.splitDistributions.values.map { it.updatePlugins }.distinct()).containsExactly(DistUpdatePlugins.NONE)
+    assertThat(CommunityDistHalf.splitDistributions.getValue("Idea").updatePlugins).isEqualTo(DistUpdatePlugins.COMMUNITY_ALL)
+    assertThat(CommunityDistHalf.splitDistributions.getValue("PyCharmCore").updatePlugins).isEqualTo(DistUpdatePlugins.COMMUNITY_ALL)
+    assertThat(CommunityDistHalf.splitDistributions.getValue("AndroidStudio").updatePlugins).isEqualTo(DistUpdatePlugins.NONE)
+  }
+
+  @Test
+  fun `isCommunityModule rejects modules without content roots and checks every content root`() {
+    val communityRoot = dir.resolve("community")
+    val project = JpsElementFactory.getInstance().createModel().project
+
+    val noRoots = project.addModule("intellij.ultimate.empty", JpsJavaModuleType.INSTANCE)
+    assertThat(isCommunityModule(noRoots, communityRoot)).isFalse()
+
+    val communityOnly = project.addModule("intellij.community.one", JpsJavaModuleType.INSTANCE)
+    communityOnly.contentRootsList.addUrl(JpsPathUtil.pathToUrl(communityRoot.resolve("platform/core").toString()))
+    assertThat(isCommunityModule(communityOnly, communityRoot)).isTrue()
+
+    val ultimateOnly = project.addModule("intellij.ultimate.one", JpsJavaModuleType.INSTANCE)
+    ultimateOnly.contentRootsList.addUrl(JpsPathUtil.pathToUrl(dir.resolve("plugins/ultimate").toString()))
+    assertThat(isCommunityModule(ultimateOnly, communityRoot)).isFalse()
+
+    val mixedRoots = project.addModule("intellij.mixed", JpsJavaModuleType.INSTANCE)
+    mixedRoots.contentRootsList.addUrl(JpsPathUtil.pathToUrl(communityRoot.resolve("platform/core").toString()))
+    mixedRoots.contentRootsList.addUrl(JpsPathUtil.pathToUrl(dir.resolve("plugins/ultimate").toString()))
+    assertThat(isCommunityModule(mixedRoots, communityRoot)).isFalse()
   }
 
   @Test
@@ -109,10 +137,8 @@ class DistHalfTest {
   fun `SplitDistribution derives installer from installerTargetPrefix and rejects inconsistent updater fields`() {
     assertThat(SplitDistribution().installer).isFalse()
     assertThat(SplitDistribution(updatePlugins = DistUpdatePlugins.ALL, installerTargetPrefix = "light").installer).isTrue()
+    assertThat(SplitDistribution(installerTargetPrefix = "gateway").installer).isTrue()
 
-    assertThatThrownBy { SplitDistribution(installerTargetPrefix = "light") }
-      .isInstanceOf(IllegalArgumentException::class.java)
-      .hasMessageContaining("updatePlugins")
     assertThatThrownBy { SplitDistribution(updatePluginsRow = "all") }
       .isInstanceOf(IllegalArgumentException::class.java)
       .hasMessageContaining("updatePlugins")
@@ -505,14 +531,19 @@ class DistHalfTest {
 
   @Test
   fun `the capability check fails for an output that the half has no capability for`() {
+    val emptyHalf = object : DistHalf by CommunityDistHalf {
+      override val capabilities: Set<DistCapability>
+        get() = emptySet()
+    }
     fun check(
+      half: DistHalf = CommunityDistHalf,
       embeddingProducts: List<String> = emptyList(),
       hasPlatformPatches: Boolean = false,
       runtimeModuleRepositoryProducts: List<String> = emptyList(),
     ) {
       requireHalfCapabilities(
-        half = CommunityDistHalf,
-      projectRoot = CommunityDistHalf.root(dir),
+        half = half,
+        projectRoot = half.root(dir),
         registryProducts = listOf("Idea"),
         plannedProducts = listOf("Idea"),
         embeddingProducts = embeddingProducts,
@@ -523,7 +554,8 @@ class DistHalfTest {
 
     assertThatThrownBy { check(embeddingProducts = listOf("Idea")) }.hasMessageContaining("embedded descriptor")
     assertThatThrownBy { check(hasPlatformPatches = true) }.hasMessageContaining("platform patch")
-    assertThatThrownBy { check(runtimeModuleRepositoryProducts = listOf("Idea")) }.hasMessageContaining("runtime module repository")
+    assertThatCode { check(runtimeModuleRepositoryProducts = listOf("Idea")) }.doesNotThrowAnyException()
+    assertThatThrownBy { check(half = emptyHalf, runtimeModuleRepositoryProducts = listOf("Idea")) }.hasMessageContaining("runtime module repository")
   }
 
   @Test

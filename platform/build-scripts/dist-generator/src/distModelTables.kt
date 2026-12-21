@@ -4,6 +4,7 @@ package com.intellij.platform.buildScripts.distGenerator
 import com.intellij.platform.buildScripts.pluginModelTool.DerivedPlugin
 import com.intellij.platform.buildScripts.pluginModelTool.ProductDerivation
 import com.intellij.platform.buildScripts.pluginModelTool.derivePluginPopulation
+import com.intellij.platform.buildScripts.pluginModelTool.isCommunityModule
 import com.intellij.platform.distributionContent.DistPlatformJars
 import org.jetbrains.annotations.ApiStatus
 import org.jetbrains.intellij.build.ModuleOutputProvider
@@ -114,6 +115,7 @@ internal fun derivePluginPackings(
     registryLayouts = emptySet()
     outsidePopulation = emptySet()
   }
+  val communityRoot = half.communityRoot(root).toAbsolutePath().normalize()
   val derived = derivation.pluginJars(if (outsidePopulation.isEmpty()) extraPopulation else extraPopulation + outsidePopulation)
   return PluginPackingDerivation(
     plugins = derived.plugins,
@@ -122,6 +124,13 @@ internal fun derivePluginPackings(
     runConfigurations = runConfigurations,
     registryLayouts = registryLayouts,
     contextPluginModules = contextPluginModules,
-    updatePluginModules = half.updatePluginModules(derivation.products, platformRows, derivation.bundledPluginModulesResolver),
+    updatePluginModules = half.updatePluginModules(
+      products = derivation.products,
+      platformJars = platformRows,
+      bundledPluginModulesResolver = derivation.bundledPluginModulesResolver,
+      isCommunityModule = { moduleName ->
+        outputProvider.findModule(moduleName)?.let { isCommunityModule(it, communityRoot) } == true
+      },
+    ),
   )
 }

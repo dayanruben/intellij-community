@@ -2042,7 +2042,7 @@ private fun collectComponentPlan(
     },
     installerArtifactNames = installerArtifactNames,
     installerZkm = installerZkm,
-    installerPluginZips = if (config.installer) {
+    installerPluginZips = if (config.installer && config.updatePlugins != DistUpdatePlugins.NONE) {
       installerPluginZips(publishedPluginLayouts, platformComponents, publishedComponents.mapValues { index.planLabel(it.value) })
     }
     else {
@@ -2504,6 +2504,21 @@ internal fun collectPlatformAssets(
     for (os in OsFamily.ALL) {
       for (arch in JvmArchitecture.entries) {
         archiveTrees.getOrPut(hostPlatformName(os, arch)) { ArrayList() }.addAll(productTrees)
+      }
+    }
+  }
+  val sharedArchiveTrees = properties.sharedDistArchiveTrees().map { tree ->
+    PlatformArchiveTree(
+      repository = tree.repository,
+      directory = tree.relativePath,
+      includes = tree.includes,
+      executables = tree.executables,
+    )
+  }
+  if (sharedArchiveTrees.isNotEmpty()) {
+    for (os in OsFamily.ALL) {
+      for (arch in JvmArchitecture.entries) {
+        archiveTrees.getOrPut(hostPlatformName(os, arch)) { ArrayList() }.addAll(sharedArchiveTrees)
       }
     }
   }
@@ -3923,8 +3938,11 @@ private fun installerArtifactNames(
   targetPrefix: String,
 ): InstallerArtifactNames {
   val appInfo = loadDevDistributionApplicationInfo(project, properties, PINNED_BUILD_DATE_IN_SECONDS)
-  fun checked(kind: String, name: String): String {
-    check(name.contains(INSTALLER_BUILD_NUMBER_PLACEHOLDER)) {
+  fun checked(kind: String, name: String, allowConstant: Boolean = false): String {
+    check(
+      name.contains(INSTALLER_BUILD_NUMBER_PLACEHOLDER) ||
+      (allowConstant && name.isNotEmpty() && !name.contains(appInfo.majorVersion) && !name.contains(appInfo.fullVersion))
+    ) {
       "The $kind '$name' of the installer product ${properties.platformPrefix} does not hold the build number. " +
       "The installer targets take only the build number at build time."
     }
@@ -3933,7 +3951,7 @@ private fun installerArtifactNames(
   return InstallerArtifactNames(
     baseName = checked("base artifact name", properties.getBaseArtifactName(appInfo, INSTALLER_BUILD_NUMBER_PLACEHOLDER)),
     linuxRootDirectory = linuxCustomizer?.let {
-      checked("Linux root directory name", it.getRootDirectoryName(appInfo, INSTALLER_BUILD_NUMBER_PLACEHOLDER))
+      checked("Linux root directory name", it.getRootDirectoryName(appInfo, INSTALLER_BUILD_NUMBER_PLACEHOLDER), allowConstant = true)
     },
     targetPrefix = targetPrefix,
     docAuthoringAssets = properties.buildDocAuthoringAssets,

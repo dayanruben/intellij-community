@@ -1304,3 +1304,415 @@ fn searchable_options_spec_cli_injects_and_refuses_mixed_flags() {
     assert_eq!(report["ok"], Value::Bool(false));
     assert!(report["error"].as_str().unwrap().contains("--spec cannot be combined"));
 }
+
+#[test]
+fn extract_plugin_descriptor_reads_unique_plugin_xml() {
+    let temporary = TempDir::new();
+    let lib_jar = temporary.path().join("lib-only.jar");
+    let main_jar = temporary.path().join("main.jar");
+    let dup_jar = temporary.path().join("dup.jar");
+    write_jar(&lib_jar, &[("com/example/Helper.class", b"class")]);
+    write_jar(&main_jar, &[("META-INF/plugin.xml", b"<idea-plugin><id>demo</id></idea-plugin>")]);
+    write_jar(&dup_jar, &[("META-INF/plugin.xml", b"<idea-plugin><id>dup</id></idea-plugin>")]);
+
+    let out = temporary.path().join("plugin.xml");
+    let (code, report, stderr) = run_json(&[
+        "extract-plugin-descriptor".to_owned(),
+        format!("--jar={}", lib_jar.display()),
+        format!("--jar={}", main_jar.display()),
+        format!("--out={}", out.display()),
+        "--format=json".to_owned(),
+    ]);
+    assert_eq!(code, 0, "stderr={stderr}, report={report}");
+    assert_eq!(report["ok"], Value::Bool(true));
+    assert_eq!(fs::read_to_string(&out).unwrap(), "<idea-plugin><id>demo</id></idea-plugin>");
+
+    let (code, report, _) = run_json(&[
+        "extract-plugin-descriptor".to_owned(),
+        format!("--jar={}", lib_jar.display()),
+        format!("--out={}", out.display()),
+        "--format=json".to_owned(),
+    ]);
+    assert_eq!(code, 1);
+    assert!(report["error"].as_str().unwrap().contains("no jar contains META-INF/plugin.xml"));
+
+    let (code, report, _) = run_json(&[
+        "extract-plugin-descriptor".to_owned(),
+        format!("--jar={}", main_jar.display()),
+        format!("--jar={}", dup_jar.display()),
+        format!("--out={}", out.display()),
+        "--format=json".to_owned(),
+    ]);
+    assert_eq!(code, 1);
+    assert!(
+        report["error"]
+            .as_str()
+            .unwrap()
+            .contains("multiple jars contain META-INF/plugin.xml")
+    );
+}
+
+#[test]
+fn filter_builtin_modules_filters_aliases_and_clears_file_extensions() {
+    let temporary = TempDir::new();
+    let input = temporary.path().join("builtin.json");
+    write_file(
+        &input,
+        serde_json::json!({
+            "plugins": ["com.intellij", "org.jetbrains.plugins.terminal"],
+            "layout": [
+                {"name": "com.intellij", "kind": "plugin", "classPath": ["lib/app.jar"]},
+                {"name": "com.intellij.modules.platform", "kind": "pluginAlias"},
+                {"name": "com.intellij.modules.extra", "kind": "pluginAlias"},
+                {"name": "intellij.gateway.core", "kind": "productModuleV2", "classPath": ["lib/gateway.jar"]}
+            ],
+            "fileExtensions": ["*.txt", "*.json"]
+        })
+        .to_string(),
+    );
+
+    let out = temporary.path().join("filtered.json");
+    let (code, report, stderr) = run_json(&[
+        "filter-builtin-modules".to_owned(),
+        format!("--in={}", input.display()),
+        format!("--out={}", out.display()),
+        "--allow-plugin-alias=com.intellij.modules.platform".to_owned(),
+        "--clear-file-extensions".to_owned(),
+        "--format=json".to_owned(),
+    ]);
+    assert_eq!(code, 0, "stderr={stderr}, report={report}");
+    assert_eq!(report["ok"], Value::Bool(true));
+
+    let filtered: Value = serde_json::from_str(&fs::read_to_string(&out).unwrap()).unwrap();
+    assert_eq!(
+        filtered["plugins"],
+        serde_json::json!(["com.intellij", "org.jetbrains.plugins.terminal"])
+    );
+    assert_eq!(filtered["fileExtensions"], serde_json::json!([]));
+    assert_eq!(
+        filtered["layout"],
+        serde_json::json!([
+            {"name": "com.intellij", "kind": "plugin", "classPath": ["lib/app.jar"]},
+            {"name": "com.intellij.modules.platform", "kind": "pluginAlias"},
+            {"name": "intellij.gateway.core", "kind": "productModuleV2", "classPath": ["lib/gateway.jar"]}
+        ])
+    );
+
+    let (code, report, _) = run_json(&[
+        "filter-builtin-modules".to_owned(),
+        format!("--in={}", input.display()),
+        format!("--out={}", out.display()),
+        "--allow-plugin-alias=com.intellij.modules.missing".to_owned(),
+        "--format=json".to_owned(),
+    ]);
+    assert_eq!(code, 1);
+    assert!(report["error"].as_str().unwrap().contains("was not found"));
+}
+
+#[test]
+fn plugin_repository_xml_reads_bundles_file_and_assets_dir() {
+    let temporary = TempDir::new();
+    let repo_dir = temporary.path().join("repo");
+    fs::create_dir_all(&repo_dir).unwrap();
+    let assets_dir = temporary.path().join("assets");
+    write_file(assets_dir.join("icons/go.svg"), "<svg/>");
+    let bundles_file = temporary.path().join("bundles.json");
+    write_file(
+        &bundles_file,
+        r#"{"bundles":[{"id":"goland","productCode":"GO","iconSvg":"icons/go.svg","included":["org.jetbrains.plugins.go"]}]}"#,
+    );
+    write_file(
+        temporary.path().join("bundles.properties"),
+        "vendor=JetBrains\ngoland.name=GoLand\ngoland.description=Go bundle\n",
+    );
+
+    let spec = temporary.path().join("spec.json");
+    write_file(
+        &spec,
+        serde_json::json!({
+            "buildNumber": "271.100",
+            "plugins": [],
+            "bundlesFile": bundles_file,
+            "bundleAssetsDir": assets_dir,
+        })
+        .to_string(),
+    );
+
+    let (code, report, stderr) = run_json(&[
+        "plugin-repository-xml".to_owned(),
+        format!("--spec={}", spec.display()),
+        format!("--dir={}", repo_dir.display()),
+        "--format=json".to_owned(),
+    ]);
+    assert_eq!(code, 0, "stderr={stderr}, report={report}");
+    assert_eq!(report["bundleCount"], serde_json::json!(1));
+    assert!(fs::read_to_string(repo_dir.join("plugins.xml")).unwrap().contains("id=\"goland\""));
+    let descriptor: Value = serde_json::from_str(&fs::read_to_string(repo_dir.join("bundles/goland.json")).unwrap()).unwrap();
+    assert_eq!(descriptor["name"], "GoLand");
+    assert_eq!(descriptor["productCode"], "GO");
+    assert!(descriptor["icon"].as_str().unwrap().starts_with("data:image/svg+xml;base64,"));
+
+    let unpaired_spec = temporary.path().join("unpaired.json");
+    write_file(
+        &unpaired_spec,
+        serde_json::json!({"buildNumber": "271.100", "bundlesFile": bundles_file}).to_string(),
+    );
+    let (code, report, _) = run_json(&[
+        "plugin-repository-xml".to_owned(),
+        format!("--spec={}", unpaired_spec.display()),
+        format!("--dir={}", repo_dir.display()),
+        "--format=json".to_owned(),
+    ]);
+    assert_eq!(code, 1);
+    assert!(
+        report["error"]
+            .as_str()
+            .unwrap()
+            .contains("bundlesFile and bundleAssetsDir must be set together")
+    );
+}
+
+#[test]
+fn zip_dir_spec_preserves_symlinks_modes_compression_level_and_rejects_conflicts() {
+    let temporary = TempDir::new();
+    let files_dir = temporary.path().join("files");
+    let launcher = files_dir.join("idea");
+    let plist = files_dir.join("Info.plist");
+    write_file(&launcher, "macho-launcher-".repeat(64));
+    write_file(&plist, "<plist/>");
+
+    let spec = temporary.path().join("spec.json");
+    write_file(
+        &spec,
+        serde_json::json!([
+            {"archiveName": "App.app/Contents/Info.plist", "sourceFile": plist, "unixMode": 0o644},
+            {"archiveName": "App.app/Contents/MacOS/idea", "sourceFile": launcher, "unixMode": 0o755},
+            {"archiveName": "App.app/Contents/MacOS/idea-link", "symlinkTarget": "idea"}
+        ])
+        .to_string(),
+    );
+
+    let out = temporary.path().join("mac.zip");
+    let (code, report, stderr) = run_json(&[
+        "zip-dir".to_owned(),
+        format!("--out={}", out.display()),
+        format!("--spec={}", spec.display()),
+        "--compression-level=1".to_owned(),
+        "--mtime=1700000000".to_owned(),
+        "--format=json".to_owned(),
+    ]);
+    assert_eq!(code, 0, "stderr={stderr}, report={report}");
+    assert_eq!(report["ok"], Value::Bool(true));
+    assert_eq!(report["command"], Value::String("zip-dir".to_owned()));
+    assert_eq!(report["entries"], serde_json::json!(3));
+
+    let entries = ziparchive::list_zip_entries(&out).unwrap();
+    assert_eq!(entries.len(), 3);
+    assert_eq!(entries[1].name, "App.app/Contents/MacOS/idea");
+    assert_eq!(entries[1].unix_mode, 0o100_755);
+    assert_eq!(entries[2].name, "App.app/Contents/MacOS/idea-link");
+    assert_eq!(entries[2].unix_mode, 0o120_777);
+
+    // Conflicting flags are refused cleanly in JSON mode.
+    let (code, report, _) = run_json(&[
+        "zip-dir".to_owned(),
+        format!("--out={}", out.display()),
+        format!("--spec={}", spec.display()),
+        format!("--dir={}", files_dir.display()),
+        "--format=json".to_owned(),
+    ]);
+    assert_eq!(code, 1);
+    assert!(report["error"].as_str().unwrap().contains("--spec cannot be combined"));
+
+    let (code, report, _) = run_json(&[
+        "zip-dir".to_owned(),
+        format!("--out={}", out.display()),
+        format!("--spec={}", spec.display()),
+        "--store".to_owned(),
+        "--compression-level=1".to_owned(),
+        "--format=json".to_owned(),
+    ]);
+    assert_eq!(code, 1);
+    assert!(report["error"].as_str().unwrap().contains("mutually exclusive"));
+
+    let (code, report, _) = run_json(&[
+        "zip-dir".to_owned(),
+        format!("--out={}", out.display()),
+        format!("--spec={}", spec.display()),
+        "--compression-level=10".to_owned(),
+        "--format=json".to_owned(),
+    ]);
+    assert_eq!(code, 1);
+    assert!(report["error"].as_str().unwrap().contains("must be between 0 and 9"));
+}
+
+#[test]
+fn nsis_and_check_nsis_zip_validate_cli_arguments_and_report_json() {
+    let temporary = TempDir::new();
+    let dir = temporary.path().join("dist");
+    fs::create_dir_all(&dir).unwrap();
+    let out = temporary.path().join("installer.exe");
+
+    // Missing required flags for nsis.
+    let (code, report, _) = run_json(&[
+        "nsis".to_owned(),
+        format!("--dir={}", dir.display()),
+        format!("--nsis-dir={}", dir.display()),
+        format!("--nsis-conf-dir={}", dir.display()),
+        format!("--image={}", dir.display()),
+        "--manufacturer=JetBrains".to_owned(),
+        "--full-name=Demo".to_owned(),
+        "--major-version=2027".to_owned(),
+        "--minor-version=1".to_owned(),
+        "--build-number=271.100".to_owned(),
+        "--mtime=1700000000".to_owned(),
+        "--arch=mips".to_owned(),
+        "--base-file-name=demo".to_owned(),
+        "--product-code=DM".to_owned(),
+        format!("--out={}", out.display()),
+        "--format=json".to_owned(),
+    ]);
+    assert_eq!(code, 1);
+    assert_eq!(report["command"], Value::String("nsis".to_owned()));
+    assert!(report["error"].as_str().unwrap().contains("unsupported Windows architecture"));
+
+    // --uninstaller-sign-client requires --uninstaller-out.
+    let (code, report, _) = run_json(&[
+        "nsis".to_owned(),
+        format!("--dir={}", dir.display()),
+        format!("--nsis-dir={}", dir.display()),
+        format!("--nsis-conf-dir={}", dir.display()),
+        format!("--image={}", dir.display()),
+        "--manufacturer=JetBrains".to_owned(),
+        "--full-name=Demo".to_owned(),
+        "--major-version=2027".to_owned(),
+        "--minor-version=1".to_owned(),
+        "--build-number=271.100".to_owned(),
+        "--mtime=1700000000".to_owned(),
+        "--arch=x64".to_owned(),
+        "--base-file-name=demo".to_owned(),
+        "--product-code=DM".to_owned(),
+        "--uninstaller-sign-client=/bin/true".to_owned(),
+        "--content-type=application/x-exe".to_owned(),
+        format!("--out={}", out.display()),
+        "--format=json".to_owned(),
+    ]);
+    assert_eq!(code, 1);
+    assert!(
+        report["error"]
+            .as_str()
+            .unwrap()
+            .contains("--uninstaller-sign-client requires --uninstaller-out")
+    );
+
+    // check-nsis-zip rejects non-NSIS exe cleanly in JSON mode.
+    let fake_exe = temporary.path().join("bad.exe");
+    let fake_zip = temporary.path().join("bad.zip");
+    write_file(&fake_exe, "not-an-nsis-exe");
+    write_file(&fake_zip, "not-a-zip");
+    let stamp = temporary.path().join("check.stamp");
+    let (code, report, _) = run_json(&[
+        "check-nsis-zip".to_owned(),
+        format!("--exe={}", fake_exe.display()),
+        format!("--zip={}", fake_zip.display()),
+        format!("--out={}", stamp.display()),
+        "--format=json".to_owned(),
+    ]);
+    assert_eq!(code, 1);
+    assert_eq!(report["command"], Value::String("check-nsis-zip".to_owned()));
+    assert!(!stamp.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn nsis_command_copies_log_dir_and_passes_community_dir_in_multi_dir_mode() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let temporary = TempDir::new();
+    let dir_a = temporary.path().join("dir-a");
+    let dir_b = temporary.path().join("dir-b");
+    write_file(dir_a.join("bin/demo64.exe"), "old-launcher");
+    write_file(dir_b.join("bin/demo64.exe"), "new-launcher");
+    write_file(dir_b.join("product-info.json"), r#"{"dataDirectoryName":"Demo2027.1"}"#);
+
+    let nsis_conf_dir = temporary.path().join("nsis-conf");
+    write_file(
+        nsis_conf_dir.join("idea.nsi"),
+        "!define MUI_ICON \"${IMAGES_LOCATION}\\${PRODUCT_ICON_FILE}\"\n",
+    );
+    let images_dir = temporary.path().join("images");
+    for img in ["install.ico", "uninstall.ico", "logo.bmp", "headerlogo.bmp"] {
+        write_file(images_dir.join(img), img);
+    }
+
+    // Use NSISBI marker so makensis output is used directly without needing a synthetic NSIS 3 datablock.
+    let nsis_dir = temporary.path().join("nsis");
+    write_file(nsis_dir.join("Stubs/lzma-amd64-unicode"), "stub");
+    let os = match std::env::consts::OS {
+        "macos" => "mac",
+        "linux" => "linux",
+        other => panic!("unexpected OS {other}"),
+    };
+    let arch = match std::env::consts::ARCH {
+        "x86_64" => "amd64",
+        "aarch64" => "aarch64",
+        other => panic!("unexpected ARCH {other}"),
+    };
+    let fake_makensis = nsis_dir.join("Bin").join(format!("makensis-{os}-{arch}"));
+    write_file(
+        &fake_makensis,
+        r#"#!/bin/sh
+set -eu
+out_dir=""
+out_file=""
+community_dir=""
+for arg in "$@"; do
+  case "$arg" in
+    -DOUT_DIR=*) out_dir="${arg#-DOUT_DIR=}" ;;
+    -DOUT_FILE=*) out_file="${arg#-DOUT_FILE=}" ;;
+    -DCOMMUNITY_DIR=*) community_dir="${arg#-DCOMMUNITY_DIR=}" ;;
+  esac
+done
+[ -n "$community_dir" ]
+printf 'FAKE-NSIS-EXE' > "$out_dir/$out_file.exe"
+"#,
+    );
+    fs::set_permissions(&fake_makensis, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let community_dir = temporary.path().join("community");
+    fs::create_dir_all(&community_dir).unwrap();
+    let log_dir = temporary.path().join("log/nsi");
+    let out_exe = temporary.path().join("out/demo.exe");
+
+    let (code, report, stderr) = run_json(&[
+        "nsis".to_owned(),
+        format!("--dir={}", dir_a.display()),
+        format!("--dir={}", dir_b.display()),
+        format!("--nsis-dir={}", nsis_dir.display()),
+        format!("--nsis-conf-dir={}", nsis_conf_dir.display()),
+        format!("--community-dir={}", community_dir.display()),
+        format!("--image={}", images_dir.display()),
+        "--manufacturer=JetBrains".to_owned(),
+        "--full-name=Demo IDE".to_owned(),
+        "--major-version=2027".to_owned(),
+        "--minor-version=1".to_owned(),
+        "--build-number=271.100".to_owned(),
+        "--mtime=1700000000".to_owned(),
+        "--arch=x64".to_owned(),
+        "--base-file-name=demo".to_owned(),
+        "--product-code=DM".to_owned(),
+        format!("--log-dir={}", log_dir.display()),
+        format!("--out={}", out_exe.display()),
+        "--format=json".to_owned(),
+    ]);
+    assert_eq!(code, 0, "stderr={stderr}, report={report}");
+    assert_eq!(report["ok"], Value::Bool(true));
+    assert_eq!(report["command"], Value::String("nsis".to_owned()));
+    assert_eq!(fs::read(&out_exe).unwrap(), b"FAKE-NSIS-EXE");
+    assert!(log_dir.join("config.nsi").is_file());
+    assert!(log_dir.join("idea_win.nsh").is_file());
+    assert!(log_dir.join("un_idea_win.nsh").is_file());
+    let idea_win = fs::read_to_string(log_dir.join("idea_win.nsh")).unwrap();
+    assert!(idea_win.contains(&dir_b.join("bin/demo64.exe").display().to_string()));
+    assert!(!idea_win.contains(&dir_a.join("bin/demo64.exe").display().to_string()));
+}

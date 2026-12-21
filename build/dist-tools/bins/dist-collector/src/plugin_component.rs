@@ -148,6 +148,9 @@ pub(crate) struct PackedFile {
     pub(crate) tree: bool,
     /// The mode of the file, or of each regular file of the tree. `None` is 0644.
     pub(crate) mode: Option<FileMode>,
+    /// Whether a copied `lib/<name>.jar` joins the plugin classpath record.
+    #[serde(default, rename = "classPath")]
+    pub(crate) class_path: bool,
 }
 
 /// The two modes of a copied file, as `non_classpath_data` of `ij_plugin_module` states them.
@@ -393,6 +396,9 @@ impl PluginComponentSpec {
         }
         let mut file_destinations = Vec::with_capacity(spec.files.len());
         for copied in &spec.files {
+            if copied.tree && copied.class_path {
+                bail!("copied tree {} must not set classPath", copied.destination);
+            }
             file_destinations.push(copied.destination.as_str());
             payload.push(copied.source.as_str());
         }
@@ -454,7 +460,17 @@ impl PluginComponentSpec {
             executables: Executables::compile(spec.executables.unwrap_or_default())?,
             main_jar_merge,
         };
-        if spec.jars.is_empty() {
+        for copied in &spec.files {
+            if copied.tree && copied.class_path {
+                bail!("copied tree {} must not set classPath", copied.destination);
+            }
+        }
+        if spec.jars.is_empty()
+            && !spec
+                .files
+                .iter()
+                .any(|copied| copied.class_path && is_plugin_lib_jar(&copied.destination))
+        {
             bail!("a packed plugin component requires at least one jar");
         }
         let mut metadata = vec![file, spec.descriptor.as_str()];
@@ -1140,6 +1156,11 @@ fn collect_copied_files(plugin_directory: &str, copied_files: &[PackedFile], fil
         }
         files.push(SourcedFile {
             executable,
+            classpath: if copied.class_path && is_plugin_lib_jar(&copied.destination) {
+                Classpath::Plugin
+            } else {
+                Classpath::None
+            },
             ..SourcedFile::new(&copied.source, destination)
         });
     }
