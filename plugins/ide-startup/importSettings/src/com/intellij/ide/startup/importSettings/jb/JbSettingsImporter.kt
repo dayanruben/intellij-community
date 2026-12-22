@@ -49,6 +49,9 @@ import com.intellij.openapi.options.SchemeManagerFactory
 import com.intellij.openapi.progress.EmptyProgressIndicator
 import com.intellij.openapi.progress.ProgressIndicator
 import com.intellij.openapi.project.ProjectManager
+import com.intellij.openapi.updateSettings.impl.PluginUpdateSourceConfigMerger.PLUGIN_UPDATE_SOURCES_CONFIG_FILE_NAME
+import com.intellij.openapi.updateSettings.impl.PluginUpdateSourceConfigMerger.importPluginUpdateSourcesIntoService
+import com.intellij.openapi.updateSettings.impl.PluginUpdateSourceConfigMerger.withImportedPluginUpdateSources
 import com.intellij.openapi.updateSettings.impl.UpdateCheckerFacade
 import com.intellij.openapi.util.JDOMUtil
 import com.intellij.openapi.util.registry.Registry
@@ -61,6 +64,7 @@ import com.intellij.ui.ExperimentalUI
 import com.intellij.util.io.copy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.jetbrains.annotations.TestOnly
 import java.io.InputStream
 import java.nio.file.FileVisitResult
 import java.nio.file.Files
@@ -139,7 +143,7 @@ internal class JbSettingsImporter(private val configDirPath: Path, private val p
     val allFiles = mutableSetOf<String>()
     val components = mutableSetOf<String>()
     for (optionsEntry in optionsPath.listDirectoryEntries()) {
-      if (optionsEntry.name == PROJECT_DEFAULT_FILE_NAME)
+      if (optionsEntry.name == PROJECT_DEFAULT_FILE_NAME || optionsEntry.name == PLUGIN_UPDATE_SOURCES_CONFIG_FILE_NAME)
         continue
       if (optionsEntry.name.lowercase().endsWith(".xml")) {
         allFiles.add(optionsEntry.name)
@@ -252,7 +256,7 @@ internal class JbSettingsImporter(private val configDirPath: Path, private val p
       defaultProjectStore.reinitComponents(projectDefaultComponentNames, setOf(defaultProjectStorage), emptySet())
     }
     progressIndicator.checkCanceled()
-    JbImportSpecialHandler.postProcess(configDirPath)
+    JbImportSpecialHandler.postProcess(configDirPath, categories)
     RegistryManager.getInstanceAsync().resetValueChangeListener()
 
     // there's currently only one reason to restart after reading configs
@@ -410,12 +414,33 @@ internal class JbSettingsImporter(private val configDirPath: Path, private val p
     progressIndicator: ProgressIndicator,
     plugins: Map<PluginId, PluginMainDescriptor?>,
   ) {
+    installPlugins(progressIndicator, plugins, PathManager.getPluginsDir())
+  }
+
+  @TestOnly
+  internal fun installPluginsForTests(
+    progressIndicator: ProgressIndicator,
+    plugins: Map<PluginId, PluginMainDescriptor?>,
+    destinationPluginsDir: Path,
+  ) {
+    installPlugins(progressIndicator, plugins, destinationPluginsDir)
+  }
+
+  private fun installPlugins(
+    progressIndicator: ProgressIndicator,
+    plugins: Map<PluginId, PluginMainDescriptor?>,
+    destinationPluginsDir: Path,
+  ) {
     if (!SettingsService.getInstance().pluginIdsPreloaded) {
       LOG.warn("Couldn't preload plugin ids, which indicates problems with connection. Will use old import")
       val importOptions = configImportOptions(progressIndicator, plugins.keys)
       ImportSettingsEventsCollector.jbPluginsOldImport()
-      ConfigImportHelper.migratePlugins(
-        pluginsPath, configDirPath, PathManager.getPluginsDir(), PathManager.getConfigDir(), importOptions, emptySet()
+      val migration = ConfigImportHelper.migratePlugins(
+        pluginsPath, configDirPath, destinationPluginsDir, PathManager.getConfigDir(), importOptions, emptySet()
+      )
+      importPluginUpdateSourcesIntoService(configDirPath,
+                                           migration.copiedPluginIds(),
+                                           downloadedFromMarketplacePluginIds = migration.downloadedPluginIds(),
       )
       return
     }
@@ -426,37 +451,41 @@ internal class JbSettingsImporter(private val configDirPath: Path, private val p
     ).toMigrate.mapTo(HashSet()) { it.pluginId }
     val pluginsMap = plugins.filter { (id, descriptor) -> descriptor == null || id in migratedIds }
     RepositoryHelper.updatePluginHostsFromConfigDir(configDirPath, LOG)
-    val updateableMap = HashMap<PluginId, IdeaPluginDescriptor?>(pluginsMap)
-    progressIndicator.text2 = ImportSettingsBundle.message("progress.details.checking.for.plugin.updates")
-    @Suppress("DEPRECATION")
-    val internalPluginUpdates = UpdateCheckerFacade.getInstance().getPluginUpdates(pluginsMap.keys, progressIndicator)
-    for (pluginId in internalPluginUpdates.pluginUpdates.all) {
-      updateableMap.remove(pluginId.id)
-    }
+    withImportedPluginUpdateSources(configDirPath, pluginsMap.keys) { installedIds ->
+      val updateableMap = HashMap<PluginId, IdeaPluginDescriptor?>(pluginsMap)
+      progressIndicator.text2 = ImportSettingsBundle.message("progress.details.checking.for.plugin.updates")
+      @Suppress("DEPRECATION")
+      val internalPluginUpdates = UpdateCheckerFacade.getInstance().getPluginUpdates(pluginsMap.keys, progressIndicator)
+      for (pluginId in internalPluginUpdates.pluginUpdates.all) {
+        updateableMap.remove(pluginId.id)
+      }
 
-    for (pluginDownloader in internalPluginUpdates.pluginUpdates.all) {
-      LOG.info("Downloading ${pluginDownloader.id}")
-      if (pluginDownloader.prepareToInstall(progressIndicator)) {
-        PluginInstaller.unpackPlugin(pluginDownloader.getFilePath(), PathManager.getPluginsDir())
-        LOG.info("Downloaded and unpacked newer version of plugin '${pluginDownloader.id}' : ${pluginDownloader.pluginVersion}")
+      for (pluginDownloader in internalPluginUpdates.pluginUpdates.all) {
+        LOG.info("Downloading ${pluginDownloader.id}")
+        if (pluginDownloader.prepareToInstall(progressIndicator)) {
+          PluginInstaller.unpackPlugin(pluginDownloader.getFilePath(), destinationPluginsDir)
+          installedIds.add(pluginDownloader.id)
+          LOG.info("Downloaded and unpacked newer version of plugin '${pluginDownloader.id}' : ${pluginDownloader.pluginVersion}")
+        }
+        else {
+          val descriptor = pluginsMap[pluginDownloader.id] ?: continue
+          updateableMap[pluginDownloader.id] = descriptor
+          // failed to download - should copy instead
+          ImportSettingsEventsCollector.jbPluginImportConnectionError()
+          LOG.info(
+            "Failed to download a newer version of '${pluginDownloader.id}' : ${pluginDownloader.pluginVersion}. " +
+            "Will try to copy old version (${descriptor.version}) instead")
+        }
       }
-      else {
-        val descriptor = pluginsMap[pluginDownloader.id] ?: continue
-        updateableMap[pluginDownloader.id] = descriptor
-        // failed to download - should copy instead
-        ImportSettingsEventsCollector.jbPluginImportConnectionError()
-        LOG.info(
-          "Failed to download a newer version of '${pluginDownloader.id}' : ${pluginDownloader.pluginVersion}. " +
-          "Will try to copy old version (${descriptor.version}) instead")
-      }
+      checkPluginsCompatibility(updateableMap, progressIndicator)
+      progressIndicator.text2 = ImportSettingsBundle.message("progress.details.copying.plugins")
+      ConfigImportHelper.migratePlugins(
+        destinationPluginsDir,
+        updateableMap.values.toList(),
+        LOG,
+        installedIds
+      )
     }
-    checkPluginsCompatibility(updateableMap, progressIndicator)
-    progressIndicator.text2 = ImportSettingsBundle.message("progress.details.copying.plugins")
-    ConfigImportHelper.migratePlugins(
-      PathManager.getPluginsDir(),
-      updateableMap.values.toList(),
-      LOG
-    )
   }
 
   private fun checkPluginsCompatibility(
@@ -530,6 +559,8 @@ internal class JbSettingsImporter(private val configDirPath: Path, private val p
     override fun write(fileSpec: String, content: ByteArray, roamingType: RoamingType) { }
 
     override fun read(fileSpec: String, roamingType: RoamingType, consumer: (InputStream?) -> Unit): Boolean {
+      if (fileSpec == PLUGIN_UPDATE_SOURCES_CONFIG_FILE_NAME) return false
+
       if (fileSpec == PROJECT_DEFAULT_FILE_SPEC) {
         val path = configDirPath.resolve(PathManager.OPTIONS_DIRECTORY).resolve(PROJECT_DEFAULT_FILE_NAME)
         if (!path.isRegularFile()) return false

@@ -8,6 +8,7 @@ use testkit::{TempDir, write_file};
 use ziparchive::read_central_directory;
 
 use super::{ZipArchiveOptions, check_zip_archive, mac_zip_root, write_zip_archive};
+use crate::tar_export::ArchiveSource;
 
 const PINNED_MTIME: u64 = 1_704_067_200; // 2024-01-01T00:00:00Z
 
@@ -78,8 +79,10 @@ fn windows_zip_with_and_without_runtime_is_deterministic_and_validated() {
 
     let out_with_jbr = temp.path().join("goland.win.zip");
     let opts_with_jbr = ZipArchiveOptions {
-        export: &export,
-        layout: &layout,
+        source: ArchiveSource::Export {
+            export: &export,
+            layout: &layout,
+        },
         root: "",
         mtime: PINNED_MTIME,
         without_runtime: None,
@@ -107,8 +110,10 @@ fn windows_zip_with_and_without_runtime_is_deterministic_and_validated() {
     );
     let out_no_jbr = temp.path().join("goland-no-jbr.win.zip");
     let opts_no_jbr = ZipArchiveOptions {
-        export: &export,
-        layout: &layout,
+        source: ArchiveSource::Export {
+            export: &export,
+            layout: &layout,
+        },
         root: "",
         mtime: PINNED_MTIME,
         without_runtime: Some(&pi_no_jbr),
@@ -169,8 +174,10 @@ fn macos_zip_preserves_app_root_modes_symlinks_and_without_runtime() {
 
     let out = temp.path().join("goland.mac.zip");
     let opts = ZipArchiveOptions {
-        export: &export,
-        layout: &layout,
+        source: ArchiveSource::Export {
+            export: &export,
+            layout: &layout,
+        },
         root: &root,
         mtime: PINNED_MTIME,
         without_runtime: None,
@@ -186,4 +193,179 @@ fn macos_zip_preserves_app_root_modes_symlinks_and_without_runtime() {
     assert_eq!(cd.get("GoLand 2027.1 EAP.app/Contents/Info.plist"), Some(&(0o100_644)));
     #[cfg(unix)]
     assert_eq!(cd.get("GoLand 2027.1 EAP.app/Contents/MacOS/goland-link"), Some(&(0o120_777)));
+}
+
+#[test]
+fn resolved_layout_zip_matches_windows_and_macos_archives() {
+    let temp = TempDir::new();
+    let src = temp.path().join("src");
+    write_file(src.join("goland64.exe"), "MZ-launcher");
+    write_file(src.join("goland64.exe.vmoptions"), "-Xmx2g\r\n");
+    write_file(src.join("java.exe"), "MZ-java");
+    write_file(
+        src.join("product-info.json"),
+        r#"{"launch":[{"launcherPath":"bin/goland64.exe","javaExecutablePath":"jbr/bin/java.exe","vmOptionsFilePath":"bin/goland64.exe.vmoptions"}]}"#,
+    );
+    write_file(src.join("fingerprint.txt"), "v5:dev-only");
+
+    let resolved = component::layout::ResolvedLayout {
+        version: component::layout::RESOLVED_LAYOUT_VERSION,
+        home_prefix: String::new(),
+        entries: vec![
+            component::layout::ResolvedLayoutEntry::File {
+                path: "bin/goland64.exe".to_owned(),
+                source: src.join("goland64.exe").to_string_lossy().into_owned(),
+                mode: 0o644,
+                executable: false,
+                hash: None,
+                metadata: false,
+            },
+            component::layout::ResolvedLayoutEntry::File {
+                path: "bin/goland64.exe.vmoptions".to_owned(),
+                source: src.join("goland64.exe.vmoptions").to_string_lossy().into_owned(),
+                mode: 0o644,
+                executable: false,
+                hash: None,
+                metadata: false,
+            },
+            component::layout::ResolvedLayoutEntry::File {
+                path: "jbr/bin/java.exe".to_owned(),
+                source: src.join("java.exe").to_string_lossy().into_owned(),
+                mode: 0o644,
+                executable: false,
+                hash: None,
+                metadata: false,
+            },
+            component::layout::ResolvedLayoutEntry::File {
+                path: "product-info.json".to_owned(),
+                source: src.join("product-info.json").to_string_lossy().into_owned(),
+                mode: 0o644,
+                executable: false,
+                hash: None,
+                metadata: false,
+            },
+            component::layout::ResolvedLayoutEntry::File {
+                path: FINGERPRINT_FILE.to_owned(),
+                source: src.join("fingerprint.txt").to_string_lossy().into_owned(),
+                mode: 0o644,
+                executable: false,
+                hash: None,
+                metadata: true,
+            },
+        ],
+    };
+    let resolved_path = temp.path().join("win.resolved-layout.json");
+    write_file(&resolved_path, serde_json::to_string(&resolved).unwrap());
+
+    let out = temp.path().join("goland.win.zip");
+    let opts = ZipArchiveOptions {
+        source: ArchiveSource::ResolvedLayout(&resolved_path),
+        root: "",
+        mtime: PINNED_MTIME,
+        without_runtime: None,
+        excluded_runtime_paths: &[],
+        compression_level: 6,
+        out: &out,
+    };
+    write_zip_archive(&opts).unwrap();
+    check_zip_archive(&opts).unwrap();
+    let cd = read_central_directory(&out).unwrap();
+    let names: Vec<&str> = cd.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(
+        names,
+        vec![
+            "bin/goland64.exe",
+            "bin/goland64.exe.vmoptions",
+            "jbr/bin/java.exe",
+            "product-info.json"
+        ]
+    );
+}
+
+#[test]
+fn macos_zip_rejects_unexpected_root_entries_in_contents() {
+    let temp = TempDir::new();
+    let export = temp.path().join("mac.dist");
+    let contents = export.join("Contents");
+    write_file(contents.join("Info.plist"), "<plist/>");
+    write_file(contents.join("NOTICE.txt"), "notice");
+    write_file(contents.join("Resources/LICENSE.txt"), "license");
+    write_file(contents.join("Resources/product-info.json"), r#"{"launch":[]}"#);
+
+    let layout = temp.path().join("launch/Contents/local-layout.json");
+    write_layout(
+        &layout,
+        vec![
+            file_entry("Info.plist", false, Some(0o644)),
+            file_entry("NOTICE.txt", false, Some(0o644)),
+            file_entry("Resources/LICENSE.txt", false, Some(0o644)),
+            file_entry("Resources/product-info.json", false, Some(0o644)),
+        ],
+        vec![],
+    );
+
+    let out = temp.path().join("idea.mac.zip");
+    let opts = ZipArchiveOptions {
+        source: ArchiveSource::Export {
+            export: &export,
+            layout: &layout,
+        },
+        root: "IntelliJ IDEA.app/Contents",
+        mtime: PINNED_MTIME,
+        without_runtime: None,
+        excluded_runtime_paths: &[],
+        compression_level: 6,
+        out: &out,
+    };
+    let error = write_zip_archive(&opts).unwrap_err();
+    let message = format!("{error:#}");
+    assert!(
+        message.contains("Only Info.plist is allowed in Contents/"),
+        "unexpected error: {message}"
+    );
+    assert!(message.contains("NOTICE.txt"), "unexpected error: {message}");
+
+    let resolved = component::layout::ResolvedLayout {
+        version: component::layout::RESOLVED_LAYOUT_VERSION,
+        home_prefix: "Contents".to_owned(),
+        entries: vec![
+            component::layout::ResolvedLayoutEntry::File {
+                path: "Info.plist".to_owned(),
+                source: contents.join("Info.plist").to_string_lossy().into_owned(),
+                mode: 0o644,
+                executable: false,
+                hash: None,
+                metadata: false,
+            },
+            component::layout::ResolvedLayoutEntry::File {
+                path: "NOTICE.txt".to_owned(),
+                source: contents.join("NOTICE.txt").to_string_lossy().into_owned(),
+                mode: 0o644,
+                executable: false,
+                hash: None,
+                metadata: false,
+            },
+            component::layout::ResolvedLayoutEntry::File {
+                path: "Resources/product-info.json".to_owned(),
+                source: contents.join("Resources/product-info.json").to_string_lossy().into_owned(),
+                mode: 0o644,
+                executable: false,
+                hash: None,
+                metadata: false,
+            },
+        ],
+    };
+    let resolved_path = temp.path().join("mac.resolved-layout.json");
+    write_file(&resolved_path, serde_json::to_string(&resolved).unwrap());
+    let resolved_opts = ZipArchiveOptions {
+        source: ArchiveSource::ResolvedLayout(&resolved_path),
+        ..opts
+    };
+    let resolved_error = write_zip_archive(&resolved_opts).unwrap_err();
+    let resolved_message = format!("{resolved_error:#}");
+    assert!(
+        resolved_message.contains("Only Info.plist is allowed in Contents/"),
+        "unexpected error: {resolved_message}"
+    );
+    assert!(resolved_message.contains("NOTICE.txt"), "unexpected error: {resolved_message}");
 }

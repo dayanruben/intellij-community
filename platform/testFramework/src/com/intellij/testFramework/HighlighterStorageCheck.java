@@ -19,6 +19,7 @@ public final class HighlighterStorageCheck {
    * Returns the message for a state that changes after a round trip through the highlighter storage.
    * {@code passStorageHint} tells how the test gives its own storage to the check.
    */
+  @SuppressWarnings("deprecation")
   public static @NotNull String mismatchMessage(int offset,
                                                  int state,
                                                  int storedState,
@@ -38,9 +39,9 @@ public final class HighlighterStorageCheck {
         .append(" Look for a flag or a counter at bit 15 or higher.");
     }
     message.append("\n");
-    message.append("3. If the lexer needs all of these bits, override LexerEditorHighlighter.createStorage() ")
-      .append("to return a storage that keeps the full state. ")
-      .append("Use an existing storage when it is sufficient, or extend IntArrayDataStorage as TextMateLexerDataStorage does. ")
+    message.append("3. If the lexer needs all of these bits, use the default storage of LexerEditorHighlighter. ")
+      .append("For a RestartableLexer, it keeps the full state. ")
+      .append("If the highlighter needs its own storage, implement the long methods of DataStorage, as StatefulTokenStorage does. ")
       .append("Then ").append(passStorageHint).append(".");
     return message.toString();
   }

@@ -3,6 +3,7 @@
 
 package com.intellij.lang.documentation.ide.impl
 
+import com.intellij.lang.documentation.ide.ui.DefinitionExpansion
 import com.intellij.lang.documentation.ide.ui.ExpandableDefinition
 import com.intellij.lang.documentation.ide.ui.UISnapshot
 import com.intellij.lang.documentation.ide.ui.UIState
@@ -24,11 +25,20 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import org.jetbrains.annotations.ApiStatus
 
-internal class DocumentationPage(val requests: List<DocumentationRequest>, val project: Project) {
+@ApiStatus.Internal
+class DocumentationPage(
+  val requests: List<DocumentationRequest>,
+  val project: Project,
+  val request: DocumentationRequest = requests.first(),
+) {
+
+  init {
+    require(request in requests)
+  }
 
   private val myContentFlow = MutableStateFlow<DocumentationPageContent?>(null)
-  val request = requests.first()
   val contentFlow: SharedFlow<DocumentationPageContent?> = myContentFlow.asSharedFlow()
   val currentContent: DocumentationPageContent.Content? get() = myContentFlow.value as? DocumentationPageContent.Content
   var expandableDefinition: ExpandableDefinition? = null
@@ -52,8 +62,7 @@ internal class DocumentationPage(val requests: List<DocumentationRequest>, val p
       return
     }
     val uiState = data.anchor?.let(UIState::ScrollToAnchor) ?: UIState.Reset
-    expandableDefinition = createExpandableDefinition(data.content)
-    myContentFlow.value = prepareContent(data.content.copy(html = expandableDefinition?.getDecorated() ?: data.content.html), data.links, uiState)
+    myContentFlow.value = prepareContent(data.content, data.links, uiState)
     update(data.updates, data.links)
   }
 
@@ -63,17 +72,30 @@ internal class DocumentationPage(val requests: List<DocumentationRequest>, val p
     val updates = contentUpdater.prepareContentUpdates(html).map {
       DocumentationContentData(it, imageResolver)
     }
-    update(updates, pageContent.links)
+    update(updates, pageContent.links, updateDefinition = contentUpdater !is ExpandableDefinition)
   }
 
-  private suspend fun update(updates: Flow<DocumentationContentData>, links: LinkData) {
+  private suspend fun update(updates: Flow<DocumentationContentData>, links: LinkData, updateDefinition: Boolean = true) {
     updates.flowOn(Dispatchers.Default).collectLatest {
-      myContentFlow.value = prepareContent(it, links, uiState = null)
+      myContentFlow.value = prepareContent(it, links, uiState = null, updateDefinition)
     }
   }
 
-  private fun prepareContent(content: DocumentationContentData, links: LinkData, uiState: UIState?): DocumentationPageContent.Content {
-    return DocumentationPageContent.Content(content, links, uiState)
+  private fun prepareContent(
+    content: DocumentationContentData,
+    links: LinkData,
+    uiState: UIState?,
+    updateDefinition: Boolean = true,
+  ): DocumentationPageContent.Content {
+    if (!updateDefinition) return DocumentationPageContent.Content(content, links, uiState)
+    val previous = expandableDefinition
+    val definition = createExpandableDefinition(content, previous?.expansion ?: DefinitionExpansion())
+    if (previous?.isCollapsible != true && definition?.isCollapsible == true) {
+      DocumentationUsageCollector.EXPANDABLE_DEFINITION_SHOWN.log()
+    }
+    expandableDefinition = definition
+    val decorated = content.copy(html = definition?.getDecorated() ?: content.html)
+    return DocumentationPageContent.Content(decorated, links, uiState)
   }
 
   /**
@@ -112,7 +134,8 @@ internal class DocumentationPage(val requests: List<DocumentationRequest>, val p
   }
 }
 
-internal sealed class DocumentationPageContent {
+@ApiStatus.Internal
+sealed class DocumentationPageContent {
 
   object Empty : DocumentationPageContent()
 

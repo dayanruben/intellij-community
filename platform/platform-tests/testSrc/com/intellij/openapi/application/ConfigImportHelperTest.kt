@@ -1,12 +1,14 @@
 // Copyright 2000-2026 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package com.intellij.openapi.application
 
+import com.intellij.configurationStore.deserialize
 import com.intellij.configurationStore.getPerOsSettingsStorageFolderName
 import com.intellij.diagnostic.VMOptions
 import com.intellij.ide.ConfigImportOptions
 import com.intellij.ide.ConfigImportSettings
 import com.intellij.ide.SpecialConfigFiles
 import com.intellij.ide.plugins.DisabledPluginsState.Companion.saveDisabledPluginsAndInvalidate
+import com.intellij.ide.plugins.PluginNode
 import com.intellij.ide.plugins.marketplace.MarketplacePluginDownloadService
 import com.intellij.ide.plugins.marketplace.utils.MarketplaceCustomizationService
 import com.intellij.ide.startup.StartupActionScriptManager
@@ -20,11 +22,18 @@ import com.intellij.openapi.extensions.PluginId
 import com.intellij.openapi.observable.util.setSystemProperty
 import com.intellij.openapi.observable.util.whenDisposed
 import com.intellij.openapi.progress.ProgressIndicator
+import com.intellij.openapi.updateSettings.impl.PluginUpdateSource
+import com.intellij.openapi.updateSettings.impl.PluginUpdateSourceService
+import com.intellij.openapi.updateSettings.impl.UpdateOptions
 import com.intellij.openapi.util.BuildNumber
+import com.intellij.openapi.util.JDOMUtil
 import com.intellij.openapi.util.registry.Registry
+import com.intellij.platform.pluginSystem.testFramework.PluginSetTestBuilder
+import com.intellij.platform.testFramework.plugins.PluginUpdateSourceTestUtil
 import com.intellij.platform.testFramework.plugins.buildMainJar
 import com.intellij.platform.testFramework.plugins.buildZip
 import com.intellij.platform.testFramework.plugins.dependsIntellijModulesLang
+import com.intellij.platform.testFramework.plugins.installAt
 import com.intellij.platform.testFramework.plugins.plugin
 import com.intellij.testFramework.PlatformTestUtil.useAppConfigDir
 import com.intellij.testFramework.PlatformTestUtil.withSystemProperty
@@ -32,6 +41,7 @@ import com.intellij.testFramework.junit5.TestApplication
 import com.intellij.testFramework.junit5.TestDisposable
 import com.intellij.testFramework.junit5.http.url
 import com.intellij.testFramework.replaceService
+import com.intellij.util.PlatformUtils
 import com.intellij.util.SystemProperties
 import com.intellij.util.queryParameters
 import com.intellij.util.system.LowLevelLocalMachineAccess
@@ -42,9 +52,11 @@ import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Condition
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.nio.charset.StandardCharsets
+import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Path
 import java.time.LocalDateTime
 import java.util.concurrent.atomic.AtomicInteger
@@ -257,20 +269,148 @@ class ConfigImportHelperTest {
 
     val newConfigDir = configImport.newTempDir("newConfig")
     val newPluginsDir = newConfigDir.resolve("plugins")
-    configImport.doImport(oldConfigDir, newConfigDir, options)
+    val result = configImport.doImport(oldConfigDir, newConfigDir, options)
+    assertThat(result.copiedPluginIds()).containsExactly(PluginId.getId("my-plugin"))
+    assertThat(result.downloadedPluginIds()).isEmpty()
+    assertThat(result.installedPendingPluginIds()).isEmpty()
     assertThat(newPluginsDir).isDirectoryContaining { it.name == "my-plugin.jar" }
   }
 
+  @Test fun `reports only copied plugin IDs`() {
+    val oldPluginsDir = configImport.newTempDir("oldPlugins")
+    plugin("jar-plugin") {}.installAt(oldPluginsDir)
+    val directoryPluginPath = oldPluginsDir.resolve("directory-plugin/lib/directory-plugin.jar")
+    plugin("directory-plugin") {}.buildMainJar(directoryPluginPath)
+    val discovered = PluginSetTestBuilder.fromPath(oldPluginsDir).discoverPluginDescriptors()
+    assertThat(discovered.map { it.pluginId.idString }).containsExactlyInAnyOrder("jar-plugin", "directory-plugin")
+    val pluginWithoutPath = PluginNode(PluginId.getId("plugin-without-path"))
+    val newPluginsDir = configImport.newTempDir("newConfig").resolve("plugins")
+
+    val copiedIds = HashSet<PluginId>()
+    ConfigImportHelper.migratePlugins(newPluginsDir, discovered + pluginWithoutPath, LOG, copiedIds)
+
+    assertThat(copiedIds).containsExactlyInAnyOrder(PluginId.getId("jar-plugin"), PluginId.getId("directory-plugin"))
+    assertThat(newPluginsDir.resolve("jar-plugin.jar")).hasSameBinaryContentAs(oldPluginsDir.resolve("jar-plugin.jar"))
+    assertThat(newPluginsDir.resolve("directory-plugin/lib/directory-plugin.jar")).hasSameBinaryContentAs(directoryPluginPath)
+  }
+
+  @Test fun `reports the plugin IDs copied before a failure`() {
+    val oldPluginsDir = configImport.newTempDir("oldPlugins")
+    plugin("a-plugin") {}.installAt(oldPluginsDir)
+    plugin("b-plugin") {}.installAt(oldPluginsDir)
+    val discovered = PluginSetTestBuilder.fromPath(oldPluginsDir).discoverPluginDescriptors().sortedBy { it.pluginId.idString }
+    val newPluginsDir = configImport.newTempDir("newConfig").resolve("plugins")
+    // the destination already holds a file with the name of the second jar, so the copy of that jar fails
+    newPluginsDir.createDirectories().resolve("b-plugin.jar").writeText("")
+
+    val copiedIds = HashSet<PluginId>()
+    assertThrows<FileAlreadyExistsException> { ConfigImportHelper.migratePlugins(newPluginsDir, discovered, LOG, copiedIds) }
+
+    assertThat(copiedIds).containsExactly(PluginId.getId("a-plugin"))
+    assertThat(newPluginsDir.resolve("a-plugin.jar")).hasSameBinaryContentAs(oldPluginsDir.resolve("a-plugin.jar"))
+  }
+
+  @Test fun `report plugins copied during recursive migration`() {
+    val oldConfigDir = configImport.newTempDir("oldConfig")
+    val oldPluginsDir = oldConfigDir.resolve("plugins").createDirectories()
+    plugin("copied-plugin") { dependsIntellijModulesLang() }.buildMainJar(oldPluginsDir.resolve("copied.jar"))
+    oldPluginsDir.resolve("loose.txt").writeText("copied without a descriptor")
+    oldPluginsDir.resolve("existing-plugin").createDirectories()
+
+    val newConfigDir = configImport.newTempDir("newConfig")
+    val newPluginsDir = newConfigDir.resolve("plugins").createDirectories()
+    val existingPluginLib = newPluginsDir.resolve("existing-plugin/lib").createDirectories()
+    plugin("existing-plugin") { dependsIntellijModulesLang() }.buildMainJar(existingPluginLib.resolve("existing.jar"))
+
+    Thread.currentThread().interrupt()
+    val result = try {
+      ConfigImportHelper.migratePlugins(oldPluginsDir, oldConfigDir, newPluginsDir, newConfigDir, options, emptySet())
+    }
+    finally {
+      Thread.interrupted()
+    }
+
+    assertThat(result.copiedPluginIds()).containsExactly(PluginId.getId("copied-plugin"))
+    assertThat(result.downloadedPluginIds()).isEmpty()
+    assertThat(result.installedPendingPluginIds()).isEmpty()
+    assertThat(newPluginsDir.resolve("loose.txt")).hasContent("copied without a descriptor")
+  }
+
   @Test fun `download incompatible plugin`() {
+    val marketplaceSource = PluginUpdateSourceService.getInstance().createMarketplacePluginUpdateSourceId()
+    val newConfigDir = importIncompatiblePlugin(marketplaceSource)
+
+    assertThat(newConfigDir.resolve("plugins")).isDirectoryContaining { it.name == "my-plugin-new.jar" }
+    assertThat(PluginUpdateSourceTestUtil.readPluginUpdateSources(newConfigDir))
+      .containsExactlyEntriesOf(mapOf(PluginId.getId("my-plugin") to marketplaceSource))
+  }
+
+  @Test fun `download an incompatible plugin with a custom entry in JetBrains Client`() {
+    val customSource = customUpdateSource()
+    setSystemProperty(PlatformUtils.PLATFORM_PREFIX_KEY, PlatformUtils.JETBRAINS_CLIENT_PREFIX, testRootDisposable)
+
+    val newConfigDir = importIncompatiblePlugin(customSource)
+
+    assertThat(newConfigDir.resolve("plugins")).isDirectoryContaining { it.name == "my-plugin-new.jar" }
+  }
+
+  @Test fun `download an incompatible plugin with a custom entry when the filter key is off`() {
+    Registry.get("platform.limit.plugin.update.source.by.configured.one").setValue(false, testRootDisposable)
+
+    val newConfigDir = importIncompatiblePlugin(customUpdateSource())
+
+    assertThat(newConfigDir.resolve("plugins")).isDirectoryContaining { it.name == "my-plugin-new.jar" }
+  }
+
+  @Test fun `copy an incompatible plugin that has no Marketplace entry`() {
+    val oldConfigDir = configImport.newTempDir("oldConfig")
+    val oldPluginsDir = oldConfigDir.resolve("plugins").createDirectories()
+    for (id in listOf("custom", "unknown")) {
+      plugin(id) {
+        dependsIntellijModulesLang()
+        untilBuild = "193.1"
+      }.buildMainJar(oldPluginsDir.resolve("$id.jar"))
+    }
+    val customSource = customUpdateSource()
+    PluginUpdateSourceTestUtil.writePluginUpdateSources(oldConfigDir, customSource, "custom")
+
+    val newConfigDir = configImport.newTempDir("newConfig")
+    val newPluginsDir = newConfigDir.resolve("plugins")
+    val downloads = AtomicInteger()
+    options.compatibleBuildNumber = BuildNumber.fromString("201.1")
+    options.downloadService = object : MarketplacePluginDownloadService() {
+      override fun downloadPlugin(pluginUrl: String, indicator: ProgressIndicator?): Path {
+        downloads.incrementAndGet()
+        throw IOException("404")
+      }
+    }
+
+    val result = configImport.doImport(oldConfigDir, newConfigDir, options)
+
+    val customId = PluginId.getId("custom")
+    assertThat(result.copiedPluginIds()).containsExactlyInAnyOrder(customId, PluginId.getId("unknown"))
+    assertThat(result.downloadedPluginIds()).isEmpty()
+    assertThat(downloads).hasValue(0)
+    assertThat(newPluginsDir.listDirectoryEntries())
+      .containsExactlyInAnyOrder(newPluginsDir.resolve("custom.jar"), newPluginsDir.resolve("unknown.jar"))
+    assertThat(PluginUpdateSourceTestUtil.readPluginUpdateSources(newConfigDir)).containsExactlyEntriesOf(mapOf(customId to customSource))
+  }
+
+  /**
+   * Imports an old config that has the plugin `my-plugin` with the update source [source].
+   * The plugin is incompatible with the new build, and Marketplace gives a compatible version in `my-plugin-new.jar`.
+   * Returns the new config directory.
+   */
+  private fun importIncompatiblePlugin(source: PluginUpdateSource): Path {
     val oldConfigDir = configImport.newTempDir("oldConfig")
     val oldPluginsDir = oldConfigDir.resolve("plugins").createDirectories()
     plugin("my-plugin") {
       dependsIntellijModulesLang()
       untilBuild = "193.1"
     }.buildMainJar(oldPluginsDir.resolve("my-plugin.jar"))
+    PluginUpdateSourceTestUtil.writePluginUpdateSources(oldConfigDir, source, "my-plugin")
 
     val newConfigDir = configImport.newTempDir("newConfig")
-    val newPluginsDir = newConfigDir.resolve("plugins")
     Registry.get("marketplace.certificate.signature.check").setValue(false, testRootDisposable) // skip verifying plugin certificates
     options.compatibleBuildNumber = BuildNumber.fromString("201.1")
     options.downloadService = object : MarketplacePluginDownloadService() {
@@ -282,7 +422,15 @@ class ConfigImportHelperTest {
     }
 
     configImport.doImport(oldConfigDir, newConfigDir, options)
-    assertThat(newPluginsDir).isDirectoryContaining { it.name == "my-plugin-new.jar" }
+    return newConfigDir
+  }
+
+  private fun customUpdateSource(): PluginUpdateSource =
+    PluginUpdateSourceService.getInstance().createCustomRepositoryPluginUpdateSourceId("https://old.example.com/plugins.xml")
+
+  private fun writeMarketplaceSource(configDir: Path, vararg pluginIds: String) {
+    val source = PluginUpdateSourceService.getInstance().createMarketplacePluginUpdateSourceId()
+    PluginUpdateSourceTestUtil.writePluginUpdateSources(configDir, source, *pluginIds)
   }
 
   @Test fun `keep incompatible plugin if can't download compatible`() {
@@ -292,6 +440,7 @@ class ConfigImportHelperTest {
       dependsIntellijModulesLang()
       untilBuild = "193.1"
     }.buildMainJar(oldPluginsDir.resolve("my-plugin.jar"))
+    writeMarketplaceSource(oldConfigDir, "my-plugin")
 
     val newConfigDir = configImport.newTempDir("newConfig")
     val newPluginsDir = newConfigDir.resolve("plugins")
@@ -300,7 +449,9 @@ class ConfigImportHelperTest {
     options.downloadService = object : MarketplacePluginDownloadService() {
       override fun downloadPlugin(pluginUrl: String, indicator: ProgressIndicator?) = throw IOException("404")
     }
-    configImport.doImport(oldConfigDir, newConfigDir, options)
+    val result = configImport.doImport(oldConfigDir, newConfigDir, options)
+    assertThat(result.copiedPluginIds()).containsExactly(PluginId.getId("my-plugin"))
+    assertThat(result.downloadedPluginIds()).isEmpty()
     assertThat(newPluginsDir).isDirectoryContaining { it.name == "my-plugin.jar" }
   }
 
@@ -333,6 +484,7 @@ class ConfigImportHelperTest {
     val oldConfigDir = configImport.newTempDir("oldConfig")
     val oldPluginsDir = oldConfigDir.resolve("plugins").createDirectories()
     plugin("my-plugin") { dependsIntellijModulesLang(); version = "1.0" }.buildMainJar(oldPluginsDir.resolve("my-plugin.jar"))
+    writeMarketplaceSource(oldConfigDir, "my-plugin")
 
     val newConfigDir = configImport.newTempDir("newConfig")
     val newPluginsDir = newConfigDir.resolve("plugins")
@@ -340,6 +492,30 @@ class ConfigImportHelperTest {
     ConfigImportHelper.testBrokenPluginsFetcherStub = Function { mapOf(PluginId.getId("my-plugin") to setOf("1.0")) }
     configImport.doImport(oldConfigDir, newConfigDir, options)
     assertThat(newPluginsDir).doesNotExist()
+  }
+
+  @Test fun `copy a broken plugin that has no Marketplace entry`() {
+    val oldConfigDir = configImport.newTempDir("oldConfig")
+    val oldPluginsDir = oldConfigDir.resolve("plugins").createDirectories()
+    val customId = PluginId.getId("custom")
+    val unknownId = PluginId.getId("unknown")
+    for (id in listOf(customId, unknownId)) {
+      plugin(id.idString) { dependsIntellijModulesLang(); version = "1.0" }.buildMainJar(oldPluginsDir.resolve("${id.idString}.jar"))
+    }
+    val customSource = customUpdateSource()
+    PluginUpdateSourceTestUtil.writePluginUpdateSources(oldConfigDir, customSource, "custom")
+
+    val newConfigDir = configImport.newTempDir("newConfig")
+    val newPluginsDir = newConfigDir.resolve("plugins")
+
+    ConfigImportHelper.testBrokenPluginsFetcherStub = Function { mapOf(customId to setOf("1.0"), unknownId to setOf("1.0")) }
+    val result = configImport.doImport(oldConfigDir, newConfigDir, options)
+
+    assertThat(result.copiedPluginIds()).containsExactlyInAnyOrder(customId, unknownId)
+    assertThat(result.downloadedPluginIds()).isEmpty()
+    assertThat(newPluginsDir.listDirectoryEntries())
+      .containsExactlyInAnyOrder(newPluginsDir.resolve("custom.jar"), newPluginsDir.resolve("unknown.jar"))
+    assertThat(PluginUpdateSourceTestUtil.readPluginUpdateSources(newConfigDir)).containsExactlyEntriesOf(mapOf(customId to customSource))
   }
 
   @Test fun `skip pending upgrades`() {
@@ -358,7 +534,10 @@ class ConfigImportHelperTest {
     val newConfigDir = configImport.newTempDir("newConfig")
     val newPluginsDir = newConfigDir.resolve("plugins")
 
-    configImport.doImport(oldConfigDir, newConfigDir, options)
+    val result = configImport.doImport(oldConfigDir, newConfigDir, options)
+    assertThat(result.copiedPluginIds()).isEmpty()
+    assertThat(result.downloadedPluginIds()).isEmpty()
+    assertThat(result.installedPendingPluginIds()).containsExactly(PluginId.getId("my-plugin"))
     assertThat(newPluginsDir)
       .isDirectoryContaining { it.name == "my-plugin-1.1.jar" }
       .isDirectoryNotContaining { it.name == "my-plugin-1.0.jar" }
@@ -380,6 +559,7 @@ class ConfigImportHelperTest {
       version = "1.0"
       untilBuild = "193.1"
     }.buildMainJar(oldPluginsDir.resolve("my-plugin-1.0.jar"))
+    writeMarketplaceSource(oldConfigDir, "my-plugin")
 
     val newConfigDir = configImport.newTempDir("newConfig")
     val newPluginsDir = newConfigDir.resolve("plugins")
@@ -411,10 +591,47 @@ class ConfigImportHelperTest {
     val newConfigDir = configImport.newTempDir("newConfig")
     val newPluginsDir = newConfigDir.resolve("plugins")
 
-    configImport.doImport(oldConfigDir, newConfigDir, options)
+    val result = configImport.doImport(oldConfigDir, newConfigDir, options)
+    assertThat(result.copiedPluginIds()).isEmpty()
+    assertThat(result.installedPendingPluginIds()).containsExactly(PluginId.getId("my-plugin"))
     assertThat(newPluginsDir)
       .isDirectoryContaining { it.name == "my-plugin" && it.isDirectory() }
       .isDirectoryNotContaining { it.name == "my-plugin-1.0.jar" }
+  }
+
+  @Test fun `report pending installs that remain in an existing plugins directory`() {
+    val oldConfigDir = configImport.newTempDir("old/config")
+    val oldPluginsDir = oldConfigDir.resolve("plugins").createDirectories()
+    val oldPluginsTempDir = configImport.newTempDir("old/system/plugins")
+
+    fun pendingJar(id: String): Path =
+      oldPluginsTempDir.resolve("$id.jar").also { plugin(id) { dependsIntellijModulesLang() }.buildMainJar(it) }
+
+    val removedPlugin = oldPluginsDir.resolve("removed.jar")
+    val commands = listOf(
+      StartupActionScriptManager.CopyCommand(pendingJar("installed"), oldPluginsDir.resolve("installed.jar")),
+      StartupActionScriptManager.CopyCommand(pendingJar("ignored"), oldConfigDir.resolve("ignored.jar")),
+      StartupActionScriptManager.CopyCommand(pendingJar("removed"), removedPlugin),
+      StartupActionScriptManager.DeleteCommand(removedPlugin),
+    )
+    StartupActionScriptManager.saveActionScript(commands, oldPluginsTempDir.resolve(StartupActionScriptManager.ACTION_SCRIPT_FILE))
+    val repository = "https://old.example.com/plugins.xml"
+    val source = PluginUpdateSourceService.getInstance().createCustomRepositoryPluginUpdateSourceId(repository)
+    PluginUpdateSourceTestUtil.writePluginUpdateSources(oldConfigDir, source, "installed", "ignored", "removed")
+
+    val newConfigDir = configImport.newTempDir("newConfig")
+    val newPluginsDir = newConfigDir.resolve("plugins").createDirectories()
+    newPluginsDir.resolve("existing.txt").createFile()
+
+    val result = configImport.doImport(oldConfigDir, newConfigDir, options)
+
+    assertThat(result.installedPendingPluginIds()).containsExactly(PluginId.getId("installed"))
+    assertThat(result.copiedPluginIds()).isEmpty()
+    assertThat(newPluginsDir.listDirectoryEntries()).containsExactlyInAnyOrder(
+      newPluginsDir.resolve("existing.txt"), newPluginsDir.resolve("installed.jar")
+    )
+    assertThat(PluginUpdateSourceTestUtil.readPluginUpdateSources(newConfigDir))
+      .containsExactlyEntriesOf(mapOf(PluginId.getId("installed") to source))
   }
 
   @Test fun `do not migrate plugins to existing directory`() {
@@ -695,6 +912,7 @@ class ConfigImportHelperTest {
     val oldPluginsDir = oldConfigDir.resolve("plugins").createDirectories()
     plugin("my-plugin") { dependsIntellijModulesLang(); version = "1.0" }.buildMainJar(oldPluginsDir.resolve("my-plugin.jar"))
     plugin("my-plugin-2") { dependsIntellijModulesLang(); version = "1.0" }.buildMainJar(oldPluginsDir.resolve("my-plugin-2.jar"))
+    writeMarketplaceSource(oldConfigDir, "my-plugin")
 
     val newConfigDir = configImport.newTempDir("newConfig")
     val newPluginsDir = newConfigDir.resolve("plugins")
@@ -736,6 +954,27 @@ class ConfigImportHelperTest {
 
   @Test fun `update all plugins`(): Unit = updatePlugins(updateIncompatibleOnly = false)
 
+  @Test fun `full configuration copy preserves custom plugin repository hosts`() {
+    val source = configImport.newTempDir("source")
+    val destination = configImport.newTempDir("destination")
+    val updatesPath = "${PathManager.OPTIONS_DIRECTORY}/updates.xml"
+    source.resolve(updatesPath).createParentDirectories().writeText("""
+      <application>
+        <component name="UpdatesConfigurable">
+          <pluginHosts>
+            <item value="https://first.example.com/plugins.xml" />
+            <item value="https://second.example.com/plugins.xml" />
+          </pluginHosts>
+        </component>
+      </application>
+    """.trimIndent())
+
+    configImport.doImport(source, destination, options)
+
+    val state = JDOMUtil.load(destination.resolve(updatesPath)).getChild("component").deserialize(UpdateOptions::class.java)
+    assertThat(state.pluginHosts).containsExactly("https://first.example.com/plugins.xml", "https://second.example.com/plugins.xml")
+  }
+
   private fun updatePlugins(updateIncompatibleOnly: Boolean) {
     // com.intellij.openapi.application.ConfigImportHelper.UPDATE_INCOMPATIBLE_PLUGINS_PROPERTY
     setSystemProperty("idea.config.import.update.incompatible.plugins.only", updateIncompatibleOnly.toString(), testRootDisposable)
@@ -744,30 +983,49 @@ class ConfigImportHelperTest {
     val oldPluginsDir = oldConfigDir.resolve("plugins").createDirectories()
 
     fun spec(id: String, version: String) = plugin(id) { dependsIntellijModulesLang(); this@plugin.version = version }
-    spec("broken", "1.0").buildMainJar(oldPluginsDir.resolve("broken.jar"))
-    spec("update", "1.0").buildMainJar(oldPluginsDir.resolve("update.jar"))
-    spec("migrate", "1.0").buildMainJar(oldPluginsDir.resolve("migrate.jar"))
-    spec("disabled", "1.0").buildMainJar(oldPluginsDir.resolve("disabled.jar"))
+    spec("marketplace-broken", "1.0").buildMainJar(oldPluginsDir.resolve("marketplace-broken.jar"))
+    spec("marketplace-update", "1.0").buildMainJar(oldPluginsDir.resolve("marketplace-update.jar"))
+    spec("custom-same-version", "1.0").buildMainJar(oldPluginsDir.resolve("custom-same-version.jar"))
+    spec("marketplace-disabled", "1.0").buildMainJar(oldPluginsDir.resolve("marketplace-disabled.jar"))
+    spec("custom-update", "1.0").buildMainJar(oldPluginsDir.resolve("custom-update.jar"))
+    spec("no-entry-update", "1.0").buildMainJar(oldPluginsDir.resolve("no-entry-update.jar"))
+    val sourceService = PluginUpdateSourceService.getInstance()
+    val oldCustomSource = customUpdateSource()
+    val oldMarketplaceSource = sourceService.createMarketplacePluginUpdateSourceId()
+    PluginUpdateSourceTestUtil.writePluginUpdateSources(oldConfigDir, mapOf(
+      PluginId.getId("marketplace-broken") to oldMarketplaceSource,
+      PluginId.getId("marketplace-update") to oldMarketplaceSource,
+      PluginId.getId("marketplace-disabled") to oldMarketplaceSource,
+      PluginId.getId("custom-same-version") to oldCustomSource,
+      PluginId.getId("custom-update") to oldCustomSource,
+      PluginId.getId("new-config-entry") to oldCustomSource,
+    ))
 
     val repoDir = configImport.newTempDir("repo")
-    spec("broken", "1.1").buildMainJar(repoDir.resolve("broken.jar"))
-    spec("update", "1.1").buildMainJar(repoDir.resolve("update.jar"))
-    spec("disabled", "1.1").buildMainJar(repoDir.resolve("disabled.jar"))
+    spec("marketplace-broken", "1.1").buildMainJar(repoDir.resolve("marketplace-broken.jar"))
+    spec("marketplace-update", "1.1").buildMainJar(repoDir.resolve("marketplace-update.jar"))
+    spec("marketplace-disabled", "1.1").buildMainJar(repoDir.resolve("marketplace-disabled.jar"))
+    spec("custom-update", "1.1").buildMainJar(repoDir.resolve("custom-update.jar"))
+    spec("no-entry-update", "1.1").buildMainJar(repoDir.resolve("no-entry-update.jar"))
 
-    saveDisabledPluginsAndInvalidate(oldConfigDir, listOf("disabled"))
+    saveDisabledPluginsAndInvalidate(oldConfigDir, listOf("marketplace-disabled"))
 
     val newConfigDir = configImport.newTempDir("newConfig")
     val newPluginsDir = newConfigDir.resolve("plugins")
+    val newConfigRepository = "https://destination.example.com/plugins.xml"
+    val newConfigSource = sourceService.createCustomRepositoryPluginUpdateSourceId(newConfigRepository)
+    PluginUpdateSourceTestUtil.writePluginUpdateSources(newConfigDir, newConfigSource, "new-config-entry")
 
     val updateRequests = AtomicInteger()
     val metadataRequests = AtomicInteger()
     val server = createTestServer(testRootDisposable)
+    val downloadUrl = server.url.trimEnd('/') + "/download"
     server.createContext("/files/brokenPlugins.json") { handler ->
       handler.sendResponseHeaders(200, 0)
       handler.responseBody.writer().use {
         it.write("""
-          [{"id": "broken", "version": "1.0", "since": "999.0", "until": "999.0", "originalSince": "1.0", "originalUntil": "999.9999"},
-          {"id": "broken", "version": "1.1", "since": "999.0", "until": "999.0", "originalSince": "1.0", "originalUntil": "999.9999"}]
+          [{"id": "marketplace-broken", "version": "1.0", "since": "999.0", "until": "999.0", "originalSince": "1.0", "originalUntil": "999.9999"},
+          {"id": "marketplace-broken", "version": "1.1", "since": "999.0", "until": "999.0", "originalSince": "1.0", "originalUntil": "999.9999"}]
         """.trimIndent())
       }
     }
@@ -777,9 +1035,11 @@ class ConfigImportHelperTest {
       handler.responseBody.writer().use {
         it.write("""
           [
-            {"id": "1001", "pluginId": "101", "pluginXmlId": "update", "version": "1.1"},
-            {"id": "1002", "pluginId": "102", "pluginXmlId": "disabled", "version": "1.1"},
-            {"id": "1003", "pluginId": "103", "pluginXmlId": "migrate", "version": "1.0"}
+            {"id": "1001", "pluginId": "101", "pluginXmlId": "marketplace-update", "version": "1.1"},
+            {"id": "1002", "pluginId": "102", "pluginXmlId": "marketplace-disabled", "version": "1.1"},
+            {"id": "1003", "pluginId": "103", "pluginXmlId": "custom-same-version", "version": "1.0"},
+            {"id": "1004", "pluginId": "104", "pluginXmlId": "custom-update", "version": "1.1"},
+            {"id": "1005", "pluginId": "105", "pluginXmlId": "no-entry-update", "version": "1.1"}
           ]
         """.trimIndent())
       }
@@ -791,7 +1051,7 @@ class ConfigImportHelperTest {
     }
     server.createContext("/download") { handler ->
       val id = handler.requestURI.queryParameters["id"]!!
-      if (id == "broken") {
+      if (id == "marketplace-broken") {
         handler.sendResponseHeaders(404, -1) // incompatible
         return@createContext
       }
@@ -807,28 +1067,49 @@ class ConfigImportHelperTest {
       object : MarketplaceCustomizationService {
         override fun usesJetBrainsPluginRepository(): Boolean = true
         override fun getPluginManagerUrl(): String = server.url
-        override fun getPluginDownloadUrl(): String = server.url.trimEnd('/') + "/download"
+        override fun getPluginDownloadUrl(): String = downloadUrl
         override fun getPluginsListUrl(): String = throw AssertionError("unexpected")
         override fun getPluginHomepageUrl(pluginId: PluginId): String = throw AssertionError("unexpected")
       },
       testRootDisposable
     )
+    val newMarketplaceSource = sourceService.createMarketplacePluginUpdateSourceId() // the host of this source is the test server
 
     configImport.unsetMarketplaceStub() // enable marketplace fetching
     val options = ConfigImportOptions(LOG).apply {
       headless = true
       compatibleBuildNumber = BuildNumber.fromString("201.1")
     }
-    configImport.doImport(oldConfigDir, newConfigDir, options)
+    val result = configImport.doImport(oldConfigDir, newConfigDir, options)
 
+    val migratedIds = setOf(PluginId.getId("custom-same-version"), PluginId.getId("custom-update"), PluginId.getId("no-entry-update"))
+    val updatedIds = setOf(PluginId.getId("marketplace-update"), PluginId.getId("marketplace-disabled"))
+    assertThat(result.copiedPluginIds()).isEqualTo(if (updateIncompatibleOnly) updatedIds + migratedIds else migratedIds)
+    assertThat(result.downloadedPluginIds()).isEqualTo(if (updateIncompatibleOnly) emptySet() else updatedIds)
     assertThat(updateRequests).hasValue(if (updateIncompatibleOnly) 0 else 1)
     assertThat(metadataRequests).hasValue(0)
     assertThat(newPluginsDir).exists()
-    assertThat(newPluginsDir.listDirectoryEntries())
-      .containsExactlyInAnyOrder(newPluginsDir.resolve("update.jar"), newPluginsDir.resolve("migrate.jar"), newPluginsDir.resolve("disabled.jar"))
-    assertThat(newPluginsDir.resolve("update.jar")).hasSameBinaryContentAs((if (updateIncompatibleOnly) oldPluginsDir else repoDir).resolve("update.jar"))
-    assertThat(newPluginsDir.resolve("migrate.jar")).hasSameBinaryContentAs(oldPluginsDir.resolve("migrate.jar"))
-    assertThat(newPluginsDir.resolve("disabled.jar")).hasSameBinaryContentAs((if (updateIncompatibleOnly) oldPluginsDir else repoDir).resolve("disabled.jar"))
+    assertThat(newPluginsDir.listDirectoryEntries()).containsExactlyInAnyOrder(
+      newPluginsDir.resolve("marketplace-update.jar"), newPluginsDir.resolve("marketplace-disabled.jar"),
+      newPluginsDir.resolve("custom-same-version.jar"), newPluginsDir.resolve("custom-update.jar"),
+      newPluginsDir.resolve("no-entry-update.jar"),
+    )
+    val updatedJarsDir = if (updateIncompatibleOnly) oldPluginsDir else repoDir
+    assertThat(newPluginsDir.resolve("marketplace-update.jar")).hasSameBinaryContentAs(updatedJarsDir.resolve("marketplace-update.jar"))
+    assertThat(newPluginsDir.resolve("marketplace-disabled.jar")).hasSameBinaryContentAs(updatedJarsDir.resolve("marketplace-disabled.jar"))
+    for (id in migratedIds) {
+      val jar = "${id.idString}.jar"
+      assertThat(newPluginsDir.resolve(jar)).hasSameBinaryContentAs(oldPluginsDir.resolve(jar))
+    }
+
+    val replacementSource = if (updateIncompatibleOnly) oldMarketplaceSource else newMarketplaceSource
+    assertThat(PluginUpdateSourceTestUtil.readPluginUpdateSources(newConfigDir)).containsExactlyInAnyOrderEntriesOf(mapOf(
+      PluginId.getId("marketplace-update") to replacementSource,
+      PluginId.getId("marketplace-disabled") to replacementSource,
+      PluginId.getId("custom-same-version") to oldCustomSource,
+      PluginId.getId("custom-update") to oldCustomSource,
+      PluginId.getId("new-config-entry") to newConfigSource,
+    ))
   }
 
   private fun createTestServer(disposable: Disposable): HttpServer {

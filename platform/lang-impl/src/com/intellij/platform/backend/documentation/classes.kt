@@ -17,15 +17,19 @@ import org.jetbrains.annotations.Nls
 import java.awt.Image
 import java.util.function.Supplier
 
+@Internal
 @ConsistentCopyVisibility
-internal data class DocumentationContentData internal constructor(
+data class DocumentationContentData internal constructor(
   val html: @Nls String,
   val imageResolver: DocumentationImageResolver?,
   val definitionDetails: String? = null,
-  val targetElement: PsiElement? = null
+  val targetElement: PsiElement? = null,
+  val definitionAnnotations: List<@Nls String> = emptyList(),
+  val baselineHtml: @Nls String? = null,
 ) : DocumentationContent
 
-internal data class LinkData(
+@Internal
+data class LinkData(
   val externalUrl: String? = null,
   val linkUrls: List<String> = emptyList(),
 )

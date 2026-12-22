@@ -18,15 +18,15 @@ use crate::primitives::{
     BuildNumberSource, HelpPluginRequest, NsisAppInfoSource, NsisCommandRequest, NsisUninstallerSigningRequest, ProductSource,
     SignNativeJarRequest, SignNativeJarTarget, SignUninstallerCommandRequest, SignUninstallerOptions,
 };
-use crate::{class_files, junk_files, native_signatures, primitives, searchable_options};
+use crate::{class_files, jar_checksums, junk_files, native_signatures, primitives, searchable_options};
 
 const USAGE: &str = "usage: dist-installer <command> [options]
 
-  junk-files --dir=<dir> [--out=<file>] [--format=text|json]
-                                                  check an installer home for junk files
-  native-signatures --dir=<dir> [--out=<file>] [--format=text|json]
-                                                  check the native files in the jars of an installer home for signatures
-  check-class-files --dir=<dir> --rules=<file>... [--out=<file>] [--format=text|json]
+  junk-files (--dir=<dir> | --layout=<file>) [--out=<file>] [--format=text|json]
+                                                  check an installer home or resolved layout for junk files
+  native-signatures (--dir=<dir> | --layout=<file>) [--out=<file>] [--format=text|json]
+                                                  check the native files in the jars of an installer home or resolved layout for signatures
+  check-class-files (--dir=<dir> | --layout=<file>) --rules=<file>... [--out=<file>] [--format=text|json]
                                                   check class files against version and path rules
   plugin-repository-xml --spec=<file> --dir=<dir> [--format=text|json]
                                                   write plugins.xml and bundle descriptors from a JSON specification
@@ -72,33 +72,39 @@ const USAGE: &str = "usage: dist-installer <command> [options]
   extract-plugin-descriptor --jar=<jar>... --out=<file> [--format=text|json]
                                                   extract META-INF/plugin.xml from plugin jars
   filter-builtin-modules --in=<file> --out=<file> [--allow-plugin-alias=<alias>]... [--clear-file-extensions] [--format=text|json]
-                                                  filter builtinModules.json plugin aliases and file extensions";
+                                                  filter builtinModules.json plugin aliases and file extensions
+  jar-checksums --layout=<file> --content=<file> --out=<file> [--format=text|json]
+                                                  write SHA-256 and SHA-1 checksums for every jar in runtime-module-repository-layout.json";
 
-const JUNK_FILES_USAGE: &str = "usage: dist-installer junk-files --dir=<dir> [--out=<file>] [--format=text|json]
+const JUNK_FILES_USAGE: &str = "usage: dist-installer junk-files (--dir=<dir> | --layout=<file>) [--out=<file>] [--format=text|json]
 
-Fails when a path below a directory has the name __MACOSX or .DS_Store, in any case. It names each such path. When
+Fails when a path below a directory or resolved layout has the name __MACOSX or .DS_Store, in any case. It names each such path. When
 --out is given, it writes the empty output file after the check passes.
 
   --dir=<dir>           the directory to check, such as an installer home
+  --layout=<file>       the resolved-layout.json to check without copying a home
   --out=<file>          optional: the empty file that the check writes when it passes
   --format=text|json    optional: output format, default text";
 
-const NATIVE_SIGNATURES_USAGE: &str = "usage: dist-installer native-signatures --dir=<dir> [--out=<file>] [--format=text|json]
+const NATIVE_SIGNATURES_USAGE: &str =
+    "usage: dist-installer native-signatures (--dir=<dir> | --layout=<file>) [--out=<file>] [--format=text|json]
 
-Fails when an entry of a jar below a directory is a macOS or a Windows binary without a signature. It names each such
+Fails when an entry of a jar below a directory or resolved layout is a macOS or a Windows binary without a signature. It names each such
 entry. When --out is given, it writes the empty output file after the check passes.
 
   --dir=<dir>           the directory to check, such as an installer home
+  --layout=<file>       the resolved-layout.json to check without copying a home
   --out=<file>          optional: the empty file that the check writes when it passes
   --format=text|json    optional: output format, default text";
 
 const CHECK_CLASS_FILES_USAGE: &str =
-    "usage: dist-installer check-class-files --dir=<dir> --rules=<file>... [--out=<file>] [--format=text|json]
+    "usage: dist-installer check-class-files (--dir=<dir> | --layout=<file>) --rules=<file>... [--out=<file>] [--format=text|json]
 
-Checks class files in a directory, its jars, and nested jars against rule files. It names each problem and unmatched
+Checks class files in a directory or resolved layout, its jars, and nested jars against rule files. It names each problem and unmatched
 version rule. When --out is given, it writes an empty output file after all checks pass.
 
   --dir=<dir>           the home of a distribution export, which the paths of the rules are relative to
+  --layout=<file>       the resolved-layout.json to check without copying a home
   --rules=<file>        repeatable: a rule file of community/build/class-file-rules/ or build/class-file-rules/, read in order
   --out=<file>          optional: the empty file that the check writes when it passes
   --format=text|json    optional: output format, default text";
@@ -319,6 +325,15 @@ Filters builtinModules.json in the same way as customizeBuiltinModulesAllowOnlyS
   --clear-file-extensions       optional: clear the fileExtensions list
   --format=text|json            optional: output format, default text";
 
+const JAR_CHECKSUMS_USAGE: &str = "usage: dist-installer jar-checksums --layout=<file> --content=<file> --out=<file> [--format=text|json]
+
+Computes SHA-256 and SHA-1 checksums for every jar listed in runtime-module-repository-layout.json directly from resolved-layout.json.
+
+  --layout=<file>       resolved-layout.json of the distribution
+  --content=<file>      runtime-module-repository-layout.json of the distribution
+  --out=<file>          destination jar-checksums JSON file
+  --format=text|json    optional: output format, default text";
+
 /// The exit outcome of one command run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Outcome {
@@ -412,15 +427,19 @@ fn dispatch_command(command: &str, arguments: Vec<OsString>, output: &mut dyn Wr
                 writeln!(output, "{JUNK_FILES_USAGE}")?;
                 return Ok(Outcome::Passed);
             }
-            let dir = required(&mut options, "--dir", JUNK_FILES_USAGE)?;
+            let target = check_target(&mut options, JUNK_FILES_USAGE)?;
             let out = optional_path(&mut options, "--out", JUNK_FILES_USAGE)?;
             let format = output_format(&mut options, JUNK_FILES_USAGE)?;
             finish(options, JUNK_FILES_USAGE)?;
+            let result = match &target {
+                CheckTarget::Dir(dir) => junk_files::check(dir),
+                CheckTarget::Layout(layout) => junk_files::check_layout(layout),
+            };
             finish_check(
                 "junk-files",
                 format,
                 out.as_deref(),
-                junk_files::check(&dir),
+                result,
                 |error| {
                     error
                         .downcast_ref::<junk_files::Problems>()
@@ -435,15 +454,19 @@ fn dispatch_command(command: &str, arguments: Vec<OsString>, output: &mut dyn Wr
                 writeln!(output, "{NATIVE_SIGNATURES_USAGE}")?;
                 return Ok(Outcome::Passed);
             }
-            let dir = required(&mut options, "--dir", NATIVE_SIGNATURES_USAGE)?;
+            let target = check_target(&mut options, NATIVE_SIGNATURES_USAGE)?;
             let out = optional_path(&mut options, "--out", NATIVE_SIGNATURES_USAGE)?;
             let format = output_format(&mut options, NATIVE_SIGNATURES_USAGE)?;
             finish(options, NATIVE_SIGNATURES_USAGE)?;
+            let result = match &target {
+                CheckTarget::Dir(dir) => native_signatures::check(dir),
+                CheckTarget::Layout(layout) => native_signatures::check_layout(layout),
+            };
             finish_check(
                 "native-signatures",
                 format,
                 out.as_deref(),
-                native_signatures::check(&dir),
+                result,
                 |error| {
                     error
                         .downcast_ref::<native_signatures::Problems>()
@@ -458,7 +481,7 @@ fn dispatch_command(command: &str, arguments: Vec<OsString>, output: &mut dyn Wr
                 writeln!(output, "{CHECK_CLASS_FILES_USAGE}")?;
                 return Ok(Outcome::Passed);
             }
-            let dir = required(&mut options, "--dir", CHECK_CLASS_FILES_USAGE)?;
+            let target = check_target(&mut options, CHECK_CLASS_FILES_USAGE)?;
             let rules: Vec<PathBuf> = options.take_all("--rules")?.into_iter().map(PathBuf::from).collect();
             let out = optional_path(&mut options, "--out", CHECK_CLASS_FILES_USAGE)?;
             let format = output_format(&mut options, CHECK_CLASS_FILES_USAGE)?;
@@ -466,7 +489,10 @@ fn dispatch_command(command: &str, arguments: Vec<OsString>, output: &mut dyn Wr
             if rules.is_empty() {
                 bail!("--rules is required\n{CHECK_CLASS_FILES_USAGE}");
             }
-            let result = class_files::read_rules(&rules).and_then(|rules| class_files::check(&rules, &dir));
+            let result = class_files::read_rules(&rules).and_then(|rules| match &target {
+                CheckTarget::Dir(dir) => class_files::check(&rules, dir),
+                CheckTarget::Layout(layout) => class_files::check_layout(&rules, layout),
+            });
             finish_check(
                 "check-class-files",
                 format,
@@ -1056,6 +1082,29 @@ fn dispatch_command(command: &str, arguments: Vec<OsString>, output: &mut dyn Wr
                 output,
             )
         }
+        "jar-checksums" => {
+            let mut options = cli::parse(arguments)?;
+            if options.flag("--help")? {
+                writeln!(output, "{JAR_CHECKSUMS_USAGE}")?;
+                return Ok(Outcome::Passed);
+            }
+            let layout = required(&mut options, "--layout", JAR_CHECKSUMS_USAGE)?;
+            let content = required(&mut options, "--content", JAR_CHECKSUMS_USAGE)?;
+            let out = required(&mut options, "--out", JAR_CHECKSUMS_USAGE)?;
+            let format = output_format(&mut options, JAR_CHECKSUMS_USAGE)?;
+            finish(options, JAR_CHECKSUMS_USAGE)?;
+            #[derive(Serialize)]
+            #[serde(rename_all = "camelCase")]
+            struct JarChecksumsSummary {
+                jars: usize,
+            }
+            finish_primitive(
+                "jar-checksums",
+                format,
+                jar_checksums::write(&layout, &content, &out).map(|jars| JarChecksumsSummary { jars }),
+                output,
+            )
+        }
         _ => bail!("unknown command '{command}'\n{USAGE}"),
     }
 }
@@ -1224,6 +1273,22 @@ fn output_format(options: &mut cli::Options, usage: &str) -> Result<OutputFormat
         None | Some("text") => Ok(OutputFormat::Text),
         Some("json") => Ok(OutputFormat::Json),
         Some(other) => bail!("unsupported --format value {other:?}; expected \"text\" or \"json\"\n{usage}"),
+    }
+}
+
+enum CheckTarget {
+    Dir(PathBuf),
+    Layout(PathBuf),
+}
+
+fn check_target(options: &mut cli::Options, usage: &str) -> Result<CheckTarget> {
+    let dir = optional_path(options, "--dir", usage)?;
+    let layout = optional_path(options, "--layout", usage)?;
+    match (dir, layout) {
+        (Some(dir), None) => Ok(CheckTarget::Dir(dir)),
+        (None, Some(layout)) => Ok(CheckTarget::Layout(layout)),
+        (Some(_), Some(_)) => bail!("--dir and --layout are mutually exclusive\n{usage}"),
+        (None, None) => bail!("--dir or --layout is required\n{usage}"),
     }
 }
 

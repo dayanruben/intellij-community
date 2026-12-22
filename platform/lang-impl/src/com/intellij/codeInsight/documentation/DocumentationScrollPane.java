@@ -1,13 +1,15 @@
 // Copyright 2000-2023 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package com.intellij.codeInsight.documentation;
 
+import com.intellij.codeInsight.hint.PopupLayoutConstraints;
+import com.intellij.ui.ComponentUtil;
 import com.intellij.ui.components.JBScrollPane;
 import com.intellij.ui.components.JBViewport;
 import com.intellij.util.ui.JBUI;
-import com.intellij.util.ui.UIUtil;
 import com.intellij.util.ui.accessibility.ScreenReader;
 import org.jetbrains.annotations.ApiStatus.Internal;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import javax.swing.JLabel;
 import javax.swing.JPanel;
@@ -18,19 +20,18 @@ import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.Insets;
+import java.awt.event.ActionEvent;
 import java.awt.event.ActionListener;
 import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.function.Function;
+import java.util.function.ToIntFunction;
 
 import static com.intellij.codeInsight.documentation.DocumentationHtmlUtil.getContentOuterPadding;
-import static com.intellij.codeInsight.documentation.DocumentationHtmlUtil.getDocPopupMaxHeight;
-import static com.intellij.codeInsight.documentation.DocumentationHtmlUtil.getDocPopupMaxWidth;
-import static com.intellij.codeInsight.documentation.DocumentationHtmlUtil.getDocPopupMinWidth;
 import static com.intellij.codeInsight.documentation.DocumentationHtmlUtil.getSpaceAfterParagraph;
-import static com.intellij.lang.documentation.ide.ui.UiKt.FORCED_WIDTH;
 import static com.intellij.ui.scale.JBUIScale.scale;
 
 @Internal
@@ -44,10 +45,9 @@ public final class DocumentationScrollPane extends JBScrollPane {
 
   @Override
   public Dimension getPreferredSize() {
-    Integer forcedWidth = UIUtil.getClientProperty(this, FORCED_WIDTH);
-    int minWidth = forcedWidth == null ? scale(getDocPopupMinWidth()) : forcedWidth;
-    int maxWidth = forcedWidth == null ? scale(getDocPopupMaxWidth()) : forcedWidth;
-    return getPreferredSize(minWidth, maxWidth, scale(getDocPopupMaxHeight()));
+    return getPreferredSize(scale(PopupLayoutConstraints.MIN_WIDTH),
+                            scale(PopupLayoutConstraints.MAX_WIDTH),
+                            scale(PopupLayoutConstraints.DOCUMENTATION_MAX_HEIGHT));
   }
 
   public void setViewportView(@NotNull DocumentationEditorPane editorPane,
@@ -110,64 +110,43 @@ public final class DocumentationScrollPane extends JBScrollPane {
   }
 
   public static @NotNull Map<KeyStroke, ActionListener> keyboardActions(@NotNull JScrollPane target) {
+    return keyboardActions(_ -> target);
+  }
+
+  public static @NotNull Map<KeyStroke, ActionListener> keyboardActions() {
+    return keyboardActions(e -> e.getSource() instanceof Component source
+                                ? ComponentUtil.getParentOfType(JScrollPane.class, source)
+                                : null);
+  }
+
+  private static @NotNull Map<KeyStroke, ActionListener> keyboardActions(@NotNull Function<ActionEvent, @Nullable JScrollPane> target) {
     if (ScreenReader.isActive()) {
       // With screen readers, we want the default keyboard behavior inside
       // the document text editor, i.e. the caret moves with cursor keys, etc.
       return Collections.emptyMap();
     }
     Map<KeyStroke, ActionListener> result = new HashMap<>(10);
-    result.put(KeyStroke.getKeyStroke(KeyEvent.VK_UP, 0), e -> {
-      JScrollBar scrollBar = target.getVerticalScrollBar();
-      int value = scrollBar.getValue() - scrollBar.getUnitIncrement(-1);
-      value = Math.max(value, 0);
-      scrollBar.setValue(value);
-    });
-    result.put(KeyStroke.getKeyStroke(KeyEvent.VK_DOWN, 0), e -> {
-      JScrollBar scrollBar = target.getVerticalScrollBar();
-      int value = scrollBar.getValue() + scrollBar.getUnitIncrement(+1);
-      value = Math.min(value, scrollBar.getMaximum());
-      scrollBar.setValue(value);
-    });
-    result.put(KeyStroke.getKeyStroke(KeyEvent.VK_LEFT, 0), e -> {
-      JScrollBar scrollBar = target.getHorizontalScrollBar();
-      int value = scrollBar.getValue() - scrollBar.getUnitIncrement(-1);
-      value = Math.max(value, 0);
-      scrollBar.setValue(value);
-    });
-    result.put(KeyStroke.getKeyStroke(KeyEvent.VK_RIGHT, 0), e -> {
-      JScrollBar scrollBar = target.getHorizontalScrollBar();
-      int value = scrollBar.getValue() + scrollBar.getUnitIncrement(+1);
-      value = Math.min(value, scrollBar.getMaximum());
-      scrollBar.setValue(value);
-    });
-    result.put(KeyStroke.getKeyStroke(KeyEvent.VK_PAGE_UP, 0), e -> {
-      JScrollBar scrollBar = target.getVerticalScrollBar();
-      int value = scrollBar.getValue() - scrollBar.getBlockIncrement(-1);
-      value = Math.max(value, 0);
-      scrollBar.setValue(value);
-    });
-    result.put(KeyStroke.getKeyStroke(KeyEvent.VK_PAGE_DOWN, 0), e -> {
-      JScrollBar scrollBar = target.getVerticalScrollBar();
-      int value = scrollBar.getValue() + scrollBar.getBlockIncrement(+1);
-      value = Math.min(value, scrollBar.getMaximum());
-      scrollBar.setValue(value);
-    });
-    result.put(KeyStroke.getKeyStroke(KeyEvent.VK_HOME, 0), e -> {
-      JScrollBar scrollBar = target.getHorizontalScrollBar();
-      scrollBar.setValue(0);
-    });
-    result.put(KeyStroke.getKeyStroke(KeyEvent.VK_END, 0), e -> {
-      JScrollBar scrollBar = target.getHorizontalScrollBar();
-      scrollBar.setValue(scrollBar.getMaximum());
-    });
-    result.put(KeyStroke.getKeyStroke(KeyEvent.VK_HOME, InputEvent.CTRL_MASK), e -> {
-      JScrollBar scrollBar = target.getVerticalScrollBar();
-      scrollBar.setValue(0);
-    });
-    result.put(KeyStroke.getKeyStroke(KeyEvent.VK_END, InputEvent.CTRL_MASK), e -> {
-      JScrollBar scrollBar = target.getVerticalScrollBar();
-      scrollBar.setValue(scrollBar.getMaximum());
-    });
+    result.put(KeyStroke.getKeyStroke(KeyEvent.VK_UP, 0), scroll(target, true, bar -> bar.getValue() - bar.getUnitIncrement(-1)));
+    result.put(KeyStroke.getKeyStroke(KeyEvent.VK_DOWN, 0), scroll(target, true, bar -> bar.getValue() + bar.getUnitIncrement(+1)));
+    result.put(KeyStroke.getKeyStroke(KeyEvent.VK_LEFT, 0), scroll(target, false, bar -> bar.getValue() - bar.getUnitIncrement(-1)));
+    result.put(KeyStroke.getKeyStroke(KeyEvent.VK_RIGHT, 0), scroll(target, false, bar -> bar.getValue() + bar.getUnitIncrement(+1)));
+    result.put(KeyStroke.getKeyStroke(KeyEvent.VK_PAGE_UP, 0), scroll(target, true, bar -> bar.getValue() - bar.getBlockIncrement(-1)));
+    result.put(KeyStroke.getKeyStroke(KeyEvent.VK_PAGE_DOWN, 0), scroll(target, true, bar -> bar.getValue() + bar.getBlockIncrement(+1)));
+    result.put(KeyStroke.getKeyStroke(KeyEvent.VK_HOME, 0), scroll(target, false, JScrollBar::getMinimum));
+    result.put(KeyStroke.getKeyStroke(KeyEvent.VK_END, 0), scroll(target, false, JScrollBar::getMaximum));
+    result.put(KeyStroke.getKeyStroke(KeyEvent.VK_HOME, InputEvent.CTRL_DOWN_MASK), scroll(target, true, JScrollBar::getMinimum));
+    result.put(KeyStroke.getKeyStroke(KeyEvent.VK_END, InputEvent.CTRL_DOWN_MASK), scroll(target, true, JScrollBar::getMaximum));
     return result;
+  }
+
+  private static @NotNull ActionListener scroll(@NotNull Function<ActionEvent, @Nullable JScrollPane> target,
+                                                boolean vertical,
+                                                @NotNull ToIntFunction<JScrollBar> value) {
+    return e -> {
+      JScrollPane scrollPane = target.apply(e);
+      if (scrollPane == null) return;
+      JScrollBar scrollBar = vertical ? scrollPane.getVerticalScrollBar() : scrollPane.getHorizontalScrollBar();
+      scrollBar.setValue(Math.clamp(value.applyAsInt(scrollBar), 0, scrollBar.getMaximum()));
+    };
   }
 }

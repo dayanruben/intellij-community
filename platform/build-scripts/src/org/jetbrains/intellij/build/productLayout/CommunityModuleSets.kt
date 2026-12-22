@@ -21,6 +21,7 @@ import org.jetbrains.intellij.build.productLayout.LibraryModuleSets.librariesLsp
  * - **xmlRuntime**: the cglib library, for a product that bundles the XML plugin
  * - **externalSystem**: the external system platform, for a product that bundles a build-tool plugin
  * - **composeRuntime**: Compose runtime and Compose Swing, for a product that bundles the Compose plugin
+ * - **popups**: the editor hint popups and the documentation popups, for a product that adds composeRuntime
  * - **spellchecker/settingsSync/ml**: one feature with the library it needs
  * - **polySymbols**: the PolySymbols framework, for a product that bundles the XML or the VCS plugin
  * - **ideCommon**: Full IDE common modules
@@ -324,6 +325,24 @@ object CommunityModuleSets {
   }
 
   /**
+   * The documentation view, rendered with Compose Swing.
+   * The module implements the platform service for the documentation tool window and embedded components, and depends on [composeRuntime].
+   */
+  fun documentation(): ModuleSet = moduleSet("documentation") {
+    module("intellij.platform.ide.documentation")
+  }
+
+  /**
+   * The editor hint popups and the documentation popups, rendered with Compose Swing.
+   * The module implements the platform services for these popups, and depends on [composeRuntime] and [documentation].
+   * A product that adds [composeRuntime] adds this set too. The platform needs this set to show these popups.
+   */
+  fun popups(): ModuleSet = moduleSet("popups") {
+    moduleSet(documentation())
+    module("intellij.platform.ide.hint.popups")
+  }
+
+  /**
    * Core platform test framework modules.
    * These are commonly needed by test plugins and are duplicated across products.
    */
@@ -402,11 +421,12 @@ object CommunityModuleSets {
   }
 
   /**
-   * Settings Sync core and the JGit library it stores settings with.
+   * Settings Sync core, the JGit library it stores settings with, and the module that gives it the settings v2 values.
    */
   fun settingsSync(): ModuleSet = moduleSet("settings.sync") {
     module("intellij.settingsSync.core")
     module("intellij.libraries.jgit")
+    module("intellij.platform.settings.v2.settingsSync")
   }
 
   /**

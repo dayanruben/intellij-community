@@ -231,7 +231,7 @@ class DocumentationManager(private val project: Project, private val coroutineSc
     }
     popupScope.coroutineContext.job.cancelChildren()
     popupScope.launch(context = Dispatchers.EDT + ModalityState.current().asContextElement(), start = CoroutineStart.UNDISPATCHED) {
-      val popup = showDocumentationPopup(project, requests, popupContext, popupDependencies, documentationUiDependencies)
+      val popup = showDocumentationPopup(this, project, requests, popupContext, popupDependencies, documentationUiDependencies)
       setPopup(popup)
     }
     return true

@@ -28,21 +28,25 @@ import org.jetbrains.annotations.Nullable;
 
 import javax.swing.Icon;
 import javax.swing.KeyStroke;
+import javax.swing.text.AbstractDocument;
 import javax.swing.text.BadLocationException;
 import javax.swing.text.Document;
 import javax.swing.text.Highlighter;
 import javax.swing.text.StyledDocument;
+import javax.swing.text.View;
 import javax.swing.text.html.HTML;
 import javax.swing.text.html.HTMLDocument;
 import java.awt.Color;
 import java.awt.Dimension;
 import java.awt.Font;
+import java.awt.Insets;
 import java.awt.event.ActionListener;
 import java.util.Map;
 import java.util.function.Function;
 
 import static com.intellij.codeInsight.documentation.DocumentationHtmlUtil.getDocPopupPreferredMaxWidth;
 import static com.intellij.codeInsight.documentation.DocumentationHtmlUtil.getDocPopupPreferredMinWidth;
+import static com.intellij.codeInsight.documentation.DocumentationHtmlUtil.getDocumentationIconResolver;
 import static com.intellij.codeInsight.documentation.DocumentationHtmlUtil.getDocumentationPaneAdditionalCssRules;
 import static com.intellij.lang.documentation.QuickDocHighlightingHelper.getDefaultDocStyleOptions;
 
@@ -63,6 +67,11 @@ public abstract class DocumentationEditorPane extends JBHtmlPane implements Disp
     return scheme.getDefaultBackground();
   });
 
+  @Internal
+  public static @NotNull Color getDefaultBackground() {
+    return BACKGROUND_COLOR;
+  }
+
   private Dimension myCachedPreferredSize = null;
 
   protected DocumentationEditorPane(
@@ -75,23 +84,28 @@ public abstract class DocumentationEditorPane extends JBHtmlPane implements Disp
       JBHtmlPaneConfiguration.builder()
         .keyboardActions(keyboardActions)
         .imageResolverFactory(component -> new JBHtmlPaneImageResolver(component, it -> imageResolver.resolveImage(it)))
-        .iconResolver(name -> iconResolver.apply(name))
+        .iconResolver(getDocumentationIconResolver(iconResolver))
         .customStyleSheetProvider(pane -> {
           return getDocumentationPaneAdditionalCssRules(num -> {
             if (pane instanceof DocumentationHintEditorPane hintEditorPane && hintEditorPane.isCustomSettingsEnabled()) {
               return 0;
             }
             return (int)(pane.getContentsScaleFactor() * num);
-          });
+          }, ((DocumentationEditorPane)pane).isInPopup());
         })
         .extensions(
           CachingAdaptiveImageManagerService.isEnabled()
           ? ExtendableHTMLViewFactory.Extensions.FIT_TO_WIDTH_ADAPTIVE_IMAGE_EXTENSION
-          : ExtendableHTMLViewFactory.Extensions.FIT_TO_WIDTH_IMAGES
+          : ExtendableHTMLViewFactory.Extensions.FIT_TO_WIDTH_IMAGES,
+          DefinitionFadeExtension.INSTANCE
         )
         .build()
     );
     setBackground(BACKGROUND_COLOR);
+  }
+
+  protected boolean isInPopup() {
+    return false;
   }
 
   @Override
@@ -115,8 +129,15 @@ public abstract class DocumentationEditorPane extends JBHtmlPane implements Disp
     super.invalidate();
   }
 
-  @NotNull
-  Dimension getPackedSize(int minWidth, int maxWidth) {
+  @Internal
+  public @NotNull Dimension getPackedSize(int minWidth, int maxWidth) {
+    int width = getPackedWidth(minWidth, maxWidth);
+    int height = getPreferredHeightByWidth(width);
+    return new Dimension(width, height);
+  }
+
+  @Internal
+  public int getPackedWidth(int minWidth, int maxWidth) {
     int width = Math.min(
       Math.max(Math.max(contentsPreferredWidth(), getMinimumSize().width), minWidth),
       maxWidth
@@ -125,8 +146,7 @@ public abstract class DocumentationEditorPane extends JBHtmlPane implements Disp
     if (width < forcedMinWidth) {
       width = forcedMinWidth;
     }
-    int height = getPreferredHeightByWidth(width);
-    return new Dimension(width, height);
+    return width;
   }
 
   private int getPreferredHeightByWidth(int width) {
@@ -139,6 +159,28 @@ public abstract class DocumentationEditorPane extends JBHtmlPane implements Disp
     int extraHeight = getExtraHeight(result.height, contentsPreferredWidth(), width);
     myCachedPreferredSize = new Dimension(width, result.height + extraHeight);
     return myCachedPreferredSize.height;
+  }
+
+  /**
+   * The preferred height of the pane at {@code width}, read from the root view of the text.
+   * Unlike {@link #getPackedSize}, it does not resize the pane.
+   */
+  @Internal
+  public int getPackedHeight(int width) {
+    Document document = getDocument();
+    AbstractDocument abstractDocument = document instanceof AbstractDocument ? (AbstractDocument)document : null;
+    if (abstractDocument != null) abstractDocument.readLock();
+    int height;
+    try {
+      Insets insets = getInsets();
+      View rootView = getUI().getRootView(this);
+      rootView.setSize(Math.max(width - insets.left - insets.right, 1), Short.MAX_VALUE - insets.top - insets.bottom);
+      height = (int)Math.min((long)rootView.getPreferredSpan(View.Y_AXIS) + insets.top + insets.bottom, Integer.MAX_VALUE);
+    }
+    finally {
+      if (abstractDocument != null) abstractDocument.readUnlock();
+    }
+    return height + getExtraHeight(height, contentsPreferredWidth(), width);
   }
 
   @Internal
@@ -156,7 +198,20 @@ public abstract class DocumentationEditorPane extends JBHtmlPane implements Disp
   private int contentsPreferredWidth() {
     int elementsPreferredWidth = new DocumentationPanePreferredWidthProvider(getUI().getRootView(this)).get();
     int preferredContentWidth = getPreferredContentWidth(getDocument().getLength());
-    return Math.max(elementsPreferredWidth, preferredContentWidth);
+    return myContentLayout.contentsPreferredWidth(elementsPreferredWidth, preferredContentWidth);
+  }
+
+  private @NotNull DocumentationContentLayout myContentLayout = DocumentationContentLayout.DEFAULT;
+
+  @Internal
+  public void setContentLayout(@NotNull DocumentationContentLayout contentLayout) {
+    myContentLayout = contentLayout;
+    myCachedPreferredSize = null;
+  }
+
+  @Internal
+  public @NotNull DocumentationContentLayout getContentLayout() {
+    return myContentLayout;
   }
 
   @Internal
@@ -211,7 +266,11 @@ public abstract class DocumentationEditorPane extends JBHtmlPane implements Disp
     return myFontSize != null ? ((float)myFontSize.getSize()) / FontSize.SMALL.getSize() : 1f;
   }
 
+  @Internal
+  public static final String HIGHLIGHTED_LINK_PROPERTY = "documentation.highlightedLink";
+
   private Object myHighlightedTag;
+  private int myHighlightedLink = -1;
 
   private @Nullable HTMLDocument.Iterator getLink(int n) {
     if (n >= 0) {
@@ -254,6 +313,9 @@ public abstract class DocumentationEditorPane extends JBHtmlPane implements Disp
       highlighter.removeHighlight(myHighlightedTag);
       myHighlightedTag = null;
     }
+    int oldLink = myHighlightedLink;
+    myHighlightedLink = n;
+    firePropertyChange(HIGHLIGHTED_LINK_PROPERTY, oldLink, n);
   }
 
   @Nullable

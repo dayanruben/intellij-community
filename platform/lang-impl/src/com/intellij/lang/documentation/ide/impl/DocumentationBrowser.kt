@@ -2,7 +2,7 @@
 package com.intellij.lang.documentation.ide.impl
 
 import com.intellij.codeInsight.lookup.LookupManager
-import com.intellij.lang.documentation.ide.ui.DocumentationUI
+import com.intellij.lang.documentation.ide.ui.DocumentationBrowserHost
 import com.intellij.lang.documentation.ide.ui.UISnapshot
 import com.intellij.model.Pointer
 import com.intellij.openapi.Disposable
@@ -12,11 +12,11 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.ui.configuration.ProjectSettingsService
 import com.intellij.platform.backend.documentation.DocumentationTarget
 import com.intellij.platform.backend.documentation.impl.DocumentationRequest
+import com.intellij.platform.backend.documentation.impl.EmptyDocumentationTarget
 import com.intellij.platform.backend.documentation.impl.InternalLinkResult
 import com.intellij.platform.ide.documentation.DocumentationBrowserFacade
 import com.intellij.platform.workspace.jps.entities.LibraryEntity
 import com.intellij.platform.workspace.jps.entities.SdkEntity
-import com.intellij.util.lateinitVal
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -30,17 +30,18 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.jetbrains.annotations.ApiStatus
 import kotlin.coroutines.EmptyCoroutineContext
 
-internal class DocumentationBrowser private constructor(
-  private val project: Project,
+@ApiStatus.Internal
+class DocumentationBrowser private constructor(
+  val project: Project,
   initialPage: DocumentationPage,
 ) : DocumentationBrowserFacade, Disposable {
-  var ui: DocumentationUI by lateinitVal()
-  var closeTrigger: (() -> Unit)? = null
+  var host: DocumentationBrowserHost? = null
 
   private sealed class BrowserRequest {
-    class Load(val request: DocumentationRequest, val reset: Boolean) : BrowserRequest()
+    class Load(val requests: List<DocumentationRequest>, val request: DocumentationRequest, val reset: Boolean) : BrowserRequest()
 
     object Reload : BrowserRequest()
 
@@ -67,20 +68,20 @@ internal class DocumentationBrowser private constructor(
     myHistory.clear()
   }
 
-  internal fun closeTrigger(close: () -> Unit) {
-    closeTrigger = close
-  }
-
-  internal fun clearCloseTrigger() {
-    closeTrigger = null
+  fun resetBrowser() {
+    resetBrowser(EmptyDocumentationTarget.request)
   }
 
   fun resetBrowser(request: DocumentationRequest) {
     load(request, reset = true)
   }
 
-  private fun load(request: DocumentationRequest, reset: Boolean) {
-    check(myRequestFlow.tryEmit(BrowserRequest.Load(request, reset)))
+  fun selectRequest(request: DocumentationRequest) {
+    load(request, reset = true, requests = page.requests)
+  }
+
+  private fun load(request: DocumentationRequest, reset: Boolean, requests: List<DocumentationRequest> = listOf(request)) {
+    check(myRequestFlow.tryEmit(BrowserRequest.Load(requests, request, reset)))
   }
 
   override fun reload() {
@@ -95,22 +96,22 @@ internal class DocumentationBrowser private constructor(
 
   val pageFlow: SharedFlow<DocumentationPage> = myPageFlow.asSharedFlow()
 
-  internal var page: DocumentationPage
+  var page: DocumentationPage
     get() = myPageFlow.value
-    set(value) {
+    internal set(value) {
       myPageFlow.value = value
     }
 
   override val targetPointer: Pointer<out DocumentationTarget> get() = page.request.targetPointer
 
   private suspend fun handleBrowserRequest(request: BrowserRequest): Unit = when (request) {
-    is BrowserRequest.Load -> handleLoadRequest(request.request, request.reset)
+    is BrowserRequest.Load -> handleLoadRequest(request.requests, request.request, request.reset)
     is BrowserRequest.Reload -> page.loadPage()
     is BrowserRequest.Link -> handleLinkRequest(request.url)
     is BrowserRequest.Restore -> handleRestoreRequest(request.snapshot)
   }
 
-  private suspend fun handleLoadRequest(request: DocumentationRequest, reset: Boolean) {
+  private suspend fun handleLoadRequest(requests: List<DocumentationRequest>, request: DocumentationRequest, reset: Boolean) {
     val page = withContext(Dispatchers.EDT) {
       if (reset) {
         myHistory.clear()
@@ -118,7 +119,7 @@ internal class DocumentationBrowser private constructor(
       else {
         myHistory.nextPage()
       }
-      DocumentationPage(listOf(request), project).also {
+      DocumentationPage(requests, project, request).also {
         this@DocumentationBrowser.page = it
       }
     }
@@ -181,7 +182,7 @@ internal class DocumentationBrowser private constructor(
     val ui: UISnapshot,
   )
 
-  private fun historySnapshot(): HistorySnapshot = HistorySnapshot(page, ui.uiSnapshot())
+  private fun historySnapshot(): HistorySnapshot = HistorySnapshot(page, host?.uiSnapshot() ?: UISnapshot.EMPTY)
 
   private fun restore(snapshot: HistorySnapshot) {
     check(myRequestFlow.tryEmit(BrowserRequest.Restore(snapshot)))

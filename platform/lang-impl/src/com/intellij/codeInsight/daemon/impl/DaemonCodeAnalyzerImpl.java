@@ -195,7 +195,7 @@ public final class DaemonCodeAnalyzerImpl extends DaemonCodeAnalyzerEx
     mySettings = DaemonCodeAnalyzerSettings.getInstance();
 
     myFileStatusMap = new FileStatusMap(project);
-    myPassExecutorService = new PassExecutorService(project);
+    myPassExecutorService = new PassExecutorService(project, this);
     boolean constructed = false;
     try {
       Disposer.register(this, myPassExecutorService);
@@ -585,6 +585,15 @@ public final class DaemonCodeAnalyzerImpl extends DaemonCodeAnalyzerEx
   @ApiStatus.Internal
   public boolean isUpdateByTimerEnabled() {
     return myUpdateByTimerEnabled && myDisableCount.get() == 0;
+  }
+
+  /**
+   * Whether a caller of {@link #disableUpdateByTimer} holds the daemon, such as a live template or a modal dialog.
+   * Unlike {@link #isUpdateByTimerEnabled}, it ignores {@link #setUpdateByTimerEnabled}, which the test mode calls.
+   */
+  @ApiStatus.Internal
+  public boolean isUpdateByTimerSuspended() {
+    return myDisableCount.get() > 0;
   }
 
   @Override
@@ -1555,7 +1564,7 @@ public final class DaemonCodeAnalyzerImpl extends DaemonCodeAnalyzerEx
           stopAndRestartMyProcess(progress, null, " no passes created");
           return;
         }
-        myPassExecutorService.submitPasses(document, context[0], virtualFile, psiFile, fileEditor, passes, progress);
+        myPassExecutorService.submitPasses(context[0], psiFile, fileEditor, passes, progress);
         //clearObsoleteRangeHighlightersManagedToSneakInAllTheSame(document, myProject);
         ProgressManager.checkCanceled();
       }), progress);

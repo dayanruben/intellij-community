@@ -7,12 +7,13 @@ import com.intellij.configurationStore.getExportableComponentsMap
 import com.intellij.configurationStore.getExportableItemsFromLocalStorage
 import com.intellij.configurationStore.getFileRelativeToRootConfig
 import com.intellij.configurationStore.reloadComponents
-import com.intellij.idea.AppMode
 import com.intellij.openapi.application.PathManager.OPTIONS_DIRECTORY
 import com.intellij.openapi.components.RoamingType
 import com.intellij.openapi.diagnostic.Attachment
 import com.intellij.openapi.diagnostic.logger
+import com.intellij.openapi.diagnostic.rethrowControlFlowException
 import com.intellij.openapi.editor.colors.impl.EditorColorsManagerImpl
+import com.intellij.platform.ide.productMode.IdeProductMode
 import com.intellij.settingsSync.core.SettingsSnapshot.MetaInfo
 import com.intellij.settingsSync.core.notification.NotificationService
 import com.intellij.settingsSync.core.plugins.SettingsSyncPluginManager
@@ -88,7 +89,7 @@ internal class SettingsSyncIdeMediatorImpl(private val componentStore: Component
       SettingsSyncPluginManager.getInstance().pushChangesToIde(snapshot.plugins)
     }
 
-    if (!AppMode.isRemoteDevHost()) {
+    if (!IdeProductMode.isBackend) {
       // 3. after that update the rest of changed settings
       val regularFileStates = snapshot.fileStates.filter { it != settingsSyncFileState }
       writeStatesToAppConfig(regularFileStates)
@@ -148,13 +149,38 @@ internal class SettingsSyncIdeMediatorImpl(private val componentStore: Component
 
     val settingsFromProviders = mutableMapOf<String, Any>()
     SettingsProvider.SETTINGS_PROVIDER_EP.forEachExtensionSafe(java.util.function.Consumer {
-      val currentSettings = it.collectCurrentSettings()
+      val currentSettings = collectCurrentSettings(it, lastSavedSnapshot.settingsFromProviders[it.id])
       if (currentSettings != null) {
         settingsFromProviders[it.id] = currentSettings
       }
     })
 
     return SettingsSnapshot(MetaInfo(Instant.now(), getLocalApplicationInfo()), fileStates, pluginsState, settingsFromProviders, emptySet())
+  }
+
+  override fun collectProviderSettings(providerId: String, lastSavedSnapshot: SettingsSnapshot): SettingsSnapshot? {
+    val provider = SettingsProvider.SETTINGS_PROVIDER_EP.findFirstSafe(Predicate { it.id == providerId })
+    if (provider == null) {
+      LOG.warn("Couldn't find provider for id '$providerId'")
+      return null
+    }
+    val currentSettings = try {
+      collectCurrentSettings(provider, lastSavedSnapshot.settingsFromProviders[providerId])
+    }
+    catch (e: Exception) {
+      // as in getInitialSnapshot, a failure of a provider must not turn the sync off
+      rethrowControlFlowException(e)
+      LOG.error("Couldn't collect settings of provider '$providerId'", e)
+      null
+    }
+    if (currentSettings == null) return null
+    return SettingsSnapshot(MetaInfo(Instant.now(), getLocalApplicationInfo()),
+                            emptySet(), plugins = null, mapOf(providerId to currentSettings), emptySet())
+  }
+
+  private fun <T : Any> collectCurrentSettings(provider: SettingsProvider<T>, lastRecorded: Any?): T? {
+    @Suppress("UNCHECKED_CAST")
+    return provider.collectCurrentSettings(lastRecorded as T?)
   }
 
   override fun write(fileSpec: String, content: ByteArray, roamingType: RoamingType) {

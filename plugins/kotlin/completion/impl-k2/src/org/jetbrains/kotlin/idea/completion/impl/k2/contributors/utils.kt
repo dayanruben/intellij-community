@@ -7,6 +7,7 @@ import com.intellij.codeInsight.lookup.LookupElement
 import com.intellij.codeInsight.lookup.LookupElementBuilder
 import com.intellij.codeInsight.lookup.LookupElementPresentation
 import com.intellij.openapi.util.NlsSafe
+import com.intellij.openapi.util.registry.Registry
 import org.jetbrains.kotlin.analysis.api.KaImplementationDetail
 import org.jetbrains.kotlin.analysis.api.KaSession
 import org.jetbrains.kotlin.analysis.api.components.KaScopeKind
@@ -56,7 +57,6 @@ import org.jetbrains.kotlin.idea.completion.impl.k2.lookups.factories.KotlinFirL
 import org.jetbrains.kotlin.idea.completion.impl.k2.smartCastTypeForSymbol
 import org.jetbrains.kotlin.idea.completion.impl.k2.weighers.CallableWeigher.callableWeight
 import org.jetbrains.kotlin.idea.completion.impl.k2.weighers.Weighers.applyWeighs
-import org.jetbrains.kotlin.idea.completion.impl.k2.weighers.WeighingContext
 import org.jetbrains.kotlin.idea.util.positionContext.KotlinTypeNameReferencePositionContext
 import org.jetbrains.kotlin.name.CallableId
 import org.jetbrains.kotlin.name.ClassId
@@ -87,7 +87,7 @@ internal fun createCallableLookupElements(
     } ?: return emptySequence()
 
     val shortName = namedSymbol.name
-    val expectedType = context.weighingContext.expectedType
+    val expectedType = context.expectedType
     val symbolWithOrigin = KtSymbolWithOrigin(callableSymbol, scopeKind)
 
     val smartCastType = getSmartCastTypeForPresentation(signature, expectedType, scopeKind)
@@ -97,7 +97,7 @@ internal fun createCallableLookupElements(
             name = shortName,
             signature = signature,
             options = options,
-            expectedType = context.weighingContext.expectedType,
+            expectedType = context.expectedType,
             aliasName = aliasName,
             smartCastType = smartCastType,
         ).let { yield(it) }
@@ -116,17 +116,17 @@ internal fun createCallableLookupElements(
             // Only offer bracket operators after dot, not for safe access or implicit receivers
             context.parameters.position.parent?.parent is KtDotQualifiedExpression
         ) {
-            createOperatorLookupElement(context.weighingContext, signature, options, namedSymbol)?.let { yield(it) }
+            createOperatorLookupElement(context.expectedType, signature, options, namedSymbol)?.let { yield(it) }
         }
     }.map { builder ->
         if (presentableText == null) builder
         else builder.withPresentableText(presentableText)
     }.map { lookup ->
-        if (!context.weighingContext.isPositionInsideImportOrPackageDirective) {
+        if (!context.isPositionInsideImportOrPackageDirective) {
             lookup.callableWeight = CallableMetadataProvider.getCallableMetadata(
                 signature = signature,
                 scopeKind = scopeKind,
-                actualReceiverTypes = context.weighingContext.actualReceiverTypes,
+                actualReceiverTypes = context.actualReceiverTypes,
                 isFunctionalVariableCall = callableSymbol is KaVariableSymbol
                         && lookup.`object` is FunctionCallLookupObject,
             )
@@ -185,7 +185,7 @@ private fun LookupElementBuilder.applyKindToPresentation(): LookupElementBuilder
 
 context(_: KaSession)
 internal fun createOperatorLookupElement(
-    context: WeighingContext,
+    expectedType: KaType?,
     signature: KaFunctionSignature<*>,
     options: CallableInsertionOptions,
     namedSymbol: KaNamedFunctionSymbol,
@@ -201,7 +201,7 @@ internal fun createOperatorLookupElement(
         operatorName = Name.identifier(operatorString),
         signature = signature,
         options = options,
-        expectedType = context.expectedType
+        expectedType = expectedType,
     )
 }
 
@@ -403,6 +403,27 @@ internal fun shouldShowElementsFromIndex(): Boolean {
     val completionType = context.completionContext.parameters.completionType
 
     return prefix.isNotEmpty() || completionType == CompletionType.SMART
+}
+
+/**
+ * Returns the name filter for the index lookup of classifiers, top-level callables, object members and enum entries without a receiver.
+ * For a prefix with fewer characters than the registry key `kotlin.k2.completion.index.min.prefix.length` says,
+ * the filter accepts only a name of the prefix length that [prefixMatcher] matches.
+ * Then the function also registers a restart of the completion on each change of the prefix.
+ * An explicit second invocation, which is not a rerun, and a long enough prefix get [nameFilter].
+ */
+context(context: K2CompletionSectionContext<*>)
+internal fun indexNameFilterForPrefixLength(
+    nameFilter: (Name) -> Boolean,
+    prefixMatcher: PrefixMatcher = context.prefixMatcher,
+): (Name) -> Boolean {
+    val prefix = prefixMatcher.prefix
+    val minPrefixLength = Registry.intValue("kotlin.k2.completion.index.min.prefix.length", 1)
+    if (prefix.isEmpty() || prefix.length >= minPrefixLength) return nameFilter
+    if (context.parameters.invocationCount >= 2 && !context.parameters.isRerun) return nameFilter
+
+    context.sink.restartCompletionOnAnyPrefixChange()
+    return { name -> !name.isSpecial && name.identifier.length == prefix.length && prefixMatcher.prefixMatches(name.identifier) }
 }
 
 /**

@@ -765,6 +765,22 @@ DIST_MODULE_SETS = {
             ],
         },
     ),
+    "intellij.moduleSets.documentation": struct(
+        modules = [
+            "intellij.platform.ide.documentation",
+        ],
+        nested = [
+        ],
+        descriptors = {
+            "intellij.platform.ide.documentation": "@community//platform/lang-impl/documentation:resources/intellij.platform.ide.documentation.xml",
+        },
+        packed = {
+            "intellij.platform.ide.documentation": "@community//platform/lang-impl/documentation:documentation_content_module_jar",
+        },
+        module_system_loaded = [
+            "intellij.platform.ide.documentation",
+        ],
+    ),
     "intellij.moduleSets.duplicates": struct(
         modules = [
             "intellij.platform.duplicates.analysis",
@@ -2038,6 +2054,23 @@ DIST_MODULE_SETS = {
             "intellij.platform.polySymbols.web",
         ],
     ),
+    "intellij.moduleSets.popups": struct(
+        modules = [
+            "intellij.platform.ide.hint.popups",
+        ],
+        nested = [
+            "intellij.moduleSets.documentation",
+        ],
+        descriptors = {
+            "intellij.platform.ide.hint.popups": "@community//platform/platform-impl/hint-popups:resources/intellij.platform.ide.hint.popups.xml",
+        },
+        packed = {
+            "intellij.platform.ide.hint.popups": "@community//platform/platform-impl/hint-popups:ide-hint-popups_content_module_jar",
+        },
+        module_system_loaded = [
+            "intellij.platform.ide.hint.popups",
+        ],
+    ),
     "intellij.moduleSets.rd.common": struct(
         modules = [
             "intellij.rd.ide.model.generated",
@@ -2183,19 +2216,23 @@ DIST_MODULE_SETS = {
         modules = [
             "intellij.settingsSync.core",
             "intellij.libraries.jgit",
+            "intellij.platform.settings.v2.settingsSync",
         ],
         nested = [
         ],
         descriptors = {
             "intellij.libraries.jgit": "@community//libraries/jgit:resources/intellij.libraries.jgit.xml",
+            "intellij.platform.settings.v2.settingsSync": "@community//platform/settings.v2/settingsSync:resources/intellij.platform.settings.v2.settingsSync.xml",
             "intellij.settingsSync.core": "@community//platform/settings-sync-core:resources/intellij.settingsSync.core.xml",
         },
         packed = {
             "intellij.libraries.jgit": "@community//libraries/jgit:jgit_content_module_jar",
+            "intellij.platform.settings.v2.settingsSync": "@community//platform/settings.v2/settingsSync:settingsSync_content_module_jar",
             "intellij.settingsSync.core": "@community//platform/settings-sync-core:settingsSync-core_content_module_jar",
         },
         module_system_loaded = [
             "intellij.libraries.jgit",
+            "intellij.platform.settings.v2.settingsSync",
             "intellij.settingsSync.core",
         ],
     ),

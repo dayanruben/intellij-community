@@ -44,12 +44,18 @@ fun resetPluginUpdateSources() {
   PluginUpdateSourceServiceImpl.getImplInstance().resetPluginUpdateSources()
 }
 
-@State(name = "PluginUpdateSources", storages = [Storage("pluginUpdateSources.xml", roamingType = RoamingType.DISABLED)])
+@State(name = PluginUpdateSourceConfigMerger.PLUGIN_UPDATE_SOURCES_COMPONENT,
+       storages = [Storage(PluginUpdateSourceConfigMerger.PLUGIN_UPDATE_SOURCES_CONFIG_FILE_NAME, roamingType = RoamingType.DISABLED)])
 internal class PluginUpdateSourceServiceImpl : PluginUpdateSourceService,
                                                SerializablePersistentStateComponent<PluginUpdateSourceServiceImpl.State>(State()) {
 
   companion object {
     fun getImplInstance(): PluginUpdateSourceServiceImpl = PluginUpdateSourceService.getInstance() as PluginUpdateSourceServiceImpl
+
+    internal fun createPreApplicationMarketplaceXmlRepository(): XmlSerializableRepository {
+      val host = normalizeHost(null)
+      return Repository(host, isMarketplace = true, isNightlyRepository = false).toXmlSerializableRepository()
+    }
   }
 
   override fun getPluginUpdateSourceId(pluginId: PluginId): PluginUpdateSource? {
@@ -108,6 +114,30 @@ internal class PluginUpdateSourceServiceImpl : PluginUpdateSourceService,
     val updateSourceId = state.sources[pluginId.idString]?.toPluginSourceId()
     thisLogger().debug { "Requested persisted pluginSourceId for $pluginId: $updateSourceId" }
     return updateSourceId
+  }
+
+  /** Returns the entry that each imported plugin had before, or null when it had no entry. */
+  internal fun mergeImportedSources(importedSources: Map<PluginId, PluginUpdateSource>): Map<PluginId, XmlSerializableRepository?> {
+    val serializedSources = State.fromSources(importedSources).sources
+    // keep the stored entry, because a conversion to PluginUpdateSource can drop the nightly flag
+    val previousSources = importedSources.keys.associateWith { state.sources[it.idString] }
+    updateState({ copy(sources = sources + serializedSources) }) {
+      "Imported plugin update sources for ${importedSources.keys}"
+    }
+    return previousSources
+  }
+
+  internal fun mergeSerializedSources(redefinedSources: Map<PluginId, XmlSerializableRepository?>) {
+    if (redefinedSources.isEmpty()) return
+    updateState({
+      copy(sources = sources.toMutableMap().apply {
+        for ((pluginId, source) in redefinedSources) {
+          if (source == null) remove(pluginId.idString) else put(pluginId.idString, source)
+        }
+      })
+    }) {
+      "Set plugin update sources of ${redefinedSources.keys}"
+    }
   }
 
   fun hasExplicitlySetPluginUpdateSource(pluginId: PluginId): Boolean {
@@ -180,7 +210,14 @@ internal class PluginUpdateSourceServiceImpl : PluginUpdateSourceService,
   internal data class State(
     @JvmField @XMap(propertyElementName = "sources", entryTagName = "entry", keyAttributeName = "pluginId")
     val sources: Map<String, XmlSerializableRepository> = emptyMap(),
-  )
+  ) {
+    companion object {
+      @Suppress("CustomComponentDestructuringMigration")
+      internal fun fromSources(sources: Map<PluginId, PluginUpdateSource>): State {
+        return State(sources.entries.associate { (pluginId, source) -> pluginId.idString to source.toXmlSerializableRepository() })
+      }
+    }
+  }
 }
 
 @Serializable
@@ -224,10 +261,10 @@ internal data class XmlSerializableRepository(
   @Suppress("unused")
   constructor() : this("", true, false) //for serialization
 
-  fun toPluginSourceId(): PluginUpdateSource {
+  fun toPluginSourceId(preserveNightlyFlag: Boolean = false): PluginUpdateSource {
     return Repository(hostToSerialize,
                       isMarketplaceToSerialize,
-                      isNightlyRepositoryToSerialize && isInternalUser())
+                      isNightlyRepositoryToSerialize && (preserveNightlyFlag || isInternalUser()))
   }
 }
 

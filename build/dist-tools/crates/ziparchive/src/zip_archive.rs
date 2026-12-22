@@ -671,6 +671,7 @@ pub struct ZipEntryLocation {
     pub name: String,
     pub unix_mode: u32,
     pub method: u16,
+    pub crc32: u32,
     pub compressed_size: u64,
     pub uncompressed_size: u64,
     pub local_header_offset: u64,
@@ -732,6 +733,7 @@ pub fn list_zip_entries(archive: &Path) -> Result<Vec<ZipEntryLocation>> {
             bail!("{} has a truncated or corrupt central directory", archive.display());
         }
         let method = read_u16(&cd, pos + 10);
+        let crc32 = read_u32(&cd, pos + 16);
         let mut compressed_size = u64::from(read_u32(&cd, pos + 20));
         let mut uncompressed_size = u64::from(read_u32(&cd, pos + 24));
         let name_len = usize::from(read_u16(&cd, pos + 28));
@@ -761,6 +763,7 @@ pub fn list_zip_entries(archive: &Path) -> Result<Vec<ZipEntryLocation>> {
             name,
             unix_mode: external_attrs >> 16,
             method,
+            crc32,
             compressed_size,
             uncompressed_size,
             local_header_offset,
@@ -807,6 +810,35 @@ fn parse_zip64_extra(extra: &[u8], uncompressed_size: &mut u64, compressed_size:
         offset = end;
     }
     bail!("ZIP64 sentinel value without ZIP64 extra field");
+}
+
+/// Reads and decompresses `entry` inside an already-open ZIP `zip_file`.
+pub fn read_zip_entry(zip_file: &mut File, archive: &Path, entry: &ZipEntryLocation) -> Result<Vec<u8>> {
+    zip_file.seek(SeekFrom::Start(entry.local_header_offset))?;
+    let mut lfh = [0u8; 30];
+    zip_file.read_exact(&mut lfh)?;
+    if read_u32(&lfh, 0) != LOCAL_FILE_HEADER_SIG {
+        bail!("invalid local file header for {} in {}", entry.name, archive.display());
+    }
+    let lfh_name_len = u64::from(read_u16(&lfh, 26));
+    let lfh_extra_len = u64::from(read_u16(&lfh, 28));
+    let data_offset = entry.local_header_offset + 30 + lfh_name_len + lfh_extra_len;
+    zip_file.seek(SeekFrom::Start(data_offset))?;
+
+    let mut out = Vec::new();
+    let bounded = zip_file.take(entry.compressed_size);
+    match entry.method {
+        METHOD_STORED => {
+            let mut reader = bounded;
+            reader.read_to_end(&mut out)?;
+        }
+        METHOD_DEFLATED => {
+            let mut decoder = DeflateDecoder::new(bounded);
+            decoder.read_to_end(&mut out)?;
+        }
+        other => bail!("unsupported ZIP compression method {other} for {}", entry.name),
+    }
+    Ok(out)
 }
 
 /// Returns `true` if `reader` yields byte-identical contents to `entry` inside an already-open ZIP `zip_file`.

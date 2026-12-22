@@ -947,6 +947,7 @@ platform/lang-api intellij.platform.lang
 platform/lang-core intellij.platform.lang.core
 platform/lang-impl intellij.platform.lang.impl intellij.platform.lang.tests
 platform/lang-impl/backend intellij.platform.lang.impl.backend
+platform/lang-impl/documentation intellij.platform.ide.documentation
 platform/lang-impl/testEntities intellij.platform.lang.testFramework
 platform/libraries/cglib intellij.libraries.cglib
 platform/locking-impl intellij.platform.locking.impl
@@ -1006,6 +1007,7 @@ platform/platform-impl/eel/testFramework intellij.platform.ide.impl.wsl.testFram
 platform/platform-impl/error-tree-view intellij.platform.ide.errorTreeView
 platform/platform-impl/file-chooser-universal intellij.platform.ide.fileChooser.universal intellij.platform.ide.fileChooser.universal.tests
 platform/platform-impl/filter-field intellij.platform.ide.filterField
+platform/platform-impl/hint-popups intellij.platform.ide.hint.popups
 platform/platform-impl/hprof intellij.platform.ide.hprof intellij.platform.ide.hprof.tests
 platform/platform-impl/initial-config-import intellij.platform.ide.initialConfigImport intellij.platform.ide.initialConfigImport.tests
 platform/platform-impl/initial-config-import/testFramework intellij.platform.ide.initialConfigImport.testFramework
@@ -1148,6 +1150,8 @@ platform/settings-sync-core intellij.settingsSync.core intellij.settingsSync.cor
 platform/settings.v2 intellij.platform.settings.v2
 platform/settings.v2/backend intellij.platform.settings.v2.backend
 platform/settings.v2/backend/baseline intellij.platform.settings.v2.backend.baseline
+platform/settings.v2/docCheckers intellij.platform.settings.v2.docCheckers
+platform/settings.v2/settingsSync intellij.platform.settings.v2.settingsSync
 platform/settings.v2/shared intellij.platform.settings.v2.shared
 platform/settings.v2/shared/essential intellij.platform.settings.v2.shared.essential
 platform/settings.v2/test intellij.platform.settings.v2.test

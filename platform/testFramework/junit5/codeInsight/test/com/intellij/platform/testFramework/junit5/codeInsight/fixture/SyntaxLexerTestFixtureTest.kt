@@ -20,6 +20,10 @@ class SyntaxLexerTestFixtureTest {
   private val brokenRestartFixture by syntaxLexerFixture("lexer/data") { SyntaxWordLexer(restartable = false) }
   private val noRestartCheckFixture by syntaxLexerFixture("lexer/data", checkRestart = false) { SyntaxWordLexer(restartable = false) }
   private val wideStateFixture by syntaxLexerFixture("lexer/data") { SyntaxWordLexer(restartable = true, state = 0x8000) }
+  @Suppress("DEPRECATION")
+  private val intStorageFixture by syntaxLexerFixture("lexer/data", highlighterStorageFactory = { IntBasedStorage() }) {
+    SyntaxWordLexer(restartable = true, state = 0x8000)
+  }
   private val customStorageFixture by syntaxLexerFixture("lexer/data", highlighterStorageFactory = { SyntaxUnsignedStateStorage() }) {
     SyntaxWordLexer(restartable = true, state = 0x8000)
   }
@@ -58,9 +62,14 @@ class SyntaxLexerTestFixtureTest {
   }
 
   @Test
+  fun testStateOutOfShortRangeInDefaultStorage() {
+    wideStateFixture.doTest("ab cd", "WORD ('ab')\nSPACE (' ')\nWORD ('cd')")
+  }
+
+  @Test
   fun testStateOutOfShortRange() {
     val error = assertThrows<AssertionError> {
-      wideStateFixture.doTest("ab cd", "WORD ('ab')\nSPACE (' ')\nWORD ('cd')")
+      intStorageFixture.doTest("ab cd", "WORD ('ab')\nSPACE (' ')\nWORD ('cd')")
     }
     assertTrue(error.message!!.startsWith("The state 0x00008000 (32768) at offset 0 changes to 0xFFFF8000 (-32768)")) { error.message }
     assertTrue(error.message!!.contains("highlighterStorageFactory")) { error.message }
@@ -97,6 +106,7 @@ private val SYNTAX_WORD = SyntaxElementType("WORD")
 private val SYNTAX_SPACE = SyntaxElementType("SPACE")
 
 /** Keeps the state in the 16 high bits without the sign, as `TextMateLexerDataStorage` does. */
+@Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
 private class SyntaxUnsignedStateStorage : IntBasedStorage() {
   override fun unpackStateFromData(data: Int): Int = data ushr 16
 }

@@ -4,10 +4,12 @@
 
 mod class_files;
 mod commands;
+mod jar_checksums;
 mod junk_files;
 mod native_signatures;
 mod overlay_cache;
 mod primitives;
+mod resolved_layout;
 mod searchable_options;
 
 use std::ffi::OsString;

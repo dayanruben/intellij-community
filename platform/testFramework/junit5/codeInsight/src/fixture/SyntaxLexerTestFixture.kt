@@ -2,7 +2,7 @@
 package com.intellij.platform.testFramework.junit5.codeInsight.fixture
 
 import com.intellij.openapi.editor.ex.util.DataStorage
-import com.intellij.openapi.editor.ex.util.IntBasedStorage
+import com.intellij.openapi.editor.ex.util.StatefulTokenStorage
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.platform.syntax.SyntaxElementType
 import com.intellij.platform.syntax.lexer.Lexer
@@ -98,7 +98,7 @@ class SyntaxLexerTestFixture internal constructor(
       val state = auxLexer.getState()
       if (storage != null) {
         val isRestartable = (auxLexer as RestartableLexer).isRestartableState(state)
-        val storedState = storage.unpackStateFromData(storage.packData(TokenType.WHITE_SPACE, state, isRestartable))
+        val storedState = storage.unpackState(storage.packTokenData(TokenType.WHITE_SPACE, state, isRestartable))
         if (state != storedState) {
           fail(HighlighterStorageCheck.mismatchMessage(auxLexer.getTokenStart(), state, storedState, storage, PASS_STORAGE_HINT))
         }
@@ -163,7 +163,7 @@ class SyntaxLexerTestFixture internal constructor(
  * [expectedFileExtension] is the extension of the expected file. It starts with a dot.
  * When [checkRestart] is `false`, [SyntaxLexerTestFixture.doTest] does not call [SyntaxLexerTestFixture.checkCorrectRestart].
  * [highlighterStorageFactory] creates the storage in which the editor highlighter keeps the states of a [RestartableLexer].
- * The default is [IntBasedStorage], the storage of `LexerEditorHighlighter` for a restartable lexer.
+ * The default is [StatefulTokenStorage], the storage of `LexerEditorHighlighter` for a restartable lexer.
  * Pass the factory of its own storage when the highlighter of the lexer has one.
  * Pass `null` to skip the check of the states in [SyntaxLexerTestFixture.checkCorrectRestart].
  *
@@ -177,7 +177,7 @@ fun syntaxLexerFixture(
   dirPath: String,
   expectedFileExtension: String = ".txt",
   checkRestart: Boolean = true,
-  highlighterStorageFactory: Supplier<out DataStorage>? = Supplier { IntBasedStorage() },
+  highlighterStorageFactory: Supplier<out DataStorage>? = Supplier { StatefulTokenStorage() },
   lexerFactory: Supplier<out Lexer>,
 ): TestFixture<SyntaxLexerTestFixture> = testFixture("syntaxLexerFixture") { context ->
   val fixture = SyntaxLexerTestFixture(

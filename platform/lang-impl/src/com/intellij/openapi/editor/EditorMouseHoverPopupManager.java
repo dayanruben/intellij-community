@@ -12,6 +12,7 @@ import com.intellij.codeInsight.lookup.LookupManager;
 import com.intellij.codeInsight.multiverse.CodeInsightContext;
 import com.intellij.codeInsight.multiverse.EditorContextManager;
 import com.intellij.ide.IdeEventQueue;
+import com.intellij.lang.documentation.ide.impl.PopupKt;
 import com.intellij.lang.injection.InjectedLanguageManager;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.actionSystem.AnAction;
@@ -111,6 +112,13 @@ public class EditorMouseHoverPopupManager implements Disposable {
     showInfoTooltip(e, true);
   }
 
+  @ApiStatus.Internal
+  public void showDocumentationAndProblems(@NotNull Editor editor, int offset) {
+    if (editor.getProject() == null || editor.isDisposed()) return;
+    cancelProcessingAndCloseHint();
+    prepareTooltip(editor, offset, true, true);
+  }
+
   public void showInfoTooltip(@NotNull Editor editor,
                               @NotNull HighlightInfo info,
                               int offset,
@@ -153,7 +161,10 @@ public class EditorMouseHoverPopupManager implements Disposable {
 
   void validatePopupSize(@NotNull AbstractPopup popup) {
     JComponent component = popup.getComponent();
-    if (component != null) popup.setSize(component.getPreferredSize());
+    if (component != null) {
+      PopupKt.resizePopup(popup, false);
+      popup.moveToFitScreen();
+    }
   }
 
   private void handleMouseMoved(@NotNull EditorMouseEvent e) {
@@ -170,14 +181,18 @@ public class EditorMouseHoverPopupManager implements Disposable {
   }
 
   private void showInfoTooltip(@NotNull EditorMouseEvent e, boolean showImmediately) {
-    long startTimestamp = System.currentTimeMillis();
     Editor editor = e.getEditor();
     int targetOffset = getTargetOffset(e);
     if (targetOffset < 0) {
       closeHint();
       return;
     }
-    myPreparationTask = ReadAction.nonBlocking(() -> createContext(editor, targetOffset, startTimestamp, showImmediately))
+    prepareTooltip(editor, targetOffset, showImmediately, false);
+  }
+
+  private void prepareTooltip(@NotNull Editor editor, int targetOffset, boolean showImmediately, boolean forceDocumentation) {
+    long startTimestamp = System.currentTimeMillis();
+    myPreparationTask = ReadAction.nonBlocking(() -> createContext(editor, targetOffset, startTimestamp, showImmediately, forceDocumentation))
       .coalesceBy(this)
       .withDocumentsCommitted(Objects.requireNonNull(editor.getProject()))
       .expireWhen(() -> editor.isDisposed())
@@ -313,13 +328,7 @@ public class EditorMouseHoverPopupManager implements Disposable {
     closeHint();
     myMouseMovementTracker.reset();
     myKeepPopupOnMouseMove = false;
-    editor.putUserData(PopupFactoryImpl.ANCHOR_POPUP_POSITION, position);
-    try {
-      hint.showInBestPositionFor(editor);
-    }
-    finally {
-      editor.putUserData(PopupFactoryImpl.ANCHOR_POPUP_POSITION, null);
-    }
+    PopupFactoryImpl.withPopupAnchor(editor, position, () -> hint.showInBestPositionFor(editor));
     Window window = hint.getPopupWindow();
     if (window != null) {
       window.setFocusableWindowState(true);
@@ -407,6 +416,7 @@ public class EditorMouseHoverPopupManager implements Disposable {
       .setRequestFocus(requestFocus)
       .setModalContext(false)
       .createPopup();
+    PopupKt.updatePopupMinimumSize(popup);
     popupBridge.setPopup(popup);
     return popup;
   }
@@ -428,7 +438,8 @@ public class EditorMouseHoverPopupManager implements Disposable {
     @NotNull Editor editor,
     int offset,
     long startTimestamp,
-    boolean showImmediately
+    boolean showImmediately,
+    boolean forceDocumentation
   ) {
     Project project = Objects.requireNonNull(editor.getProject());
     HighlightInfo info = null;
@@ -446,17 +457,15 @@ public class EditorMouseHoverPopupManager implements Disposable {
         context
       );
     }
-    PsiElement elementForQuickDoc = findElementForQuickDoc(editor, offset, project);
+    boolean showDocumentation = forceDocumentation || EditorSettingsExternalizable.getInstance().isShowQuickDocOnMouseOverElement();
+    PsiElement elementForQuickDoc = showDocumentation ? findElementForQuickDoc(editor, offset, project) : null;
     if (info == null && elementForQuickDoc == null) {
       return null;
     }
-    return new HoverPopupContext(startTimestamp, offset, info, elementForQuickDoc, showImmediately, true, false);
+    return new HoverPopupContext(startTimestamp, offset, info, elementForQuickDoc, showImmediately, showDocumentation, false);
   }
 
   private static @Nullable PsiElement findElementForQuickDoc(@NotNull Editor editor, int offset, @NotNull Project project) {
-    if (!EditorSettingsExternalizable.getInstance().isShowQuickDocOnMouseOverElement()) {
-      return null;
-    }
     PsiFile psiFile = EditorContextManager.getPsiFileForEditor(editor, project);
     if (psiFile == null) {
       return null;

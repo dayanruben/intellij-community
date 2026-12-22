@@ -7,15 +7,29 @@ import com.intellij.util.ArrayUtil;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 
+import java.util.concurrent.atomic.AtomicBoolean;
+
 import static com.intellij.openapi.editor.ex.util.SegmentArray.INITIAL_SIZE;
 import static com.intellij.openapi.editor.ex.util.SegmentArray.calcCapacity;
 
 /**
  * SegmentArrayWithData storage based on the short array. It allows to store one short per segment which is enough for storing
  * {@link IElementType} index and and restartability of the state (positive values are for initial state).
+ * <p>
+ * The storage keeps the low 16 bits of the index. So a type at the index 32 768 or above reads back as a wrong type.
+ * It implements the deprecated {@code int} set of {@link DataStorage}.
+ *
+ * @deprecated the storage keeps only 16 bits of the index.
+ * If a {@code LexerEditorHighlighter} overrides {@code createStorage()} only to return this class, delete the override.
+ * The default storage keeps the full index.
+ * If the highlighter needs its own storage, implement the {@code long} set of {@link DataStorage}.
+ * IJPL-255661 deletes this class.
  */
+@Deprecated
+@SuppressWarnings("deprecation")
 public class ShortBasedStorage implements DataStorage {
   private static final Logger LOG = Logger.getInstance(ShortBasedStorage.class);
+  private static final AtomicBoolean ourWideIndexReported = new AtomicBoolean();
   protected short[] myData;
 
   public ShortBasedStorage() {
@@ -60,11 +74,18 @@ public class ShortBasedStorage implements DataStorage {
 
   @Override
   public int packData(@NotNull IElementType tokenType, int state, boolean isRestartableState) {
-    final short idx = tokenType.getIndex();
-    if (tokenType.getIndex() < 0) {
+    int index = tokenType.getRegistryIndex();
+    if (index < 0) {
       LOG.error(new IllegalArgumentException(
         "Token type " + tokenType + " is not registered and cannot be used in a lexer editor highlighter."));
     }
+    else if (index > Short.MAX_VALUE && ourWideIndexReported.compareAndSet(false, true)) {
+      LOG.warn("Token type " + tokenType + " has the index " + index + ", which is above 32 767. " +
+               getClass().getName() + " keeps 16 bits of the index, so the token reads back as a wrong type. " +
+               "Delete the override of LexerEditorHighlighter.createStorage() that returns this class, " +
+               "or implement the long set of DataStorage.");
+    }
+    short idx = (short)index;
     return isRestartableState ? idx : -idx;
   }
 
@@ -75,7 +96,7 @@ public class ShortBasedStorage implements DataStorage {
 
   @Override
   public @NotNull IElementType unpackTokenFromData(int data) {
-    return IElementType.find((short)Math.abs(data));
+    return IElementType.find(Math.abs(data));
   }
 
   /**
@@ -83,11 +104,11 @@ public class ShortBasedStorage implements DataStorage {
    */
   @ApiStatus.Internal
   @Override
-  public int unpackTokenIndexFromData(int data) {
+  public int unpackTokenIndex(long data) {
     if (getClass() != ShortBasedStorage.class) {
       return -1;
     }
-    return (short)Math.abs(data);
+    return (short)Math.abs((int)data);
   }
 
   @Override
