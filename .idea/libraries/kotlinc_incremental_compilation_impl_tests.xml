@@ -1,18 +1,18 @@
 <component name="libraryTable">
   <library name="kotlinc.incremental-compilation-impl-tests" type="repository">
-    <properties include-transitive-deps="false" maven-id="org.jetbrains.kotlin:incremental-compilation-impl-tests-for-ide:2.5.20-dev-8123">
+    <properties include-transitive-deps="false" maven-id="org.jetbrains.kotlin:incremental-compilation-impl-tests-for-ide:2.5.20-dev-9039">
       <verification>
-        <artifact url="file://$MAVEN_REPOSITORY$/org/jetbrains/kotlin/incremental-compilation-impl-tests-for-ide/2.5.20-dev-8123/incremental-compilation-impl-tests-for-ide-2.5.20-dev-8123.jar">
-          <sha256sum>c61b23310177b6d6e087b83216f38986397cb54941fa552a8e40a9f5a5be5330</sha256sum>
+        <artifact url="file://$MAVEN_REPOSITORY$/org/jetbrains/kotlin/incremental-compilation-impl-tests-for-ide/2.5.20-dev-9039/incremental-compilation-impl-tests-for-ide-2.5.20-dev-9039.jar">
+          <sha256sum>76576c3b8d1d678cb39f5c6c8261de12f49e5954806934e16269f455b181e4f1</sha256sum>
         </artifact>
       </verification>
     </properties>
     <CLASSES>
-      <root url="jar://$MAVEN_REPOSITORY$/org/jetbrains/kotlin/incremental-compilation-impl-tests-for-ide/2.5.20-dev-8123/incremental-compilation-impl-tests-for-ide-2.5.20-dev-8123.jar!/" />
+      <root url="jar://$MAVEN_REPOSITORY$/org/jetbrains/kotlin/incremental-compilation-impl-tests-for-ide/2.5.20-dev-9039/incremental-compilation-impl-tests-for-ide-2.5.20-dev-9039.jar!/" />
     </CLASSES>
     <JAVADOC />
     <SOURCES>
-      <root url="jar://$MAVEN_REPOSITORY$/org/jetbrains/kotlin/incremental-compilation-impl-tests-for-ide/2.5.20-dev-8123/incremental-compilation-impl-tests-for-ide-2.5.20-dev-8123-sources.jar!/" />
+      <root url="jar://$MAVEN_REPOSITORY$/org/jetbrains/kotlin/incremental-compilation-impl-tests-for-ide/2.5.20-dev-9039/incremental-compilation-impl-tests-for-ide-2.5.20-dev-9039-sources.jar!/" />
     </SOURCES>
   </library>
 </component>

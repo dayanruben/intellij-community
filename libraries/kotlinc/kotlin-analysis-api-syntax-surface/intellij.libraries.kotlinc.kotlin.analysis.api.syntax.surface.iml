@@ -26,19 +26,19 @@
     <orderEntry type="module" module-name="intellij.java.frontback.psi" scope="RUNTIME" />
     <orderEntry type="module-library" exported="">
       <library name="kotlinc.kotlin-analysis-api-syntax-surface" type="repository">
-        <properties include-transitive-deps="false" maven-id="org.jetbrains.kotlin:kotlin-analysis-api-syntax-surface:2.5.20-dev-8123">
+        <properties include-transitive-deps="false" maven-id="org.jetbrains.kotlin:kotlin-analysis-api-syntax-surface:2.5.20-dev-9039">
           <verification>
-            <artifact url="file://$MAVEN_REPOSITORY$/org/jetbrains/kotlin/kotlin-analysis-api-syntax-surface/2.5.20-dev-8123/kotlin-analysis-api-syntax-surface-2.5.20-dev-8123.jar">
-              <sha256sum>13a127e7d64d0d3ab8050bd573a626237d7f69a1efb8ee6b32256f0c050b712c</sha256sum>
+            <artifact url="file://$MAVEN_REPOSITORY$/org/jetbrains/kotlin/kotlin-analysis-api-syntax-surface/2.5.20-dev-9039/kotlin-analysis-api-syntax-surface-2.5.20-dev-9039.jar">
+              <sha256sum>727f2e4385b5de46857e50a1828bb68074fe90e149c9e3b4ba63c36443d5ba3f</sha256sum>
             </artifact>
           </verification>
         </properties>
         <CLASSES>
-          <root url="jar://$MAVEN_REPOSITORY$/org/jetbrains/kotlin/kotlin-analysis-api-syntax-surface/2.5.20-dev-8123/kotlin-analysis-api-syntax-surface-2.5.20-dev-8123.jar!/" />
+          <root url="jar://$MAVEN_REPOSITORY$/org/jetbrains/kotlin/kotlin-analysis-api-syntax-surface/2.5.20-dev-9039/kotlin-analysis-api-syntax-surface-2.5.20-dev-9039.jar!/" />
         </CLASSES>
         <JAVADOC />
         <SOURCES>
-          <root url="jar://$MAVEN_REPOSITORY$/org/jetbrains/kotlin/kotlin-analysis-api-syntax-surface/2.5.20-dev-8123/kotlin-analysis-api-syntax-surface-2.5.20-dev-8123-sources.jar!/" />
+          <root url="jar://$MAVEN_REPOSITORY$/org/jetbrains/kotlin/kotlin-analysis-api-syntax-surface/2.5.20-dev-9039/kotlin-analysis-api-syntax-surface-2.5.20-dev-9039-sources.jar!/" />
         </SOURCES>
       </library>
     </orderEntry>

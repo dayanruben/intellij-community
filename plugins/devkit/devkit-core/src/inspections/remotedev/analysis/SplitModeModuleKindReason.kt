@@ -31,7 +31,7 @@ internal sealed interface ModuleKindReason {
 
   /**
    * The descriptor has a frontend dependency and the dependency on `intellij.platform.backend.baseline`.
-   * Nothing excludes JetBrains Light.
+   * Nothing excludes JetBrains Focus.
    */
   data class LightMonolith(val frontendEvidence: KindEvidence?, val backendBaselineEvidence: KindEvidence?) : ModuleKindReason
 
@@ -43,7 +43,7 @@ internal sealed interface ModuleKindReason {
  * A dependency of the [kind] side and the path to it.
  * The [kind] is [ModuleKind.FRONTEND], [ModuleKind.BACKEND], [ModuleKind.LIGHT_BACKEND], or [ModuleKind.MONOLITH].
  *
- * @property lightExclusion the path to `intellij.platform.rpc`, which never loads in JetBrains Light.
+ * @property lightExclusion the path to `intellij.platform.rpc`, which never loads in JetBrains Focus.
  * It turns a [ModuleKind.LIGHT_BACKEND] dependency into backend evidence.
  */
 internal data class KindEvidence(
@@ -117,7 +117,7 @@ internal fun ModuleKindReason.toPlainText(): @NlsSafe String {
 private fun KindEvidence.toPlainText(): String {
   val text = "${getEvidenceKindName(kind)} dependency '${dependency.name}' from ${dependency.trace.toPlainText()}"
   val exclusion = lightExclusion ?: return text
-  return "$text\nThe dependency on '${exclusion.name}' from ${exclusion.trace.toPlainText()} excludes JetBrains Light"
+  return "$text\nThe dependency on '${exclusion.name}' from ${exclusion.trace.toPlainText()} excludes Unified IDE"
 }
 
 /**
@@ -159,7 +159,7 @@ internal fun DependencyTrace.toPlainText(): @NlsSafe String {
         is DependencyTraceStep.ViaDependency -> append("\nvia dependency '").append(step.dependencyName).append("' -> ")
         is DependencyTraceStep.ContentModule -> append(step.loadingRule.value).append(" content module ")
         is DependencyTraceStep.Predefined -> append(step.reasoning)
-        is DependencyTraceStep.ImpliedRpc -> append("\nvia predefined ${step.kind.id} dependency '${step.dependencyName}'")
+        is DependencyTraceStep.ImpliedRpc -> append("\nvia predefined ${step.kind.presentableName} dependency '${step.dependencyName}'")
       }
     }
     if (steps.any { it is DependencyTraceStep.ViaDependency } && !endsWith('.')) {

@@ -9,19 +9,19 @@
     <orderEntry type="sourceFolder" forTests="false" />
     <orderEntry type="module-library" exported="">
       <library name="kotlinc.parcelize-compiler-plugin" type="repository">
-        <properties include-transitive-deps="false" maven-id="org.jetbrains.kotlin:parcelize-compiler-plugin-for-ide:2.5.20-dev-8123">
+        <properties include-transitive-deps="false" maven-id="org.jetbrains.kotlin:parcelize-compiler-plugin-for-ide:2.5.20-dev-9039">
           <verification>
-            <artifact url="file://$MAVEN_REPOSITORY$/org/jetbrains/kotlin/parcelize-compiler-plugin-for-ide/2.5.20-dev-8123/parcelize-compiler-plugin-for-ide-2.5.20-dev-8123.jar">
-              <sha256sum>e934ae45e5e3b24b2497cd73c80d2ade05b2be88fe94d3357ef54ac7259bdb04</sha256sum>
+            <artifact url="file://$MAVEN_REPOSITORY$/org/jetbrains/kotlin/parcelize-compiler-plugin-for-ide/2.5.20-dev-9039/parcelize-compiler-plugin-for-ide-2.5.20-dev-9039.jar">
+              <sha256sum>c0a9f549e47b048b85cf9f42fe19ace5cb2631c13cb993a91714ebc20437512c</sha256sum>
             </artifact>
           </verification>
         </properties>
         <CLASSES>
-          <root url="jar://$MAVEN_REPOSITORY$/org/jetbrains/kotlin/parcelize-compiler-plugin-for-ide/2.5.20-dev-8123/parcelize-compiler-plugin-for-ide-2.5.20-dev-8123.jar!/" />
+          <root url="jar://$MAVEN_REPOSITORY$/org/jetbrains/kotlin/parcelize-compiler-plugin-for-ide/2.5.20-dev-9039/parcelize-compiler-plugin-for-ide-2.5.20-dev-9039.jar!/" />
         </CLASSES>
         <JAVADOC />
         <SOURCES>
-          <root url="jar://$MAVEN_REPOSITORY$/org/jetbrains/kotlin/parcelize-compiler-plugin-for-ide/2.5.20-dev-8123/parcelize-compiler-plugin-for-ide-2.5.20-dev-8123-sources.jar!/" />
+          <root url="jar://$MAVEN_REPOSITORY$/org/jetbrains/kotlin/parcelize-compiler-plugin-for-ide/2.5.20-dev-9039/parcelize-compiler-plugin-for-ide-2.5.20-dev-9039-sources.jar!/" />
         </SOURCES>
       </library>
     </orderEntry>

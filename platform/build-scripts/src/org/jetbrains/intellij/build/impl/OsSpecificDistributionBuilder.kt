@@ -3,37 +3,28 @@ package org.jetbrains.intellij.build.impl
 
 import com.intellij.openapi.util.SystemInfoRt
 import com.intellij.openapi.util.io.FileUtilRt
-import com.intellij.openapi.util.io.NioFiles
-import com.intellij.util.io.PosixFilePermissionsUtil
 import com.intellij.util.text.nullize
-import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
-import org.apache.commons.compress.archivers.zip.ZipFile
-import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream
 import org.jetbrains.annotations.ApiStatus.Internal
 import org.jetbrains.intellij.build.BuildContext
 import org.jetbrains.intellij.build.BuildOptions
 import org.jetbrains.intellij.build.JvmArchitecture
 import org.jetbrains.intellij.build.LibcImpl
+import org.jetbrains.intellij.build.NativeBinaryDownloader
 import org.jetbrains.intellij.build.OsFamily
 import org.jetbrains.intellij.build.dependencies.TeamCityHelper
 import org.jetbrains.intellij.build.executeStep
+import org.jetbrains.intellij.build.impl.productInfo.PRODUCT_INFO_FILE_NAME
+import org.jetbrains.intellij.build.impl.productInfo.decodeProductJson
 import org.jetbrains.intellij.build.io.copyFileToDir
 import org.jetbrains.intellij.build.io.runProcess
+import org.jetbrains.intellij.build.isLanguageServer
 import org.jetbrains.intellij.build.telemetry.TraceManager.spanBuilder
 import org.jetbrains.intellij.build.telemetry.use
-import java.io.BufferedInputStream
-import java.nio.file.FileSystemException
 import java.nio.file.FileSystems
-import java.nio.file.FileVisitResult
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.PathMatcher
-import java.nio.file.SimpleFileVisitor
-import java.nio.file.StandardCopyOption
-import java.nio.file.attribute.BasicFileAttributes
-import java.nio.file.attribute.FileTime
 import java.nio.file.attribute.PosixFilePermission.OWNER_EXECUTE
-import java.util.concurrent.TimeUnit
 import java.util.function.Predicate
 import kotlin.io.path.isDirectory
 import kotlin.io.path.name
@@ -138,24 +129,6 @@ interface OsSpecificDistributionBuilder {
   fun buildArtifacts(osAndArchSpecificDistPath: Path, arch: JvmArchitecture)
 
   /**
-   * Writes the artifacts of this OS and [arch] from [home], as [buildArtifacts] does: the same files, checksums and signatures.
-   * macOS and Windows implement it. Bazel writes the Linux archive, see [LinuxDistributionBuilder.publishBazelArchive].
-   *
-   * [home] is a staged IDE home with the final content. It holds the launcher, `product-info.json` and the runtime in
-   * [HOME_RUNTIME_DIR_NAME]. On macOS, it is the content of `Contents`. The method does not call [copyFilesForOsDistribution],
-   * and it reads neither [org.jetbrains.intellij.build.BuildPaths.distAllDir] nor the bundled runtime of the build.
-   *
-   * [home] has the modes of the export and keeps every runtime file. The method changes [home] in
-   * place: it sets the file times. A Windows or a macOS build also signs the binaries of [home].
-   *
-   * [productInfoWithoutRuntime] is `product-info.json` of [home] without the runtime, which the product files action of
-   * Bazel writes. The artifacts without a runtime hold it.
-   */
-  fun buildArtifactsFromHome(home: Path, arch: JvmArchitecture, productInfoWithoutRuntime: Path) {
-    throw UnsupportedOperationException("${targetOs.osName} has no artifacts from an IDE home")
-  }
-
-  /**
    * Writes `product-info.json` of this OS and [arch] below [targetDir] and returns it. Without [withRuntime], the launch names
    * no Java executable, as in an artifact without the bundled runtime.
    */
@@ -191,14 +164,54 @@ interface OsSpecificDistributionBuilder {
   fun checkFileExecutablePermissions(distribution: Path, root: String, includeRuntime: Boolean = true, arch: JvmArchitecture, libc: LibcImpl, context: BuildContext) {
     spanBuilder("Permissions check for ${distribution.name}").use {
       val patterns = generateExecutableFilesMatchers(includeRuntime, arch, libc)
-      val matchedFiles = when {
-        patterns.isEmpty() -> return@use
-        SystemInfoRt.isWindows && distribution.isDirectory() -> return@use
-        distribution.isDirectory() -> checkDirectory(distribution.resolve(root), patterns.keys)
-        "$distribution".endsWith(".tar.gz") -> checkTar(distribution, root, patterns.keys)
-        else -> checkZip(distribution, root, patterns.keys)
+      if (patterns.isEmpty()) {
+        return@use
       }
-      reportExecutablePermissions(distribution, patterns, matchedFiles, context)
+      if (distribution.isDirectory()) {
+        if (SystemInfoRt.isWindows) {
+          return@use
+        }
+        reportExecutablePermissions(distribution, patterns, checkDirectory(distribution.resolve(root), patterns.keys), context)
+      }
+      else {
+        val report = checkArchiveWithDistInstaller(
+          tool = NativeBinaryDownloader.getDistTool(context, "dist-installer"),
+          archive = distribution,
+          root = root,
+          execGlobs = patterns.values,
+        )
+        reportUnmatchedExecutablePatterns(distribution, report.matchedExecFiles, report.unmatchedPatterns, context)
+      }
+    }
+  }
+
+  /**
+   * Validates `product-info.json` and executable permissions of an archive [distribution] in one `dist-installer check-archive` pass.
+   */
+  fun checkArchiveProductInfoAndExecutablePermissions(
+    distribution: Path,
+    root: String,
+    productInfoPath: String = PRODUCT_INFO_FILE_NAME,
+    includeRuntime: Boolean = true,
+    arch: JvmArchitecture,
+    libc: LibcImpl,
+    context: BuildContext,
+  ) {
+    spanBuilder("Archive validation for ${distribution.name}").use {
+      val patterns = generateExecutableFilesMatchers(includeRuntime, arch, libc)
+      val report = checkArchiveWithDistInstaller(
+        tool = NativeBinaryDownloader.getDistTool(context, "dist-installer"),
+        archive = distribution,
+        root = root,
+        productInfoPath = productInfoPath,
+        isLanguageServer = context.isLanguageServer,
+        execGlobs = patterns.values,
+      )
+      val productInfoJson = checkNotNull(report.productInfoJson) {
+        "Failed to validate product-info.json: dist-installer check-archive returned no productInfoJson for $distribution"
+      }
+      decodeProductJson(productInfoJson, context)
+      reportUnmatchedExecutablePatterns(distribution, report.matchedExecFiles, report.unmatchedPatterns, context)
     }
   }
 
@@ -239,65 +252,8 @@ interface OsSpecificDistributionBuilder {
   }
 }
 
-/** The directory of the bundled runtime in an IDE home, for [OsSpecificDistributionBuilder.buildArtifactsFromHome]. */
+/** The directory of the bundled runtime in an IDE home. */
 internal const val HOME_RUNTIME_DIR_NAME: String = "jbr"
-
-/**
- * Stages [home] without the runtime into [targetDir], for an artifact without a runtime, and returns [targetDir].
- *
- * The stage holds a hard link to each file of [home], or a copy when the file system cannot link. It keeps each symbolic link.
- * It has no [HOME_RUNTIME_DIR_NAME] directory. In place of the file [productInfoPath] of [home], the stage gets a copy of
- * [productInfoWithoutRuntime], which the product files action of Bazel writes. Thus, a change in the stage does not change [home].
- *
- * Call it after the last change of [home]: a file that a later step replaces keeps its old content in the stage.
- */
-internal fun stageHomeWithoutRuntime(
-  home: Path,
-  productInfoPath: String,
-  productInfoWithoutRuntime: Path,
-  targetDir: Path,
-  buildDateInSeconds: Long,
-): Path {
-  val runtimeDir = home.resolve(HOME_RUNTIME_DIR_NAME)
-  val productInfoFile = home.resolve(productInfoPath)
-  NioFiles.deleteRecursively(targetDir)
-  Files.walkFileTree(home, object : SimpleFileVisitor<Path>() {
-    override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
-      if (dir == runtimeDir) {
-        return FileVisitResult.SKIP_SUBTREE
-      }
-      Files.createDirectories(targetDir.resolve(home.relativize(dir).toString()))
-      return FileVisitResult.CONTINUE
-    }
-
-    override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
-      val target = targetDir.resolve(home.relativize(file).toString())
-      when {
-        file == productInfoFile -> {}
-        attrs.isSymbolicLink -> Files.createSymbolicLink(target, Files.readSymbolicLink(file))
-        else -> linkOrCopyFile(file, target)
-      }
-      return FileVisitResult.CONTINUE
-    }
-  })
-  val productInfoCopy = targetDir.resolve(productInfoPath)
-  Files.createDirectories(productInfoCopy.parent)
-  Files.copy(productInfoWithoutRuntime, productInfoCopy)
-  Files.setLastModifiedTime(productInfoCopy, FileTime.from(buildDateInSeconds, TimeUnit.SECONDS))
-  return targetDir
-}
-
-private fun linkOrCopyFile(file: Path, target: Path) {
-  try {
-    Files.createLink(target, file)
-  }
-  catch (_: UnsupportedOperationException) {
-    Files.copy(file, target, StandardCopyOption.COPY_ATTRIBUTES)
-  }
-  catch (_: FileSystemException) {
-    Files.copy(file, target, StandardCopyOption.COPY_ATTRIBUTES)
-  }
-}
 
 private fun reportExecutablePermissions(distribution: Path, patterns: Map<PathMatcher, String>, matchedFiles: List<MatchedFile>, context: BuildContext) {
   val notValid = matchedFiles.filterNot { it.isValid }
@@ -305,14 +261,19 @@ private fun reportExecutablePermissions(distribution: Path, patterns: Map<PathMa
     "Missing executable permissions in $distribution for:\n" +
     notValid.joinToString(separator = "\n")
   }
-  val unmatchedPatterns = patterns.keys - matchedFiles.asSequence()
-    .flatMap { it.patterns }
-    .toSet()
+  val unmatchedPatterns = (patterns.keys - matchedFiles.asSequence().flatMap { it.patterns }.toSet()).map { patterns.getValue(it) }
+  reportUnmatchedExecutablePatterns(distribution, matchedFiles.map { it.relativePath }, unmatchedPatterns, context)
+}
+
+private fun reportUnmatchedExecutablePatterns(
+  distribution: Path,
+  matchedFiles: List<String>,
+  unmatchedPatterns: List<String>,
+  context: BuildContext,
+) {
   if (unmatchedPatterns.isNotEmpty()) {
     context.messages.warning(matchedFiles.joinToString(prefix = "Matched files ${distribution.name}:\n", separator = "\n"))
-    unmatchedPatterns.joinToString(prefix = "Unmatched executable permissions patterns in ${distribution.name}: ") {
-      patterns.getValue(it)
-    }.let { message ->
+    unmatchedPatterns.joinToString(prefix = "Unmatched executable permissions patterns in ${distribution.name}: ").let { message ->
       if (TeamCityHelper.isUnderTeamCity) {
         context.messages.reportBuildProblem(message)
       }
@@ -333,42 +294,6 @@ private fun checkDirectory(distribution: Path, patterns: Collection<PathMatcher>
         MatchedFile(distribution.relativize(file).toString(), OWNER_EXECUTE in Files.getPosixFilePermissions(file), matched)
       }
     }.toList().filterNotNull()
-  }
-}
-
-private fun checkTar(distribution: Path, root: String, patterns: Collection<PathMatcher>): List<MatchedFile> {
-  TarArchiveInputStream(GzipCompressorInputStream(BufferedInputStream(Files.newInputStream(distribution)))).use { stream ->
-    val matched = mutableListOf<MatchedFile>()
-    while (true) {
-      val entry = stream.nextEntry ?: break
-      var entryPath = Path.of(entry.name)
-      if (!root.isEmpty()) {
-        entryPath = Path.of(root).relativize(entryPath)
-      }
-      if (!entry.isDirectory) {
-        val matchedPatterns = patterns.filter { it.matches(entryPath) }
-        if (matchedPatterns.isNotEmpty()) {
-          matched.add(MatchedFile(entry.name, OWNER_EXECUTE in PosixFilePermissionsUtil.fromUnixMode(entry.mode), matchedPatterns))
-        }
-      }
-    }
-    return matched
-  }
-}
-
-private fun checkZip(distribution: Path, root: String, patterns: Collection<PathMatcher>): List<MatchedFile> {
-  return ZipFile.Builder().setSeekableByteChannel(Files.newByteChannel(distribution)).get().use { zipFile ->
-    zipFile.entries.asSequence().filter { !it.isDirectory }.mapNotNull { entry ->
-      var entryPath = Path.of(entry.name)
-      if (!root.isEmpty()) {
-        entryPath = Path.of(root).relativize(entryPath)
-      }
-      val matched = patterns.filter { it.matches(entryPath) }
-      if (matched.isEmpty()) null
-      else {
-        MatchedFile(entry.name, OWNER_EXECUTE in PosixFilePermissionsUtil.fromUnixMode(entry.unixMode), matched)
-      }
-    }.toList()
   }
 }
 

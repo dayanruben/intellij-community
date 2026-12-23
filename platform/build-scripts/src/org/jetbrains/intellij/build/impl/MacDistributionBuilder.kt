@@ -5,9 +5,10 @@ import com.intellij.openapi.util.SystemInfoRt
 import com.intellij.openapi.util.io.NioFiles
 import com.intellij.platform.buildData.productInfo.ProductInfoLaunchData
 import com.intellij.platform.buildScripts.concurrency.taskScope
-import com.intellij.util.io.Decompressor
 import io.opentelemetry.api.common.AttributeKey
 import io.opentelemetry.api.trace.Span
+import kotlinx.collections.immutable.PersistentMap
+import kotlinx.collections.immutable.persistentMapOf
 import org.jetbrains.intellij.build.BuildContext
 import org.jetbrains.intellij.build.BuildOptions
 import org.jetbrains.intellij.build.BuildPaths
@@ -20,12 +21,13 @@ import org.jetbrains.intellij.build.MacDistributionCustomizer
 import org.jetbrains.intellij.build.MacLibcImpl
 import org.jetbrains.intellij.build.NativeBinaryDownloader
 import org.jetbrains.intellij.build.OsFamily
+import org.jetbrains.intellij.build.SignHomeKinds
 import org.jetbrains.intellij.build.executeStep
 import org.jetbrains.intellij.build.impl.OsSpecificDistributionBuilder.Companion.suffix
 import org.jetbrains.intellij.build.impl.macOS.MachOUuid
 import org.jetbrains.intellij.build.impl.productInfo.PRODUCT_INFO_FILE_NAME
 import org.jetbrains.intellij.build.impl.productInfo.generateEmbeddedFrontendLaunchData
-import org.jetbrains.intellij.build.impl.productInfo.generateIjLightLaunchData
+import org.jetbrains.intellij.build.impl.productInfo.generateUnifiedIdeLaunchData
 import org.jetbrains.intellij.build.impl.productInfo.generateProductInfoJson
 import org.jetbrains.intellij.build.impl.productInfo.resolveProductInfoJsonSibling
 import org.jetbrains.intellij.build.impl.productInfo.validateProductJson
@@ -53,6 +55,7 @@ import java.util.zip.Deflater
 import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteRecursively
+import kotlin.io.path.exists
 import kotlin.io.path.extension
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
@@ -157,28 +160,6 @@ class MacDistributionBuilder(
         directories = directories,
         directoriesWithoutRuntime = { directories.filterNot { it == runtimeDir } },
         extraFiles = context.getDistFiles(OsFamily.MACOS, arch, MacLibcImpl.DEFAULT),
-        fromHome = false,
-      )
-    }
-  }
-
-  override fun buildArtifactsFromHome(home: Path, arch: JvmArchitecture, productInfoWithoutRuntime: Path) {
-    context.executeStep(spanBuilder("build macOS artifacts").setAttribute("arch", arch.name), BuildOptions.MAC_ARTIFACTS_STEP) {
-      setLastModifiedTime(home, context)
-
-      val productInfoPath = "${productInfoPathPrefix}${PRODUCT_INFO_FILE_NAME}"
-      val productJson = Files.readString(home.resolve(productInfoPath))
-      buildMacArchives(
-        arch = arch,
-        productJson = productJson,
-        productJsonWithoutRuntime = Files.readString(productInfoWithoutRuntime),
-        directories = listOf(home),
-        directoriesWithoutRuntime = {
-          val stage = context.paths.tempDir.resolve("mac.home-without-runtime.${arch.name}")
-          listOf(stageHomeWithoutRuntime(home, productInfoPath, productInfoWithoutRuntime, stage, context.options.buildDateInSeconds))
-        },
-        extraFiles = emptyList(),
-        fromHome = true,
       )
     }
   }
@@ -241,8 +222,7 @@ class MacDistributionBuilder(
    * Writes the `.zip` files from [directories], then the `.sit` and `.dmg` files, unless the build skips them.
    *
    * [directoriesWithoutRuntime] gives the content of the `.zip` without a runtime. [productJson] and [productJsonWithoutRuntime]
-   * are the `product-info.json` files of the two archives. When [fromHome] is true, the directories hold `product-info.json`,
-   * so the archive gets no extra copy of it.
+   * are the `product-info.json` files of the two archives.
    */
   private fun buildMacArchives(
     arch: JvmArchitecture,
@@ -251,7 +231,6 @@ class MacDistributionBuilder(
     directories: List<Path>,
     directoriesWithoutRuntime: () -> List<Path>,
     extraFiles: Collection<DistFile>,
-    fromHome: Boolean,
   ) {
     val baseName = context.productProperties.getBaseArtifactName(context.applicationInfo, context.buildNumber)
     val publishZipOnly = !publishSitArchive && context.isStepSkipped(BuildOptions.MAC_DMG_STEP)
@@ -266,12 +245,12 @@ class MacDistributionBuilder(
     macZipProductInfoJson.writeText(productJson)
     macZipWithoutRuntimeProductInfoJson.writeText(productJsonWithoutRuntime)
 
-    buildMacZip(builder, macZip, zipRoot, arch, productJson, directories, extraFiles, includeRuntime = true, compressionLevel, fromHome)
+    buildMacZip(builder, macZip, zipRoot, arch, productJson, directories, extraFiles, includeRuntime = true, compressionLevel)
 
     if (customizer.buildArtifactWithoutRuntime) {
       buildMacZip(
         builder, macZipWithoutRuntime, zipRoot, arch, productJsonWithoutRuntime, directoriesWithoutRuntime(), extraFiles,
-        includeRuntime = false, compressionLevel, fromHome,
+        includeRuntime = false, compressionLevel,
       )
     }
 
@@ -296,18 +275,15 @@ class MacDistributionBuilder(
     return file
   }
 
-  /** Signs the binaries that the customizer names relative to [contentDir], then each binary and archive under [directories]. */
+  /** Signs the binaries that the customizer names relative to [contentDir], and each unsigned binary and archive under [directories]. */
   private fun signMacBinaries(contentDir: Path, directories: List<Path>, arch: JvmArchitecture) {
     val binariesToSign = customizer.getBinariesToSign(context, arch).map(contentDir::resolve)
-    signMacBinaries(binariesToSign, context)
-    taskScope {
-      for (dir in directories) {
-        fork("recursively signing macOS binaries in $dir") {
-          recursivelySignMacBinaries(dir, context)
-        }
-      }
-      join()
-    }
+    context.proprietaryBuildTools.signTool.signHome(
+      directories = directories,
+      kinds = SignHomeKinds.MAC,
+      forcePaths = binariesToSign,
+      context = context,
+    )
   }
 
   override fun writeVmOptions(distBinDir: Path): Path = writeMacOsVmOptions(distBinDir, context)
@@ -448,7 +424,7 @@ class MacDistributionBuilder(
               }
               listOfNotNull(
                 generateEmbeddedFrontendLaunchData(arch, OsFamily.MACOS, context, vmOptionsFilePath),
-                generateIjLightLaunchData(arch, OsFamily.MACOS, context, vmOptionsFilePath),
+                generateUnifiedIdeLaunchData(arch, OsFamily.MACOS, context, vmOptionsFilePath),
                 generateQodanaLaunchData(context, arch, OsFamily.MACOS),
                 generateStdioMcpRunnerLaunchData(context, OsFamily.MACOS)
               )
@@ -471,7 +447,6 @@ class MacDistributionBuilder(
     extraFiles: Collection<DistFile>,
     includeRuntime: Boolean,
     compressionLevel: Int,
-    fromHome: Boolean,
   ) {
     val executableFileMatchers = macDistributionBuilder.generateExecutableFilesMatchers(includeRuntime, arch)
     spanBuilder("build zip archive for macOS")
@@ -496,10 +471,7 @@ class MacDistributionBuilder(
         val fileFilter: (Path, String) -> Boolean = { sourceFile, relativePath ->
           val isContentDir = !relativePath.contains('/')
           when {
-            // a language server home holds `product-info.json` and `build.txt` at the root
-            isContentDir && fromHome && productInfoPathPrefix.isEmpty() &&
-            (relativePath == PRODUCT_INFO_FILE_NAME || relativePath.endsWith(".txt")) -> true
-            isContentDir && !fromHome && relativePath.endsWith(".txt") -> {
+            isContentDir && relativePath.endsWith(".txt") -> {
               addEntry(ZipSpecEntry(archiveName = "${zipRoot}/${productInfoPathPrefix}${relativePath}", sourceFile = sourceFile.toString()))
               false
             }
@@ -521,16 +493,14 @@ class MacDistributionBuilder(
         }
 
         withDistInstallerTempDirectory { stagingDir ->
-          if (!fromHome) {
-            val productInfoTemp = stagingDir.resolve(PRODUCT_INFO_FILE_NAME)
-            Files.write(productInfoTemp, productJson.encodeToByteArray())
-            addEntry(
-              ZipSpecEntry(
-                archiveName = "${zipRoot}/${productInfoPathPrefix}${PRODUCT_INFO_FILE_NAME}",
-                sourceFile = productInfoTemp.toString(),
-              ),
-            )
-          }
+          val productInfoTemp = stagingDir.resolve(PRODUCT_INFO_FILE_NAME)
+          Files.write(productInfoTemp, productJson.encodeToByteArray())
+          addEntry(
+            ZipSpecEntry(
+              archiveName = "${zipRoot}/${productInfoPathPrefix}${PRODUCT_INFO_FILE_NAME}",
+              sourceFile = productInfoTemp.toString(),
+            ),
+          )
 
           val prefix = "${zipRoot}/"
           for ((index, dir) in directories.withIndex()) {
@@ -844,9 +814,11 @@ class MacDistributionBuilder(
     val tempSit = Files.createTempDirectory(context.paths.tempDir, "sit-")
     try {
       spanBuilder("extracting ${sitFile.name}").use {
-        Decompressor.Zip(sitFile)
-          .withZipExtensions()
-          .extract(tempSit)
+        unzipWithDistInstaller(
+          tool = NativeBinaryDownloader.getDistTool(context, "dist-installer"),
+          archive = sitFile,
+          out = tempSit,
+        )
       }
       generateInstallationIntegrityManifest(tempSit.resolve(sitRoot), OsFamily.MACOS, arch, context)
     }
@@ -855,4 +827,18 @@ class MacDistributionBuilder(
       tempSit.deleteRecursively()
     }
   }
+}
+
+internal fun macSigningOptions(contentType: String, context: BuildContext): PersistentMap<String, String> {
+  val certificateID = context.proprietaryBuildTools.signTool.macOsCodesignIdentity?.certificateID
+  check(certificateID != null || context.isStepSkipped(BuildOptions.MAC_SIGN_STEP)) { "Missing certificate ID" }
+  val entitlements = context.paths.communityHomeDir.resolve("platform/build-scripts/tools/mac/scripts/entitlements.xml")
+  check(entitlements.exists()) { "Missing $entitlements file" }
+  return persistentMapOf(
+    "mac_codesign_options" to "runtime",
+    "mac_codesign_identity" to "$certificateID",
+    "mac_codesign_entitlements" to "$entitlements",
+    "mac_codesign_force" to "true",
+    "contentType" to contentType,
+  )
 }

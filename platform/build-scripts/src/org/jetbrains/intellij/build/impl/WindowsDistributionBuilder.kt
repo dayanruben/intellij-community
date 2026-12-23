@@ -3,7 +3,6 @@ package org.jetbrains.intellij.build.impl
 
 import com.intellij.openapi.util.io.NioFiles
 import com.intellij.platform.buildData.productInfo.ProductInfoLaunchData
-import com.intellij.util.io.Decompressor
 import io.opentelemetry.api.common.AttributeKey
 import io.opentelemetry.api.trace.Span
 import org.jetbrains.intellij.build.BuildContext
@@ -13,6 +12,7 @@ import org.jetbrains.intellij.build.JvmArchitecture
 import org.jetbrains.intellij.build.LibcImpl
 import org.jetbrains.intellij.build.NativeBinaryDownloader
 import org.jetbrains.intellij.build.OsFamily
+import org.jetbrains.intellij.build.SignHomeKinds
 import org.jetbrains.intellij.build.WindowsDistributionCustomizer
 import org.jetbrains.intellij.build.WindowsLibcImpl
 import org.jetbrains.intellij.build.add64IfNeeded
@@ -21,7 +21,7 @@ import org.jetbrains.intellij.build.impl.OsSpecificDistributionBuilder.Companion
 import org.jetbrains.intellij.build.impl.productInfo.PRODUCT_INFO_FILE_NAME
 import org.jetbrains.intellij.build.impl.productInfo.decodeProductJson
 import org.jetbrains.intellij.build.impl.productInfo.generateEmbeddedFrontendLaunchData
-import org.jetbrains.intellij.build.impl.productInfo.generateIjLightLaunchData
+import org.jetbrains.intellij.build.impl.productInfo.generateUnifiedIdeLaunchData
 import org.jetbrains.intellij.build.impl.productInfo.generateProductInfoJson
 import org.jetbrains.intellij.build.impl.productInfo.resolveProductInfoJsonSibling
 import org.jetbrains.intellij.build.impl.productInfo.validateProductJson
@@ -111,23 +111,23 @@ internal class WindowsDistributionBuilder(
     signWindowsBinaries(targetPath)
   }
 
-  /** Signs the `.exe`, `.dll` and `.ps1` files of `bin` in [distDir], and the binaries that the customizer names. */
+  /** Signs the `.exe`, `.dll` and `.ps1` files of `bin` in [distDir], the binaries that the customizer names, and unsigned binaries under [distDir]. */
   private fun signWindowsBinaries(distDir: Path) {
     context.executeStep(spanBuilder("sign windows"), BuildOptions.WIN_SIGN_STEP) {
       val distBinDir = distDir.resolve("bin")
-      val binFiles = Files.walk(distBinDir, Int.MAX_VALUE).use { stream ->
-        stream.filter { it.extension in setOf("exe", "dll", "ps1") && Files.isRegularFile(it) }.toList()
-      }
-      Span.current().setAttribute(AttributeKey.stringArrayKey("files"), binFiles.map(Path::toString))
-
       val additionalFiles = customizer.getBinariesToSign(context).map { distDir.resolve(it) }
-      val unsignedFiles = collectUnsignedWindowsBinaries(distDir, excludedDir = distBinDir)
-      Span.current().setAttribute(AttributeKey.stringArrayKey("unsignedFiles"), unsignedFiles.map(Path::toString))
-
-      val files = (binFiles + additionalFiles + unsignedFiles).distinct()
-      if (files.isNotEmpty()) {
-        context.signFiles(files, BuildOptions.WIN_SIGN_OPTIONS)
+      val forcePaths = buildList {
+        if (Files.exists(distBinDir)) {
+          add(distBinDir)
+        }
+        addAll(additionalFiles)
       }
+      context.proprietaryBuildTools.signTool.signHome(
+        directories = listOf(distDir),
+        kinds = SignHomeKinds.WINDOWS,
+        forcePaths = forcePaths,
+        context = context,
+      )
     }
   }
 
@@ -156,43 +156,6 @@ internal class WindowsDistributionBuilder(
           productJsonFile = writeProductJsonFile(productJsonDir, arch, withRuntime = true, context),
         )
       },
-    )
-  }
-
-  override fun buildArtifactsFromHome(home: Path, arch: JvmArchitecture, productInfoWithoutRuntime: Path) {
-    buildArtifactsFromHome(
-      home = home,
-      arch = arch,
-      productInfoWithoutRuntime = productInfoWithoutRuntime,
-      bazelZip = null,
-      bazelZipWithoutRuntime = null,
-    )
-  }
-
-  internal fun buildArtifactsFromHome(
-    home: Path,
-    arch: JvmArchitecture,
-    productInfoWithoutRuntime: Path,
-    bazelZip: Path?,
-    bazelZipWithoutRuntime: Path?,
-  ) {
-    checkBuildNumber()
-    val homeContent = WinContent(directories = listOf(home), productJsonFile = home.resolve(PRODUCT_INFO_FILE_NAME))
-    buildWindowsArtifacts(
-      arch = arch,
-      distDir = home,
-      zipContent = { includeRuntime, zipNameSuffix ->
-        if (includeRuntime) {
-          homeContent
-        }
-        else {
-          val stage = context.paths.tempDir.resolve("win.home-without-runtime${zipNameSuffix}")
-          stageHomeWithoutRuntime(home, PRODUCT_INFO_FILE_NAME, productInfoWithoutRuntime, stage, context.options.buildDateInSeconds)
-          WinContent(directories = listOf(stage), productJsonFile = stage.resolve(PRODUCT_INFO_FILE_NAME))
-        }
-      },
-      exeContent = { homeContent },
-      preBuiltZip = { includeRuntime -> if (includeRuntime) bazelZip else bazelZipWithoutRuntime },
     )
   }
 
@@ -295,7 +258,11 @@ internal class WindowsDistributionBuilder(
       }
       val tempDir = Files.createTempDirectory(context.paths.tempDir, "win-zip-manifest-")
       try {
-        com.intellij.util.io.Decompressor.Zip(winZip).extract(tempDir)
+        unzipWithDistInstaller(
+          tool = NativeBinaryDownloader.getDistTool(context, "dist-installer"),
+          archive = winZip,
+          out = tempDir,
+        )
         generateInstallationIntegrityManifest(unpackedDistribution = tempDir, os = OsFamily.WINDOWS, arch = arch, context = context)
       }
       finally {
@@ -329,7 +296,6 @@ internal class WindowsDistributionBuilder(
     distDir: Path,
     zipContent: (includeRuntime: Boolean, zipNameSuffix: String) -> WinContent,
     exeContent: () -> WinContent,
-    preBuiltZip: (includeRuntime: Boolean) -> Path? = { null },
   ) {
     val (zipWithJbrPath, exePath) = context.executeStep(spanBuilder("build Windows artifacts"), stepId = BuildOptions.WINDOWS_ARTIFACTS_STEP) {
       setLastModifiedTime(distDir, context)
@@ -337,13 +303,7 @@ internal class WindowsDistributionBuilder(
       val zipWithJbrJob = if (customizer.buildZipArchiveWithBundledJre && !context.isStepSkipped(BuildOptions.WINDOWS_ZIP_STEP)) {
         val zipNameSuffix = suffix(arch) + customizer.zipArchiveWithBundledJreSuffix
         fork("build Windows ${zipNameSuffix}.zip distribution") {
-          val preBuilt = preBuiltZip(true)
-          val zipWithJbrPath = if (preBuilt != null) {
-            publishPreBuiltWinZip(preBuilt, zipContent(true, zipNameSuffix).productJsonFile, zipNameSuffix, arch)
-          }
-          else {
-            createBuildWinZipTask(zipContent(true, zipNameSuffix), zipNameSuffix, arch)
-          }
+          val zipWithJbrPath = createBuildWinZipTask(zipContent(true, zipNameSuffix), zipNameSuffix, arch)
           createChecksumAndGpgSignFiles(context) {
             zipWithJbrPath
           }
@@ -358,20 +318,14 @@ internal class WindowsDistributionBuilder(
         val zipNameSuffix = suffix(arch) + customizer.zipArchiveWithoutBundledJreSuffix
         fork("build Windows ${zipNameSuffix}.zip distribution") {
           createChecksumAndGpgSignFiles(context) {
-            val preBuilt = preBuiltZip(false)
-            if (preBuilt != null) {
-              publishPreBuiltWinZip(preBuilt, zipContent(false, zipNameSuffix).productJsonFile, zipNameSuffix, arch)
-            }
-            else {
-              createBuildWinZipTask(zipContent(false, zipNameSuffix), zipNameSuffix, arch)
-            }
+            createBuildWinZipTask(zipContent(false, zipNameSuffix), zipNameSuffix, arch)
           }
         }
       }
 
       val exeJob = context.executeStep(spanBuilder("build Windows installer").setAttribute("arch", arch.dirName), BuildOptions.WINDOWS_EXE_INSTALLER_STEP) {
         val content = exeContent()
-        validateProductJson(jsonText = content.productJsonFile.readText(), content.directories, installationArchives = emptyList(), context)
+        validateProductJson(jsonText = content.productJsonFile.readText(), content.directories, context)
         fork("build Windows ${arch.dirName} installer") {
           buildNsisInstaller(content.directories, content.productJsonFile, suffix(arch), customizer, context, arch)?.also {
             createChecksumAndGpgSignFiles(context) {
@@ -616,7 +570,11 @@ internal class WindowsDistributionBuilder(
     if (!context.options.buildStepsToSkip.contains(BuildOptions.REPAIR_UTILITY_BUNDLE_STEP) && canBuildRepairUtilityBinaries(context)) {
       val tempUnpacked = Files.createTempDirectory(tempDir, "win-manifest-${arch.dirName}")
       try {
-        Decompressor.Zip(zipPath).extract(tempUnpacked)
+        unzipWithDistInstaller(
+          tool = NativeBinaryDownloader.getDistTool(context, "dist-installer"),
+          archive = zipPath,
+          out = tempUnpacked,
+        )
         generateInstallationIntegrityManifest(unpackedDistribution = tempUnpacked, os = OsFamily.WINDOWS, arch = arch, context = context)
       }
       finally {
@@ -655,7 +613,7 @@ internal class WindowsDistributionBuilder(
               }
               listOfNotNull(
                 generateEmbeddedFrontendLaunchData(arch, OsFamily.WINDOWS, context, vmOptionsFilePath),
-                generateIjLightLaunchData(arch, OsFamily.WINDOWS, context, vmOptionsFilePath),
+                generateUnifiedIdeLaunchData(arch, OsFamily.WINDOWS, context, vmOptionsFilePath),
                 generateQodanaLaunchData(context, arch, OsFamily.WINDOWS),
                 generateStdioMcpRunnerLaunchData(context, OsFamily.WINDOWS)
               )

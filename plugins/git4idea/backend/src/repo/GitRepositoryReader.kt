@@ -24,6 +24,7 @@ import git4idea.commands.Git
 import git4idea.commands.GitCommand
 import git4idea.commands.GitLineHandler
 import git4idea.commands.GitLineHandlerListener
+import git4idea.config.GitVersion
 import git4idea.config.GitVersionSpecialty
 import git4idea.repo.GitRepositoryReader.Companion.OPERATION_REFS
 import git4idea.util.StringScanner
@@ -39,7 +40,10 @@ import java.io.File
  */
 internal class GitRepositoryReader(private val project: Project, private val gitFiles: GitRepositoryFiles) {
 
-  fun readState(remotes: Collection<GitRemote>): GitBranchState {
+  /**
+   * @param gitVersion the version of the Git that runs the commands in the root, see [readGitVersionOfRoot].
+   */
+  fun readState(remotes: Collection<GitRemote>, gitVersion: GitVersion): GitBranchState {
     var headInfo = readHead()
 
     val branches: GitBranches
@@ -54,7 +58,7 @@ internal class GitRepositoryReader(private val project: Project, private val git
         null, HeadInfo.Unknown -> true
         is HeadInfo.Branch, is HeadInfo.DetachedHead -> false
       }
-      val refs = readBranchesFromGit(remotes, needCurrentBranch)
+      val refs = readBranchesFromGit(remotes, needCurrentBranch, gitVersion)
       branches = refs.branches
       operationRefs = refs.operationRefs
       val headInfoFromGit = refs.headInfo
@@ -115,9 +119,17 @@ internal class GitRepositoryReader(private val project: Project, private val git
     }
   }
 
-  fun readHooksInfo(config: GitConfig): GitHooksInfo {
+  /**
+   * @param gitVersion the version of the Git that runs the commands in the root, see [readGitVersionOfRoot].
+   */
+  fun readHooksInfo(config: GitConfig, gitVersion: GitVersion): GitHooksInfo {
     // older git ignores the `hook.*` config entries, so their presence doesn't mean that anything is going to be run
-    val configuredHookEvents = if (GitVersionSpecialty.CONFIG_BASED_HOOKS.existsIn(project)) config.configuredHookEvents else emptySet()
+    val configuredHookEvents = if (GitVersionSpecialty.CONFIG_BASED_HOOKS.existsIn(gitVersion)) {
+      config.configuredHookEvents
+    }
+    else {
+      emptySet()
+    }
     val hasCommitHook = hasHook(GitRepositoryFiles.PRE_COMMIT_HOOK, gitFiles.preCommitHookFile, configuredHookEvents) ||
                         hasHook(GitRepositoryFiles.COMMIT_MSG_HOOK, gitFiles.commitMsgHookFile, configuredHookEvents)
     val hasPushHook = hasHook(GitRepositoryFiles.PRE_PUSH_HOOK, gitFiles.prePushHookFile, configuredHookEvents)
@@ -230,11 +242,11 @@ internal class GitRepositoryReader(private val project: Project, private val git
     }
   }
 
-  private fun readBranchesFromGit(remotes: Collection<GitRemote>, needCurrentBranch: Boolean): RefsFromGit {
+  private fun readBranchesFromGit(remotes: Collection<GitRemote>, needCurrentBranch: Boolean, gitVersion: GitVersion): RefsFromGit {
     try {
       val handler = GitLineHandler(project, gitFiles.rootDir, GitCommand.FOR_EACH_REF)
       handler.isEnableInteractiveCallbacks = false // the method might be called in GitRepository constructor
-      val includesRootRefs = GitVersionSpecialty.FOR_EACH_REF_SUPPORTS_INCLUDE_ROOT_REFS.existsIn(project)
+      val includesRootRefs = GitVersionSpecialty.FOR_EACH_REF_SUPPORTS_INCLUDE_ROOT_REFS.existsIn(gitVersion)
       if (includesRootRefs) {
         // A reftable repository keeps CHERRY_PICK_HEAD and REVERT_HEAD in its tables. No files with these names exist.
         // For a detached HEAD, the line of HEAD has the HEAD mark.

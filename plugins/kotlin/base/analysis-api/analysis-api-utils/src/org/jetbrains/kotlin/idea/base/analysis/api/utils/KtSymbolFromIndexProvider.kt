@@ -41,6 +41,7 @@ import org.jetbrains.kotlin.analysis.api.types.KaIntersectionType
 import org.jetbrains.kotlin.analysis.api.types.KaType
 import org.jetbrains.kotlin.analysis.api.types.KaTypeParameterType
 import org.jetbrains.kotlin.analysis.api.types.builtinTypes
+import org.jetbrains.kotlin.analysis.api.types.directSupertypes
 import org.jetbrains.kotlin.analysis.api.types.withNullability
 import org.jetbrains.kotlin.base.analysis.isExcludedFromAutoImport
 import org.jetbrains.kotlin.idea.base.psi.kotlinFqName
@@ -515,6 +516,7 @@ class KtSymbolFromIndexProvider(
 
 }
 
+context(_: KaSession)
 private fun findAllNamesForTypes(
     project: Project,
     types: List<KaType>,
@@ -530,10 +532,10 @@ private fun findAllNamesForTypes(
         
         is KaIntersectionType -> findAllNamesForTypes(project, type.conjuncts, scope, builtinTypes)
 
-        is KaCapturedType -> type.projection
-            .type
-            ?.let { findAllNamesForType(it) }
-            ?: emptySet()
+        // The supertypes of a captured type are the upper bounds of its type parameter.
+        // For an `out` projection, they also include the projection type.
+        // For an `in` projection, the projection type is a lower bound, so the supertypes do not include it.
+        is KaCapturedType -> type.directSupertypes.flatMapTo(mutableSetOf()) { findAllNamesForType(it) }
 
         is KaTypeParameterType -> {
             // when no explicit upper bounds, we consider `Any` to be an upper bound

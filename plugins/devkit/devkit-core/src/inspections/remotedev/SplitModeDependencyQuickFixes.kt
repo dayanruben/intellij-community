@@ -187,11 +187,11 @@ internal object SplitModeDependencyQuickFixes {
   ) : LocalQuickFix {
 
     override fun getName(): String {
-      return message("inspection.remote.dev.make.module.work.in.kind.only.fix.name", moduleName, desiredModuleKind.id)
+      return message("inspection.remote.dev.make.module.work.in.kind.only.fix.name", moduleName, desiredModuleKind.presentableName)
     }
 
     override fun getFamilyName(): String {
-      return message("inspection.remote.dev.make.only.kind.dependencies.fix.name", desiredModuleKind.id)
+      return message("inspection.remote.dev.make.only.kind.dependencies.fix.name", desiredModuleKind.presentableName)
     }
 
     override fun startInWriteAction(): Boolean = IntentionPreviewUtils.isIntentionPreviewActive()
@@ -218,7 +218,7 @@ internal object SplitModeDependencyQuickFixes {
       if (!IntentionPreviewUtils.prepareElementForWrite(xmlFile)) return
 
       val commandName: @NlsContexts.Command String =
-        message("inspection.remote.dev.make.only.kind.dependencies.fix.progress.title", desiredModuleKind.id)
+        message("inspection.remote.dev.make.only.kind.dependencies.fix.progress.title", desiredModuleKind.presentableName)
 
       runWithModalProgressBlocking(project, commandName) {
         applyDependencyFix(project, ideaPlugin, module, desiredModuleKind, commandName)
@@ -233,7 +233,7 @@ internal object SplitModeDependencyQuickFixes {
     private val explicitDependencyName = getExplicitPlatformDependencyName(desiredModuleKind)
 
     override fun getName(): String {
-      return message("inspection.remote.dev.make.module.work.in.kind.only.fix.name", moduleName, desiredModuleKind.id)
+      return message("inspection.remote.dev.make.module.work.in.kind.only.fix.name", moduleName, desiredModuleKind.presentableName)
     }
 
     override fun getFamilyName(): String {
@@ -264,7 +264,7 @@ internal object SplitModeDependencyQuickFixes {
       if (!IntentionPreviewUtils.prepareElementForWrite(xmlFile)) return
 
       val commandName: @NlsContexts.Command String =
-        message("inspection.remote.dev.make.only.kind.dependencies.fix.progress.title", desiredModuleKind.id)
+        message("inspection.remote.dev.make.only.kind.dependencies.fix.progress.title", desiredModuleKind.presentableName)
 
       runWithModalProgressBlocking(project, commandName) {
         applyDependencyFix(project, ideaPlugin, module, desiredModuleKind, commandName)
@@ -562,8 +562,8 @@ private fun addRuntimeDependencyToRemovalPlan(
 
 /**
  * A frontend-only or a backend-only module must not depend on `intellij.platform.backend.baseline`.
- * With the marker, a frontend dependency makes the module load only in the monolith IDE and in the local JetBrains Light.
- * A backend-only module does not load in JetBrains Light, so the marker has no effect in it.
+ * With the marker, a frontend dependency makes the module load only in the monolith IDE and in the local JetBrains Focus.
+ * A backend-only module does not load in JetBrains Focus, so the marker has no effect in it.
  */
 private fun isBackendBaselineDependencyToRemove(
   dependencyName: String,

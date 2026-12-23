@@ -21,6 +21,8 @@ import git4idea.GitLocalBranch
 import git4idea.GitUtil
 import git4idea.GitVcs
 import git4idea.branch.GitBranchesCollection
+import git4idea.config.GitExecutableManager
+import git4idea.config.GitVersion
 import git4idea.ignore.GitRepositoryIgnoredFilesHolder
 import git4idea.merge.GitResolvedMergeConflictsFilesHolder
 import git4idea.remoteApi.GitRepositoryFrontendSynchronizer
@@ -61,6 +63,13 @@ class GitRepositoryImpl private constructor(
 
   @Volatile
   private var recentCheckoutBranches = emptyList<GitLocalBranch>()
+
+  /**
+   * The version of the Git that runs the commands in the root. [readRepoInfo] sets it on a background thread.
+   */
+  @Volatile
+  internal var gitVersionOfRoot: GitVersion = GitVersion.NULL
+    private set
 
   private val coroutineScope = GitDisposable.getInstance(project).childScope("GitRepositoryImpl")
 
@@ -215,16 +224,17 @@ class GitRepositoryImpl private constructor(
       span.setAttribute("repository", DvcsUtil.getShortRepositoryName(this))
 
       repositoryFiles.updateCustomPaths(config.core)
+      readGitVersionOfRoot(project, root)?.let { gitVersionOfRoot = it }
 
       val remotes = config.parseRemotes()
-      val state = repositoryReader.readState(remotes)
+      val state = repositoryReader.readState(remotes, gitVersionOfRoot)
       val isShallow = repositoryReader.hasShallowCommits()
 
       val remoteBranches = state.remoteBranches
       val localBranches = state.localBranches
       val trackInfos = config.parseTrackInfos(state.localBranches.keys, state.remoteBranches.keys)
 
-      val hooksInfo = repositoryReader.readHooksInfo(config)
+      val hooksInfo = repositoryReader.readHooksInfo(config, gitVersionOfRoot)
       val submoduleFile = root.toNioPath().resolve(".gitmodules")
       val submodules = GitModulesFileReader().read(submoduleFile)
       recentCheckoutBranches = collectRecentCheckoutBranches(project, root) { branch: GitLocalBranch -> localBranches.containsKey(branch) }
@@ -301,4 +311,22 @@ class GitRepositoryImpl private constructor(
       }
     }
   }
+}
+
+/**
+ * The version of the Git that runs the commands in the root of [repository]. It starts no process and is safe on the EDT.
+ * Without a [GitRepositoryImpl], it is the version of the Git of [project].
+ */
+internal fun getGitVersionOfRoot(project: Project, repository: GitRepository?): GitVersion =
+  (repository as? GitRepositoryImpl)?.gitVersionOfRoot ?: GitExecutableManager.getInstance().getVersion(project)
+
+/**
+ * Identifies the version of the Git that runs the commands in [root]. Call it on a background thread.
+ *
+ * @return `null` when the identification of the version did not finish.
+ */
+internal fun readGitVersionOfRoot(project: Project, root: VirtualFile): GitVersion? {
+  val executableManager = GitExecutableManager.getInstance()
+  val executable = executableManager.getExecutableForDirectory(project, root.toNioPath())
+  return executableManager.tryGetVersion(project, executable)
 }

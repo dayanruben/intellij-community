@@ -13,6 +13,7 @@ import com.intellij.util.concurrency.annotations.RequiresBackgroundThread;
 import com.intellij.util.concurrency.annotations.RequiresEdt;
 import com.intellij.util.messages.Topic;
 import git4idea.i18n.GitBundle;
+import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.CalledInAny;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -43,39 +44,146 @@ public class GitExecutableManager {
     myVersionCache = new GitExecutableFileTester();
   }
 
+  /**
+   * The Git path for the local machine, without a project.
+   */
   public @NotNull String getPathToGit() {
-    return getPathToGit(null);
+    return pathOrDefault(getPathToGitLocal(null, true));
   }
 
+  /**
+   * Use {@link #getPathToGit()} for the local machine, or {@link #getPathToGitForProject}.
+   * The order of the sources is: a non-default {@code project}, then the local machine.
+   */
+  @ApiStatus.Obsolete
   public @NotNull String getPathToGit(@Nullable Project project) {
-    String pathToGit = getPathToGit(project, null, true);
-    if (pathToGit == null) pathToGit = GitExecutableDetector.getDefaultExecutable();
-    return pathToGit;
+    return pathOrDefault(getPathToGit(project, true));
   }
 
-  private @Nullable String getPathToGit(@Nullable Project project, @Nullable Path gitDirectory, boolean detectIfNeeded) {
+  /**
+   * @param pathToGit a typed path, a detected path, or {@code null}. See {@link #getPathToGitForProject(Project)} for the kinds.
+   * @return {@code pathToGit}, or a bare name such as {@code git} if {@code pathToGit} is {@code null}.
+   */
+  private static @NotNull String pathOrDefault(@Nullable String pathToGit) {
+    return pathToGit != null ? pathToGit : GitExecutableDetector.getDefaultExecutable();
+  }
+
+  /**
+   * The order of the sources is: a {@code project}, then the local machine.
+   */
+  private @Nullable String getPathToGit(@Nullable Project project, boolean detectIfNeeded) {
+    return project != null ? getPathToGitForProject(project, detectIfNeeded) : getPathToGitLocal(null, detectIfNeeded);
+  }
+
+  /**
+   * @param gitDirectory the directory of the Git command. The method uses its Eel environment. The method does not read the directory.
+   * @return the path that the user typed, if any. Otherwise the method returns the detected path or, if the detection found no Git,
+   * a bare name such as {@code git}. The typed path has no known format.
+   * The detected path is an absolute string that {@link Path#of} accepts. A string that is not absolute is a bare name.
+   * {@code null} means the detection is not finished.
+   */
+  private @Nullable String getPathToGitForDirectory(@Nullable Project settingsProject, @NotNull Path gitDirectory) {
+    boolean isNonLocalEnvironment = GitEelExecutableDetectionHelper.isNonLocalEelEnvironmentOfDirectory(gitDirectory);
+    boolean isProjectEnvironment =
+      settingsProject != null && GitEelExecutableDetectionHelper.isInOwnEnvironmentOfProject(gitDirectory, settingsProject);
+    String path = getConfiguredPathToGit(isProjectEnvironment ? settingsProject : null, isNonLocalEnvironment);
+    return path != null ? path : myExecutableDetector.getExecutablePathForDirectory(gitDirectory, true);
+  }
+
+  /**
+   * @return the path that the user typed, if any. Otherwise the method returns the detected path or, if the detection found no Git,
+   * a bare name such as {@code git}. The typed path has no known format.
+   * The detected path is an absolute string that {@link Path#of} accepts. A string that is not absolute is a bare name.
+   * {@code null} means the detection is not finished.
+   */
+  private @Nullable String getPathToGitForProject(@NotNull Project project, boolean detectIfNeeded) {
+    if (project.isDefault()) return getPathToGitLocal(project, detectIfNeeded);
+    String path = getConfiguredPathToGit(project, GitEelExecutableDetectionHelper.isNonLocalEelEnvironmentOfProject(project));
+    return path != null ? path : myExecutableDetector.getExecutablePathForProject(project, detectIfNeeded);
+  }
+
+  /**
+   * @return the path that the user typed, if any. Otherwise the method returns the detected path or, if the detection found no Git,
+   * a bare name such as {@code git}. The typed path has no known format.
+   * The detected path is an absolute string that {@link Path#of} accepts. A string that is not absolute is a bare name.
+   * {@code null} means the detection is not finished.
+   */
+  private @Nullable String getPathToGitLocal(@Nullable Project settingsProject, boolean detectIfNeeded) {
+    String path = getConfiguredPathToGit(settingsProject, false);
+    return path != null ? path : myExecutableDetector.getLocalExecutablePath(detectIfNeeded);
+  }
+
+  /**
+   * The project supplies the Git path from its settings. For a directory, only a project of the environment of that directory does.
+   * The saved Git path of the application names a path on the local machine.
+   *
+   * @return the string that the user typed, or {@code null} if there is none. The string has no known format.
+   */
+  private static @Nullable String getConfiguredPathToGit(@Nullable Project settingsProject, boolean isNonLocalEnvironment) {
     String path = null;
-    if (project != null && (project.isDefault() || TrustedProjects.isProjectTrusted(project))) {
-      path = GitVcsSettings.getInstance(project).getPathToGit();
+    if (settingsProject != null && (settingsProject.isDefault() || TrustedProjects.isProjectTrusted(settingsProject))) {
+      path = GitVcsSettings.getInstance(settingsProject).getPathToGit();
     }
-    if (path == null && !GitEelExecutableDetectionHelper.isNonLocalEelEnvironment(project, gitDirectory)) {
+    if (path == null && !isNonLocalEnvironment) {
       path = GitVcsApplicationSettings.getInstance().getSavedPathToGit();
-    }
-    if (path == null) {
-      path = myExecutableDetector.getExecutable(project, gitDirectory, detectIfNeeded);
     }
     return path;
   }
 
+  /**
+   * Gives the executable for a command that runs in {@code gitDirectory}. The directory names the Eel environment.
+   *
+   * @param settingsProject the project that supplies the Git path from its settings, or {@code null} for no project settings.
+   */
+  public @NotNull GitExecutable getExecutableForDirectory(@Nullable Project settingsProject, @NotNull Path gitDirectory) {
+    String path = pathOrDefault(getPathToGitForDirectory(settingsProject, gitDirectory));
+    return GitExecutableDetector.getGitExecutableForDirectory(path, gitDirectory);
+  }
+
+  /**
+   * Gives the executable for a command that has no directory. The project names the Eel environment.
+   * The default project names the local machine and supplies the Git path from its settings.
+   * A host project of a workspace has no tooling of its own. Use {@link #getExecutableForDirectory} with a directory there.
+   */
+  public @NotNull GitExecutable getExecutableForProject(@NotNull Project project) {
+    if (project.isDefault()) return getLocalExecutableWithSettings(project);
+    String path = pathOrDefault(getPathToGitForProject(project, true));
+    return GitExecutableDetector.getGitExecutableForProject(path, project);
+  }
+
+  /**
+   * Gives the executable for the local machine.
+   */
+  public @NotNull GitExecutable getLocalExecutable() {
+    return getLocalExecutableWithSettings(null);
+  }
+
+  private @NotNull GitExecutable getLocalExecutableWithSettings(@Nullable Project settingsProject) {
+    String path = pathOrDefault(getPathToGitLocal(settingsProject, true));
+    return GitExecutableDetector.getLocalGitExecutable(path);
+  }
+
+  /**
+   * Use {@link #getExecutableForProject}, or {@link #getLocalExecutable} when there is no project.
+   * The order of the sources is: a non-default {@code project}, then the local machine.
+   */
+  @ApiStatus.Obsolete
   public @NotNull GitExecutable getExecutable(@Nullable Project project) {
     return getExecutable(project, (Path)null);
   }
 
-  // TODO remove all usages without either project or directory
+  /**
+   * Use {@link #getExecutableForDirectory}, {@link #getExecutableForProject} or {@link #getLocalExecutable}.
+   * The order of the sources is: the {@code gitDirectory}, then a non-default {@code project}, then the local machine.
+   * The {@code project} also supplies the Git path from its settings.
+   */
+  @ApiStatus.Obsolete
   public @NotNull GitExecutable getExecutable(@Nullable Project project, @Nullable Path gitDirectory) {
-    String path = getPathToGit(project, gitDirectory, true);
-    if (path == null) path = GitExecutableDetector.getDefaultExecutable();
-    return GitExecutableDetector.getGitExecutable(project, path, gitDirectory);
+    return GitExecutableDetector.chooseEnvironmentSource(
+      project, gitDirectory,
+      directory -> getExecutableForDirectory(project, directory),
+      nonDefaultProject -> getExecutableForProject(nonDefaultProject),
+      () -> getLocalExecutableWithSettings(project));
   }
 
   // not to be confused with getExecutable(Project, Path)
@@ -83,8 +191,50 @@ public class GitExecutableManager {
     return GitExecutableDetector.getGitExecutable(project, pathToGit);
   }
 
+  /**
+   * Use {@link #getDetectedExecutableForProject} or {@link #getDetectedLocalExecutable}.
+   * The order of the sources is: a non-default {@code project}, then the local machine.
+   */
+  @ApiStatus.Obsolete
   public @Nullable String getDetectedExecutable(@Nullable Project project, boolean detectIfNeeded) {
-    return myExecutableDetector.getExecutable(project, null, detectIfNeeded);
+    return project != null ? getDetectedExecutableForProject(project, detectIfNeeded) : getDetectedLocalExecutable(detectIfNeeded);
+  }
+
+  /**
+   * Gives the path to Git that the detection found for the environment of {@code project}, without the Git settings.
+   * The default project names the local machine.
+   *
+   * @return {@code null} if the detection is not finished and {@code detectIfNeeded} is {@code false}.
+   * Otherwise the method returns an absolute string that {@link Path#of} accepts,
+   * or a bare name such as {@code git} if the detection found no Git.
+   */
+  public @Nullable String getDetectedExecutableForProject(@NotNull Project project, boolean detectIfNeeded) {
+    if (project.isDefault()) return getDetectedLocalExecutable(detectIfNeeded);
+    return myExecutableDetector.getExecutablePathForProject(project, detectIfNeeded);
+  }
+
+  /**
+   * Gives the path to Git that the detection found for the local machine, without the Git settings.
+   *
+   * @return {@code null} if the detection is not finished and {@code detectIfNeeded} is {@code false}.
+   * Otherwise the method returns an absolute string that {@link Path#of} accepts,
+   * or a bare name such as {@code git} if the detection found no Git.
+   */
+  public @Nullable String getDetectedLocalExecutable(boolean detectIfNeeded) {
+    return myExecutableDetector.getLocalExecutablePath(detectIfNeeded);
+  }
+
+  /**
+   * Gives the path to Git for the environment of {@code project}.
+   * The default project names the local machine and supplies the Git path from its settings.
+   *
+   * @return the path that the user typed, if any.
+   * Otherwise the method returns the detected path, or a bare name such as {@code git} if the detection found no Git.
+   * The typed path has no known format. The detected path is an absolute string that {@link Path#of} accepts.
+   * A string that is not absolute is a bare name.
+   */
+  public @NotNull String getPathToGitForProject(@NotNull Project project) {
+    return pathOrDefault(getPathToGitForProject(project, true));
   }
 
   @RequiresBackgroundThread
@@ -99,7 +249,7 @@ public class GitExecutableManager {
    */
   @CalledInAny
   public @NotNull GitVersion getVersion(@NotNull Project project) {
-    String pathToGit = getPathToGit(project, null, false);
+    String pathToGit = getPathToGit(project, false);
     if (pathToGit == null) return GitVersion.NULL;
 
     GitExecutable executable = getExecutable(project, pathToGit);
@@ -130,7 +280,7 @@ public class GitExecutableManager {
   @RequiresEdt
   public @NotNull GitVersion getVersionUnderModalProgressOrCancel(@NotNull Project project) throws ProcessCanceledException {
     return ProgressManager.getInstance().runProcessWithProgressSynchronously(() -> {
-      GitExecutable executable = getExecutable(project);
+      GitExecutable executable = getExecutableForProject(project);
       GitVersion version;
       try {
         version = identifyVersion(project, executable);
@@ -146,7 +296,7 @@ public class GitExecutableManager {
   public @Nullable GitVersion tryGetVersion(@NotNull Project project) {
     return runUnderProgressIfNeeded(project, GitBundle.message("git.executable.version.progress.title"), () -> {
       try {
-        GitExecutable executable = getExecutable(project);
+        GitExecutable executable = getExecutableForProject(project);
         return identifyVersion(project, executable);
       }
       catch (ProcessCanceledException | GitVersionIdentificationException e) {
@@ -245,7 +395,7 @@ public class GitExecutableManager {
    */
   @RequiresBackgroundThread
   public boolean testGitExecutableVersionValid(@NotNull Project project) {
-    GitExecutable executable = getExecutable(project);
+    GitExecutable executable = getExecutableForProject(project);
     GitVersion version = identifyVersionOrDisplayError(project, executable);
     if (version == null) return false;
 

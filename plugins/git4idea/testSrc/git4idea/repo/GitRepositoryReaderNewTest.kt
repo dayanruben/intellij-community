@@ -8,6 +8,9 @@ import com.intellij.testFramework.junit5.RegistryKey
 import com.intellij.testFramework.junit5.TestApplication
 import git4idea.GitLocalBranch
 import git4idea.branch.GitBranchUtil
+import git4idea.config.GitExecutableManager
+import git4idea.config.GitVersion
+import git4idea.config.GitVersionSpecialty
 import git4idea.test.GitPlatformTestContext
 import git4idea.test.GitScenarios.conflict
 import git4idea.test.addCommit
@@ -230,6 +233,57 @@ abstract class GitRepositoryReaderNewTest(private val usingReftable: Boolean) {
   }
 
   @Test
+  fun `test the Git of the repository root decides on the options when the project has another Git`(): Unit = with(context) {
+    val hasIncludeRootRefs = GitVersionSpecialty.FOR_EACH_REF_SUPPORTS_INCLUDE_ROOT_REFS.existsIn(project)
+    assumeTrue(hasIncludeRootRefs, "Git before 2.45 has no --include-root-refs")
+    makeCommit("file.txt")
+    git("checkout --orphan orphan")
+
+    withProjectOfAnotherGit {
+      val state = readState()
+      assertThat(state.currentBranch?.name).describedAs("The Git of the root supports --include-root-refs").isEqualTo("orphan")
+      assertThat(state.localBranches.keys.map { it.name }).describedAs("The command of the reader passes").containsExactly("master")
+    }
+  }
+
+  @Test
+  fun `test existsIn of a root checks the Git of the root when the project has another Git`(): Unit = with(context) {
+    val specialty = GitVersionSpecialty.PATHSPEC_FROM_FILE_SUPPORTED
+    assumeTrue(specialty.existsIn(project), "The Git of the test is older than ${specialty.version}")
+
+    withProjectOfAnotherGit {
+      assertThat(specialty.existsIn(project)).describedAs("The Git of the project is not a Git").isFalse()
+      assertThat(specialty.existsIn(project, repo.root)).describedAs("The Git of the root supports the option").isTrue()
+    }
+  }
+
+  @Test
+  fun `test existsIn of a repository checks the Git of the root when the project has another Git`(): Unit = with(context) {
+    val specialty = GitVersionSpecialty.PATHSPEC_FROM_FILE_SUPPORTED
+    assumeTrue(specialty.existsIn(project), "The Git of the test is older than ${specialty.version}")
+
+    withProjectOfAnotherGit {
+      assertThat(specialty.existsIn(project)).describedAs("The Git of the project is not a Git").isFalse()
+      assertThat(specialty.existsIn(repo)).describedAs("The Git of the root supports the option").isTrue()
+    }
+  }
+
+  @Test
+  fun `test the version of the Git of the root is known when the project has another Git`(): Unit = with(context) {
+    val version = GitExecutableManager.getInstance().getVersion(project)
+    assumeFalse(version.isNull, "The Git of the test has no cached version")
+
+    withProjectOfAnotherGit {
+      assertThat(GitExecutableManager.getInstance().getVersion(project))
+        .describedAs("The Git of the project is not a Git").isEqualTo(GitVersion.NULL)
+
+      repo.update()
+
+      assertThat(getGitVersionOfRoot(project, repo)).describedAs("The Git of the root").isEqualTo(version)
+    }
+  }
+
+  @Test
   fun `test cherry-pick state without CHERRY_PICK_HEAD`(): Unit = with(context) {
     val file = "file.txt"
     prepareStateForApplyChangesTest("cherry-pick", file)
@@ -308,7 +362,7 @@ abstract class GitRepositoryReaderNewTest(private val usingReftable: Boolean) {
   private fun GitPlatformTestContext.readState(): GitBranchState {
     val config = GitConfig.read(project, projectNioRoot)
     val reader = GitRepositoryReader(project, repo.repositoryFiles)
-    return reader.readState(config.parseRemotes())
+    return reader.readState(config.parseRemotes(), readGitVersionOfRoot(project, repo.root) ?: GitVersion.NULL)
   }
 }
 

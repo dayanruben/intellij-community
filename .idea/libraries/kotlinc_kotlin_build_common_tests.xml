@@ -1,18 +1,18 @@
 <component name="libraryTable">
   <library name="kotlinc.kotlin-build-common-tests" type="repository">
-    <properties include-transitive-deps="false" maven-id="org.jetbrains.kotlin:kotlin-build-common-tests-for-ide:2.5.20-dev-8123">
+    <properties include-transitive-deps="false" maven-id="org.jetbrains.kotlin:kotlin-build-common-tests-for-ide:2.5.20-dev-9039">
       <verification>
-        <artifact url="file://$MAVEN_REPOSITORY$/org/jetbrains/kotlin/kotlin-build-common-tests-for-ide/2.5.20-dev-8123/kotlin-build-common-tests-for-ide-2.5.20-dev-8123.jar">
-          <sha256sum>1daba697c1b334b5e74db212cb7f766b96cec14417a8bff80e4bbb35ad6218b6</sha256sum>
+        <artifact url="file://$MAVEN_REPOSITORY$/org/jetbrains/kotlin/kotlin-build-common-tests-for-ide/2.5.20-dev-9039/kotlin-build-common-tests-for-ide-2.5.20-dev-9039.jar">
+          <sha256sum>588b4e505b6fc2f32740128f52c135ad80646e059a2c758c03c5b40fa6396c79</sha256sum>
         </artifact>
       </verification>
     </properties>
     <CLASSES>
-      <root url="jar://$MAVEN_REPOSITORY$/org/jetbrains/kotlin/kotlin-build-common-tests-for-ide/2.5.20-dev-8123/kotlin-build-common-tests-for-ide-2.5.20-dev-8123.jar!/" />
+      <root url="jar://$MAVEN_REPOSITORY$/org/jetbrains/kotlin/kotlin-build-common-tests-for-ide/2.5.20-dev-9039/kotlin-build-common-tests-for-ide-2.5.20-dev-9039.jar!/" />
     </CLASSES>
     <JAVADOC />
     <SOURCES>
-      <root url="jar://$MAVEN_REPOSITORY$/org/jetbrains/kotlin/kotlin-build-common-tests-for-ide/2.5.20-dev-8123/kotlin-build-common-tests-for-ide-2.5.20-dev-8123-sources.jar!/" />
+      <root url="jar://$MAVEN_REPOSITORY$/org/jetbrains/kotlin/kotlin-build-common-tests-for-ide/2.5.20-dev-9039/kotlin-build-common-tests-for-ide-2.5.20-dev-9039-sources.jar!/" />
     </SOURCES>
   </library>
 </component>

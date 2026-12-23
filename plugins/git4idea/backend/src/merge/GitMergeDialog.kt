@@ -31,7 +31,6 @@ import git4idea.branch.GitBranchUtil.equalBranches
 import git4idea.commands.Git
 import git4idea.commands.GitCommand
 import git4idea.commands.GitLineHandler
-import git4idea.config.GitExecutableManager
 import git4idea.config.GitMergeSettings
 import git4idea.config.GitVersionSpecialty.NO_VERIFY_SUPPORTED
 import git4idea.i18n.GitBundle
@@ -43,6 +42,7 @@ import git4idea.merge.dialog.OptionInfo
 import git4idea.repo.GitRepository
 import git4idea.repo.GitRepositoryManager
 import git4idea.repo.GitRepositoryReader
+import git4idea.repo.getGitVersionOfRoot
 import git4idea.ui.ComboBoxWithAutoCompletion
 import net.miginfocom.layout.AC
 import net.miginfocom.layout.CC
@@ -121,8 +121,6 @@ class GitMergeDialog(private val project: Project,
 
   private val panel = createPanel()
 
-  private val isNoVerifySupported = NO_VERIFY_SUPPORTED.existsIn(GitExecutableManager.getInstance().getVersion(project))
-
   init {
     loadUnmergedBranchesInBackground()
     updateDialogTitle()
@@ -179,7 +177,7 @@ class GitMergeDialog(private val project: Project,
   private fun loadSettings() {
     branchField.item = mergeSettings.branch
     mergeSettings.options
-      .filter { option -> option != GitMergeOption.NO_VERIFY || isNoVerifySupported }
+      .filter { option -> option != GitMergeOption.NO_VERIFY || isNoVerifySupported() }
       .forEach { option -> selectedOptions += option }
   }
 
@@ -368,6 +366,7 @@ class GitMergeDialog(private val project: Project,
       if (e.stateChange == ItemEvent.SELECTED && e.item != null) {
         updateDialogTitle()
         updateBranchesField()
+        removeUnsupportedNoVerify()
       }
     }
   }
@@ -418,8 +417,18 @@ class GitMergeDialog(private val project: Project,
   }
 
   private fun getOptions(): List<GitMergeOption> = GitMergeOption.values().toMutableList().apply {
-    if (!isNoVerifySupported) {
+    if (!isNoVerifySupported()) {
       remove(GitMergeOption.NO_VERIFY)
+    }
+  }
+
+  private fun isNoVerifySupported(): Boolean = NO_VERIFY_SUPPORTED.existsIn(getGitVersionOfRoot(project, repositoryField.item))
+
+  private fun removeUnsupportedNoVerify() {
+    if (!isNoVerifySupported() && selectedOptions.remove(GitMergeOption.NO_VERIFY)) {
+      updateUi()
+      validate()
+      pack()
     }
   }
 

@@ -144,8 +144,11 @@ internal class FindAbort(cause: Throwable) : RuntimeException(cause) {
  * - A write action: the read action restarts with the unfinished item only (it is held outside the read action), then the
  *   batch goes on; the items finished before it do not run again.
  * - Another [ProcessCanceledException] (the scanning cancellation monitor cancelled the wrapper, or a hook threw its own):
- *   retried in place with the unfinished item only while the search is live; when [searchIndicator] is cancelled, it fails
- *   the search as `FindAbort(pce)`, which [FindInProjectTask.findUsages] unwraps to a cancel.
+ *   retried in place with the unfinished item only while the search is live; when [searchIndicator] is cancelled, or when
+ *   the project of the search is disposed ([isObsolete]), it fails the search as `FindAbort(pce)`, which
+ *   [FindInProjectTask.findUsages] unwraps to a cancel.
+ * - The project of the search is disposed ([isObsolete]) before the item runs or restarts: the item does not run, and the
+ *   search fails as `FindAbort(pce)` too.
  * - Any other throwable, a plain [CancellationException] or an [Error] included: fails the search as [FindAbort]. The scopes
  *   cancel the other workers and the producer; [FindAbort.unwrap] gives the original throwable back to the caller.
  *   A failure of the producer itself is wrapped the same way ([run], [phase]).
@@ -165,6 +168,8 @@ internal class FindWorkQueue(
   private val workerCount: Int,
   /** How long a batch takes more ready items; a test passes a long one, so that the batches do not depend on timing. */
   private val batchBudgetNs: Long = BATCH_BUDGET_NS,
+  /** True once the project of the search is disposed; then no item runs, and the search ends as canceled. */
+  private val isObsolete: () -> Boolean = { false },
   private val processItem: (WorkItem) -> Boolean,
 ) {
   /** True after [processItem] returned false; the later phases do not run. */
@@ -282,7 +287,7 @@ internal class FindWorkQueue(
         // not a write action (that one restarts inside the read action): a cancel of the indicator wrapper by the scanning
         // cancellation monitor, or a hook's own PCE
         currentCoroutineContext().ensureActive()
-        if (searchIndicator.isCanceled) throw FindAbort(e)
+        if (searchIndicator.isCanceled || isObsolete()) throw FindAbort(e)
         retries++
         LOG.debug { "Retrying a work item ($retries) after $e" }
         yield()
@@ -297,6 +302,8 @@ internal class FindWorkQueue(
       val item = batch.current ?: return
       // an item may reject its file without a check of its own; a pending write action must not wait for the whole budget:
       ProgressManager.checkCanceled()
+      // the dispose needs a write action, so the project stays alive until this item ends:
+      if (isObsolete()) throw ProcessCanceledException()
       val result = processItem(item)
       batch.current = null // finished or stopped: a restart from here on does not run it again
       if (!result) {
@@ -399,7 +406,12 @@ internal class FindSearchRun(
   private val indicator: ProgressIndicator,
   private val searchStartedAtNs: Long,
 ) : ScopeWalker.Sink {
-  private val queue = FindWorkQueue(indicator, UnindexedFilesUpdater.getNumberOfScanningThreads(), processItem = ::processItem)
+  private val queue = FindWorkQueue(
+    indicator,
+    UnindexedFilesUpdater.getNumberOfScanningThreads(),
+    isObsolete = project::isDisposed,
+    processItem = ::processItem,
+  )
 
   //progress fraction = scanned / queued candidates; striped counters, as they are read only every 100 ms:
   private val queuedCandidates = LongAdder()

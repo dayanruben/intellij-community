@@ -1,4 +1,4 @@
-# Classes loaded between the project frame creation and the first editor paint of the JetBrains Light startup test
+# Classes loaded between the project frame creation and the first editor paint of the JetBrains Focus startup test
 # (class-vmtrace.txt of build 5464, 520 to 1050 ms), platform and library classes only, without lambda and hidden classes.
 # The first block is the recorded EDT list; the rest widens it to the whole window because 28 cores load them in the background.
 # The list leaves out the classes of editor-classes.txt in com/intellij/openapi/editor/impl/warmup, because the preloader loads that list too.
@@ -305,7 +305,7 @@ kotlinx.serialization.json.internal.PolymorphicKt$WhenMappings
 kotlinx.serialization.json.internal.StreamingJsonEncoder$WhenMappings
 kotlinx.serialization.json.internal.StringOpsKt
 kotlinx.serialization.json.internal.ArrayPoolsKt
-com.intellij.platform.unified.customization.IjLightDefaultToolWindowLayoutExtension
+com.intellij.platform.unified.customization.UnifiedIdeDefaultToolWindowLayoutExtension
 com.intellij.openapi.options.newEditor.SettingsToolWindowLayoutExtension
 com.intellij.ui.paint.RectanglePainter2D
 com.intellij.ui.paint.RegionPainter2D
@@ -10441,13 +10441,13 @@ com.intellij.openapi.project.DumbServiceAppIconProgress
 com.intellij.openapi.project.DumbServiceGuiExecutor$delegatingProgressReporter$1
 com.intellij.openapi.project.MergingTaskQueue$QueuedTask$1
 com.intellij.openapi.progress.ContextKt$cancelWithIndicator$1
-com.intellij.platform.unified.customization.IjLightDumbModeService
+com.intellij.platform.unified.customization.UnifiedIdeDumbModeService
 com.intellij.openapi.progress.CoroutinesKt$runBlockingCancellable$1$1
 com.intellij.openapi.project.DumbServiceImpl$runInDumbMode$1
-com.intellij.platform.unified.customization.IjLightDumbModeService$Hold
-com.intellij.platform.unified.customization.IjLightDumbModeService$startHold$task$1
-com.intellij.platform.unified.customization.IjLightDumbModeService$startHold$task$1$1
-com.intellij.platform.unified.customization.IjLightDumbModeStartupActivity$runActivity$1
+com.intellij.platform.unified.customization.UnifiedIdeDumbModeService$Hold
+com.intellij.platform.unified.customization.UnifiedIdeDumbModeService$startHold$task$1
+com.intellij.platform.unified.customization.UnifiedIdeDumbModeService$startHold$task$1$1
+com.intellij.platform.unified.customization.UnifiedIdeDumbModeStartupActivity$runActivity$1
 com.intellij.util.containers.SmartHashSet$MySet
 com.intellij.openapi.project.DumbServiceGuiExecutor$DummyTaskInfo
 com.intellij.openapi.project.DumbServiceImpl$DumbTaskLauncher$close$1
@@ -11821,5 +11821,5 @@ com.intellij.station.core.discovery.DefaultDiscoveryService$doDiscovery$2$handle
 com.intellij.station.core.impl.StationConnectionUtilKt
 com.intellij.station.core.impl.StationSocketConnectionLoop
 com.intellij.station.core.impl.StationSocketConnectionLoop$connectWithRetries$2
-com.intellij.platform.unified.workspace.shared.IjLightWorkspaceProjectEntity
-com.intellij.platform.unified.workspace.projectView.frontend.IjLightWorkspaceViewPane
+com.intellij.platform.unified.workspace.shared.UnifiedIdeWorkspaceProjectEntity
+com.intellij.platform.unified.workspace.projectView.frontend.UnifiedIdeWorkspaceViewPane

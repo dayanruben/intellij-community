@@ -128,6 +128,9 @@ Rules for the `RECENTLY_OPENED_UNPINNED` kind:
 - An update must keep the position of the file, except when the request asks for the top.
 - The model must keep a buffer per kind. The size comes from the editor history stack size.
 - The buffer size must stay between 100 and 1000 files.
+- The full popup lists one file more than the recent files limit of the user interface settings.
+  The frontend must keep the presentation of at least that many files of each kind, also above the buffer size of the model.
+  [@test] ../tests/testSrc/com/intellij/platform/recentFiles/frontend/WorkspaceRecentFilesModelTest.kt
 - The frontend must order the rows of all projects of the workspace by their last event, the newest first.
   A local add, an `ItemsAdded` and an `ItemsUpdated` that puts the file on top are such events.
 - Each such event must give its file a newer order than every known order. The projects of a workspace share this order.
@@ -158,7 +161,7 @@ The model builds the presentation and sends it to the user interface:
 - The `backend` module must register an extension for the path text.
   It needs the file name index, and a light session has no index.
 - A product may register another extension after the extension of the `backend` module.
-  Such an extension needs no index, so it also answers in a light session. JetBrains Light registers one.
+  Such an extension needs no index, so it also answers in a light session. JetBrains Focus registers one.
 
 Rules for the path text of the `backend` extension:
 

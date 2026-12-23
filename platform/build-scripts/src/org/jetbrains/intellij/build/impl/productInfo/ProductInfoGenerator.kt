@@ -144,7 +144,7 @@ internal fun generateEmbeddedFrontendLaunchData(
 }
 
 /** The JVM arguments the `ijLight` command adds to those of the frontend it starts. */
-internal val IJ_LIGHT_JVM_ARGUMENTS: List<String> = listOf(
+internal val UNIFIED_IDE_JVM_ARGUMENTS: List<String> = listOf(
   "-Dintellij.platform.product.mode=light_remote",
   "-Dintellij.platform.use.proxies.for.open.services=true",
   "-Didea.vfs.max-file-length-to-cache=0",
@@ -152,7 +152,7 @@ internal val IJ_LIGHT_JVM_ARGUMENTS: List<String> = listOf(
   "-Ddisable.implicit.soft.compatibility.dependencies=true",
 )
 
-internal fun generateIjLightLaunchData(
+internal fun generateUnifiedIdeLaunchData(
   arch: JvmArchitecture,
   os: OsFamily,
   ideContext: BuildContext,
@@ -169,7 +169,7 @@ internal fun generateIjLightLaunchData(
     additionalJvmArguments = buildList {
       addAll(clientContext.getAdditionalJvmArguments(os, arch))
       addAll(getAdditionalEmbeddedClientVmOptions(os, ideContext))
-      addAll(IJ_LIGHT_JVM_ARGUMENTS)
+      addAll(UNIFIED_IDE_JVM_ARGUMENTS)
     },
     mainClass = clientContext.ideMainClassName,
     envVarBaseName = "JETBRAINS_CLIENT",
