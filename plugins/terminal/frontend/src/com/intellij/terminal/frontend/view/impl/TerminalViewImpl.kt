@@ -1,6 +1,7 @@
 package com.intellij.terminal.frontend.view.impl
 
 // @spec community/plugins/terminal/openspec/specs/startup-metrics/spec.md
+// @spec community/plugins/terminal/openspec/specs/typeahead/spec.md
 
 import com.intellij.execution.impl.EditorTextDecorationApplier
 import com.intellij.execution.impl.createEditorTextDecorationApplier
@@ -22,7 +23,7 @@ import com.intellij.openapi.editor.impl.EditorImpl
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.isFocusAncestor
 import com.intellij.openapi.util.Disposer
-import com.intellij.openapi.util.registry.Registry
+import com.intellij.openapi.util.registry.RegistryManager
 import com.intellij.openapi.wm.IdeFocusManager
 import com.intellij.platform.eel.EelDescriptor
 import com.intellij.platform.ide.productMode.IdeProductMode
@@ -51,8 +52,10 @@ import com.intellij.terminal.frontend.view.hyperlinks.installOsc8HyperlinksProce
 import com.intellij.terminal.frontend.view.impl.dnd.TerminalViewDropHandler
 import com.intellij.terminal.frontend.view.inlineCompletion.TerminalInlineCompletionController
 import com.intellij.terminal.frontend.view.typeahead.TerminalTypeAhead
-import com.intellij.terminal.frontend.view.typeahead.TerminalTypeAheadOutputModelControllerV1
 import com.intellij.terminal.frontend.view.typeahead.TerminalTypeAheadOutputModelControllerV2
+import com.intellij.terminal.frontend.view.typeahead.v3.AlternateBufferTypeAheadHandler
+import com.intellij.terminal.frontend.view.typeahead.v3.PrimaryBufferTypeAheadHandler
+import com.intellij.terminal.frontend.view.typeahead.v3.TerminalTypeAheadOutputModelControllerV3
 import com.intellij.terminal.refreshVfsOnFocusChange
 import com.intellij.ui.components.JBLayeredPane
 import com.intellij.ui.components.panels.ListLayout
@@ -163,6 +166,7 @@ class TerminalViewImpl(
   val alternateBufferEditorDeferred: Deferred<EditorImpl> = mutableAlternateBufferEditorDeferred
 
   private val alternateBufferOutputModel: MutableTerminalOutputModel
+  private val alternateBufferModelController: TerminalOutputModelController
 
   @VisibleForTesting
   val outputEditorDecorationApplier: EditorTextDecorationApplier
@@ -258,7 +262,13 @@ class TerminalViewImpl(
     // The session controller writes to the alternate model before the view switches to it.
     // So the model is created here, and its editor is created on the first switch (see getOrCreateAlternateBufferEditor).
     alternateBufferOutputModel = MutableTerminalOutputModelImpl(DocumentImpl("", true), maxOutputLength = 0)
-    val alternateBufferModelController = TerminalOutputModelControllerImpl(project, alternateBufferOutputModel)
+    alternateBufferModelController = createOutputModelController(
+      project,
+      alternateBufferOutputModel,
+      shellIntegrationDeferred,
+      coroutineScope.childScope("TerminalAlternateTypeAheadOutputModelController"),
+      isAlternateBuffer = true,
+    )
 
     outputEditor = TerminalEditorFactory.createOutputEditor(project, settings, coroutineScope.childScope("TerminalOutputEditor"))
     outputEditor.putUserData(TerminalInput.KEY, terminalInput)
@@ -275,9 +285,6 @@ class TerminalViewImpl(
       coroutineScope.childScope("TerminalTypeAheadOutputModelController")
     )
     val typeAhead = outputModelController as? TerminalTypeAhead
-    if (typeAhead != null) {
-      outputEditor.putUserData(TerminalTypeAhead.KEY, typeAhead)
-    }
 
     val outputEditorFeatures = installBufferEditorFeatures(
       editor = outputEditor,
@@ -519,6 +526,7 @@ class TerminalViewImpl(
     val geometry = gridGeometry ?: return
     // A window drag changes the size in pixels many times before the grid changes.
     if (geometry == lastSentGeometry) return
+    controller.applyPendingUpdates()
     if (terminalInput.sendResize(geometry)) {
       lastSentGeometry = geometry
     }
@@ -564,16 +572,26 @@ class TerminalViewImpl(
     outputModel: MutableTerminalOutputModel,
     shellIntegrationDeferred: Deferred<TerminalShellIntegration>,
     coroutineScope: CoroutineScope,
+    isAlternateBuffer: Boolean = false,
   ): TerminalOutputModelController {
-    // Type-ahead is disabled in the monolith, so the plain controller is enough there.
-    return if (IdeProductMode.isMonolith) {
+    return if (RegistryManager.getInstance().get("terminal.type.ahead.v3").asBoolean()) {
+      TerminalTypeAheadOutputModelControllerV3(
+        project,
+        outputModel,
+        coroutineScope,
+        handler = if (isAlternateBuffer) {
+          AlternateBufferTypeAheadHandler { gridSize?.columns ?: 0 }
+        }
+        else {
+          PrimaryBufferTypeAheadHandler()
+        },
+      )
+    }
+    else if (isAlternateBuffer || IdeProductMode.isMonolith) {
       TerminalOutputModelControllerImpl(project, outputModel)
     }
-    else if (Registry.`is`("terminal.type.ahead.v2", false)) {
-      TerminalTypeAheadOutputModelControllerV2(project, outputModel, shellIntegrationDeferred, coroutineScope)
-    }
     else {
-      TerminalTypeAheadOutputModelControllerV1(project, outputModel, shellIntegrationDeferred, coroutineScope)
+      TerminalTypeAheadOutputModelControllerV2(project, outputModel, shellIntegrationDeferred, coroutineScope)
     }
   }
 
@@ -595,7 +613,7 @@ class TerminalViewImpl(
       editor = editor,
       model = alternateBufferOutputModel,
       scrollingModel = null,
-      typeAhead = null,
+      typeAhead = alternateBufferModelController as? TerminalTypeAhead,
       coroutineScope = coroutineScope.childScope("TerminalAlternateBuffer"),
     )
     mutableAlternateBufferEditorDeferred.complete(editor)
@@ -617,6 +635,7 @@ class TerminalViewImpl(
 
     editor.putUserData(TerminalView.KEY, this@TerminalViewImpl)
     editor.putUserData(TerminalOutputModel.KEY, model)
+    editor.putUserData(TerminalTypeAhead.KEY, typeAhead)
 
     val keyEventsHandler = TerminalKeyEventsHandlerImpl(
       editor,
