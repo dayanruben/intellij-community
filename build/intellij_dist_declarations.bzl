@@ -16,6 +16,7 @@ load("//platform/build-scripts/bazel-rules:dist_product_files.bzl", "MAC_APP_FIL
 load("//platform/build-scripts/bazel-rules:dist_runtime_module_repository.bzl", "dist_runtime_layout_parts", "dist_runtime_module_repository")
 load("//platform/build-scripts/bazel-rules:intellij_dist.bzl", "intellij_components_dist", "intellij_packed_jars_component")
 load("//platform/build-scripts/bazel-rules/ij-ide-build-settings:defs.bzl", "ide_build_marker")
+load(":dist_run_distributions.bzl", "run_distributions", "shared_distributions")
 load(":download_rules.bzl", "ARCHIVE_CHECKSUMS_NAME", "EXECUTABLE_FILES_NAME", "EXECUTABLE_LIST_NAME", "LINK_FILES_NAME")
 load(":host_platforms.bzl", "HOST_PLATFORMS", "platform_parts")
 load(":intellij_dev.bzl", "dist_build_test", "export_vm_options", "intellij_dev_java_launcher_binary", "intellij_dist_config")
@@ -89,9 +90,10 @@ def _plugin_component_catalogue(tables, platform_prefix):
 
     The map has two tiers, `bundled` and `additional`, each keyed by the plugin's main module. A plugin is in one tier
     only. It has one component label that serves every platform, or one label per `HOST_PLATFORMS` entry that has
-    the plugin. The bundled tier is in composition order: a distribution composes its neutral entries in list order,
-    then its per-platform entries in list order. The bundled tier of a community product is the community one, see
-    `_component_tiers`.
+    the plugin. The bundled tier of a community product is the community one, see `_component_tiers`.
+
+    Each tier of the result is sorted by main module, so the order of the map has no effect on a distribution. A
+    distribution composes its neutral entries, then its per-platform entries, then its `ij_plugin` entries.
     """
     tiers = _component_tiers(tables, platform_prefix)
     if sorted(tiers.keys()) != sorted(_PLUGIN_COMPONENT_TIERS):
@@ -107,7 +109,7 @@ def _plugin_component_catalogue(tables, platform_prefix):
     labels = {}
     for tier in _PLUGIN_COMPONENT_TIERS:
         entries = _plugin_component_entries(platform_prefix, tier, tiers[tier])
-        by_tier[tier] = entries
+        by_tier[tier] = sorted(entries, key = lambda entry: entry.main_module)
         for entry in entries:
             main_module = entry.main_module
             label = entry.label
@@ -553,7 +555,7 @@ def _modular_loader(tables, product):
 def _platform_components(tables, product, runtime_module_repository = False, platform_set = None):
     """The platform component labels of one split product, for a distribution declared outside the build package.
 
-    Returns `struct(components, component_names)` in composition order, with absolute labels into `tables.build_package`.
+    Returns `struct(components, component_names)` in composition order, with absolute labels into the package of the product.
     The product's platform set must be declared there through the platform set macro. For a community product, the
     labels name the community platform set in the community build package. With `runtime_module_repository`, or for a
     product the plan marks `modular_loader`, the list ends with the `platform_runtime_module_repository` component; a
@@ -564,10 +566,10 @@ def _platform_components(tables, product, runtime_module_repository = False, pla
     those sets.
     """
     community = _community_product(tables, product)
-    if platform_set != None and community != None:
-        build_package = tables.build_package
+    if community != None and platform_set == None:
+        build_package = community.build_package
     else:
-        build_package = community.build_package if community != None else tables.build_package
+        build_package = tables.product_package(product)
     platform_set = platform_set or (community.product if community != None else tables.product)(product).platform_set
     layout = _platform_component_layout(tables, product)
     components = ["%s:%s_%s" % (build_package, platform_set, entry.suffix) for entry in layout]
@@ -671,7 +673,7 @@ def _platform_set(tables, product, name, target_platform, visibility, installer 
                 tags = ["manual"],
             )
             frontend_attrs = {
-                "frontend_platform_payload": "%s:%s_platform_payload" % (tables.build_package, tables.product(frontend).platform_set),
+                "frontend_platform_payload": "%s:%s_platform_payload" % (tables.product_package(frontend), tables.product(frontend).platform_set),
                 "frontend_core_module": tables.plans[frontend].application_info_module,
                 "frontend_core_descriptor": _product_descriptor(tables, frontend),
                 "frontend_first_jars": frontend_order.first,
@@ -1011,10 +1013,9 @@ def _platform_set(tables, product, name, target_platform, visibility, installer 
         # target reads no executable list, as for the runtime.
         archive_trees = {}
         platform_archives_map = getattr(plan, "platform_archives", {})
-        shared_archive_trees = platform_archives_map.get("all", [])
         for platform in [target_platform] if target_platform else HOST_PLATFORMS:
             trees = {}
-            for index, tree in enumerate(shared_archive_trees + platform_archives_map.get(platform, [])):
+            for index, tree in enumerate(platform_archives_map.get(platform, [])):
                 tree_name = "%s_archive_tree_%s_%d" % (name, platform, index)
                 repository = "@%s//:" % tree.repository
                 listed = platform_parts(platform).os != "windows"
@@ -1184,7 +1185,7 @@ def _declare_product_content(tables, name, product, additional_modules, test_dep
     # `content_module_jar` targets and one `dist_platform_jar` target per residual jar.
     platform_set = tables.product(product).platform_set
     packed = tables.platform_lib_payload(product).packed + [
-        "%s:%s" % (tables.build_package, _residual_jar_target_name(platform_set, destination))
+        "%s:%s" % (tables.product_package(product), _residual_jar_target_name(platform_set, destination))
         for destination in _residual_jars(tables, product)
     ]
     dist_platform_content(
@@ -1249,52 +1250,10 @@ def _check_plan(tables, name, product):
     if _community_product(tables, product) == None and product not in tables.plans:
         fail("%s: product '%s' has no generated distribution plan; add it to the split distributions of its generator half and run plugin-model-tool" % (name, product))
 
-def _distribution_groups(rows):
-    """The rows of `DEV_RUN_CONFIGURATIONS` grouped by the distribution they share.
-
-    The plan generator names the distribution of each row in its `distribution` field. The result maps that name to
-    `struct(product, additional_modules, runtime_module_repository, names)`, with the row names in row order. Rows
-    that state one distribution and another product, `additional_modules` or `runtime_module_repository` fail. So do
-    rows that state the same three and two distributions.
-    """
-    groups = {}
-    names_by_key = {}
-    for name, row in rows.items():
-        distribution = getattr(row, "distribution", None)
-        if not distribution:
-            fail("%s: the row states no distribution; run the plan generator of its half" % name)
-        additional_modules = getattr(row, "additional_modules", [])
-        runtime_module_repository = getattr(row, "runtime_module_repository", False)
-        key = (row.product, tuple(additional_modules), runtime_module_repository)
-        known = names_by_key.setdefault(key, distribution)
-        if known != distribution:
-            fail("%s: the row states the distribution '%s', and a row with the same product, additional_modules and runtime_module_repository states '%s'" % (
-                name,
-                distribution,
-                known,
-            ))
-        group = groups.get(distribution)
-        if group == None:
-            groups[distribution] = struct(
-                product = row.product,
-                additional_modules = additional_modules,
-                runtime_module_repository = runtime_module_repository,
-                names = [name],
-            )
-            continue
-        if (group.product, group.additional_modules, group.runtime_module_repository) != (row.product, additional_modules, runtime_module_repository):
-            fail("%s: the row states the distribution '%s' of '%s' with another product, additional_modules or runtime_module_repository" % (
-                name,
-                distribution,
-                group.names[0],
-            ))
-        group.names.append(name)
-    return groups
-
 def _declare_run_distribution(tables, name, product, additional_modules, runtime_module_repository, catalogue, visibility, export_visibility = None):
     """The distribution of one or more launchers: the self-contained `<name>_dist` and the local launch `<name>_dist_launch`.
 
-    `<name>_dist_ide_config` is the config file of `<name>_dist`, for `$(rlocationpath ...)`. A test that declares both
+    `<name>_dist_ide_config` is the config file of `<name>_dist`, and `<name>_dist_launch_ide_config` the one of the launch, for `$(rlocationpath ...)`. A test that declares both
     in `data` runs on the distribution, see `PrebuiltDevDistRunner`. `export_visibility`, when set, is the visibility
     of the two instead of `visibility`.
 
@@ -1330,6 +1289,11 @@ def _declare_run_distribution(tables, name, product, additional_modules, runtime
     intellij_dist_config(
         name = name + "_dist_ide_config",
         dist = ":" + name + "_dist",
+        visibility = visibility if export_visibility == None else export_visibility,
+    )
+    intellij_dist_config(
+        name = name + "_dist_launch_ide_config",
+        dist = ":" + name + "_dist_launch",
         visibility = visibility if export_visibility == None else export_visibility,
     )
 
@@ -1420,28 +1384,26 @@ _dist_distributions_index = rule(
     },
 )
 
-def _dist_distributions_index_json(tables, groups, catalogues):
+def _dist_distributions_index_json(tables, rows, catalogues):
     """Synthesizes `dist-distributions.json` from `DEV_RUN_CONFIGURATIONS`, `DIST_PLUGIN_COMPONENTS`, and `DIST_PLANS`."""
+    groups = run_distributions(rows)
     distributions = []
-    shared_by_product = {}
+    shared_by_product = shared_distributions(rows)
     for name in sorted(groups.keys()):
         group = groups[name]
         additional = list(group.additional_modules)
         rmr = group.runtime_module_repository
         product = group.product
-        key = (len(additional), 1 if rmr else 0, name)
-        if product not in shared_by_product or key < shared_by_product[product][0]:
-            shared_by_product[product] = (key, name)
         distributions.append({
             "name": name,
-            "label": "//%s:%s_dist" % (native.package_name(), name),
+            "label": "%s:%s_dist" % (tables.build_package, name),
             "product": product,
             "additionalModules": additional,
             "runtimeModuleRepository": rmr,
         })
 
     products = {}
-    for product in sorted(shared_by_product.keys()):
+    for product in shared_by_product:
         catalogue = catalogues[product]
         bundled_modules = []
         platform_bundled = {}
@@ -1454,7 +1416,7 @@ def _dist_distributions_index_json(tables, groups, catalogues):
             "bundledModules": sorted(bundled_modules),
             "platformBundledModules": {m: platform_bundled[m] for m in sorted(platform_bundled.keys())},
             "modularLoader": _modular_loader(tables, product),
-            "shared": shared_by_product[product][1],
+            "shared": shared_by_product[product],
         }
 
     return json.encode_indent(
@@ -1466,36 +1428,59 @@ def _dist_distributions_index_json(tables, groups, catalogues):
         indent = "    ",
     ) + "\n"
 
+def product_aliases(package, names, visibility = None):
+    """An alias in this package of each target of `names` in the package of a product."""
+    for name in names:
+        native.alias(
+            name = name,
+            actual = "%s:%s" % (package, name),
+            tags = ["manual"],
+            visibility = visibility,
+        )
+
 def _run_configurations(tables, rows):
     """The launchers of `DEV_RUN_CONFIGURATIONS`. The factory result documents it as `run_configurations`."""
-    groups = _distribution_groups(rows)
+    groups = run_distributions(rows)
+    package = "//" + native.package_name()
     catalogues = {}
+
+    catalogue_of = lambda product: catalogues.get(product) or _plugin_component_catalogue(tables, product)
     for distribution, group in groups.items():
-        product = group.product
-        additional_modules = group.additional_modules
-        runtime_module_repository = group.runtime_module_repository
-        if product not in catalogues:
-            catalogues[product] = _plugin_component_catalogue(tables, product)
-        _declare_run_distribution(
-            tables = tables,
-            name = distribution,
-            product = product,
-            additional_modules = list(additional_modules),
-            runtime_module_repository = runtime_module_repository,
-            catalogue = catalogues[product],
-            visibility = None,
-            # A test target declares the export and its config file, see `PrebuiltDevDistRunner`.
-            export_visibility = ["//visibility:public"],
-        )
+        product_package = tables.product_package(group.product)
+        if product_package == package:
+            catalogues[group.product] = catalogue_of(group.product)
+            _declare_run_distribution(
+                tables = tables,
+                name = distribution,
+                product = group.product,
+                additional_modules = list(group.additional_modules),
+                runtime_module_repository = group.runtime_module_repository,
+                catalogue = catalogues[group.product],
+                visibility = None,
+                # A test target declares the export and its config file, see `PrebuiltDevDistRunner`.
+                export_visibility = ["//visibility:public"],
+            )
+        elif package == tables.build_package:
+            product_aliases(
+                product_package,
+                [distribution + suffix for suffix in ["_dist", "_dist_ide_config", "_dist_launch", "_dist_launch_ide_config"]],
+                visibility = ["//visibility:public"],
+            )
+    if package != tables.build_package:
+        return
+
+    # A launcher is a target of `build_package` and not an alias. Monorepo DevKit and the Bazel plugin have their own release
+    # cycles, and they find `<launcher>.launch.json` and the runfiles of a launcher by the package of its label.
+    for distribution, group in groups.items():
         for name in group.names:
             row = rows[name]
             _declare_run_launcher(
                 tables = tables,
                 name = name,
                 distribution = distribution,
-                product = product,
-                additional_modules = additional_modules,
-                runtime_module_repository = runtime_module_repository,
+                product = group.product,
+                additional_modules = group.additional_modules,
+                runtime_module_repository = group.runtime_module_repository,
                 jvm_flags = getattr(row, "jvm_flags", []),
                 env = getattr(row, "env", {}),
                 data = [],
@@ -1503,10 +1488,11 @@ def _run_configurations(tables, rows):
                 compile_clion_backend_before_run = getattr(row, "compile_clion_backend_before_run", False),
                 visibility = None,
             )
+        catalogues[group.product] = catalogue_of(group.product)
     _dist_distributions_index(
         name = "dist_distributions_index",
         out = "dist-distributions.json",
-        content = _dist_distributions_index_json(tables, groups, catalogues),
+        content = _dist_distributions_index_json(tables, rows, catalogues),
         visibility = ["//visibility:public"],
     )
 
@@ -1592,7 +1578,9 @@ def intellij_dist_declarations(tables):
     - `platform_lib_payload(product)`: the `struct(packed, module_system_loaded)` of the packing targets of the `lib/`
       jars, as `packed_labels` returns it.
     - `collector`, `composer`: the labels of the shared tools.
-    - `build_package`: the package that declares the platform sets, for example `//build`.
+    - `build_package`: the package with the entry points of the half, for example `//build`.
+    - `product_package(product)`: the package that declares the targets of `product`. `build_package` has the
+      launcher and an alias of each distribution of a product with another package.
     - `product_mode(product)`: the mode of `product`, its stamp class.
     - `launcher_jvm_flags(product, additional_modules, jvm_flags)`: the `jvm_flags` of a launcher, or `None`.
     - `check_before_run(name, jvm_flags, compile_clion_backend_before_run)`: checks the before-run step of a row, or
@@ -1685,6 +1673,9 @@ def intellij_dist_declarations(tables):
         `distribution`, and each row is one launcher over it. A launch-time flag therefore never splits a distribution,
         and two rows of one product compose once. The plugin catalogue of a product is read once for all its
         distributions.
+
+        A call declares the distributions of the products of its package. A call in `build_package` also declares the launcher
+        of every row, an alias of each distribution of another package, and the distribution index.
         """
         _run_configurations(tables, rows)
 
@@ -1729,7 +1720,7 @@ def intellij_dist_declarations(tables):
             implementation = run_configuration_impl,
             attrs = _RUN_CONFIGURATION_ATTRS,
         ),
-        distribution_groups = _distribution_groups,
+        distribution_groups = run_distributions,
         plugin_component_catalogue = lambda product: _plugin_component_catalogue(tables, product),
         product_content = lambda name, product, additional_modules, test_deps = [], visibility = None: _declare_product_content(
             tables,

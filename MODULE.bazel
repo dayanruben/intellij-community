@@ -191,6 +191,23 @@ jps_modules(
     repository = "@community//",
 )
 
+# The component of every plugin in every product of the half, read from the `dist_plugin_products` call in the
+# `BUILD.bazel` of each plugin. Only `@dist_plugins_scan_community` runs again after an edit of such a file.
+dist_plugins_scan = use_repo_rule("//build:dist_plugins.bzl", "dist_plugins_scan")
+
+dist_plugins_scan(
+    name = "dist_plugins_scan_community",
+    generated_file_list = "//build:bazel-generated-file-list.txt",
+)
+
+dist_plugins = use_repo_rule("//build:dist_plugins.bzl", "dist_plugins")
+
+dist_plugins(
+    name = "dist_plugins_community",
+    dev_build = "//build:dev-build.json",
+    records = "@dist_plugins_scan_community//:records.json",
+)
+
 kotlin_test_deps = use_repo_rule("//plugins/kotlin:kotlin_test_dependencies.bzl", "kotlin_test_deps")
 
 kotlin_test_deps(name = "kotlin_test_deps")
@@ -286,6 +303,9 @@ single_version_override(
     patch_strip = 1,
     patches = [
         "//:build/rules_rs-0.2.7-bootstrap-toolchain-type.patch",  # TODO: remove that once merged to upstream, with rules_rust-bootstrap-toolchain-type.patch
+        # `crate.from_cargo` takes `fastbuild_rustc_flags`, the rustc flags of the third-party crates in `fastbuild`. The Air
+        # native workspace optimizes its dependencies with it and builds its own crates one time for tests and clippy.
+        "//:build/rules_rs-0.2.7-fastbuild-rustc-flags.patch",  # TODO: remove that once upstream has such an attribute
     ],
 )
 
@@ -303,6 +323,9 @@ rules_rust.patch(
         # A toolchain type selects the bootstrap Rust toolchain, so the process wrapper keeps the configuration of the
         # cc toolchain and compiler-rt. It needs rules_rs-0.2.7-bootstrap-toolchain-type.patch.
         "//:build/rules_rust-bootstrap-toolchain-type.patch",  # TODO: remove that once merged to upstream
+        # `platform_clippy_tests` of build/rust-tools turns `pipelined_compilation` on for its dependencies. The tools of
+        # the exec configuration must not build a second time for it. Remove the patch with that transition.
+        "//:build/rules_rust-pipelined-compilation-target-scope.patch",
     ],
     strip = 1,
 )

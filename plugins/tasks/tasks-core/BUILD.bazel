@@ -1,5 +1,6 @@
 load("@community//build:jps_module.bzl", "jps_module")
 load("@rules_jvm//:jvm.bzl", "jvm_library")
+load("//build:dist_plugin_products.bzl", "dist_plugin_products")
 load("//platform/build-scripts/bazel-rules:dist_plugin.bzl", "dist_plugin")
 
 ### auto-generated section `dev intellij.tasks.core` start
@@ -29,18 +30,25 @@ dist_plugin(
         "lib/axis.jar": ["//plugins/tasks/tasks-core/lib:tasks-core-axis-1-4"],
     },
     main_module = "intellij.tasks.core",
-    mode_refused_content_modules = {
-        "frontend": [
-            "intellij.tasks.trac",
-            "intellij.tasks.bugzilla",
-            "intellij.tasks.jira",
-            "intellij.tasks.java",
-        ],
-    },
     module_jar_paths = {"intellij.tasks": "lib/intellij.tasks.jar"},
     module_labels = {"intellij.tasks.core": "//plugins/tasks/tasks-core:core"},
+    required_content_modules = [
+        # do not sort,
+        "intellij.tasks",
+        "intellij.tasks.compatibility",
+    ],
+    stamp_class_modes = ["frontend"],
 )
 ### auto-generated section `dev intellij.tasks.core` end
+
+### auto-generated section `products intellij.tasks.core` start
+dist_plugin_products(
+    name = "intellij.tasks.core",
+    additional = ["Idea"],
+    bundled = ["PyCharmCore"],
+    component = ":intellij.tasks.core_dev_plugin",
+)
+### auto-generated section `products intellij.tasks.core` end
 
 ### auto-generated section `build intellij.tasks.core` start
 jvm_library(

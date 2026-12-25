@@ -4,24 +4,17 @@ The file binds `intellij_dist_declarations` to the generated tables of the commu
 macros. `build/intellij_dev_ultimate.bzl` of the ultimate checkout is the twin of this file.
 """
 
-load("//build/dist-content:dist_content_sets.bzl", "DIST_PLUGIN_COMPONENTS")
+load("//build/dist-content:defs.bzl", "DIST_PLUGIN_COMPONENTS")
 load(":component_names.bzl", "PLATFORM_LIB_COMPONENT", "PLATFORM_RUNTIME_MODULE_REPOSITORY_COMPONENT")
-load(":dist_component_inputs.bzl", "DIST_COMPONENT_INPUTS")
 load(":dist_module_sets.bzl", "DIST_MODULE_SETS")
-load(":dist_plan.bzl", "DIST_APPLICATION_INFOS", "DIST_CASE_SAFE_NAMES", "DIST_PLANS", "DIST_PLATFORM_JAR_ORDERS")
-load(":dist_product_info.bzl", "DIST_PRODUCT_INFO")
+load(":dist_plan.bzl", "DIST_APPLICATION_INFOS", "DIST_CASE_SAFE_NAMES", "DIST_COMPONENT_INPUTS", "DIST_PLANS", "DIST_PLATFORM_JAR_ORDERS")
+load(":dist_product.bzl", "product_mode")
 load(":dist_products.bzl", "DIST_PRODUCTS", "dist_product")
 load(":intellij_dist_declarations.bzl", "intellij_dist_declarations")
 load(":packed_labels.bzl", "packed_labels")
 
 def _platform_lib_payload(product):
-    info = DIST_PRODUCT_INFO.get(product)
-    if info == None:
-        fail("No generated distribution product info for product '%s', so its product mode is unknown" % product)
-    return packed_labels(DIST_COMPONENT_INPUTS, DIST_MODULE_SETS, product, info.mode)
-
-def _product_mode(product):
-    return DIST_PRODUCT_INFO[product].mode
+    return packed_labels(DIST_COMPONENT_INPUTS, DIST_MODULE_SETS, product, product_mode(product))
 
 # The generated tables of the community half, which the shared declarations read. The community half has no hook:
 # no community launcher changes its flags, and none has a before-run step.
@@ -39,7 +32,8 @@ _DECLARATIONS = intellij_dist_declarations(struct(
     collector = "//build:dist_packed_jars",
     composer = "//build:dist_composer",
     build_package = "//build",
-    product_mode = _product_mode,
+    product_package = lambda _product: "//build",
+    product_mode = product_mode,
     launcher_jvm_flags = None,
     check_before_run = None,
     community = None,

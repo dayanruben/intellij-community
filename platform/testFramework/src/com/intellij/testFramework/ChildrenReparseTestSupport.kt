@@ -8,6 +8,7 @@ import com.intellij.openapi.editor.Document
 import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.fileTypes.FileTypeManager
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.util.Disposer
 import com.intellij.psi.PsiDocumentManager
 import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiFileFactory
@@ -18,14 +19,21 @@ import com.intellij.psi.impl.source.PsiFileImpl
 import com.intellij.psi.impl.source.tree.LeafElement
 import com.intellij.util.LocalTimeCounter
 import org.jetbrains.annotations.TestOnly
+import org.jetbrains.jetCheck.Generator
+import org.jetbrains.jetCheck.ImperativeCommand
+import org.jetbrains.jetCheck.IntDistribution
+import org.jetbrains.jetCheck.PropertyChecker
 
 /**
  * The checks of the incremental reparse for the tests of a language.
  *
  * A test opens a file in an editor with [configure], and changes its document with [checkTyping] or [checkStep].
  * Before the commit of a change, the support asks the platform which reparse it takes, see [reparseKind].
- * After the commit, it compares the tree with a new parse of the text and checks the file structure.
+ * After the commit, it compares the tree with a new parse of the text, checks the file structure,
+ * and checks that the tree change event of the commit gives the old text, see [TreeChangeEventChecker].
+ * [dumpStep] gives the events of a step as text for a gold file.
  * [bruteForce] makes each one-char insertion and deletion of a char set in a few samples, and collects the wrong trees.
+ * [randomReplacements] makes random scenarios of replacements of many chars and commits, and shrinks the first failing one.
  *
  * Call the checks on the EDT.
  */
@@ -36,7 +44,7 @@ class ChildrenReparseTestSupport(
   private val open: (text: String, fileName: String) -> PsiFile,
   /** The editor of the file that [open] opened. */
   private val editor: () -> Editor,
-  /** The file name that [configure] and [bruteForce] use when a case gives none. */
+  /** The file name that [configure], [bruteForce] and [randomReplacements] use when a case gives none. */
   private val defaultFileName: String,
   /** A new parse of the text of a file with the settings of the file. The default is a light file of the same language and extension. */
   private val freshParse: (PsiFile) -> PsiFile = { freshFile(project, it) },
@@ -46,10 +54,13 @@ class ChildrenReparseTestSupport(
    */
   private val nodeKind: (ASTNode) -> Char = { if (it is LeafElement) LEAF else NODE },
 ) {
-  /** The tree after a change differs from a new parse of the text. [kind] is the reparse that the platform took. */
+  /**
+   * The tree after a change differs from a new parse of the text, or the tree change event of the commit does not give the old text.
+   * [kind] is the reparse that the platform took.
+   */
   class WrongTreeException(val kind: Char, message: String) : AssertionError(message)
 
-  /** The result of [bruteForce]. [kinds] has the reparse kind of each step, and [wrongTrees] lists the steps with a wrong tree. */
+  /** The result of [bruteForce] and [randomReplacements]. [kinds] has the reparse kind of each step, and [wrongTrees] lists the steps with a wrong tree. */
   class BruteForce(val kinds: String, val wrongTrees: List<String>) {
     val total: Int get() = kinds.length
 
@@ -98,16 +109,35 @@ class ChildrenReparseTestSupport(
 
   /**
    * Applies [change] to the document of [file] and commits it.
-   * After the commit, it compares the tree with a new parse and checks the file structure.
+   * After the commit, it compares the tree with a new parse, checks the file structure, and checks the tree change event of the commit.
    *
    * @return the kind of the reparse that the platform took, see [reparseKind]
-   * @throws WrongTreeException when the tree differs from a new parse
+   * @throws WrongTreeException when the tree differs from a new parse, or the event does not give the old text
    */
   fun checkStep(file: PsiFile, name: String = "the change", change: (Document) -> Unit): Char {
     val document = PsiDocumentManager.getInstance(project).getDocument(file)!!
     WriteCommandAction.runWriteCommandAction(project) { change(document) }
-    val kind = ReadAction.compute<Char, Throwable> { reparseKind(file, document.immutableCharSequence) }
-    PsiDocumentManager.getInstance(project).commitDocument(document)
+    return commitAndCheck(file, name)
+  }
+
+  /**
+   * Commits the document of [file] and makes the checks of [checkStep].
+   *
+   * @return the kind of the reparse that the platform took, see [reparseKind]
+   */
+  fun commitAndCheck(file: PsiFile, name: String): Char {
+    val document = PsiDocumentManager.getInstance(project).getDocument(file)!!
+    val (kind, eventChecker) = ReadAction.compute<Pair<Char, TreeChangeEventChecker>, Throwable> {
+      reparseKind(file, document.immutableCharSequence) to TreeChangeEventChecker(file)
+    }
+    val disposable = Disposer.newDisposable("ChildrenReparseTestSupport.commitAndCheck")
+    try {
+      eventChecker.listen(disposable)
+      PsiDocumentManager.getInstance(project).commitDocument(document)
+    }
+    finally {
+      Disposer.dispose(disposable)
+    }
     ReadAction.run<Throwable> {
       val freshTree = treeText(freshParse(file))
       val committedTree = treeText(file)
@@ -115,8 +145,29 @@ class ChildrenReparseTestSupport(
         throw WrongTreeException(kind, "the tree after $name, reparse: $kind\n--- a new parse\n$freshTree--- after the commit\n$committedTree")
       }
       PsiTestUtil.checkFileStructure(file)
+      val eventProblems = eventChecker.check()
+      if (eventProblems != null) {
+        throw WrongTreeException(kind, "the tree change event after $name, reparse: $kind\n$eventProblems")
+      }
     }
     return kind
+  }
+
+  /**
+   * Applies [change] to the document of [file] and commits it with the checks of [checkStep].
+   * Returns the dump of the step for a gold file: [name], the new text, the reparse kind, and the events of the commit, see [ReparseEventDump].
+   */
+  fun dumpStep(file: PsiFile, name: String, change: (Document) -> Unit): String {
+    val dump = ReparseEventDump(file)
+    val disposable = Disposer.newDisposable("ChildrenReparseTestSupport.dumpStep")
+    val kind = try {
+      dump.listen(disposable)
+      checkStep(file, name, change)
+    }
+    finally {
+      Disposer.dispose(disposable)
+    }
+    return "--- $name\n${file.text}\nreparse: $kind\n${dump.text()}"
   }
 
   /**
@@ -163,6 +214,55 @@ class ChildrenReparseTestSupport(
 
   /** [bruteForce] of [samples] with [defaultFileName]. */
   fun bruteForce(samples: Collection<String>, chars: String): BruteForce = bruteForce(samples.map { it to defaultFileName }, chars)
+
+  /**
+   * Makes random scenarios of replacements and commits in [samples], with the property-based checker jetCheck.
+   * A sample is a text and a file name, or a text with [defaultFileName].
+   * Each scenario opens a random sample in a new file and runs a random sequence of replacements and commits.
+   * A replacement removes up to [maxLength] chars at a random offset and inserts up to [maxLength] chars, without a commit.
+   * The inserted text is random chars of [chars], or a copy of a part of the current text, as a paste does.
+   * A commit makes the checks of [checkStep], so one commit sees the replacements since the last commit as one changed range.
+   * The scenario ends with a commit.
+   * Each run takes a new random seed. On the first wrong tree, jetCheck shrinks the scenario
+   * and fails with the log of the replacements and the data to recheck it.
+   *
+   * @return the reparse kind of each commit, with no problem
+   */
+  fun randomReplacements(samples: List<Pair<String, String>>, chars: String, iterations: Int = 100, maxLength: Int = 8): BruteForce {
+    val kinds = StringBuilder()
+    PropertyChecker.customized().withIterationCount(iterations).checkScenarios {
+      ImperativeCommand { env ->
+        val (sample, fileName) = env.generateValue(Generator.sampledFrom(samples).noShrink(), "open %s")
+        val file = configure(sample, fileName)
+        val commit = ImperativeCommand { kinds.append(commitAndCheck(file, "the commit")) }
+        env.executeCommands(Generator.frequency<ImperativeCommand>(3, Generator.constant(ReplaceCommand(file, chars, maxLength)), 1, Generator.constant(commit)))
+        commit.performCommand(env)
+      }
+    }
+    return BruteForce(kinds.toString(), emptyList())
+  }
+
+  /** [randomReplacements] of [samples] with [defaultFileName]. */
+  fun randomReplacements(samples: Collection<String>, chars: String, iterations: Int = 100): BruteForce =
+    randomReplacements(samples.map { it to defaultFileName }, chars, iterations)
+
+  /** Replaces up to [maxLength] chars at a random offset of the document of [file] with random chars of [chars] or a copy of a part of the text. */
+  private inner class ReplaceCommand(private val file: PsiFile, private val chars: String, private val maxLength: Int) : ImperativeCommand {
+    override fun performCommand(env: ImperativeCommand.Environment) {
+      val document = PsiDocumentManager.getInstance(project).getDocument(file)!!
+      val text = document.immutableCharSequence
+      val start = env.generateValue(Generator.integers(0, text.length).noShrink(), null)
+      val end = start + env.generateValue(Generator.integers(0, minOf(maxLength, text.length - start)).noShrink(), null)
+      val randomChars = Generator.stringsOf(IntDistribution.uniform(0, maxLength), Generator.charsFrom(chars))
+      val copy = if (text.isEmpty()) randomChars
+      else Generator.zipWith(Generator.integers(0, text.length - 1), Generator.integers(0, maxLength)) { from, length ->
+        text.subSequence(from, minOf(text.length, from + length)).toString()
+      }
+      val inserted = env.generateValue(Generator.anyOf(randomChars, copy).noShrink(), null)
+      env.logMessage("replace [$start, $end) `${text.subSequence(start, end)}` with `$inserted`")
+      WriteCommandAction.runWriteCommandAction(project) { document.replaceString(start, end, inserted) }
+    }
+  }
 
   companion object {
     /** A leaf reparse of `IReparseableLeafElementType`, for example of a new char in a string. */

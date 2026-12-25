@@ -1,6 +1,7 @@
 load("@community//build:jps_module.bzl", "jps_module")
 load("@community//build:tests-options.bzl", "jps_test")
 load("@rules_jvm//:jvm.bzl", "jvm_library")
+load("//build:dist_plugin_products.bzl", "dist_plugin_products")
 load("//platform/build-scripts/bazel-rules:dist_plugin.bzl", "dist_plugin")
 
 jps_test(
@@ -39,18 +40,19 @@ dist_plugin(
         "lib/ai.grazie.model.swagger.annotations.jvm.jar": ["@lib//:search_everywhere_ml-ai-grazie-model-swagger-annotations-jvm"],
     },
     main_module = "intellij.searchEverywhereMl",
-    mode_refused_content_modules = {
-        "frontend": [
-            "intellij.searchEverywhereMl.typos",
-            "intellij.searchEverywhereMl.ranking.core",
-            "intellij.searchEverywhereMl.ranking.java",
-            "intellij.searchEverywhereMl.ranking.yaml",
-            "intellij.searchEverywhereMl.ranking.vcs",
-        ],
-    },
     module_labels = {"intellij.searchEverywhereMl": "//plugins/search-everywhere-ml"},
+    stamp_class_modes = ["frontend"],
 )
 ### auto-generated section `dev intellij.searchEverywhereMl` end
+
+### auto-generated section `products intellij.searchEverywhereMl` start
+dist_plugin_products(
+    name = "intellij.searchEverywhereMl",
+    additional = ["Idea"],
+    bundled = ["PyCharmCore"],
+    component = ":intellij.searchEverywhereMl_dev_plugin",
+)
+### auto-generated section `products intellij.searchEverywhereMl` end
 
 ### auto-generated section `build intellij.searchEverywhereMl` start
 jvm_library(

@@ -52,6 +52,7 @@ called very often — **cache them** (`CachedValuesManager`).
 | `getContextName(Project, VirtualFile)` | a file before parsing | second, before `.jb-context` |
 | `getContextNames(Project, VirtualFile)` | a directory: a proximity for each name, the lowest wins | after `.jb-context` and the file-name rules |
 | `isForbidden(VirtualFile, Project)` | forbids each name that the directory gives for the file | |
+| `getPossibleContextNames()` | none: each name that the provider can give | |
 
 ```kotlin
 PolyContext.get("stimulus-context", psiElement) == "true"
@@ -63,15 +64,14 @@ Without a name, `getContextName(Project, VirtualFile)` and `isForbidden` also ge
 local file system, such as a file in memory or in a JAR file. Such a file gets the names of the
 project base directory. If a name of a directory must not apply to such a file, forbid it in `isForbidden`.
 
-Real examples in this repo: `StimulusContextProvider` (checks for a JS import, caches the result),
-`PyTemplateLanguageContextProvider` (gives `html-template-language` each Python template language: by
-the file type, by the module settings for a folder, and forbids it for a file that is not a template).
-For a full custom-detector example, see `VueFileContextProvider`
-(`contrib/vuejs/vuejs-backend/src/org/jetbrains/vuejs/context/VueFileContextProvider.kt`) — gives
-`vue` for `.vue` files, and for any HTML-compatible file whose `<script src="...">` matches a known
-Vue CDN/filename pattern (a cached-value scan, not a per-call check). Angular's directory-level
-equivalent is `AngularCliContextProvider` (`contrib/Angular/.../org/angular2/cli/`): its
-`getContextNames` gives `angular` with the depth of the Angular CLI source directory.
+Use a provider for a name with a proximity that code calculates, or to forbid a name for a file. If a
+check of one file gives the name, use a `psiFile { }` or `virtualFile { }` condition of a context rule.
+
+Examples in this repo:
+- `PyTemplateLanguageContextProvider` gives `html-template-language` each Python template language: by
+  the file type, by the module settings for a folder, and forbids it for a file that is not a template.
+- `AngularCliContextProvider` (`contrib/Angular/.../org/angular2/cli/`): its `getContextNames` gives
+  `angular` with the depth of the Angular CLI source directory.
 
 ## Context rules — the declarative, faster alternative
 
@@ -101,24 +101,25 @@ rule has the lowest total):
 
 The package managers of the next section compute the proximity of the package manager rule kinds.
 
-A plugin does not bundle a new web-types file for a context rule. Use `PolyContextRulesProvider.create`
-of the next section. Web Types shipping a context rule are registered at EP `com.intellij.polySymbols.webTypes`
+A plugin does not bundle a new web-types file for a context rule. Use a
+`StaticPolyContextRulesProvider` of the next section. Web Types shipping a context rule are registered at EP `com.intellij.polySymbols.webTypes`
 (currently Node Package Manager only, requires the JS plugin) with two naming strategies: set the
 `name` property of the file to the real npm package if the rule should trigger on that package's
 presence, or use an arbitrary name + `enableByDefault="true"` if it should always apply.
 
 ### Via code — `PolyContextRulesProvider`
 
-Implement a `PolySymbolQueryConfigurator` and override
-`getContextRulesProviders(project, dir): List<PolyContextRulesProvider>` at EP
-`com.intellij.polySymbols.queryConfigurator`. **Rule output must be stable** — a change triggers
-project rescanning and cache invalidation.
+Implement a `PolyContextRulesProvider` and register it at EP
+`com.intellij.polySymbols.contextRulesProvider`. Its `getContextRules(project, directory)` gives a list of
+`PolyContextRules`. **Rule output must be stable** — a change triggers project rescanning and cache
+invalidation.
 
-For static rules, use `PolyContextRulesProvider.create`. It replaces the `contexts-config` and
-`framework-config` of a bundled Web Types file, and all projects share it:
+For static rules, extend `StaticPolyContextRulesProvider`. It replaces the `contexts-config` and
+`framework-config` of a bundled Web Types file. It builds the rules one time, and all projects share
+them:
 
 ```kotlin
-private val VUE_RULES = PolyContextRulesProvider.create {
+internal class VueContextRulesProvider : StaticPolyContextRulesProvider({
   contextKind(KIND_FRAMEWORK) {
     contextName("vue") {
       enabledWhen {
@@ -127,10 +128,28 @@ private val VUE_RULES = PolyContextRulesProvider.create {
       }
     }
   }
-}
-
-override fun getContextRulesProviders(project: Project, dir: VirtualFile) = listOf(VUE_RULES)
+})
 ```
+
+If the rules depend on the project or on the folder, implement `PolyContextRulesProvider`, build the
+rules with `contextRules { }`. PolyContext caches the result for each folder until a dependency changes.
+
+Two conditions check one file with code, and `this.file` is the file:
+
+```kotlin
+enabledWhen {
+  psiFile { file is HtmlCompatibleFile && hasStimulusImportCached(file) } // PsiFile
+  virtualFile { file.isVueFile }                                          // VirtualFile, also `project`
+}
+```
+
+They have the order of the `getContextName` methods: before `.jb-context` and before the other rules.
+Use `fileExtensions` or `fileNamePatterns` if `.jb-context` must win. Each query evaluates them, so
+**cache a scan of the file** (`CachedValuesManager`). A `disableWhen` rule of the same name wins over
+them. Examples: `StimulusContextRulesProvider`, `VueFileContextRulesProvider`.
+
+A file in memory can have no folder, for example in the default project. `directory` is then `null`, and
+only the conditions on the file have an effect: `fileExtensions`, `fileNamePatterns`, `psiFile` and `virtualFile`.
 
 Keep the order of the context names of a kind: the first name wins a proximity tie.
 
@@ -191,6 +210,22 @@ When multiple patterns match a file, resolution priority is: (1) most path segme
 A `<manager id>:<package name>` key overrides a package version, for example
 `"node-packages:@angular/core": "19.2.0"`. The version is installed. The value `"none"` hides the
 package.
+
+The JSON plugin completes and validates the file. The module `intellij.json.polySymbols` builds the
+schema from `PolyContextFileVocabulary`: the names of the context rules, the possible names of the
+context providers, the ids of the registered frameworks and the registered packages. The file has a
+warning for each other name. If a `PolyContextProvider` gives a name, override its
+`getPossibleContextNames()`. If only a context file selects a name, declare it in the context rules
+without a condition:
+
+```kotlin
+internal class Angular2ContextFileRulesProvider : StaticPolyContextRulesProvider({
+  contextKind("angular-service-support") {
+    contextName("true") {}
+    contextName("false") {}
+  }
+})
+```
 
 ## `PolyContextSourceProximityProvider`
 

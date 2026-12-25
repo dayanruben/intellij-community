@@ -95,31 +95,6 @@ class DistHalfTest {
   }
 
   @Test
-  fun `the update plugins render as the plugins of the additional tier that are not update plugins`() {
-    val rendered = renderUpdatePlugins(
-      updatePlugins = linkedMapOf("z" to listOf("intellij.a", "intellij.b"), "y" to emptyList()),
-      additionalModules = mapOf("z" to sortedSetOf("intellij.a", "intellij.b", "intellij.c", "intellij.0"), "y" to sortedSetOf<String>()),
-    )
-
-    assertThat(rendered).isEqualTo(
-      """
-      |_NOT_UPDATED_PLUGINS = {
-      |    "z": [
-      |        "intellij.0",
-      |        "intellij.c",
-      |    ],
-      |    "y": [],
-      |}
-      |
-      |DIST_UPDATE_PLUGINS = update_plugins(DIST_PLUGIN_COMPONENTS, _NOT_UPDATED_PLUGINS)
-      |""".trimMargin()
-    )
-    assertThatThrownBy { renderUpdatePlugins(mapOf("z" to listOf("intellij.a")), mapOf("z" to sortedSetOf("intellij.b"))) }
-      .isInstanceOf(IllegalStateException::class.java)
-      .hasMessage("The update plugins [intellij.a] of 'z' are not in its additional tier")
-  }
-
-  @Test
   fun `an updater product without a published row fails and names the product`() {
     val half = object : DistHalf by CommunityDistHalf {
       override val splitDistributions: Map<String, SplitDistribution> = linkedMapOf(
@@ -247,7 +222,7 @@ class DistHalfTest {
   }
 
   @Test
-  fun `a section states the refusals of every mode`() {
+  fun `a section states the refusing modes and not the refused modules`() {
     val project = JpsElementFactory.getInstance().createModel().project
     val context = DevSectionContext(
       mainModule = "intellij.c",
@@ -281,7 +256,9 @@ class DistHalfTest {
     )
 
     val body = draft.render(packaging = null).body
-    assertThat(body).contains("mode_refused_content_modules")
+    // The leaf computes the refusal of a module in `content_modules`, so the section states only the mode.
+    assertThat(body).contains("stamp_class_modes = [\"frontend\"]")
+    assertThat(body).doesNotContain("mode_refused_content_modules")
     // The section states the label of each module that it names once, as the converter writes a dependency of the
     // package. No module has a conventional descriptor, so no row.
     assertThat(body).contains("    content_modules = {\"intellij.c.frontend\": \"//plugins/c/frontend\"},\n")
