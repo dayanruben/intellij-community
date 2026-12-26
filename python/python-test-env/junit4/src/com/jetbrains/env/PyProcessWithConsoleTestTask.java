@@ -29,6 +29,8 @@ import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.Key;
 import com.intellij.openapi.util.Ref;
 import com.intellij.openapi.vfs.VirtualFile;
+import com.intellij.testFramework.EdtTestUtil;
+import com.intellij.testFramework.IndexingTestUtil;
 import com.intellij.testFramework.common.ThreadLeakTracker;
 import com.intellij.xdebugger.XDebuggerTestUtil;
 import com.jetbrains.python.fixtures.PyProjectStructureTestUtilKt;
@@ -102,6 +104,10 @@ public abstract class PyProcessWithConsoleTestTask<T extends ProcessWithConsoleR
         // The module gets the given interpreter, as PyProject.setPythonInterpreter sets it.
         PyProjectStructureTestUtilKt.setPythonInterpreterForTests(module, interpreter);
       }
+      // The first list of the installed packages changes the roots and starts an indexing. The console finds no links and the
+      // rerun action finds no failed tests during it.
+      boolean awaitOutdatedPackages = false;
+      PyProjectStructureTestUtilKt.awaitPythonInterpreters(getProject(), awaitOutdatedPackages);
     }
     prepare();
     final T runner = createProcessRunner();
@@ -109,7 +115,8 @@ public abstract class PyProcessWithConsoleTestTask<T extends ProcessWithConsoleR
       executeRunner(sdkHome, interpreter, runner);
     }
     while (runner.shouldRunAgain());
-    Disposer.dispose(runner);
+    // The console adds delayed tasks to itself on the EDT, so another thread must not dispose it.
+    EdtTestUtil.runInEdtAndWait(() -> Disposer.dispose(runner));
   }
 
 
@@ -159,6 +166,9 @@ public abstract class PyProcessWithConsoleTestTask<T extends ProcessWithConsoleR
     // Invoke runner
     ApplicationManager.getApplication().invokeAndWait(() -> {
       try {
+        // The IDE cannot resolve a test to rerun while it builds the indexes.
+        // The wait on the EDT also handles the queued events that start the indexing.
+        IndexingTestUtil.waitUntilIndexesAreReady(getProject());
         runner.runProcess(sdkHome, interpreter, getProject(), processListener, myFixture.getTempDirPath());
       }
       catch (final Throwable e) {

@@ -14,7 +14,6 @@ import com.intellij.execution.runners.ProgramRunner
 import com.intellij.openapi.application.runInEdt
 import com.intellij.openapi.util.Key
 import com.intellij.openapi.util.Ref
-import com.intellij.python.junit5Tests.framework.env.RequiresPyEnvConfiguration
 import com.intellij.python.junit5Tests.framework.env.RunOnEnvironments
 import com.intellij.python.sdk.backend.PythonInterpreter
 import com.intellij.python.test.env.common.PredefinedPyEnvironments
@@ -29,8 +28,8 @@ import org.junit.jupiter.api.Assertions
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
-@RequiresPyEnvConfiguration
 @RunOnEnvironments(
   PredefinedPyEnvironments.VANILLA_2_7,
   PredefinedPyEnvironments.VENV_3_8_FULL,
@@ -92,7 +91,7 @@ private class TestDslBuilder(private val executor: (PyTestTask) -> Unit) {
   fun runConfiguration(block: RunConfigurationDsl.() -> Unit): RunResult {
     val runCfg = RunConfigurationDsl().apply { block() }
     val output = mutableListOf<String>()
-    var processState: ProcessState = ProcessState.NotStarted
+    val processState = AtomicReference<ProcessState>(ProcessState.NotStarted)
 
     // Execute the same scenario as input redirection test, but honoring the DSL
     val task = object : PyExecutionFixtureTestTask("/runConfig/inputRedirection") {
@@ -129,13 +128,14 @@ private class TestDslBuilder(private val executor: (PyTestTask) -> Unit) {
         connection.subscribe(ExecutionManager.EXECUTION_TOPIC, object : ExecutionListener {
           override fun processStarted(executorId: String, env: ExecutionEnvironment, handler: ProcessHandler) {
             super.processStarted(executorId, env, handler)
-            processState = ProcessState.Started
+            // A short process can finish before this event.
+            processState.compareAndSet(ProcessState.NotStarted, ProcessState.Started)
             handlerRef.set(handler)
           }
 
           override fun processTerminated(executorId: String, env: ExecutionEnvironment, handler: ProcessHandler, exitCode: Int) {
             super.processTerminated(executorId, env, handler, exitCode)
-            processState = ProcessState.Finished(exitCode)
+            processState.set(ProcessState.Finished(exitCode))
             latch.countDown()
           }
 
@@ -156,7 +156,7 @@ private class TestDslBuilder(private val executor: (PyTestTask) -> Unit) {
             }
 
             override fun processTerminated(event: ProcessEvent) {
-              processState = ProcessState.Finished(event.exitCode)
+              processState.set(ProcessState.Finished(event.exitCode))
               processHandler.removeProcessListener(this)
               latch.countDown()
             }
@@ -173,7 +173,7 @@ private class TestDslBuilder(private val executor: (PyTestTask) -> Unit) {
     }
 
     executor(task)
-    return RunResult(output, processState)
+    return RunResult(output, processState.get())
   }
 }
 

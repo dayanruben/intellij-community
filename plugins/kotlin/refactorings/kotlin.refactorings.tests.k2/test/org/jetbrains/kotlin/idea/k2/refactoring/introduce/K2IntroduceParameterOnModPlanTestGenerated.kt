@@ -278,6 +278,30 @@ abstract class K2IntroduceParameterOnModPlanTestGenerated {
             }
 
             @Test
+            @TestMetadata("classExtensionPropertyReceiver.kt")
+            fun testClassExtensionPropertyReceiver() {
+                runTest("testData/introduceParameter/classExtensionPropertyReceiver.kt", ::doIntroduceParameterTest)
+            }
+
+            @Test
+            @TestMetadata("classExtensionReceiverImplicit.kt")
+            fun testClassExtensionReceiverImplicit() {
+                runTest("testData/introduceParameter/classExtensionReceiverImplicit.kt", ::doIntroduceParameterTest)
+            }
+
+            @Test
+            @TestMetadata("classExtensionReceiverNotUsed.kt")
+            fun testClassExtensionReceiverNotUsed() {
+                runTest("testData/introduceParameter/classExtensionReceiverNotUsed.kt", ::doIntroduceParameterTest)
+            }
+
+            @Test
+            @TestMetadata("classExtensionReceiverThis.kt")
+            fun testClassExtensionReceiverThis() {
+                runTest("testData/introduceParameter/classExtensionReceiverThis.kt", ::doIntroduceParameterTest)
+            }
+
+            @Test
             @TestMetadata("classInAnonymousInitializer.kt")
             fun testClassInAnonymousInitializer() {
                 runTest("testData/introduceParameter/classInAnonymousInitializer.kt", ::doIntroduceParameterTest)
@@ -293,6 +317,12 @@ abstract class K2IntroduceParameterOnModPlanTestGenerated {
             @TestMetadata("classInitBlockLocal.kt")
             fun testClassInitBlockLocal() {
                 runTest("testData/introduceParameter/classInitBlockLocal.kt", ::doIntroduceParameterTest)
+            }
+
+            @Test
+            @TestMetadata("classLambdaReceiver.kt")
+            fun testClassLambdaReceiver() {
+                runTest("testData/introduceParameter/classLambdaReceiver.kt", ::doIntroduceParameterTest)
             }
 
             @Test
@@ -878,6 +908,54 @@ abstract class K2IntroduceParameterOnModPlanTestGenerated {
             }
 
             @Test
+            @TestMetadata("typeArgumentsAdded.kt")
+            fun testTypeArgumentsAdded() {
+                runTest("testData/introduceParameter/typeArgumentsAdded.kt", ::doIntroduceParameterTest)
+            }
+
+            @Test
+            @TestMetadata("typeArgumentsAddedForConstructor.kt")
+            fun testTypeArgumentsAddedForConstructor() {
+                runTest("testData/introduceParameter/typeArgumentsAddedForConstructor.kt", ::doIntroduceParameterTest)
+            }
+
+            @Test
+            @TestMetadata("typeArgumentsAddedForReceiver.kt")
+            fun testTypeArgumentsAddedForReceiver() {
+                runTest("testData/introduceParameter/typeArgumentsAddedForReceiver.kt", ::doIntroduceParameterTest)
+            }
+
+            @Test
+            @TestMetadata("typeArgumentsAddedForSeveral.kt")
+            fun testTypeArgumentsAddedForSeveral() {
+                runTest("testData/introduceParameter/typeArgumentsAddedForSeveral.kt", ::doIntroduceParameterTest)
+            }
+
+            @Test
+            @TestMetadata("typeArgumentsAddedNeedImport.kt")
+            fun testTypeArgumentsAddedNeedImport() {
+                runTest("testData/introduceParameter/typeArgumentsAddedNeedImport.kt", ::doIntroduceParameterTest)
+            }
+
+            @Test
+            @TestMetadata("typeArgumentsAddedToOverrider.kt")
+            fun testTypeArgumentsAddedToOverrider() {
+                runTest("testData/introduceParameter/typeArgumentsAddedToOverrider.kt", ::doIntroduceParameterTest)
+            }
+
+            @Test
+            @TestMetadata("typeArgumentsExplicit.kt")
+            fun testTypeArgumentsExplicit() {
+                runTest("testData/introduceParameter/typeArgumentsExplicit.kt", ::doIntroduceParameterTest)
+            }
+
+            @Test
+            @TestMetadata("typeArgumentsNotAdded.kt")
+            fun testTypeArgumentsNotAdded() {
+                runTest("testData/introduceParameter/typeArgumentsNotAdded.kt", ::doIntroduceParameterTest)
+            }
+
+            @Test
             @TestMetadata("typeNeedsImport.kt")
             fun testTypeNeedsImport() {
                 runTest("testData/introduceParameter/typeNeedsImport.kt", ::doIntroduceParameterTest)
@@ -953,6 +1031,12 @@ abstract class K2IntroduceParameterOnModPlanTestGenerated {
             @TestMetadata("varargOfNotImportedType.kt")
             fun testVarargOfNotImportedType() {
                 runTest("testData/introduceParameter/varargOfNotImportedType.kt", ::doIntroduceParameterTest)
+            }
+
+            @Test
+            @TestMetadata("varargTypeOnlyIfNeeded.kt")
+            fun testVarargTypeOnlyIfNeeded() {
+                runTest("testData/introduceParameter/varargTypeOnlyIfNeeded.kt", ::doIntroduceParameterTest)
             }
 
             @Test
