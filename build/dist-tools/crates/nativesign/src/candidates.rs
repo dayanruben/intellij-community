@@ -10,7 +10,7 @@ use std::path::Path;
 
 use anyhow::Context as _;
 use jarpack::Writer;
-use nativeoverlay::JAR_ENTRY_SEPARATOR;
+use nativeoverlay::{JAR_ENTRY_SEPARATOR, is_signable_archive};
 use nativesig::{Kind, State};
 use sha2::{Digest as _, Sha256};
 
@@ -54,13 +54,13 @@ pub(crate) enum LooseKindMode {
 }
 
 /// Returns the unsigned native files of `file` at `destination`: either the loose file itself, or the unsigned entries
-/// of a `.jar` in archive order as `<destination>!/<entry>`.
+/// of a jar ([`is_signable_archive`]) in archive order as `<destination>!/<entry>`.
 pub(crate) fn unsigned_files(destination: &str, file: &Path, mode: LooseKindMode) -> anyhow::Result<Vec<(String, Vec<u8>)>> {
     let name = destination.rsplit('/').next().unwrap_or(destination);
     if name.ends_with(".class") {
         return Ok(Vec::new());
     }
-    if name.ends_with(".jar") {
+    if is_signable_archive(name) {
         return unsigned_jar_entries(destination, file);
     }
     let at_file = || file.display().to_string();
@@ -94,6 +94,25 @@ pub(crate) fn unsigned_files(destination: &str, file: &Path, mode: LooseKindMode
     Ok(vec![(destination.to_owned(), data)])
 }
 
+/// Returns `file` when it is a macOS library with a signature. The caller signs it again, although it has a signature of
+/// another signer. A library without a signature is a file of [`unsigned_files`] already.
+pub(crate) fn signed_mac_library(file: &Path) -> anyhow::Result<Option<Vec<u8>>> {
+    let is_library = file
+        .extension()
+        .is_some_and(|extension| ["dylib", "jnilib", "so"].iter().any(|library| extension == *library));
+    if !is_library {
+        return Ok(None);
+    }
+    let at_file = || file.display().to_string();
+    let data = fs::read(file).with_context(at_file)?;
+    // Without a name, only the content decides the kind.
+    let kind = nativesig::kind("", &data).with_context(at_file)?;
+    if kind != Some(Kind::Mac) || nativesig::state(Kind::Mac, &data).with_context(at_file)? == State::Unsigned {
+        return Ok(None);
+    }
+    Ok(Some(data))
+}
+
 fn unsigned_jar_entries(destination: &str, file: &Path) -> anyhow::Result<Vec<(String, Vec<u8>)>> {
     let mut unsigned = Vec::new();
     nativeoverlay::visit_jar_entries(file, nativesig::HEAD_LENGTH, |entry| {
@@ -120,7 +139,7 @@ fn is_unsigned(name: &str, data: &[u8]) -> anyhow::Result<bool> {
     })
 }
 
-/// One native entry selected from a `.jar` or `.zip` archive during home signing.
+/// One native entry selected from a `.jar`, `.egg` or `.zip` archive during home signing.
 pub(crate) struct ScannedArchiveEntry {
     pub(crate) path: String,
     pub(crate) kind: Kind,
@@ -210,7 +229,7 @@ pub(crate) fn scan_loose_file(relative: &str, file: &Path, kinds: KindFilter, fo
     Ok(Some((kind, data)))
 }
 
-/// Inspects a `.jar` or `.zip` archive at `destination` for entries matching `kinds`.
+/// Inspects a `.jar`, `.egg` or `.zip` archive at `destination` for entries matching `kinds`.
 ///
 /// When `force` is true, already-signed matching entries are also selected.
 pub(crate) fn scan_archive_entries(

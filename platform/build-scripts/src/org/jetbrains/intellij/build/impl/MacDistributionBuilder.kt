@@ -26,6 +26,7 @@ import org.jetbrains.intellij.build.executeStep
 import org.jetbrains.intellij.build.impl.OsSpecificDistributionBuilder.Companion.suffix
 import org.jetbrains.intellij.build.impl.macOS.MachOUuid
 import org.jetbrains.intellij.build.impl.productInfo.PRODUCT_INFO_FILE_NAME
+import org.jetbrains.intellij.build.impl.productInfo.decodeProductJson
 import org.jetbrains.intellij.build.impl.productInfo.generateEmbeddedFrontendLaunchData
 import org.jetbrains.intellij.build.impl.productInfo.generateProductInfoJson
 import org.jetbrains.intellij.build.impl.productInfo.generateUnifiedIdeLaunchData
@@ -166,13 +167,14 @@ class MacDistributionBuilder(
    * running JVM zip compression.
    */
   internal fun publishBazelZip(
-    bazelMacZip: Path,
+    bazelMacZip: Path?,
     bazelMacZipWithoutRuntime: Path?,
     productInfo: Path,
     productInfoWithoutRuntime: Path,
     arch: JvmArchitecture,
   ) {
     context.executeStep(spanBuilder("build macOS artifacts").setAttribute("arch", arch.name), BuildOptions.MAC_ARTIFACTS_STEP) {
+      checkNotNull(bazelMacZip) { "macOS ${arch.name} has no pre-built macZip" }
       val baseName = context.productProperties.getBaseArtifactName(context.applicationInfo, context.buildNumber)
       val publishZipOnly = !publishSitArchive && context.isStepSkipped(BuildOptions.MAC_DMG_STEP)
       val macZip = (if (publishZipOnly) context.paths.artifactDir else context.paths.tempDir).resolve("$baseName.mac.${arch.name}.zip")
@@ -182,6 +184,11 @@ class MacDistributionBuilder(
       val zipRoot = getMacZipRoot(customizer, context)
       val productJson = Files.readString(productInfo)
       val productJsonWithoutRuntime = Files.readString(productInfoWithoutRuntime)
+      val exportBuildNumber = decodeProductJson(productJson, context).buildNumber
+      check(exportBuildNumber == context.buildNumber) {
+        "The macOS artifact $bazelMacZip has the build number $exportBuildNumber, and the build has ${context.buildNumber}. " +
+        "Pass the same build number to the build scripts and to Bazel (--ide_build_number)."
+      }
 
       Files.createDirectories(macZip.parent)
       macZipProductInfoJson.writeText(productJson)

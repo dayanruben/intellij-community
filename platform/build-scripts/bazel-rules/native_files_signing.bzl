@@ -385,11 +385,11 @@ def _runfile_path(ctx, file):
     path = file.short_path
     return path[3:] if path.startswith("../") else ctx.workspace_name + "/" + path
 
-def sign_home(ctx, signing, home, home_path, prefix, runtime_files = None):
+def sign_home(ctx, signing, home, home_path, prefix, runtime_files = None, resigned_mac_library_dirs = []):
     """Declares the signing of the native files of an installer home and materializes a replacement tree.
 
     One local action selects the unsigned native files below `home_path`. It selects loose Mach-O binaries, `.exe`,
-    `.dll`, and `bin/**/*.ps1` files, and unsigned native entries inside `.jar` files, without following links or
+    `.dll`, and `bin/**/*.ps1` files, and unsigned native entries inside `.jar` and `.egg` files, without following links or
     opening nested jars. Below a `*.framework/` directory, it selects only loose Mach-O binaries, because a Windows
     signature makes the signature of the framework invalid. It writes two content-addressed candidate zips:
     - `bin` (`bin/` and `MacOS/`): holds launchers whose bytes change on each build number;
@@ -410,6 +410,8 @@ def sign_home(ctx, signing, home, home_path, prefix, runtime_files = None):
         home_path: the exec path of the IDE home (`dist_home_path(info)`).
         prefix: the path prefix of the outputs, unique in the package.
         runtime_files: optional depset of `IntellijDistInfo.runtime_files` for a local launch input.
+        resigned_mac_library_dirs: the directories of the home whose macOS libraries get a new signature even when another
+            signer signed them.
 
     Returns:
         `struct(tree, checks)`: the replacement tree directory and the list of `CheckNativeFilesSignatures` stamps.
@@ -439,6 +441,7 @@ def sign_home(ctx, signing, home, home_path, prefix, runtime_files = None):
         select_args.add(home_path, format = "--home=%s")
         materialize_args.add(home_path, format = "--home=%s")
         select_inputs = depset([home])
+    select_args.add_all(resigned_mac_library_dirs, format_each = "--resign-mac-libraries=%s")
     select_args.add(stable_candidates, format = "--candidates=%s")
     select_args.add(stable_index, format = "--candidate-index=%s")
     select_args.add(bin_candidates, format = "--bin-candidates=%s")

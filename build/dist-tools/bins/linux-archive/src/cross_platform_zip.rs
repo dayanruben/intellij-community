@@ -163,6 +163,12 @@ pub(crate) fn write_cross_platform_zip(options: &CrossPlatformZipOptions<'_>) ->
         &[]
     };
     let mut clion_bin_candidates: BTreeMap<String, Vec<(PlatformKey, PathBuf, u32)>> = BTreeMap::new();
+    let mut clion_bin_links: BTreeMap<String, Vec<(PlatformKey, String)>> = BTreeMap::new();
+    let shared_bin_files = shared_bin_files(&by_platform, executable_name, non_conflicting_bin_dirs)?;
+    for path in &shared_bin_files {
+        let (source, mode) = &linux_x64.files[path];
+        insert_file_entry(&mut entries, path.clone(), source.clone(), *mode & 0o777);
+    }
 
     for platform_key in ALL_PLATFORMS {
         let loaded = &by_platform[&platform_key];
@@ -178,7 +184,7 @@ pub(crate) fn write_cross_platform_zip(options: &CrossPlatformZipOptions<'_>) ->
                     .push((platform_key, source.clone(), *mode));
                 continue;
             }
-            if is_skipped_bin_entry(rel_path, executable_name) {
+            if shared_bin_files.contains(path) || is_skipped_bin_entry(rel_path, executable_name) {
                 continue;
             }
             insert_file_entry(&mut entries, format!("{bin_prefix}{rel_path}"), source.clone(), *mode & 0o777);
@@ -188,6 +194,10 @@ pub(crate) fn write_cross_platform_zip(options: &CrossPlatformZipOptions<'_>) ->
                 continue;
             };
             if non_conflicting_bin_dirs.iter().any(|dir| rel_path.starts_with(dir)) {
+                clion_bin_links
+                    .entry(path.clone())
+                    .or_default()
+                    .push((platform_key, target.clone()));
                 continue;
             }
             if is_skipped_bin_entry(rel_path, executable_name) {
@@ -201,9 +211,14 @@ pub(crate) fn write_cross_platform_zip(options: &CrossPlatformZipOptions<'_>) ->
     fs::create_dir_all(&temp_dir).with_context(|| format!("cannot create {}", temp_dir.display()))?;
     let _guard = TempDirGuard(temp_dir.clone());
 
+    // `sign_home` signs the native files of each platform apart, so a shared native file has another signature in each one.
     for (archive_path, candidates) in clion_bin_candidates {
-        let (source, mode) = resolve_dedup_file(&archive_path, &candidates, false, &temp_dir, options.mtime)?;
+        let (source, mode) = resolve_dedup_file(&archive_path, &candidates, true, &temp_dir, options.mtime)?;
         insert_file_entry(&mut entries, archive_path, source, mode & 0o777);
+    }
+    for (archive_path, candidates) in clion_bin_links {
+        let target = resolve_dedup_symlink(&archive_path, &candidates)?;
+        insert_symlink_entry(&mut entries, archive_path, target);
     }
 
     // Non-bin root files deduplicated across all six platforms.
@@ -213,7 +228,9 @@ pub(crate) fn write_cross_platform_zip(options: &CrossPlatformZipOptions<'_>) ->
     for platform_key in ALL_PLATFORMS {
         let loaded = &by_platform[&platform_key];
         for (path, (source, mode)) in &loaded.files {
-            if is_skipped_root_entry(path, product_code, "", platform_key, &no_extra_plugins) {
+            // A help file of one platform stays out. A help file of every platform is a shared file of the product.
+            let shared_help = path.starts_with("help/") && by_platform.values().all(|platform| platform.files.contains_key(path));
+            if !shared_help && is_skipped_root_entry(path, product_code, "", platform_key, &no_extra_plugins) {
                 continue;
             }
             root_candidates
@@ -275,6 +292,53 @@ pub(crate) fn write_cross_platform_zip(options: &CrossPlatformZipOptions<'_>) ->
 
     let planned: Vec<PlannedZipEntry> = entries.into_values().collect();
     write_planned_zip(&planned, options.mtime, options.compression_level, options.out)
+}
+
+/// The files of `bin` that every platform has with equal content. The zip keeps their paths, so a product that reads
+/// `bin/<path>` finds them. Each other file of `bin` goes to the directory of its platform.
+fn shared_bin_files(
+    by_platform: &BTreeMap<PlatformKey, LoadedPlatform>,
+    executable_name: &str,
+    non_conflicting_bin_dirs: &[&str],
+) -> Result<BTreeSet<String>> {
+    let mut platforms = by_platform.values();
+    let Some(first) = platforms.next() else {
+        return Ok(BTreeSet::new());
+    };
+    let others: Vec<&LoadedPlatform> = platforms.collect();
+    let mut shared = BTreeSet::new();
+    for (path, (source, _)) in &first.files {
+        let Some(rel_path) = path.strip_prefix("bin/") else {
+            continue;
+        };
+        if non_conflicting_bin_dirs.iter().any(|dir| rel_path.starts_with(dir))
+            || (rel_path != "brokenPlugins.db" && is_skipped_bin_entry(rel_path, executable_name))
+        {
+            continue;
+        }
+        let Some(sources) = others
+            .iter()
+            .map(|platform| platform.files.get(path).map(|(source, _)| source))
+            .collect::<Option<Vec<_>>>()
+        else {
+            continue;
+        };
+        if sources.iter().all(|other| *other == source) || all_equal_content(source, &sources)? {
+            shared.insert(path.clone());
+        }
+    }
+    Ok(shared)
+}
+
+fn all_equal_content(first: &Path, others: &[&PathBuf]) -> Result<bool> {
+    let read = |path: &Path| fs::read(path).with_context(|| format!("cannot read {}", path.display()));
+    let content = read(first)?;
+    for other in others {
+        if read(other)? != content {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 fn insert_required_file(
@@ -565,7 +629,7 @@ mod tests {
         let platforms: Vec<PlatformInput> = ALL_PLATFORMS
             .into_iter()
             .map(|p| {
-                let extra: Vec<(&str, &[u8], u32)> = match p.os {
+                let mut extra: Vec<(&str, &[u8], u32)> = match p.os {
                     TargetOs::Macos => vec![
                         ("plugins/native/lib/libfoo.dylib", b"mac-signed-dylib", 0o644),
                         ("plugins/native/lib/foo.dll", b"mac-copy-dll", 0o644),
@@ -579,6 +643,12 @@ mod tests {
                         ("plugins/native/lib/foo.dll", b"linux-copy-dll", 0o644),
                     ],
                 };
+                extra.push(("help/shared.pdf", b"shared", 0o644));
+                extra.push(("bin/helpers/shared.py", b"shared", 0o644));
+                extra.push(("bin/brokenPlugins.db", b"broken", 0o644));
+                if p.os == TargetOs::Macos {
+                    extra.push(("help/mac.pdf", b"mac", 0o644));
+                }
                 write_fixture_platform(temp.path(), p, &extra)
             })
             .collect();
@@ -599,6 +669,15 @@ mod tests {
             .into_iter()
             .map(|entry| (entry.name.clone(), entry))
             .collect();
+        assert!(entries.contains_key("help/shared.pdf"));
+        assert!(entries.contains_key("bin/helpers/shared.py"));
+        assert!(entries.contains_key("bin/brokenPlugins.db"));
+        assert!(
+            !entries
+                .keys()
+                .any(|name| name.starts_with("bin/") && name.ends_with("/helpers/shared.py") && name != "bin/helpers/shared.py")
+        );
+        assert!(!entries.contains_key("help/mac.pdf"));
         assert!(entries.contains_key("bin/demo.bat"));
         assert!(entries.contains_key("bin/demo.sh"));
         assert!(entries.contains_key("bin/demo.svg"));
@@ -694,6 +773,64 @@ mod tests {
         assert_eq!(launch[2]["vmOptionsFilePath"], "bin/mac/demo.vmoptions");
         assert_eq!(launch[2]["additionalJvmArguments"][0], "-Dhome=$APP_PACKAGE/bin");
         assert!(launch[2].get("customCommands").is_none());
+    }
+
+    #[test]
+    fn takes_one_of_the_separately_signed_files_of_a_shared_clion_bin_directory() {
+        let temp = TempDir::new();
+        let launch_model = temp.path().join("launch.json");
+        fs::write(&launch_model, r#"{"baseFileName": "demo", "productCode": "CL"}"#).unwrap();
+        let write = |cfg_of_arm: &[u8]| {
+            let platforms: Vec<PlatformInput> = ALL_PLATFORMS
+                .into_iter()
+                .map(|p| {
+                    let is_arm = p.arch == TargetArch::Aarch64;
+                    let mut extra: Vec<(&str, &[u8], u32)> =
+                        vec![("bin/gdb/share/gdb.cfg", if is_arm { cfg_of_arm } else { b"cfg" }, 0o644)];
+                    let (exe, script, dylib): (&[u8], &[u8], &[u8]) = if is_arm {
+                        (b"MZ signed for arm64", b"script signed for arm64", b"\xcf\xfa\xed\xfe arm64")
+                    } else {
+                        (b"MZ signed for x64", b"script signed for x64", b"\xcf\xfa\xed\xfe x64")
+                    };
+                    match p.os {
+                        TargetOs::Windows => {
+                            extra.push(("bin/gdb/win/x64/bin/addr2line.exe", exe, 0o644));
+                            extra.push(("bin/mingw/lib/Activate.ps1", script, 0o644));
+                        }
+                        TargetOs::Macos => extra.push(("bin/lldb/mac/tool", dylib, 0o755)),
+                        TargetOs::Linux => {}
+                    }
+                    write_fixture_platform(temp.path(), p, &extra)
+                })
+                .collect();
+            let out = temp.path().join("demo.zip");
+            write_cross_platform_zip(&CrossPlatformZipOptions {
+                platforms: &platforms,
+                launch_model: &launch_model,
+                dependencies: &[],
+                mtime: 1_700_000_000,
+                compression_level: 6,
+                out: &out,
+            })
+            .map(|()| out)
+        };
+
+        let out = write(b"cfg").unwrap();
+        let mut archive = fs::File::open(&out).unwrap();
+        let contents: std::collections::BTreeMap<String, Vec<u8>> = list_zip_entries(&out)
+            .unwrap()
+            .into_iter()
+            .map(|entry| (entry.name.clone(), ziparchive::read_zip_entry(&mut archive, &out, &entry).unwrap()))
+            .collect();
+        assert_eq!(contents["bin/gdb/win/x64/bin/addr2line.exe"], b"MZ signed for x64");
+        assert_eq!(contents["bin/mingw/lib/Activate.ps1"], b"script signed for x64");
+        assert_eq!(contents["bin/lldb/mac/tool"], b"\xcf\xfa\xed\xfe arm64");
+
+        let error = write(b"another cfg").unwrap_err();
+        assert!(
+            format!("{error:#}").contains("conflicting content for bin/gdb/share/gdb.cfg"),
+            "{error:#}"
+        );
     }
 
     #[test]

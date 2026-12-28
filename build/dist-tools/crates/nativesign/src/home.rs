@@ -15,11 +15,11 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use anyhow::{Context as _, bail};
 use codesign::{ClientOptions, Credentials};
-use nativeoverlay::{JAR_ENTRY_SEPARATOR, OverlayEntries};
+use nativeoverlay::{JAR_ENTRY_SEPARATOR, OverlayEntries, is_signable_archive};
 use nativesig::{Kind, State};
 use sha2::{Digest as _, Sha256};
 
-use crate::candidates::{CandidateBucket, LooseKindMode, hex, scan_archive_entries, scan_loose_file, unsigned_files};
+use crate::candidates::{CandidateBucket, LooseKindMode, hex, scan_archive_entries, scan_loose_file, signed_mac_library, unsigned_files};
 use crate::options::SignOptions;
 use crate::overlay;
 use crate::signing::{self, KindFilter, MAX_CONCURRENT_SIGNINGS, Staging};
@@ -33,7 +33,7 @@ pub enum MaterializeSource<'a> {
     Files(&'a [(String, PathBuf)]),
 }
 
-/// Selects the unsigned native files (loose files and entries inside `.jar` files) below `home` and writes them into
+/// Selects the unsigned native files (loose files and entries inside `.jar` and `.egg` files) below `home` and writes them into
 /// two content-addressed candidate zips with their corresponding indexes:
 ///
 /// - `bin_candidates` / `bin_index`: files under `bin/` and `MacOS/` (including `bin/**/*.ps1` and build-stamped
@@ -46,20 +46,32 @@ pub enum MaterializeSource<'a> {
 ///
 /// Each zip stores each unique candidate once as `<SHA-256 of the bytes>/<file name>`. Each index has one
 /// `<relative path>\t<candidate>` line per file (or `<jar>!/<entry>\t<candidate>` per jar entry), in path order.
-pub fn select(home: &Path, stable_candidates: &Path, stable_index: &Path, bin_candidates: &Path, bin_index: &Path) -> anyhow::Result<()> {
+///
+/// `resigned_dirs` names directories below `home`. A macOS library of such a directory is a candidate even with a
+/// signature of another signer.
+pub fn select(
+    home: &Path,
+    resigned_dirs: &[String],
+    stable_candidates: &Path,
+    stable_index: &Path,
+    bin_candidates: &Path,
+    bin_index: &Path,
+) -> anyhow::Result<()> {
     if !home.is_dir() {
         bail!("{} is not a directory", home.display());
     }
     let mut files = Vec::new();
     collect_regular_files(home, "", &mut files)?;
     files.sort_by(|first, second| first.0.cmp(&second.0));
-    select_files(&files, stable_candidates, stable_index, bin_candidates, bin_index)
+    select_files(&files, resigned_dirs, stable_candidates, stable_index, bin_candidates, bin_index)
 }
 
 /// Selects the unsigned native files (loose files and entries inside `.jar` files) from an explicit list of
-/// `(home-relative path, source file)` pairs, split into the `stable` and `bin` buckets in path order.
+/// `(home-relative path, source file)` pairs, split into the `stable` and `bin` buckets in path order. See [`select`] for
+/// `resigned_dirs`.
 pub fn select_files(
     files: &[(String, PathBuf)],
+    resigned_dirs: &[String],
     stable_candidates: &Path,
     stable_index: &Path,
     bin_candidates: &Path,
@@ -74,6 +86,12 @@ pub fn select_files(
         let bucket = if is_bin_path(relative) { &mut bin } else { &mut stable };
         for (path, data) in unsigned_files(relative, file, LooseKindMode::Home)? {
             bucket.add(&path, data);
+        }
+        let resigned = resigned_dirs
+            .iter()
+            .any(|dir| relative.strip_prefix(dir.as_str()).is_some_and(|rest| rest.starts_with('/')));
+        if resigned && let Some(data) = signed_mac_library(file)? {
+            bucket.add(relative, data);
         }
     }
 
@@ -193,7 +211,7 @@ pub struct SignHomeSummary {
     pub signed_loose_files: Vec<PathBuf>,
     /// Archive entries (`<archive>!/<entry>`) that were signed.
     pub signed_archive_entries: Vec<String>,
-    /// Archives (`.jar` / `.zip`) that were rewritten in place.
+    /// Archives (`.jar` / `.egg` / `.zip`) that were rewritten in place.
     pub rewritten_archives: Vec<PathBuf>,
     /// Number of unique candidates (after SHA-256 deduplication) that required signing.
     pub unique_candidates: usize,
@@ -203,7 +221,7 @@ pub struct SignHomeSummary {
 
 /// Signs unsigned (and forced) native binaries in place across `request.dirs`.
 ///
-/// - For [`KindFilter::Mac`], scans loose Mach-O files and `.jar`/`.zip` archives.
+/// - For [`KindFilter::Mac`], scans loose Mach-O files and `.jar`/`.egg`/`.zip` archives.
 /// - For [`KindFilter::Windows`], scans loose `.exe`/`.dll` and `bin/**/*.ps1` outside frameworks (plus forced files).
 /// - Deduplicates unique candidates by `(kind, SHA-256, file name)` across all directories.
 /// - Signs unique candidates in parallel with retry and optional single-flight disk caching in `request.cache_dir`.
@@ -286,7 +304,7 @@ fn sign_home_with_sleep(request: &SignHomeRequest, sleep: &(impl Fn(Duration) + 
     for (relative, file_path, resolved_path) in visited_files {
         let forced = force_matcher.matches(&resolved_path, &relative);
         let name = relative.rsplit('/').next().unwrap_or(&relative);
-        if request.kinds != KindFilter::Windows && (name.ends_with(".jar") || name.ends_with(".zip")) {
+        if request.kinds != KindFilter::Windows && (is_signable_archive(name) || name.ends_with(".zip")) {
             let entries = scan_archive_entries(&relative, &file_path, request.kinds, forced)?;
             if !entries.is_empty() {
                 let mut target_entries = Vec::with_capacity(entries.len());
