@@ -109,8 +109,9 @@ path is macOS-shaped, so `Config::load` rejects any other pairing. A Windows hos
 backend only ([Windows](#windows) below). Do not remove this
 backend. It has the longer demonstrated record, and its Peekaboo passthrough has no Tart equivalent.
 
-`AIR_VM_NETWORK` picks one of three network modes, and `nat` is the default because it asks nothing
-of the host.
+`AIR_VM_NETWORK` picks the network mode of a worker VM. A Tart worker has `nat`, `softnet` and `bridged`, and `nat` is
+the default because it asks nothing of the host. A worker on Apple `container` has `host-only`, its default, and `nat`
+([the network](#apple-container-network)).
 
 `softnet` confines a worker. On a host set up for it, Softnet limits the guest to globally routable
 IPv4 and its own bridge gateway: the real-agent CLIs still reach the internet, the local network does
@@ -446,9 +447,26 @@ env -u DOCKER_HOST ./community/tools/vm.cmd run AgentSessionToolWindowComposerUi
   The controller then runs a copy of the pinned install, `<runtime root>/apple-container/<pin>`, made once per pin
   (about 420 MB) and checked with `codesign --verify --strict`. A failed copy or check is `container_copy_failed`
   ([the pinned Apple container runs from the volume of the runtime root](../openspec/changes/archive/2026-11-18-the-docker-backend-runs-on-the-host-engine-or-apple-container/design.md)).
-- **The nameserver.** The DNS proxy of the engine does not answer on every host. So each build and each container
-  gets `--dns`: `AIR_VM_DNS`, else the first nameserver of the host outside the loopback, else `1.1.1.1`. A guest
-  that needs a name that only a VPN resolver knows needs `AIR_VM_DNS`.
+- <a id="apple-container-network"></a>**The network.** The workers share the host-only network `air-vm-host-only`. The
+  controller makes it when it is absent and never deletes it. A worker has no DNS and no way out, and a lookup fails at
+  once. The controller needs no guest network, and a live run has [its proxy](#live-proxy). The reason is DNS port 53 of the host: with a container on a NAT
+  network, `mDNSResponder` holds the port, and Cloudflare WARP cannot connect. With host-only workers, WARP connects
+  and reconnects in any order.
+- **When port 53 stays held.** Every container on the `default` network of the engine is on NAT. The builder VM is one
+  while an image build runs, and so are a container of the `testing-ui` skill, a worker of a checkout with an earlier
+  controller, and a Tart worker in the `nat` or `softnet` mode. When WARP reports `Port53Bound`, `container ls` shows
+  the addresses `192.168.64.*` of the NAT network. Stop those containers, wait until `warp-cli status` says
+  `Connected`, and start them again.
+- **NAT.** `AIR_VM_NETWORK=nat` puts the workers on the `default` network. A worker then gets `--dns`. On macOS 27.2.1
+  this network gives a guest no way to an external IPv4 address
+  ([apple/container#2590](https://github.com/apple/container/issues/2590)). A change of the mode makes the worker
+  again, and its volume stays.
+- **The nameserver.** The DNS proxy of the engine does not answer on every host. So each build, and each worker on NAT,
+  gets `--dns`: `AIR_VM_DNS`, else the first nameserver of the host outside the loopback, else `1.1.1.1`. A build that
+  needs a name that only a VPN resolver knows needs `AIR_VM_DNS`.
+- **The way in.** The controller never runs `container exec -i`, because the engine keeps the pipe of each call open.
+  It reaches the daemon through the socket `~/Library/Caches/JetBrains/air-vm/<worker>.sock`, and it passes the stdin of
+  a guest command as a file ([a worker on Apple container is reached without `exec -i`](../openspec/changes/archive/2026-12-28-a-worker-on-apple-container-is-reached-without-exec-i/design.md)).
 - **The image.** This engine does not pull from the registry, because the registry answers its anonymous layer
   requests with `406 Not Acceptable`. It downloads the image archive
   `<AIR_VM_IMAGE_MIRROR>/air-ui-worker/<tag digest>-linux-arm64.tar` from the JetBrains file mirror and loads it. It
@@ -479,16 +497,23 @@ Its lane table entry has no catalog lane, so no flow, suite or `--changed` reach
 with `explicit_only_lane`. The run hands the guest a per-run Central login as a run secret file:
 
 ```bash
-central login export | ./community/tools/vm.cmd run --lane ui-live --test-env AIR_LIVE_CENTRAL_LOGIN=@-
+air login export | ./community/tools/vm.cmd run --lane ui-live --test-env AIR_LIVE_CENTRAL_LOGIN=@-
 ```
 
 The lane daemon imports that login into the guest account, starts the Central proxy and wires the agents with
-`central add`. It tears all of it down at the end of the iteration, before the run reports its verdict. A run without
+`air agents add`. It tears all of it down at the end of the iteration, before the run reports its verdict. A run without
 the login input is refused with `lane_live_input` before any build or lease, and so is a run on a macOS guest.
 `lane-run` on a host refuses the lane with the same code, so the lane has no host run. A run that holds the live lane
 builds the descriptor `ui_daemon_linux_guest_live`, which adds the pinned Linux CLIs of Claude
-Code, Junie and Central. A build of another lane fetches none of them, and no build needs an option of its own. The
+Code, Junie and the Air CLI. A build of another lane fetches none of them, and no build needs an option of its own. The
 skill's live-lane reference has the procedure.
+
+<a id="live-proxy"></a>A worker on the host-only network of Apple `container` has no way out, so a live run gives it one. The controller
+serves a proxy on a Unix socket that the worker mounts, for as long as the run. It takes only `CONNECT` to port 443 of a
+host that `live.proxyHosts` of `ui-live.json` names, and it resolves the name on the host, so a VPN of the host applies.
+The lane daemon relays a loopback port of the guest to the socket. The Air CLI and the agents get the port as
+`HTTPS_PROXY`, and the lane IDE gets it as its HTTP proxy setting. The run ends with a note that names the hosts that the
+guest reached and those that the proxy refused.
 
 ## Windows
 
@@ -798,8 +823,11 @@ The controller reaches the daemon through the relay, never through the guest net
 HTTP connection, the controller spawns `tart exec -i <worker> <agent> relay <port>`. On Parallels, it
 spawns `prlctl exec <worker> "'<agent>' 'relay' '<port>'"`. The `relay` verb of the guest agent bridges its
 stdin and stdout to `127.0.0.1:<port>` inside the guest. The daemon binds only that loopback address.
-So the host needs no route to the guest and no permission for one. Each relay spawn costs about 0.65 s.
+So the host needs no route to the guest and no permission for one. Each relay spawn costs about 0.65 s, so the
+daemon keeps a connection open for the next request. A connection that is idle for 30 s ends.
 [The controller reaches the guest daemon and the image-build SSH through the exec channel](../openspec/changes/archive/2026-11-08-the-controller-reaches-the-guest-through-the-exec-channel/design.md) records the decision.
+On Apple `container` the controller spawns no relay. It connects to the socket that the container publishes.
+
 On the `container-linux` backend the controller spawns no relay. `start --publish` maps the daemon's guest port to a
 host loopback port derived from the checkout (`AIR_VM_DAEMON_HOST_PORT`), and the controller connects to it with
 plain TCP. The daemon binds the container's interfaces for that, because a published port forwards to the

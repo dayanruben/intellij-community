@@ -23,14 +23,19 @@ keeps one flow.
      `PyInterpreterOwnerDir`. It is relative to the project, with `/` separators. `.` is the project directory.
    - The ref is a `PyInterpreterRef` (`common/`): `native:<tool>:<env ref>` or `target:<target id>:<tool>:<env ref>`.
      Only the tool reads the env ref.
+   - The store chooses the form of a path in the ref once, when the user selects or creates the interpreter, see
+     `portablePathEnvRef`: `.venv`, `../.venv`, `~/.virtualenvs/app`, or an absolute path with `/`. After that the ref is
+     only passed on. Do not compute it from an SDK.
    - A uv workspace member names the owner dir of the workspace root. The members so share one library.
 2. **The library is not saved.** `PyInterpreterLibrarySync` (`python-pyproject`) builds the `LibraryEntity`, its
    roots, and the `sys.path` source roots of each module. These entities have `PyInterpreterLibraryEntitySource`, so
    only the local workspace model cache holds them. The SDK of a module stays a Java SDK.
 3. **A record holds the facts.** `PythonInterpreterRecords` saves one record for each `PythonInterpreterKey` (owner
    dir and ref) in `workspace.xml`. The record holds the UUID, the version, `sys.path`, the requirements path, the
-   added and excluded paths, and the path mappings of a target. An entry without a record is valid, for example after
+   added and excluded paths, the path mappings of a target, and the resolved binary of a `~/...` ref on a target. An entry without a record is valid, for example after
    a fresh checkout. `PythonInterpreterRegistry.ensureRecord` then makes the record.
+   For a target interpreter without a recorded version, the store asks the target in the background whether the binary is
+   there. A missing binary makes the interpreter unavailable. A target that does not answer changes nothing.
 4. **An SDK lives only in memory.** `PythonInterpreterStore`, behind the registry, builds an `Sdk` from the ref and
    the record, and `PythonInterpreterSdks` holds it for the project. No SDK table holds it. The project disposes it
    when it closes.
@@ -42,10 +47,11 @@ keeps one flow.
      (`Pythonid.environmentUpdateStep`).
    - `PythonInterpreterUpdater` updates one interpreter in one project. Its steps are `PythonInterpreterUpdateStep`
      (`Pythonid.interpreterUpdateStep`).
-6. **Old projects migrate one way.** `migrateSdkReferences` (`python-pyproject`) replaces the Python SDK of each module
-   and the SDK name of each Python facet with an entry. Then it removes the SDK reference. It runs on each model pass,
-   after the JPS synchronization. Run configurations store the library name in the `INTERPRETER` field, see
-   `interpreterTextOf`. The old `SDK_NAME` and `SDK_HOME` fields are a fallback for reading only.
+6. **Old projects migrate one way.** `migrateSdkReferences` (`python-pyproject`) gives an entry to each module that
+   names a Python SDK, itself or in its Python facet. The SDK reference and the facet stay for an older build. The
+   registry key `python.interpreter.library.migration.cleanup` removes them, and it is off by default. The migration runs
+   on each change of the modules, after the JPS synchronization. Run configurations store the library name in the
+   `INTERPRETER` field, see `interpreterTextOf`. The old `SDK_NAME` and `SDK_HOME` fields are a fallback for reading only.
 
 ## Rules
 

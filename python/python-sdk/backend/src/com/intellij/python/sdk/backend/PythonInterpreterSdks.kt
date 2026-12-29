@@ -92,6 +92,12 @@ class PythonInterpreterSdks(private val project: Project) : Disposable {
     return sdk
   }
 
+  /**
+   * Drops [sdk] when it is the SDK of [key], and keeps the record: the interpreter is unavailable, and the user can still
+   * make its environment. The caller disposes the SDK, see [dispose], when no reader holds it.
+   */
+  internal fun removeKeepingRecord(key: PythonInterpreterKey, sdk: Sdk): Boolean = sdks.remove(key, sdk)
+
   /** Disposes [sdk], an SDK that left this service, so what is parented to it goes too. */
   fun dispose(sdk: Sdk) {
     if (sdk is Disposable && sdks.values.none { it === sdk }) Disposer.dispose(sdk)
@@ -171,6 +177,7 @@ internal fun recordOf(
     ref = key.ref.toString()
     val data = sdk.sdkAdditionalData as? PythonSdkAdditionalData
     if (existing != null) {
+      binary = existing.binary
       version = existing.version
       sysPath += existing.sysPath
       addedPaths += existing.addedPaths
@@ -179,6 +186,7 @@ internal fun recordOf(
       markers += existing.markers
     }
     else {
+      binary = sdk.homePath?.takeIf { key.ref.needsTargetHome }
       version = sdk.versionString
       sysPath += sysPathOfRoots(sdk)
       addedPaths += data?.addedPathFiles.orEmpty().map { it.url }

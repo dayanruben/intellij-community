@@ -229,6 +229,14 @@ public class InspectionProfileImpl extends NewInspectionProfile {
   }
 
   public void readExternal(@NotNull Element element) {
+    readExternal(element, null);
+  }
+
+  /**
+   * Reads the stored profile. A profile with no version names each tool by its display name, and {@code suppliedTools}
+   * gives the short names. The profile creates the tools itself when {@code suppliedTools} is null.
+   */
+  private void readExternal(@NotNull Element element, @Nullable List<InspectionToolWrapper<?, ?>> suppliedTools) {
     mySerializer.readExternal(this, element);
 
     Element highlightElement = element.getChild(USED_LEVELS);
@@ -239,7 +247,7 @@ public class InspectionProfileImpl extends NewInspectionProfile {
 
     String version = element.getAttributeValue(VERSION_TAG);
     if (!VALID_VERSION.equals(version)) {
-      List<InspectionToolWrapper<?, ?>> tools = getInspectionTools(null);
+      List<InspectionToolWrapper<?, ?>> tools = suppliedTools != null ? suppliedTools : getInspectionTools(null);
       for (Element toolElement : element.getChildren("inspection_tool")) {
         String toolClassName = toolElement.getAttributeValue(CLASS_TAG);
         String shortName = convertToShortName(toolClassName, tools);
@@ -343,11 +351,16 @@ public class InspectionProfileImpl extends NewInspectionProfile {
   /**
    * Adds to {@code element} what the profile saves for {@code toolList}: its settings, or the marker of a merge.
    * Adds nothing when a load restores the settings without them. {@code isChanged} tells that the settings differ from the base profile.
+   * So a locked profile writes no tool that its file does not list and that keeps the state of such a tool.
    */
   private void writeToolSettings(@NotNull String toolName, @NotNull ToolsImpl toolList, boolean isChanged, @NotNull Element element) {
     var unchangedSettings = toolList.getUnchangedSettings();
     if (unchangedSettings != null) {
       element.addContent(unchangedSettings.clone());
+      return;
+    }
+
+    if (myLockedProfile && isDefaultOfLockedProfile(toolList)) {
       return;
     }
 
@@ -589,26 +602,39 @@ public class InspectionProfileImpl extends NewInspectionProfile {
 
   private void initialize(@Nullable Project project) {
     SchemeDataHolder<? super InspectionProfileImpl> dataHolder = myDataHolder;
-    if (dataHolder != null) {
-      myDataHolder = null;
-      Element element = dataHolder.read();
-      if (element.getName().equals("component")) {
-        element = element.getChild("profile");
+    try {
+      doInitialize(project, dataHolder);
+    }
+    finally {
+      if (!myInitialized && dataHolder != null) {
+        // the next initialization reads the data again and updates the digest, for example after a cancellation
+        myDataHolder = dataHolder;
       }
-      assert element != null;
-      readExternal(element);
     }
+  }
 
-    if (myBaseProfile != null) {
-      myBaseProfile.initInspectionTools();
-    }
-
+  private void doInitialize(@Nullable Project project, @Nullable SchemeDataHolder<? super InspectionProfileImpl> dataHolder) {
     List<InspectionToolWrapper<?, ?>> tools;
     try {
       tools = createTools(project);
     }
     catch (ProcessCanceledException ignored) {
       return;
+    }
+
+    if (dataHolder != null) {
+      // the created tools give the names of an old profile, so the read starts no nested initialization
+      myDataHolder = null;
+      Element element = dataHolder.read();
+      if (element.getName().equals("component")) {
+        element = element.getChild("profile");
+      }
+      assert element != null;
+      readExternal(element, tools);
+    }
+
+    if (myBaseProfile != null) {
+      myBaseProfile.initInspectionTools();
     }
     // The inspections are application-level extensions, applicable to a project when the project has their techs enabled.
     // A profile of one project holds only the applicable tools. A shared profile holds every tool, see `getReadFilterProject`.
@@ -656,7 +682,7 @@ public class InspectionProfileImpl extends NewInspectionProfile {
 
     myInitialized = true;
     if (dataHolder != null) {
-      // should be only after set myInitialized
+      // the digest must cover what a save writes, so set myInitialized before the update
       dataHolder.updateDigest(this);
     }
   }
@@ -785,6 +811,38 @@ public class InspectionProfileImpl extends NewInspectionProfile {
     }
   }
 
+  /** The tools of {@code toolWrapper} before the profile reads their settings. The base profile gives the defaults. */
+  private @NotNull ToolsImpl createDefaultTools(@NotNull InspectionToolWrapper<?, ?> toolWrapper) {
+    // the base profile gives the defaults of the tool, whatever the techs of the project
+    ToolsImpl baseTools = myBaseProfile != null ? myBaseProfile.getToolsOrNull(toolWrapper.getShortName(), null) : null;
+    HighlightDisplayLevel baseLevel = baseTools != null ? baseTools.getLevel() : HighlightDisplayLevel.DO_NOT_SHOW;
+    HighlightDisplayLevel defaultLevel = toolWrapper.getDefaultLevel();
+    HighlightDisplayLevel level = baseLevel.getSeverity().compareTo(defaultLevel.getSeverity()) > 0 ? baseLevel : defaultLevel;
+    boolean enabled = baseTools != null ? baseTools.isEnabled(null) : toolWrapper.isEnabledByDefault();
+    return new ToolsImpl(toolWrapper, level, !myLockedProfile && enabled, enabled, null);
+  }
+
+  /** Disables a tool that the stored locked profile does not list, see IDEA-158936. The mark tells that the file does not list it. */
+  private static void disableInLockedProfile(@NotNull ToolsImpl tools) {
+    tools.setEnabled(false);
+    if (tools.getNonDefaultTools() == null) {
+      tools.getDefaultState().setEnabled(false);
+    }
+    tools.markUnlistedInLockedProfile();
+  }
+
+  /**
+   * Whether a locked profile can leave {@code tools} out of its file. Only the load marks a tool that the file does not list,
+   * and the tool must still have the state that the mark goes with. Each other load, for example of a merge
+   * or of a child of a dynamic group tool, leaves no mark, so the profile keeps the entry of the tool.
+   */
+  private boolean isDefaultOfLockedProfile(@NotNull ToolsImpl tools) {
+    if (!tools.isUnlistedInLockedProfile()) return false;
+    ToolsImpl defaultTools = createDefaultTools(tools.getTool().createCopy());
+    disableInLockedProfile(defaultTools);
+    return tools.equals(defaultTools);
+  }
+
   public final void addTool(@Nullable Project project,
                             @NotNull InspectionToolWrapper<?, ?> toolWrapper,
                             @Nullable Map<? super String, List<String>> dependencies) {
@@ -794,13 +852,7 @@ public class InspectionProfileImpl extends NewInspectionProfile {
       return;
     }
 
-    // the base profile gives the defaults of the tool, whatever the techs of `project`
-    ToolsImpl baseTools = myBaseProfile != null ? myBaseProfile.getToolsOrNull(shortName, null) : null;
-    HighlightDisplayLevel baseLevel = baseTools != null ? baseTools.getLevel() : HighlightDisplayLevel.DO_NOT_SHOW;
-    HighlightDisplayLevel defaultLevel = toolWrapper.getDefaultLevel();
-    HighlightDisplayLevel level = baseLevel.getSeverity().compareTo(defaultLevel.getSeverity()) > 0 ? baseLevel : defaultLevel;
-    boolean enabled = baseTools != null ? baseTools.isEnabled(null) : toolWrapper.isEnabledByDefault();
-    ToolsImpl toolsList = new ToolsImpl(toolWrapper, level, !myLockedProfile && enabled, enabled, null);
+    ToolsImpl toolsList = createDefaultTools(toolWrapper);
     Element element = myUninitializedSettings.remove(shortName);
     try {
       if (element != null) {
@@ -809,19 +861,14 @@ public class InspectionProfileImpl extends NewInspectionProfile {
         toolsList.readExternal(element, myProfileManager, dependencies);
         toolsList.rememberOriginalSettings(element);
       }
-      else if (!myUninitializedSettings.containsKey(InspectionElementsMergerBase.getMergedMarkerName(shortName))) {
-        InspectionElementsMergerBase merger = getMerger(shortName);
-        Element merged = merger == null ? null : merger.merge(myUninitializedSettings);
+      else if (!isMarkedMerged(shortName)) {
+        Element merged = mergeSettings(shortName);
         if (merged != null) {
           getPathMacroManager().expandPaths(merged);
           toolsList.readExternal(merged, myProfileManager, dependencies);
         }
         else if (isProfileLocked()) {
-          // https://youtrack.jetbrains.com/issue/IDEA-158936
-          toolsList.setEnabled(false);
-          if (toolsList.getNonDefaultTools() == null) {
-            toolsList.getDefaultState().setEnabled(false);
-          }
+          disableInLockedProfile(toolsList);
         }
       }
     }
@@ -829,6 +876,17 @@ public class InspectionProfileImpl extends NewInspectionProfile {
       LOG.error("Can't read settings for " + toolWrapper, e);
     }
     myTools.put(shortName, toolsList);
+  }
+
+  /** Whether the stored profile has the marker that the settings of the tool were merged before. */
+  private boolean isMarkedMerged(@NotNull String shortName) {
+    return myUninitializedSettings.containsKey(InspectionElementsMergerBase.getMergedMarkerName(shortName));
+  }
+
+  /** The settings of the tool that its merger makes from the settings of the old tools, or null. */
+  private @Nullable Element mergeSettings(@NotNull String shortName) {
+    InspectionElementsMergerBase merger = getMerger(shortName);
+    return merger == null ? null : merger.merge(myUninitializedSettings);
   }
 
   private static @Nullable HighlightDisplayKey getHighlightDisplayKey(@NotNull InspectionToolWrapper<?, ?> toolWrapper, @NotNull String shortName) {

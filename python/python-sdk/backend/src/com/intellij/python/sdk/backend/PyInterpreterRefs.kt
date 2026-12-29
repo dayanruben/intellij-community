@@ -4,6 +4,7 @@ package com.intellij.python.sdk.backend
 import com.intellij.execution.Platform
 import com.intellij.execution.target.TargetEnvironmentConfiguration
 import com.intellij.execution.target.TargetEnvironmentsManager
+import com.intellij.openapi.components.serviceIfCreated
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.projectRoots.Sdk
 import com.intellij.openapi.util.io.toNioPathOrNull
@@ -25,6 +26,7 @@ import com.jetbrains.python.venvReader.VirtualEnvReader
 import org.jetbrains.annotations.ApiStatus
 import java.nio.file.Path
 import kotlin.io.path.invariantSeparatorsPathString
+import kotlin.io.path.isDirectory
 import kotlin.io.path.isRegularFile
 
 /** The installed tool with this id, or `null` when its plugin is not loaded. */
@@ -116,6 +118,69 @@ fun pathEnvRef(pythonBinary: PathHolder, projectDir: Path?, pythonHome: Path? = 
   is PathHolder.Target -> pythonBinary.pathString
 })
 
+/** The start of an env ref that is a path relative to the home directory of the user, such as `~/.virtualenvs/app`. */
+@ApiStatus.Internal
+const val USER_HOME_ENV_REF_PREFIX: String = "~/"
+
+/** Whether only the home directory of the user on the target tells the path of this ref, see [USER_HOME_ENV_REF_PREFIX]. */
+@get:ApiStatus.Internal
+val PyInterpreterRef.needsTargetHome: Boolean
+  get() = mode is PyInterpreterRef.Mode.Target && envRef.value.startsWith(USER_HOME_ENV_REF_PREFIX)
+
+private const val TARGET_BINARY_IN_VENV = "/bin/python"
+
+/**
+ * [portablePathEnvRef] for [binary], an absolute path on a target whose user has the home directory [userHome]. A target
+ * is always Unix. It reads only the text: the root of an environment names its standard binary `bin/python`, and any
+ * other binary keeps its name. The project directory on a target is not known, so no form is relative to it.
+ */
+@ApiStatus.Internal
+fun portableTargetEnvRef(binary: String, userHome: String): PyEnvRef {
+  val home = userHome.trimEnd('/')
+  if (home.isEmpty() || !binary.startsWith("$home/")) return PyEnvRef(binary)
+  val inHome = binary.removePrefix("$home/")
+  val root = inHome.removeSuffix(TARGET_BINARY_IN_VENV)
+  return PyEnvRef(USER_HOME_ENV_REF_PREFIX + if (root == inHome || isInBin(root)) inHome else root)
+}
+
+/** The absolute path of the binary that [envRef], a form of [portableTargetEnvRef], names for the user with [userHome]. */
+@ApiStatus.Internal
+fun resolveTargetHomeEnvRef(envRef: PyEnvRef, userHome: String): String {
+  val inHome = envRef.value.removePrefix(USER_HOME_ENV_REF_PREFIX)
+  return userHome.trimEnd('/') + "/" + inHome + if (isInBin(inHome)) "" else TARGET_BINARY_IN_VENV
+}
+
+private fun isInBin(path: String): Boolean = path.substringBeforeLast('/', "").substringAfterLast('/') == "bin"
+
+/**
+ * The env ref that an interpreter entry stores for the environment at [path], the root or the Python binary of an
+ * environment. Users share the entry, so the text depends on the place of the project and on the user as little as it can:
+ * - `.venv` or `../.venv`, relative to [projectDir], for a virtual environment inside the project or near it. Near means
+ *   that their closest common parent is neither the root of the file system nor [userHome] or a parent of it.
+ * - `~/.virtualenvs/app`, relative to [userHome], for any other environment under [userHome].
+ * - The absolute path otherwise.
+ *
+ * A virtual environment is named by its root, see [venvHomeOf], and any other binary by its path. The separator is `/`
+ * on every OS. [FileSystem.resolveEnvRef] reads each form. Reads the file system.
+ */
+@ApiStatus.Internal
+@RequiresBackgroundThread
+fun portablePathEnvRef(path: Path, projectDir: Path, userHome: Path): PyEnvRef {
+  val venvRoot = if (path.isDirectory()) path else venvHomeOf(path)
+  val named = venvRoot ?: path
+  return PyEnvRef(when {
+    venvRoot != null && venvRoot != projectDir && isNear(venvRoot, projectDir, userHome) -> projectDir.relativize(venvRoot).invariantSeparatorsPathString
+    named.startsWith(userHome) && named != userHome -> USER_HOME_ENV_REF_PREFIX + userHome.relativize(named).invariantSeparatorsPathString
+    else -> path.invariantSeparatorsPathString
+  })
+}
+
+private fun isNear(venvRoot: Path, projectDir: Path, userHome: Path): Boolean {
+  if (venvRoot.startsWith(projectDir)) return true
+  val common = generateSequence(projectDir) { it.parent }.firstOrNull { venvRoot.startsWith(it) } ?: return false
+  return common != common.root && !userHome.startsWith(common)
+}
+
 /**
  * The root of the virtual environment whose standard binary is [pythonBinary], or `null` for any other binary: a system
  * interpreter, or a binary that the user chose in a virtual environment, such as `python3.12`. A virtual environment has
@@ -133,10 +198,12 @@ fun venvHomeOf(pythonBinary: Path): Path? {
 
 /**
  * The Python home that a relative [envRef] names in the project at [projectDir], whether or not it exists yet.
- * `null` for an absolute [envRef], which is a binary and not a home. See [pathEnvRef].
+ * `null` for an absolute [envRef], which is a binary and not a home, and for one relative to the home directory of the
+ * user, see [USER_HOME_ENV_REF_PREFIX]. See [pathEnvRef].
  */
 @ApiStatus.Internal
 fun resolveHomeEnvRef(projectDir: Path, envRef: PyEnvRef): Path? {
+  if (envRef.value.startsWith(USER_HOME_ENV_REF_PREFIX)) return null
   val path = envRef.value.toNioPathOrNull()?.takeUnless { it.isAbsolute } ?: return null
   return projectDir.resolve(path).normalize()
 }
@@ -207,6 +274,8 @@ fun replaceTarget(project: Project, target: TargetEnvironmentConfiguration) {
   if (stored === target) return
   stored?.let { manager.removeTarget(it) }
   addTargetCopy(project, target)
+  PythonInterpreterRecords.getInstance(project).forgetBinariesOn(target.uuid)
+  project.serviceIfCreated<PythonInterpreterRegistry>()?.store?.forgetMissingOn(target.uuid)
 }
 
 private fun addTargetCopy(project: Project, target: TargetEnvironmentConfiguration) {

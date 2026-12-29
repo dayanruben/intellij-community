@@ -542,6 +542,55 @@ impl fmt::Display for DockerEngine {
     }
 }
 
+/// How a worker VM reaches the network (`AIR_VM_NETWORK`).
+///
+/// Tart takes every mode except [`VmNetwork::HostOnly`]. The Apple `container` engine takes [`VmNetwork::Nat`] and
+/// [`VmNetwork::HostOnly`]. The other backends have no VM network of their own, and they ignore the mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum VmNetwork {
+    /// The shared vmnet bridge of Apple with address translation.
+    Nat,
+    /// Softnet of Tart, over the same bridge.
+    Softnet,
+    /// A host interface, which `AIR_VM_BRIDGED_INTERFACE` names.
+    Bridged,
+    /// A network between the host and its workers, with no way out.
+    HostOnly,
+}
+
+impl VmNetwork {
+    /// The mode when the environment names none. Apple `container` gets [`VmNetwork::HostOnly`], because its NAT network
+    /// makes macOS hold DNS port 53 of the host, and a VPN client with a DNS proxy of its own then cannot connect.
+    const fn default_for(container_engine: bool) -> Self {
+        if container_engine { Self::HostOnly } else { Self::Nat }
+    }
+
+    /// The mode of `text`, or the refusal that names the modes this pool takes.
+    fn parse(text: &str, container_engine: bool) -> Result<Self, Refusal> {
+        match (text, container_engine) {
+            ("nat", _) => Ok(Self::Nat),
+            ("softnet", false) => Ok(Self::Softnet),
+            ("bridged", false) => Ok(Self::Bridged),
+            ("host-only", true) => Ok(Self::HostOnly),
+            (_, true) => Err(Refusal::invalid_environment(format!(
+                r#"AIR_VM_NETWORK must be "host-only" or "nat" on Apple container, not {text:?}"#
+            ))),
+            (_, false) => Err(Refusal::invalid_environment(format!(
+                r#"AIR_VM_NETWORK must be "nat", "softnet" or "bridged", not {text:?}"#
+            ))),
+        }
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Nat => "nat",
+            Self::Softnet => "softnet",
+            Self::Bridged => "bridged",
+            Self::HostOnly => "host-only",
+        }
+    }
+}
+
 impl fmt::Display for HostOs {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
@@ -1134,14 +1183,16 @@ pub struct Config {
     pub tart_version_override: bool,
     /// Drops the fsync path of the worker's disposable disk; empty for none.
     pub vm_root_disk_opts: String,
-    /// `nat`, `softnet` or `bridged`.
-    pub vm_network: String,
+    pub vm_network: VmNetwork,
     /// The host interface `bridged` mode attaches the guest to; required in that mode.
     pub vm_bridged_interface: Option<String>,
     /// Required for `tart suspend`, which is what makes a lease acquisition cost seconds instead of a boot.
     pub vm_suspendable: bool,
 
     pub runtime_root: PathBuf,
+    /// The host directory of the published daemon sockets (`AIR_VM_CONTAINER_SOCKET_DIR`,
+    /// [`Config::container_socket_path`]).
+    pub container_socket_dir: PathBuf,
     pub workers: Vec<String>,
     /// Why [`Config::workers`] has its length, for `status`.
     pub pool_rule: PoolRule,
@@ -1419,17 +1470,18 @@ impl Config {
         let vm_home = reader.string("AIR_VM_HOME", format!("{home_root}/{vm_user}"));
         let vm_data = reader.string("AIR_VM_DATA", format!("{vm_home}/WorkerData"));
 
-        let network = reader.string("AIR_VM_NETWORK", "nat");
-        if !matches!(network.as_str(), "nat" | "softnet" | "bridged") {
-            reader.refuse(Refusal::invalid_environment(format!(
-                r#"AIR_VM_NETWORK must be "nat", "softnet" or "bridged", not {network:?}"#
-            )));
-        }
+        let container_engine = backend == Backend::Docker && docker_engine == DockerEngine::AppleContainer;
+        let default_network = VmNetwork::default_for(container_engine);
+        let network =
+            VmNetwork::parse(&reader.string("AIR_VM_NETWORK", default_network.as_str()), container_engine).unwrap_or_else(|refusal| {
+                reader.refuse(refusal);
+                default_network
+            });
         // Bridged mode names one host interface, and nothing here can pick it: a connected VPN puts the default
         // route on a `utun` device, which is not bridgeable. A wrong name is answered by tart itself, whose
         // refusal lists every interface the host can bridge onto.
         let bridged_interface = reader.optional("AIR_VM_BRIDGED_INTERFACE");
-        if network == "bridged" && bridged_interface.is_none() {
+        if network == VmNetwork::Bridged && bridged_interface.is_none() {
             reader.refuse(Refusal::invalid_environment(
                 "AIR_VM_NETWORK=bridged also needs AIR_VM_BRIDGED_INTERFACE, the host interface to bridge onto \
                  (for example \"en0\"); `tart run --net-bridged=list <vm>` lists the candidates",
@@ -1602,6 +1654,7 @@ impl Config {
             vm_bridged_interface: bridged_interface,
             vm_suspendable: reader.boolean("AIR_VM_SUSPENDABLE", true),
             runtime_root,
+            container_socket_dir: reader.path("AIR_VM_CONTAINER_SOCKET_DIR", || home.join("Library/Caches/JetBrains/air-vm")),
             workers,
             pool_rule,
             idle_stop,
@@ -1834,6 +1887,26 @@ impl Config {
         self.backend == Backend::Docker && self.docker_engine == DockerEngine::AppleContainer
     }
 
+    /// The Unix socket on the host that the Apple `container` engine publishes for the lane daemon of `worker`.
+    ///
+    /// It is not in [`Config::worker_dir`]: macOS takes at most 103 bytes for a socket path, and the runtime root uses
+    /// most of them. The name of a container is unique in the login session, so it is also a unique name here.
+    pub fn container_socket_path(&self, worker: &str) -> PathBuf {
+        self.container_socket_dir.join(format!("{}.sock", self.worker_key(worker)))
+    }
+
+    /// The Unix socket on the host that a host-only worker mounts as the proxy socket of a live run. It is beside
+    /// [`Config::container_socket_path`] for the same reason.
+    pub fn container_proxy_socket_path(&self, worker: &str) -> PathBuf {
+        self.container_socket_dir.join(format!("{}.proxy.sock", self.worker_key(worker)))
+    }
+
+    /// The host directory that carries the stdin of a guest command into a worker on the Apple `container` engine. The
+    /// container mounts it read-only at [`GUEST_INBOX`].
+    pub fn container_inbox_dir(&self, worker: &str) -> PathBuf {
+        self.worker_dir(worker).join("inbox")
+    }
+
     /// Where `container system start` writes its log.
     pub fn container_system_log_path(&self) -> PathBuf {
         self.runtime_root.join("container-system.log")
@@ -1878,6 +1951,13 @@ pub const DOCKER_REGISTRY_DEFAULT: &str = avl_wire::image::REGISTRY_DEFAULT;
 
 /// The `AIR_VM_DOCKER_REGISTRY` value that turns the pull and the push off.
 pub const DOCKER_REGISTRY_OFF: &str = "off";
+
+/// The Unix socket in the guest that [`Config::container_socket_path`] leads to. It is on the root file system of the
+/// container, because the engine connects from outside the mounts of the container and sees no volume.
+pub const GUEST_DAEMON_SOCKET: &str = "/tmp/air-lane-daemon.sock";
+
+/// The guest path of [`Config::container_inbox_dir`].
+pub const GUEST_INBOX: &str = "/mnt/air-inbox";
 
 /// The file mirror the Apple `container` engine pulls the worker image archive from unless `AIR_VM_IMAGE_MIRROR` says
 /// otherwise. Anonymous download works there, so a lane host needs no token; an upload needs one.

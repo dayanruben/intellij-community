@@ -17,8 +17,9 @@ import kotlin.time.Duration.Companion.minutes
  * Customizes reused IDE session mechanics for [ReusedRun].
  *
  * Most tests use the default and declare only a companion val annotated with [ReusedProject]. Override this when
- * a framework needs its own context caching, run mode, session key, or IDE start and close. A restart closes the run
- * with [closeIde] and starts the replacement with the [BackgroundRun.restarter] that [startIde] set.
+ * a framework needs its own context caching, run mode, session key, or IDE start and close.
+ *
+ * A method with an [ExtensionContext] gets the context of the current test, or of the class when no test runs.
  */
 interface ReusedSessionStrategy {
   companion object {
@@ -50,12 +51,16 @@ interface ReusedSessionStrategy {
    */
   fun reusedIdeSessionKey(context: ExtensionContext): Any = context.requiredTestClass
 
-  /** The default pauses each Driver call while the IDE shows an indicator, for up to 5 minutes. Recovery runs without the pause. */
-  fun startIde(context: ExtensionContext, testContext: IDETestContext, ideRunTimeout: Duration): BackgroundRun =
-    testContext.runIdeWithDriver(runTimeout = ideRunTimeout, pauseOnIndicators = 5.minutes)
+  /**
+   * Starts the first IDE of the session and each replacement. A replacement has its own [launchName].
+   *
+   * The default pauses each Driver call while the IDE shows an indicator, for up to 5 minutes. Recovery runs without the pause.
+   */
+  fun startIde(context: ExtensionContext, testContext: IDETestContext, ideRunTimeout: Duration, launchName: String): BackgroundRun =
+    testContext.runIdeWithDriver(runTimeout = ideRunTimeout, launchName = launchName, pauseOnIndicators = 5.minutes)
 
-  @Suppress("UNUSED_PARAMETER")
-  fun closeIde(context: ExtensionContext, bgRun: BackgroundRun) {
+  /** Closes [bgRun]. It gets no test context, because the session also closes its IDE when no test runs. */
+  fun closeIde(bgRun: BackgroundRun) {
     bgRun.closeIdeAndWait()
   }
 
@@ -79,11 +84,11 @@ interface ReusedSessionStrategy {
   /** Runs the IDE-side `beforeEach` of [context]'s test on [bgRun], after the recovery for that test. */
   fun beforeEachOnIde(context: ExtensionContext, bgRun: BackgroundRun) {}
 
-  /** Runs the IDE-side `afterEach` of [context]'s test on [bgRun]. The session calls it only after [beforeEachOnIde] succeeded. */
+  /** Runs the IDE-side `afterEach` of [context]'s test on [bgRun]. It runs only on a live IDE, after [beforeEachOnIde] succeeded. */
   fun afterEachOnIde(context: ExtensionContext, bgRun: BackgroundRun) {}
 
   /**
-   * Runs the IDE-side `afterAll` of [context]'s test class on [bgRun]. The session calls it only after [beforeAllOnIde] succeeded.
+   * Runs the IDE-side `afterAll` of [context]'s test class on [bgRun]. It runs only on a live IDE, after [beforeAllOnIde] succeeded.
    *
    * For a `@ClassTemplate` class, JUnit runs `afterAll` once, after all invocations of the template. A framework that
    * stops the session at the end of each invocation therefore never gets this call. A lambda IDE is such a case.

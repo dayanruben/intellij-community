@@ -1,0 +1,3940 @@
+# The licenses of the third-party libraries of the community repository. A person writes this file.
+#
+# To add a library, add a `library_license` at its place in the order of `display_name`. Name the library in
+# `maven_artifacts` as `<group>:<artifact>` of its first jar. The version comes from the declaration of the library. Name it
+# by its label in `libraries` only when it has no Maven coordinates, or when two entries describe the same artifact.
+# A library
+# that only a module of the ultimate repository uses has its entry in `//build/library-licenses` of that repository.
+#
+# The JetBrains entry has `<group>:*` only for a group without an open-source library. Do not add `<group>:*` for another one.
+#
+# The build scripts and the SBOM still read `CommunityLibraryLicenses.kt`. So add the entry there too. The test
+# `//build/tests/smoke:library-licenses_test` compares the two.
+
+load("//platform/build-scripts/bazel-rules:library_license.bzl", "library_license", "library_license_set")
+
+library_license(
+    name = "json-schema-validator-jetbrains",
+    display_name = "A fast Java JSON schema validator",
+    license_url = "https://github.com/networknt/json-schema-validator/blob/master/LICENSE",
+    maven_artifacts = ["com.networknt:json-schema-validator"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: Steve Hu <stevehu@gmail.com>",
+    url = "https://github.com/networknt/json-schema-validator",
+)
+
+library_license(
+    name = "aalto-xml",
+    display_name = "aalto-xml",
+    license_url = "https://github.com/FasterXML/aalto-xml/blob/master/LICENSE",
+    maven_artifacts = ["com.fasterxml:aalto-xml"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: fasterxml.com",
+    url = "https://github.com/FasterXML/aalto-xml/",
+)
+
+library_license(
+    name = "aapt-proto",
+    copyright_text = "Copyright (C) The Android Open Source Project",
+    display_name = "AAPT Protos",
+    license_url = "https://source.android.com/setup/start/licenses",
+    maven_artifacts = ["com.android.tools.build:aapt2-proto"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: Google LLC",
+    url = "https://source.android.com/",
+)
+
+library_license(
+    name = "com.hankcs-aho-corasick-double-array-trie",
+    copyright_text = "Copyright (C) 2014 hankcs",
+    display_name = "AhoCorasickDoubleArrayTrie",
+    license_url = "https://github.com/hankcs/AhoCorasickDoubleArrayTrie/blob/master/README.md#license",
+    maven_artifacts = ["com.hankcs:aho-corasick-double-array-trie"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: hankcs",
+    url = "https://github.com/hankcs/AhoCorasickDoubleArrayTrie",
+)
+
+library_license(
+    name = "io.qameta.allure.java.commons",
+    display_name = "Allure java commons",
+    license_url = "https://github.com/allure-framework/allure-java/blob/master/README.md",
+    maven_artifacts = ["io.qameta.allure:allure-java-commons"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: Qameta Software",
+    url = "https://github.com/allure-framework/allure-java",
+)
+
+library_license(
+    name = "ion",
+    copyright_text = "Copyright 2007-2019 Amazon.com, Inc. or its affiliates. All Rights Reserved.",
+    display_name = "Amazon Ion Java",
+    license_url = "https://github.com/amazon-ion/ion-java/blob/master/LICENSE",
+    maven_artifacts = ["com.amazon.ion:ion-java"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: Amazon Ion Team",
+    url = "https://github.com/amazon-ion/ion-java",
+)
+
+library_license(
+    name = "google-baksmali",
+    copyright_text = "Copyright (C) The Android Open Source Project",
+    display_name = "Android Baksmali",
+    license_url = "https://source.android.com/setup/start/licenses",
+    maven_artifacts = ["com.android.tools.smali:smali-baksmali"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: Google LLC",
+    url = "https://source.android.com/",
+)
+
+library_license(
+    name = "google-dexlib2",
+    copyright_text = "Copyright (C) The Android Open Source Project",
+    display_name = "Android DEX library",
+    license_url = "https://source.android.com/setup/start/licenses",
+    maven_artifacts = ["com.android.tools.smali:smali-dexlib2"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: Google LLC",
+    url = "https://source.android.com/",
+)
+
+library_license(
+    name = "android-gradle-model",
+    attached_to = "//android/android:core",
+    copyright_text = "Copyright (C) The Android Open Source Project",
+    display_name = "Android Gradle model",
+    license_url = "https://source.android.com/setup/start/licenses",
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: Google LLC",
+    url = "https://android.googlesource.com/platform/tools/build/+/master/gradle-model/",
+    version = "0.4-SNAPSHOT",
+)
+
+library_license(
+    name = "instantapps-api",
+    copyright_text = "Copyright (C) The Android Open Source Project",
+    display_name = "Android Instant Apps SDK API",
+    libraries = [
+        "//android/android/lib:android-core-instantapps-api",
+        "//android/android/lib:android-core-tests-instantapps-api",
+    ],
+    license_url = "https://source.android.com/setup/start/licenses",
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: Google LLC",
+    url = "https://source.android.com/",
+    version = "custom revision",
+)
+
+library_license(
+    name = "jimfs",
+    display_name = "Android Jimfs library",
+    license_url = "https://github.com/google/jimfs/blob/master/LICENSE",
+    maven_artifacts = ["com.google.jimfs:jimfs"],
+    spdx_identifier = "Apache-2.0",
+    url = "https://github.com/google/jimfs",
+)
+
+library_license(
+    name = "layoutlib",
+    copyright_text = "Copyright (C) The Android Open Source Project",
+    display_name = "Android Layout Library",
+    license_url = "https://source.android.com/setup/start/licenses",
+    maven_artifacts = ["com.android.tools.layoutlib:layoutlib"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: Google LLC",
+    url = "https://source.android.com/",
+)
+
+library_license(
+    name = "libwebp",
+    display_name = "Android libwebp library",
+    libraries = ["//plugins/webp/lib:webp-libwebp"],
+    license_url = "https://github.com/webmproject/libwebp/blob/main/COPYING",
+    spdx_identifier = "BSD-3-Clause",
+    url = "https://github.com/webmproject/libwebp",
+    version = "custom revision",
+)
+
+library_license(
+    name = "studio-platform",
+    copyright_text = "Copyright (C) The Android Open Source Project",
+    display_name = "Android Studio Platform",
+    license_url = "https://source.android.com/setup/start/licenses",
+    maven_artifacts = ["org.jetbrains.intellij.deps:studio-platform"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: Google LLC",
+    url = "https://source.android.com/",
+)
+
+library_license(
+    name = "androidx.navigationevent.navigationevent.compose.desktop",
+    copyright_text = "Copyright (C) The Android Open Source Project",
+    display_name = "AndroidX Navigation Event Compose Desktop",
+    license_url = "https://source.android.com/setup/start/licenses",
+    maven_artifacts = ["androidx.navigationevent:navigationevent-compose-desktop"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: Google LLC",
+    url = "https://source.android.com/",
+)
+
+library_license(
+    name = "androidx.navigationevent.navigationevent.desktop",
+    copyright_text = "Copyright (C) The Android Open Source Project",
+    display_name = "AndroidX Navigation Event Desktop",
+    license_url = "https://source.android.com/setup/start/licenses",
+    maven_artifacts = ["androidx.navigationevent:navigationevent-desktop"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: Google LLC",
+    url = "https://source.android.com/",
+)
+
+library_license(
+    name = "androidx-collection",
+    copyright_text = "Copyright (C) The Android Open Source Project",
+    display_name = "androidx-collection",
+    license_url = "https://github.com/androidx/androidx/blob/androidx-main/LICENSE.txt",
+    maven_artifacts = ["androidx.collection:collection"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: Google LLC",
+    url = "https://source.android.com/",
+)
+
+library_license(
+    name = "antlr4-runtime",
+    display_name = "antlr4-runtime",
+    license_url = "https://github.com/antlr/antlr4/blob/dev/LICENSE.txt",
+    maven_artifacts = ["org.antlr:antlr4-runtime"],
+    spdx_identifier = "BSD-3-Clause",
+    url = "https://github.com/antlr/antlr4",
+)
+
+library_license(
+    name = "ant",
+    display_name = "Apache Ant",
+    libraries = [
+        "@lib//ant/lib:ant",
+        "@lib//ant/lib:ant.jar",
+        "@lib//ant/lib:ant-antlr.jar",
+        "@lib//ant/lib:ant-apache-bcel.jar",
+        "@lib//ant/lib:ant-apache-bsf.jar",
+        "@lib//ant/lib:ant-apache-log4j.jar",
+        "@lib//ant/lib:ant-apache-oro.jar",
+        "@lib//ant/lib:ant-apache-regexp.jar",
+        "@lib//ant/lib:ant-apache-resolver.jar",
+        "@lib//ant/lib:ant-apache-xalan2.jar",
+        "@lib//ant/lib:ant-commons-logging.jar",
+        "@lib//ant/lib:ant-commons-net.jar",
+        "@lib//ant/lib:ant-imageio.jar",
+        "@lib//ant/lib:ant-jai.jar",
+        "@lib//ant/lib:ant-jakartamail.jar",
+        "@lib//ant/lib:ant-javamail.jar",
+        "@lib//ant/lib:ant-jdepend.jar",
+        "@lib//ant/lib:ant-jmf.jar",
+        "@lib//ant/lib:ant-jsch.jar",
+        "@lib//ant/lib:ant-junit.jar",
+        "@lib//ant/lib:ant-junit4.jar",
+        "@lib//ant/lib:ant-junitlauncher.jar",
+        "@lib//ant/lib:ant-launcher.jar",
+        "@lib//ant/lib:ant-netrexx.jar",
+        "@lib//ant/lib:ant-swing.jar",
+        "@lib//ant/lib:ant-testutil.jar",
+        "@lib//ant/lib:ant-xz.jar",
+    ],
+    license_url = "https://ant.apache.org/license.html",
+    maven_artifacts = ["org.apache.ant:ant"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: The Apache Software Foundation",
+    url = "https://ant.apache.org/",
+    version = "1.9",
+)
+
+library_license(
+    name = "axis-1.4",
+    display_name = "Apache Axis",
+    libraries = ["//plugins/tasks/tasks-core/lib:tasks-core-axis-1-4"],
+    license_url = "https://svn.apache.org/viewvc/axis/axis1/java/trunk/LICENSE?view=markup",
+    spdx_identifier = "Apache-2.0",
+    url = "https://axis.apache.org/axis/",
+    version = "1.4",
+)
+
+library_license(
+    name = "commons-cli",
+    copyright_text = "Copyright (C) 2002 SpiritSoft, Inc., Werken, integral Source, Indigo Stone, Ariane Software, The Apache Software Foundation",
+    display_name = "Apache Commons CLI",
+    license_url = "https://github.com/apache/commons-cli/blob/master/LICENSE.txt",
+    maven_artifacts = ["commons-cli:commons-cli"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: SpiritSoft, Inc., Werken, integral Source, Indigo Stone, Ariane Software, The Apache Software Foundation",
+    url = "https://commons.apache.org/proper/commons-cli/",
+)
+
+library_license(
+    name = "commons-codec",
+    copyright_text = "Copyright (C) 2002 The Apache Software Foundation",
+    display_name = "Apache Commons Codec",
+    license_url = "https://github.com/apache/commons-codec/blob/master/LICENSE.txt",
+    maven_artifacts = ["commons-codec:commons-codec"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: The Apache Software Foundation",
+    url = "https://commons.apache.org/proper/commons-codec/",
+)
+
+library_license(
+    name = "commons-collections",
+    copyright_text = "Copyright (C) 2001 Stephen Colebourne, Morgan Delagrange, Matthew Hawthorne, Geir Magnusson, Craig McClanahan, Phil Steitz, Arun M. Thomas, Rodney Waldhoff, Henri Yandell, James Carman, Robert Burrell Donkin",
+    display_name = "Apache Commons Collections",
+    license_url = "https://github.com/apache/commons-collections/blob/master/LICENSE.txt",
+    maven_artifacts = ["commons-collections:commons-collections"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: Stephen Colebourne, Morgan Delagrange, Matthew Hawthorne, Geir Magnusson, Craig McClanahan, Phil Steitz, Arun M. Thomas, Rodney Waldhoff, Henri Yandell, James Carman, Robert Burrell Donkin",
+    url = "https://commons.apache.org/proper/commons-collections/",
+)
+
+library_license(
+    name = "commons-compress",
+    copyright_text = "Copyright (C) 2002 The Apache Software Foundation",
+    display_name = "Apache Commons Compress",
+    license_url = "https://github.com/apache/commons-compress/blob/master/LICENSE.txt",
+    maven_artifacts = ["org.apache.commons:commons-compress"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: The Apache Software Foundation",
+    url = "https://commons.apache.org/proper/commons-compress/",
+)
+
+library_license(
+    name = "commons-discovery",
+    copyright_text = "Copyright © 2002-2011 The Apache Software Foundation. All Rights Reserved.",
+    display_name = "Apache Commons Discovery",
+    license_url = "https://commons.apache.org/dormant/commons-discovery/license.html",
+    maven_artifacts = ["commons-discovery:commons-discovery"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: Simone Tripodi, James Strachan, Robert Burrell Donkin, Matthew Hawthorne, Richard Sitze, Craig R. McClanahan, Costin Manolache, Davanum Srinivas, Rory Winston",
+    url = "https://commons.apache.org/dormant/commons-discovery/",
+)
+
+library_license(
+    name = "http-client-3.1",
+    display_name = "Apache Commons HTTPClient",
+    libraries = ["@lib//:tasks-compatibility-http-client-3-1"],
+    license_url = "https://svn.apache.org/viewvc/httpcomponents/oac.hc3x/trunk/LICENSE.txt?view=markup",
+    spdx_identifier = "Apache-2.0",
+    url = "https://hc.apache.org/httpclient-3.x",
+    version = "3.1 (with patch by JetBrains)",
+)
+
+library_license(
+    name = "commons-imaging",
+    display_name = "Apache Commons Imaging (JetBrains's fork)",
+    forked_from = {
+        "group_id": "org.apache.commons",
+        "artifact_id": "commons-imaging",
+        "revision": "fa201df06edefd329610d210d67caba6802b1211",
+        "source_code_url": "https://github.com/apache/commons-imaging",
+    },
+    license_url = "https://github.com/JetBrains/intellij-deps-commons-imaging/blob/master/LICENSE.txt",
+    maven_artifacts = ["org.jetbrains.intellij.deps:commons-imaging"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: Charles M. Chen, Philipp Koch, Jeremias Maerki, Craig Russell, Yoav Shapira, Carsten Ziegeler, Damjan Jovanovic, Matt Benson",
+    url = "https://github.com/JetBrains/intellij-deps-commons-imaging",
+)
+
+library_license(
+    name = "commons-io",
+    copyright_text = "Copyright (C) 2002 The Apache Software Foundation",
+    display_name = "Apache Commons IO",
+    license_url = "https://github.com/apache/commons-io/blob/master/LICENSE.txt",
+    maven_artifacts = ["commons-io:commons-io"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: The Apache Software Foundation",
+    url = "https://commons.apache.org/proper/commons-io/",
+)
+
+library_license(
+    name = "commons-lang3",
+    copyright_text = "Copyright © 2001-2023 The Apache Software Foundation. All Rights Reserved.",
+    display_name = "Apache Commons Lang",
+    license_url = "https://github.com/apache/commons-lang/blob/master/LICENSE.txt",
+    maven_artifacts = ["org.apache.commons:commons-lang3"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: Daniel Rall, Robert Burrell Donkin, James Carman, Benedikt Ritter, Rob Tompkins, Stephen Colebourne, Henri Yandell, Steven Caswell, Gary D. Gregory, Fredrik Westermarck, Niall Pemberton, Matt Benson, Joerg Schaible, Oliver Heger, Paul Benedict, Duncan Jones, Loic Guibert",
+    url = "https://commons.apache.org/proper/commons-lang/",
+)
+
+library_license(
+    name = "commons-logging",
+    copyright_text = "Copyright (C) 2001 Apache, The Apache Software Foundation",
+    display_name = "Apache Commons Logging",
+    license_url = "https://github.com/apache/commons-logging/blob/master/LICENSE.txt",
+    maven_artifacts = ["commons-logging:commons-logging"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: Apache, The Apache Software Foundation",
+    url = "https://commons.apache.org/proper/commons-logging/",
+)
+
+library_license(
+    name = "commons-pool2",
+    copyright_text = "Copyright (C) 2001 The Apache Software Foundation",
+    display_name = "Apache Commons Pool",
+    license_url = "https://github.com/apache/commons-pool/blob/master/LICENSE.txt",
+    maven_artifacts = ["org.apache.commons:commons-pool2"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: The Apache Software Foundation",
+    url = "https://commons.apache.org/proper/commons-pool/",
+)
+
+library_license(
+    name = "commons-text",
+    copyright_text = "Copyright 2014-2024 The Apache Software Foundation",
+    display_name = "Apache Commons Text",
+    license_url = "https://github.com/apache/commons-text/blob/master/LICENSE.txt",
+    maven_artifacts = ["org.apache.commons:commons-text"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: The Apache Software Foundation",
+    url = "https://github.com/apache/commons-text",
+)
+
+library_license(
+    name = "ivy",
+    copyright_text = "Copyright 2007-2019,2022-2023 The Apache Software Foundation",
+    display_name = "Apache Ivy",
+    license_url = "https://github.com/apache/ant-ivy/blob/master/LICENSE",
+    maven_artifacts = ["org.apache.ivy:ivy"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: The Apache Software Foundation",
+    url = "https://github.com/apache/ant-ivy",
+)
+
+library_license(
+    name = "lucene-core",
+    copyright_text = "Copyright © 2011-2024 The Apache Software Foundation",
+    display_name = "Apache Lucene",
+    license_url = "https://github.com/apache/lucene/blob/main/LICENSE.txt",
+    maven_artifacts = [
+        "org.apache.lucene:lucene-core",
+        "org.apache.lucene:lucene-suggest",
+        "org.apache.lucene:lucene-memory",
+        "org.apache.lucene:lucene-sandbox",
+        "org.apache.lucene:lucene-codecs",
+        "org.apache.lucene:lucene-highlighter",
+        "org.apache.lucene:lucene-queryparser",
+        "org.apache.lucene:lucene-queries",
+        "org.apache.lucene:lucene-analysis-common",
+    ],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: The Apache Software Foundation",
+    url = "https://lucene.apache.org/java",
+)
+
+library_license(
+    name = "apache.sshd.osgi",
+    display_name = "Apache MINA SSHD OSGi",
+    license_url = "https://github.com/apache/mina-sshd/blob/master/LICENSE.txt",
+    maven_artifacts = ["org.apache.sshd:sshd-osgi"],
+    spdx_identifier = "Apache-2.0",
+    url = "https://github.com/apache/mina-sshd",
+)
+
+library_license(
+    name = "tuweni-toml",
+    copyright_text = "Copyright 2019-2023 The Apache Software Foundation",
+    display_name = "Apache Tuweni-Toml",
+    license_url = "https://github.com/apache/incubator-tuweni/blob/main/LICENSE",
+    maven_artifacts = ["io.consensys.tuweni:tuweni-toml"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: Protocols Team <devops@consensys.net>",
+    url = "https://github.com/apache/incubator-tuweni/tree/main/toml",
+)
+
+library_license(
+    name = "apache.logging.log4j.to.slf4j",
+    display_name = "apache.logging.log4j.to.slf4j",
+    license_url = "https://logging.apache.org/log4j/log4j-2.2/license.html",
+    maven_artifacts = ["org.apache.logging.log4j:log4j-to-slf4j"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: The Apache Software Foundation",
+    url = "https://ant.apache.org/",
+)
+
+library_license(
+    name = "asciidoc-support-for-visual-studio-code",
+    attached_to = "//plugins/textmate",
+    display_name = "AsciiDoc support for Visual Studio Code",
+    license_url = "https://github.com/asciidoctor/asciidoctor-vscode/blob/master/README.md",
+    spdx_identifier = "MIT",
+    url = "https://github.com/asciidoctor/asciidoctor-vscode",
+    version = "3.2.4",
+)
+
+library_license(
+    name = "asm",
+    display_name = "ASM (JetBrains's fork)",
+    forked_from = {
+        "group_id": "org.ow2.asm",
+        "artifact_id": "asm",
+        "version": "9.5",
+        "maven_repository_url": "https://repo1.maven.org/maven2",
+        "source_code_url": "https://gitlab.ow2.org/asm/asm",
+        "supplier": "Person: Guillaume Sauthier, Eric Bruneton, Eugene Kuleshov, Remi Forax",
+    },
+    license_url = "https://github.com/JetBrains/intellij-deps-asm/blob/master/LICENSE.txt",
+    maven_artifacts = ["org.jetbrains.intellij.deps:asm-all"],
+    spdx_identifier = "BSD-3-Clause",
+    supplier = "Organization: JetBrains s.r.o.",
+    url = "https://github.com/JetBrains/intellij-deps-asm",
+)
+
+library_license(
+    name = "asm-tools",
+    copyright_text = "Copyright (C) 2000 OW2",
+    display_name = "ASM Tools",
+    license_url = "https://asm.ow2.io/license.html",
+    maven_artifacts = ["org.ow2.asm:asm-analysis"],
+    spdx_identifier = "BSD-3-Clause",
+    supplier = "Organization: OW2",
+    url = "https://asm.ow2.io",
+)
+
+library_license(
+    name = "assertj",
+    display_name = "AssertJ fluent assertions",
+    license_url = "https://github.com/assertj/assertj-core/blob/main/LICENSE.txt",
+    maven_artifacts = ["org.assertj:assertj-core"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: Pascal Schumacher, Joel Costigliola, Stefano Cordio, Erhard Pointl, Christian Rösch, Julien Roy, Régis Pouiller, Florent Biville, Patrick Allain",
+    url = "https://github.com/assertj/assertj-core",
+)
+
+library_license(
+    name = "assertj-swing",
+    copyright_text = "Copyright (C) 2007 Joel Costigliola, Joel Costigliola, Christian Rösch, Alex Ruiz, Yvonne Wang, Ansgar Konermann",
+    display_name = "AssertJ Swing",
+    license_url = "https://github.com/assertj/assertj-swing/blob/main/licence-header.txt",
+    maven_artifacts = ["org.assertj:assertj-swing"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: Joel Costigliola, Joel Costigliola, Christian Rösch, Alex Ruiz, Yvonne Wang, Ansgar Konermann",
+    url = "https://github.com/assertj/assertj-swing",
+)
+
+library_license(
+    name = "atlassian.commonmark",
+    copyright_text = "Copyright (c) 2015, Atlassian Pty Ltd",
+    display_name = "Atlassian Commonmark",
+    libraries = [
+        "@lib//:platform-jewel-markdown-core-org-commonmark-commonmark",
+        "@lib//:platform-jewel-markdown-core-tests-org-commonmark-commonmark",
+    ],
+    license_url = "https://github.com/commonmark/commonmark-java/blob/main/LICENSE.txt",
+    maven_artifacts = [
+        "org.commonmark:commonmark-ext-autolink",
+        "org.commonmark:commonmark-ext-gfm-tables",
+        "org.commonmark:commonmark-ext-gfm-strikethrough",
+    ],
+    spdx_identifier = "BSD-2-Clause",
+    supplier = "Organization: Atlassian Pty Ltd",
+    url = "https://github.com/commonmark/commonmark-java",
+)
+
+library_license(
+    name = "org.nibor.autolink.autolink",
+    display_name = "Autolink Java",
+    license_url = "https://github.com/robinst/autolink-java/blob/main/LICENSE",
+    maven_artifacts = ["org.nibor.autolink:autolink"],
+    spdx_identifier = "MIT",
+    supplier = "Person: Robin Stocker <robin@nibor.org>",
+    url = "https://github.com/robinst/autolink-java",
+)
+
+library_license(
+    name = "automaton",
+    copyright_text = "Copyright (c) 2001-2022 Anders Moeller",
+    display_name = "Automaton",
+    license_url = "https://github.com/cs-au-dk/dk.brics.automaton/blob/master/COPYING",
+    maven_artifacts = ["dk.brics:automaton"],
+    spdx_identifier = "BSD-2-Clause",
+    supplier = "Organization: Aarhus University",
+    url = "https://www.brics.dk/automaton/",
+)
+
+library_license(
+    name = "awaitility",
+    display_name = "Awaitility",
+    license_url = "https://github.com/awaitility/awaitility/blob/master/LICENSE",
+    maven_artifacts = ["org.awaitility:awaitility"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: Johan Haleby",
+    url = "https://github.com/awaitility/awaitility",
+)
+
+library_license(
+    name = "bash-preexec",
+    attached_to = "//plugins/terminal",
+    display_name = "Bash-Preexec",
+    license_url = "https://github.com/rcaloras/bash-preexec/blob/master/LICENSE.md",
+    spdx_identifier = "MIT",
+    url = "https://github.com/rcaloras/bash-preexec",
+    version = "0.5.0",
+)
+
+library_license(
+    name = "batik-transcoder",
+    display_name = "batik",
+    license_url = "https://xmlgraphics.apache.org/batik/license.html",
+    maven_artifacts = ["org.jetbrains.intellij.deps.batik:batik-transcoder"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: The Apache Software Foundation",
+    url = "https://xmlgraphics.apache.org/batik/",
+)
+
+library_license(
+    name = "blockmap",
+    display_name = "blockmap",
+    license_url = "https://github.com/JetBrains/plugin-blockmap-patches/blob/master/LICENSE",
+    maven_artifacts = ["org.jetbrains.intellij:blockmap"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: JetBrains s.r.o.",
+    url = "https://github.com/JetBrains/plugin-blockmap-patches",
+)
+
+library_license(
+    name = "bodymovin",
+    attached_to = "//platform/new-ui-onboarding",
+    display_name = "Bodymovin",
+    license_url = "https://github.com/airbnb/lottie-web/blob/master/LICENSE.md",
+    spdx_identifier = "MIT",
+    url = "https://github.com/airbnb/lottie-web",
+    version = "5.5.10",
+)
+
+library_license(
+    name = "bouncy-castle-pgp",
+    display_name = "bouncy-castle-pgp",
+    license_url = "https://www.bouncycastle.org/license.html",
+    maven_artifacts = ["org.bouncycastle:bcpg-jdk18on"],
+    spdx_identifier = "MIT",
+    supplier = "Organization: The Legion of the Bouncy Castle Inc.",
+    url = "https://www.bouncycastle.org",
+)
+
+library_license(
+    name = "bouncy-castle-provider",
+    display_name = "bouncy-castle-provider",
+    license_url = "https://www.bouncycastle.org/license.html",
+    maven_artifacts = ["org.bouncycastle:bcpkix-jdk18on"],
+    spdx_identifier = "MIT",
+    supplier = "Organization: The Legion of the Bouncy Castle Inc.",
+    url = "https://www.bouncycastle.org",
+)
+
+library_license(
+    name = "brotli-dec",
+    display_name = "Brotli",
+    libraries = [
+        "@lib//:android-app-inspection-inspectors-network-model-brotli-dec",
+        "@lib//:android-app-inspection-inspectors-network-model-tests-brotli-dec",
+    ],
+    license_url = "https://github.com/google/brotli/blob/master/LICENSE",
+    spdx_identifier = "MIT",
+    supplier = "Organization: Google LLC",
+    url = "https://github.com/google/brotli",
+)
+
+library_license(
+    name = "byte-buddy",
+    display_name = "Byte Buddy",
+    license_url = "https://github.com/raphw/byte-buddy/blob/master/LICENSE",
+    maven_artifacts = ["net.bytebuddy:byte-buddy"],
+    spdx_identifier = "Apache-2.0",
+    url = "https://bytebuddy.net",
+)
+
+library_license(
+    name = "byte-buddy-agent",
+    display_name = "Byte Buddy Agent",
+    license_url = "https://github.com/raphw/byte-buddy/blob/master/LICENSE",
+    maven_artifacts = ["net.bytebuddy:byte-buddy-agent"],
+    spdx_identifier = "Apache-2.0",
+    url = "https://bytebuddy.net",
+)
+
+library_license(
+    name = "caffeine",
+    copyright_text = "Copyright (C) 2014 Ben Manes",
+    display_name = "caffeine",
+    license_url = "https://github.com/ben-manes/caffeine/blob/master/LICENSE",
+    maven_artifacts = ["com.github.ben-manes.caffeine:caffeine"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: Ben Manes",
+    url = "https://github.com/ben-manes/caffeine",
+)
+
+library_license(
+    name = "cglib",
+    copyright_text = "Copyright (c) The Apache Software Foundation",
+    display_name = "CGLib",
+    license_url = "https://github.com/cglib/cglib/blob/master/LICENSE",
+    maven_artifacts = ["cglib:cglib-nodep"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: cglib project contributors",
+    url = "https://github.com/cglib/cglib/",
+)
+
+library_license(
+    name = "classgraph",
+    display_name = "classgraph",
+    license = "codehaus",
+    license_url = "https://github.com/codehaus/classworlds/blob/master/classworlds/LICENSE.txt",
+    maven_artifacts = ["io.github.classgraph:classgraph"],
+    url = "https://github.com/classgraph/classgraph",
+)
+
+library_license(
+    name = "cldr-plural-categories-derived-data",
+    attached_to = "//plugins/compose/intellij.compose.ide.plugin.resources:ide-plugin-resources",
+    display_name = "CLDR plural categories (derived data)",
+    license = "Unicode",
+    license_url = "https://www.unicode.org/license.txt",
+    url = "https://cldr.unicode.org/",
+    version = "48",
+)
+
+library_license(
+    name = "cldr-plural-rules-derived-data",
+    attached_to = "//platform/util",
+    display_name = "CLDR plural rules (derived data)",
+    license = "Unicode",
+    license_url = "https://www.unicode.org/license.txt",
+    url = "https://cldr.unicode.org/",
+    version = "48",
+)
+
+library_license(
+    name = "clikt",
+    copyright_text = "Copyright 2018 AJ Alt",
+    display_name = "Clikt",
+    license_url = "https://github.com/ajalt/clikt/blob/master/LICENSE.txt",
+    maven_artifacts = ["com.github.ajalt.clikt:clikt-jvm"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: AJ Alt",
+    url = "https://github.com/ajalt/clikt",
+)
+
+library_license(
+    name = "cmake-for-visualstudio-code",
+    attached_to = "//plugins/textmate",
+    display_name = "CMake For VisualStudio Code",
+    license_url = "https://github.com/twxs/vs.language.cmake/blob/master/LICENSE",
+    spdx_identifier = "MIT",
+    url = "https://github.com/twxs/vs.language.cmake",
+    version = "0.0.17",
+)
+
+library_license(
+    name = "io.coil.kt.coil3.compose.jvm",
+    copyright_text = "Copyright 2025 Coil Contributors",
+    display_name = "Coil",
+    license_url = "https://github.com/coil-kt/coil/blob/main/README.md#license",
+    maven_artifacts = [
+        "io.coil-kt.coil3:coil-compose-jvm",
+        "io.coil-kt.coil3:coil-network-ktor3-jvm",
+        "io.coil-kt.coil3:coil-svg-jvm",
+    ],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: Coil Contributors",
+    url = "https://github.com/coil-kt/coil",
+)
+
+library_license(
+    name = "cli-parser",
+    copyright_text = "Copyright 2012 Sam Pullara",
+    display_name = "Command Line Interface Parser for Java",
+    license_url = "https://github.com/spullara/cli-parser/blob/95edeb2d1a21fb13760b4f96f976a7f3108e0942/README.md?plain=1#L65",
+    maven_artifacts = ["com.github.spullara.cli-parser:cli-parser"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: Sam Pullara <spullara@yahoo.com>",
+    url = "https://github.com/spullara/cli-parser?tab=readme-ov-file",
+)
+
+library_license(
+    name = "javax.annotation-api",
+    display_name = "Common Annotations for the JavaTM Platform API",
+    license_url = "https://github.com/javaee/javax.annotation/blob/master/LICENSE",
+    maven_artifacts = ["javax.annotation:javax.annotation-api"],
+    spdx_identifier = "CDDL-1.1",
+    supplier = "Organization: GlassFish Community",
+    url = "https://github.com/javaee/javax.annotation",
+)
+
+library_license(
+    name = "ui-animation-tooling-internal",
+    display_name = "Compose Animation Tooling",
+    libraries = ["//android/compose-designer/lib:android-compose-designer-ui-animation-tooling-internal"],
+    license_url = "https://cs.android.com/androidx/platform/frameworks/support/+/androidx-main:LICENSE.txt",
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: Google LLC",
+    url = "https://source.android.com/",
+    version = "0.1.0-SNAPSHOT",
+)
+
+library_license(
+    name = "compose-foundation-desktop",
+    display_name = "Compose Multiplatform",
+    license_url = "https://github.com/JetBrains/compose-multiplatform/blob/master/LICENSE.txt",
+    maven_artifacts = [
+        "org.jetbrains.compose.foundation:foundation-desktop",
+        "org.jetbrains.compose.components:components-resources-desktop",
+        "org.jetbrains.compose.components:components-resources",
+    ],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: JetBrains s.r.o.",
+    url = "https://github.com/JetBrains/compose-multiplatform",
+)
+
+library_license(
+    name = "compose-rules-common",
+    copyright_text = "Copyright (C) 2022 Nacho Lopez",
+    display_name = "Compose Rules",
+    license_url = "https://github.com/mrmans0n/compose-rules/blob/main/LICENSE.md",
+    maven_artifacts = ["io.nlopez.compose.rules:common-detekt"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: Nacho Lopez",
+    url = "https://github.com/mrmans0n/compose-rules",
+)
+
+library_license(
+    name = "androidx.compose.runtime.desktop",
+    copyright_text = "Copyright (C) 2019 Google LLC",
+    display_name = "Compose Runtime",
+    license_url = "https://cs.android.com/androidx/platform/frameworks/support/+/androidx-main:LICENSE.txt",
+    maven_artifacts = ["androidx.compose.runtime:runtime-desktop"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: Google LLC",
+    url = "https://source.android.com/",
+)
+
+library_license(
+    name = "androidx.compose.runtime.retain.desktop",
+    copyright_text = "Copyright (C) 2025 Google LLC",
+    display_name = "Compose Runtime Retained",
+    license_url = "https://cs.android.com/androidx/platform/frameworks/support/+/androidx-main:LICENSE.txt",
+    maven_artifacts = ["androidx.compose.runtime:runtime-retain-desktop"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: Google LLC",
+    url = "https://source.android.com/",
+)
+
+library_license(
+    name = "androidx.compose.runtime.saveable.desktop",
+    copyright_text = "Copyright (C) 2020 Google LLC",
+    display_name = "Compose Runtime Saveable Desktop",
+    license_url = "https://cs.android.com/androidx/platform/frameworks/support/+/androidx-main:LICENSE.txt",
+    maven_artifacts = ["androidx.compose.runtime:runtime-saveable-desktop"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: Google LLC",
+    url = "https://source.android.com/",
+)
+
+library_license(
+    name = "org.jetbrains.compose.swing.swing-ui",
+    display_name = "Compose Swing UI",
+    license_url = "https://github.com/JetBrains/compose-swing-ui/blob/master/LICENSE",
+    maven_artifacts = [
+        "org.jetbrains.compose.swing:swing-ui",
+        "org.jetbrains.compose.swing:swing-ui-test",
+        "org.jetbrains.compose.swing:swing-ui-detekt",
+    ],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: JetBrains s.r.o.",
+    url = "https://github.com/JetBrains/compose-swing-ui",
+)
+
+library_license(
+    name = "org.jetbrains.compose.swing.swing-ui-animation",
+    display_name = "Compose Swing UI Animation",
+    license_url = "https://github.com/JetBrains/compose-swing-ui/blob/master/LICENSE",
+    maven_artifacts = ["org.jetbrains.compose.swing:swing-ui-animation"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: JetBrains s.r.o.",
+    url = "https://github.com/JetBrains/compose-swing-ui",
+)
+
+library_license(
+    name = "org.jetbrains.compose.swing.swing-ui-foundation",
+    display_name = "Compose Swing UI Foundation",
+    license_url = "https://github.com/JetBrains/compose-swing-ui/blob/master/LICENSE",
+    maven_artifacts = ["org.jetbrains.compose.swing:swing-ui-foundation"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: JetBrains s.r.o.",
+    url = "https://github.com/JetBrains/compose-swing-ui",
+)
+
+library_license(
+    name = "zxing-core",
+    display_name = "Core barcode encoding/decoding library",
+    license_url = "https://github.com/zxing/zxing/blob/master/LICENSE",
+    maven_artifacts = ["com.google.zxing:core"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: ZXing Authors",
+    url = "https://github.com/zxing/zxing/tree/master/core",
+)
+
+library_license(
+    name = "coverage-report",
+    display_name = "coverage-report",
+    license_url = "https://github.com/JetBrains/coverage-report/blob/master/LICENSE",
+    maven_artifacts = ["org.jetbrains.intellij.deps:coverage-report"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: JetBrains s.r.o.",
+    url = "https://github.com/JetBrains/coverage-report",
+)
+
+library_license(
+    name = "cucumber-core-1",
+    display_name = "cucumber-core",
+    license_url = "https://github.com/cucumber/cucumber-jvm/blob/main/LICENSE",
+    maven_artifacts = ["org.jetbrains.intellij.deps.cucumber:cucumber-core"],
+    spdx_identifier = "MIT",
+    supplier = "Organization: SmartBear Software",
+    url = "https://github.com/cucumber/cucumber-jvm/blob/main/LICENSE",
+)
+
+library_license(
+    name = "dbus-java",
+    display_name = "dbus-java",
+    libraries = ["@lib//:dbus-java"],
+    license_url = "https://github.com/hypfvieh/dbus-java/blob/dbus-java-parent-5.2.2/LICENSE",
+    spdx_identifier = "MIT",
+    supplier = "Person: David M. <hypfvieh@googlemail.com>",
+    url = "https://github.com/hypfvieh/dbus-java",
+)
+
+library_license(
+    name = "ecj",
+    display_name = "Eclipse JDT Core",
+    libraries = ["@lib//:java-libraries-eclipse-ecj"],
+    license_url = "https://github.com/eclipse-jdt/eclipse.jdt.core/blob/master/LICENSE",
+    spdx_identifier = "EPL-2.0",
+    url = "https://www.eclipse.org/jdt/core/index.php",
+    version = "4.25",
+)
+
+library_license(
+    name = "eclipse-layout-kernel",
+    display_name = "Eclipse Layout Kernel",
+    license_url = "https://github.com/eclipse/elk/blob/master/LICENSE.md",
+    maven_artifacts = ["org.eclipse.elk:org.eclipse.elk.alg.layered"],
+    spdx_identifier = "EPL-1.0",
+    supplier = "Organization: Eclipse Foundation",
+    url = "https://www.eclipse.org/elk/",
+)
+
+library_license(
+    name = "eclipse.lsp4j",
+    display_name = "eclipse.lsp4j",
+    license_url = "https://github.com/eclipse-lsp4j/lsp4j/blob/main/LICENSE",
+    maven_artifacts = ["org.eclipse.lsp4j:org.eclipse.lsp4j"],
+    spdx_identifier = "EPL-2.0",
+    supplier = "Person: Sven Efftinge, Christian Dietrich, Dennis Hübner, Anton Kosyakov, Miro Spönemann, Jonah Graham, Akos Kitta, Yaohai Zheng",
+    url = "https://github.com/eclipse/lsp4j",
+)
+
+library_license(
+    name = "eclipse.lsp4j.debug",
+    display_name = "eclipse.lsp4j.debug",
+    license_url = "https://github.com/eclipse-lsp4j/lsp4j/blob/main/LICENSE",
+    maven_artifacts = ["org.eclipse.lsp4j:org.eclipse.lsp4j.debug"],
+    spdx_identifier = "EPL-2.0",
+    supplier = "Person: Sven Efftinge, Christian Dietrich, Dennis Hübner, Anton Kosyakov, Miro Spönemann, Jonah Graham, Akos Kitta, Yaohai Zheng",
+    url = "https://github.com/eclipse/lsp4j",
+)
+
+library_license(
+    name = "eclipse.lsp4j.jsonrpc",
+    display_name = "eclipse.lsp4j.jsonrpc",
+    license_url = "https://github.com/eclipse-lsp4j/lsp4j/blob/main/LICENSE",
+    maven_artifacts = ["org.eclipse.lsp4j:org.eclipse.lsp4j.jsonrpc"],
+    spdx_identifier = "EPL-2.0",
+    supplier = "Person: Sven Efftinge, Christian Dietrich, Dennis Hübner, Anton Kosyakov, Miro Spönemann, Jonah Graham, Akos Kitta, Yaohai Zheng",
+    url = "https://github.com/eclipse/lsp4j",
+)
+
+library_license(
+    name = "eclipse.lsp4j.jsonrpc.debug",
+    display_name = "eclipse.lsp4j.jsonrpc.debug",
+    license_url = "https://github.com/eclipse-lsp4j/lsp4j/blob/main/LICENSE",
+    maven_artifacts = ["org.eclipse.lsp4j:org.eclipse.lsp4j.jsonrpc.debug"],
+    spdx_identifier = "EPL-2.0",
+    supplier = "Person: Sven Efftinge, Christian Dietrich, Dennis Hübner, Anton Kosyakov, Miro Spönemann, Jonah Graham, Akos Kitta, Yaohai Zheng",
+    url = "https://github.com/eclipse/lsp4j",
+)
+
+library_license(
+    name = "ec4j-core",
+    display_name = "EditorConfig Java Parser",
+    license_url = "https://github.com/ec4j/ec4j/blob/master/LICENSE",
+    maven_artifacts = ["org.ec4j.core:ec4j-core"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: Peter Palaga, Angelo Zerr",
+    url = "https://github.com/ec4j/ec4j",
+)
+
+library_license(
+    name = "ehcache.sizeof",
+    display_name = "Ehcache SizeOf",
+    license_url = "https://github.com/ehcache/sizeof/blob/master/LICENSE",
+    maven_artifacts = ["org.ehcache:sizeof"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: Terracotta",
+    url = "https://github.com/ehcache/sizeof",
+)
+
+library_license(
+    name = "com.vdurmont-emoji-java",
+    display_name = "emoji-java",
+    license_url = "https://github.com/vdurmont/emoji-java/blob/master/LICENSE.md",
+    maven_artifacts = ["com.vdurmont:emoji-java"],
+    spdx_identifier = "MIT",
+    supplier = "Person: Vincent DURMONT",
+    url = "https://github.com/vdurmont/emoji-java",
+)
+
+library_license(
+    name = "fastutil-min",
+    display_name = "fastutil",
+    license_url = "https://github.com/vigna/fastutil/blob/master/LICENSE-2.0",
+    maven_artifacts = ["org.jetbrains.intellij.deps.fastutil:intellij-deps-fastutil"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: Sebastiano Vigna",
+    url = "https://github.com/vigna/fastutil",
+)
+
+library_license(
+    name = "feather-icons",
+    attached_to = "//plugins/github/github-core:vcs-github",
+    display_name = "Feather Icons",
+    license_url = "https://github.com/feathericons/feather/blob/v4.29.1/LICENSE",
+    spdx_identifier = "MIT",
+    url = "https://github.com/feathericons/feather",
+    version = "v4.29.1",
+)
+
+library_license(
+    name = "ffmpeg",
+    display_name = "ffmpeg",
+    license_url = "https://android.googlesource.com/platform/prebuilts/tools/+/refs/tags/studio-2022.3.1-beta2/common/m2/repository/org/bytedeco/ffmpeg-LICENSE.md",
+    maven_artifacts = ["org.jetbrains.intellij.deps.android.tools.streaming.ffmpeg-bundle:ffmpeg"],
+    spdx_identifier = "LGPL-2.1-or-later",
+    supplier = "Organization: Google LLC",
+    url = "https://android.googlesource.com/platform/prebuilts/tools/+/refs/tags/studio-2022.3.1-beta2/common/m2/repository/org/bytedeco",
+)
+
+library_license(
+    name = "ffmpeg-javacpp",
+    display_name = "ffmpeg-javacpp",
+    license_url = "https://android.googlesource.com/platform/prebuilts/tools/+/refs/tags/studio-2022.3.1-beta2/common/m2/repository/org/bytedeco/ffmpeg-LICENSE.md",
+    maven_artifacts = ["org.jetbrains.intellij.deps.android.tools.streaming.ffmpeg-bundle:javacpp"],
+    spdx_identifier = "LGPL-2.1-or-later",
+    supplier = "Organization: Google LLC",
+    url = "https://android.googlesource.com/platform/prebuilts/tools/+/refs/tags/studio-2022.3.1-beta2/common/m2/repository/org/bytedeco",
+)
+
+library_license(
+    name = "ffmpeg-linux-x64",
+    display_name = "ffmpeg-linux-x64",
+    license_url = "https://android.googlesource.com/platform/prebuilts/tools/+/refs/tags/studio-2022.3.1-beta2/common/m2/repository/org/bytedeco/ffmpeg-LICENSE.md",
+    maven_artifacts = ["org.jetbrains.intellij.deps.android.tools.streaming.ffmpeg-bundle:ffmpeg-linux-x86_64"],
+    spdx_identifier = "LGPL-2.1-or-later",
+    supplier = "Organization: Google LLC",
+    url = "https://android.googlesource.com/platform/prebuilts/tools/+/refs/tags/studio-2022.3.1-beta2/common/m2/repository/org/bytedeco",
+)
+
+library_license(
+    name = "ffmpeg-macos-aarch64",
+    display_name = "ffmpeg-macos-aarch64",
+    license_url = "https://android.googlesource.com/platform/prebuilts/tools/+/refs/tags/studio-2022.3.1-beta2/common/m2/repository/org/bytedeco/ffmpeg-LICENSE.md",
+    maven_artifacts = ["org.jetbrains.intellij.deps.android.tools.streaming.ffmpeg-bundle:ffmpeg-macosx-arm64"],
+    spdx_identifier = "LGPL-2.1-or-later",
+    supplier = "Organization: Google LLC",
+    url = "https://android.googlesource.com/platform/prebuilts/tools/+/refs/tags/studio-2022.3.1-beta2/common/m2/repository/org/bytedeco",
+)
+
+library_license(
+    name = "ffmpeg-macos-x64",
+    display_name = "ffmpeg-macos-x64",
+    license_url = "https://android.googlesource.com/platform/prebuilts/tools/+/refs/tags/studio-2022.3.1-beta2/common/m2/repository/org/bytedeco/ffmpeg-LICENSE.md",
+    maven_artifacts = ["org.jetbrains.intellij.deps.android.tools.streaming.ffmpeg-bundle:ffmpeg-macosx-x86_64"],
+    spdx_identifier = "LGPL-2.1-or-later",
+    supplier = "Organization: Google LLC",
+    url = "https://android.googlesource.com/platform/prebuilts/tools/+/refs/tags/studio-2022.3.1-beta2/common/m2/repository/org/bytedeco",
+)
+
+library_license(
+    name = "ffmpeg-windows-x64",
+    display_name = "ffmpeg-windows-x64",
+    license_url = "https://android.googlesource.com/platform/prebuilts/tools/+/refs/tags/studio-2022.3.1-beta2/common/m2/repository/org/bytedeco/ffmpeg-LICENSE.md",
+    maven_artifacts = ["org.jetbrains.intellij.deps.android.tools.streaming.ffmpeg-bundle:ffmpeg-windows-x86_64"],
+    spdx_identifier = "LGPL-2.1-or-later",
+    supplier = "Organization: Google LLC",
+    url = "https://android.googlesource.com/platform/prebuilts/tools/+/refs/tags/studio-2022.3.1-beta2/common/m2/repository/org/bytedeco",
+)
+
+library_license(
+    name = "firacode",
+    attached_to = "//platform/platform-resources:resources",
+    display_name = "FiraCode",
+    license = "OFL",
+    license_url = "https://github.com/tonsky/FiraCode/blob/master/LICENSE",
+    url = "https://github.com/tonsky/FiraCode",
+    version = "1.206",
+)
+
+library_license(
+    name = "flexmark",
+    display_name = "Flexmark",
+    license_url = "https://github.com/vsch/flexmark-java/blob/master/LICENSE.txt",
+    maven_artifacts = ["com.vladsch.flexmark:flexmark-all"],
+    spdx_identifier = "BSD-2-Clause",
+    supplier = "Person: Vladimir Schneider",
+    url = "https://github.com/vsch/flexmark-java/",
+)
+
+library_license(
+    name = "freemarker",
+    attached_to = "//plugins/coverage",
+    display_name = "FreeMarker",
+    license_url = "https://freemarker.apache.org/docs/app_license.html",
+    spdx_identifier = "Apache-2.0",
+    url = "https://freemarker.apache.org",
+    version = "2.3.30",
+)
+
+library_license(
+    name = "github.oshi.core",
+    display_name = "github.oshi.core",
+    license_url = "https://github.com/oshi/oshi/blob/master/LICENSE",
+    maven_artifacts = ["com.github.oshi:oshi-core-ffm"],
+    spdx_identifier = "MIT",
+    supplier = "Organization: The OSHI Project Contributors",
+    url = "https://github.com/oshi/oshi",
+)
+
+library_license(
+    name = "github.stephenc.monte.screen.recorder",
+    display_name = "github.stephenc.monte.screen.recorder",
+    license_url = "https://github.com/stephenc/monte-screen-recorder/blob/master/LICENSE.txt",
+    maven_artifacts = ["com.github.stephenc.monte:monte-screen-recorder"],
+    spdx_identifier = "MIT",
+    url = "https://github.com/stephenc/monte-screen-recorder",
+)
+
+library_license(
+    name = "googlecode.plist.dd",
+    display_name = "googlecode.plist.dd",
+    license_url = "https://github.com/3breadt/dd-plist/blob/master/LICENSE.txt",
+    maven_artifacts = ["com.googlecode.plist:dd-plist"],
+    spdx_identifier = "MIT",
+    supplier = "Person: Daniel Dreibrodt <daniel.dreibrodt@gmail.com>",
+    url = "https://github.com/3breadt/dd-plist/",
+)
+
+library_license(
+    name = "gradle",
+    display_name = "Gradle",
+    license_url = "https://github.com/gradle/gradle/blob/master/LICENSE",
+    maven_artifacts = ["org.jetbrains.intellij.deps:gradle-api"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: Gradle Inc.",
+    url = "https://gradle.org/",
+)
+
+library_license(
+    name = "groovy",
+    copyright_text = "Copyright (C) 2003 Apache Software Foundation",
+    display_name = "Groovy",
+    license_url = "https://github.com/apache/groovy/blob/master/LICENSE",
+    maven_artifacts = ["org.codehaus.groovy:groovy"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: Apache Software Foundation",
+    url = "https://groovy-lang.org/",
+)
+
+library_license(
+    name = "groovy-ant",
+    copyright_text = "Copyright (C) 2003 Apache Software Foundation",
+    display_name = "Groovy Ant",
+    license_url = "https://github.com/apache/groovy/blob/master/LICENSE",
+    maven_artifacts = ["org.codehaus.groovy:groovy-ant"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: Apache Software Foundation",
+    url = "https://groovy-lang.org/",
+)
+
+library_license(
+    name = "groovy-json",
+    copyright_text = "Copyright (C) 2003 Apache Software Foundation",
+    display_name = "Groovy JSON",
+    license_url = "https://github.com/apache/groovy/blob/master/LICENSE",
+    maven_artifacts = ["org.codehaus.groovy:groovy-json"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: Apache Software Foundation",
+    url = "https://groovy-lang.org/",
+)
+
+library_license(
+    name = "groovy-jsr223",
+    copyright_text = "Copyright (C) 2003 Apache Software Foundation",
+    display_name = "Groovy JSR-223",
+    license_url = "https://github.com/apache/groovy/blob/master/LICENSE",
+    maven_artifacts = ["org.codehaus.groovy:groovy-jsr223"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: Apache Software Foundation",
+    url = "https://groovy-lang.org/",
+)
+
+library_license(
+    name = "groovy-templates",
+    copyright_text = "Copyright (C) 2003 Apache Software Foundation",
+    display_name = "Groovy Templates",
+    license_url = "https://github.com/apache/groovy/blob/master/LICENSE",
+    maven_artifacts = ["org.codehaus.groovy:groovy-templates"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: Apache Software Foundation",
+    url = "https://groovy-lang.org/",
+)
+
+library_license(
+    name = "groovy-xml",
+    copyright_text = "Copyright (C) 2003 Apache Software Foundation",
+    display_name = "Groovy XML",
+    license_url = "https://github.com/apache/groovy/blob/master/LICENSE",
+    maven_artifacts = ["org.codehaus.groovy:groovy-xml"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: Apache Software Foundation",
+    url = "https://groovy-lang.org/",
+)
+
+library_license(
+    name = "grpc-kotlin-stub",
+    display_name = "gRPC Kotlin: Stub",
+    license_url = "https://github.com/grpc/grpc-java/blob/master/LICENSE",
+    maven_artifacts = ["io.grpc:grpc-kotlin-stub"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: gRPC Authors",
+    url = "https://grpc.io/",
+)
+
+library_license(
+    name = "grpc-inprocess",
+    display_name = "grpc-inprocess",
+    license_url = "https://github.com/grpc/grpc-java/blob/master/LICENSE",
+    maven_artifacts = ["io.grpc:grpc-inprocess"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: gRPC Authors",
+    url = "https://grpc.io/",
+)
+
+library_license(
+    name = "grpc-core",
+    display_name = "gRPC: Core",
+    license_url = "https://github.com/grpc/grpc-java/blob/master/LICENSE",
+    maven_artifacts = ["io.grpc:grpc-core"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: gRPC Authors",
+    url = "https://grpc.io/",
+)
+
+library_license(
+    name = "grpc-netty-shaded",
+    display_name = "gRPC: Netty Shaded",
+    license_url = "https://github.com/grpc/grpc-java/blob/master/LICENSE",
+    maven_artifacts = ["io.grpc:grpc-netty-shaded"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: gRPC Authors",
+    url = "https://grpc.io/",
+)
+
+library_license(
+    name = "grpc-protobuf",
+    display_name = "gRPC: Protobuf",
+    license_url = "https://github.com/grpc/grpc-java/blob/master/LICENSE",
+    maven_artifacts = ["io.grpc:grpc-protobuf"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: gRPC Authors",
+    url = "https://grpc.io/",
+)
+
+library_license(
+    name = "grpc-stub",
+    display_name = "gRPC: Stub",
+    license_url = "https://github.com/grpc/grpc-java/blob/master/LICENSE",
+    maven_artifacts = ["io.grpc:grpc-stub"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: gRPC Authors",
+    url = "https://grpc.io/",
+)
+
+library_license(
+    name = "gson",
+    display_name = "Gson",
+    license_url = "https://github.com/google/gson/blob/master/LICENSE",
+    maven_artifacts = ["com.google.code.gson:gson"],
+    spdx_identifier = "Apache-2.0",
+    url = "https://github.com/google/gson",
+)
+
+library_license(
+    name = "guava",
+    display_name = "Guava",
+    license_url = "https://github.com/google/guava/raw/master/LICENSE",
+    maven_artifacts = ["com.google.guava:guava"],
+    spdx_identifier = "Apache-2.0",
+    url = "https://github.com/google/guava",
+)
+
+library_license(
+    name = "hamcrest",
+    display_name = "Hamcrest",
+    license_url = "https://github.com/hamcrest/JavaHamcrest/blob/master/LICENSE",
+    maven_artifacts = ["org.hamcrest:hamcrest"],
+    spdx_identifier = "BSD-3-Clause",
+    supplier = "Person: Joe Walnes, Nat Pryce, Steve Freeman",
+    url = "https://hamcrest.org/",
+)
+
+library_license(
+    name = "github.seregamorph.hamcrest.more.matchers",
+    display_name = "Hamcrest More Matchers",
+    license_url = "https://github.com/seregamorph/hamcrest-more-matchers/blob/master/LICENSE",
+    maven_artifacts = ["com.github.seregamorph:hamcrest-more-matchers"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: Sergey Chernov",
+    url = "https://github.com/seregamorph/hamcrest-more-matchers",
+)
+
+library_license(
+    name = "hash4j",
+    display_name = "hash4j",
+    license_url = "https://github.com/dynatrace-oss/hash4j/blob/main/LICENSE",
+    maven_artifacts = ["com.dynatrace.hash4j:hash4j"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: Dynatrace LLC <opensource@dynatrace.com>",
+    url = "https://github.com/dynatrace-oss/hash4j",
+)
+
+library_license(
+    name = "hashicorp-syntax",
+    attached_to = "//plugins/textmate",
+    display_name = "HashiCorp Syntax",
+    license_url = "https://github.com/hashicorp/syntax/blob/main/LICENSE",
+    spdx_identifier = "MPL-2.0",
+    url = "https://github.com/asciidoctor/asciidoctor-vscode",
+    version = "0.6.0",
+)
+
+library_license(
+    name = "hdrhistogram",
+    display_name = "HDR Histogram",
+    license_url = "https://github.com/HdrHistogram/HdrHistogram/blob/master/LICENSE.txt",
+    maven_artifacts = ["org.hdrhistogram:HdrHistogram"],
+    spdx_identifier = "CC0-1.0",
+    supplier = "Person: Gil Tene",
+    url = "https://github.com/HdrHistogram/HdrHistogram",
+)
+
+library_license(
+    name = "com.carrotsearch-hppc",
+    display_name = "hppc",
+    license_url = "https://github.com/carrotsearch/hppc/blob/master/LICENSE.txt",
+    maven_artifacts = ["com.carrotsearch:hppc"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: Stanisław Osiński, Dawid Weiss, Bruno Roustant",
+    url = "https://github.com/carrotsearch/hppc",
+)
+
+library_license(
+    name = "http-client",
+    display_name = "HttpComponents HttpClient",
+    license_url = "https://github.com/apache/httpcomponents-client/blob/master/LICENSE.txt",
+    maven_artifacts = ["org.apache.httpcomponents:httpmime"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: The Apache Software Foundation",
+    url = "https://github.com/apache/httpcomponents-client/",
+)
+
+library_license(
+    name = "icu4j-messagepattern-derived-code",
+    attached_to = "//plugins/java-i18n",
+    display_name = "ICU4J MessagePattern (derived code)",
+    license = "Unicode",
+    license_url = "https://www.unicode.org/license.txt",
+    url = "https://icu.unicode.org/",
+    version = "78.3",
+)
+
+library_license(
+    name = "imgscalr",
+    display_name = "imgscalr",
+    license_url = "https://github.com/rkalla/imgscalr/blob/master/LICENSE",
+    maven_artifacts = ["org.imgscalr:imgscalr-lib"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: The Buzz Media, LLC",
+    url = "https://github.com/thebuzzmedia/imgscalr",
+)
+
+library_license(
+    name = "inconsolata",
+    attached_to = "//platform/platform-resources:resources",
+    display_name = "Inconsolata",
+    license = "OFL",
+    license_url = "https://github.com/google/fonts/blob/master/ofl/inconsolata/OFL.txt",
+    url = "https://github.com/google/fonts/tree/main/ofl/inconsolata",
+    version = "001.010",
+)
+
+library_license(
+    name = "incremental-dom",
+    attached_to = "//plugins/markdown/core:markdown",
+    display_name = "Incremental DOM",
+    license_url = "https://github.com/google/incremental-dom/blob/master/LICENSE",
+    spdx_identifier = "Apache-2.0",
+    url = "https://github.com/google/incremental-dom",
+    version = "0.7.0",
+)
+
+library_license(
+    name = "tech.units-indriya-1.3",
+    display_name = "indriya",
+    license_url = "https://github.com/unitsofmeasurement/indriya/blob/master/LICENSE",
+    maven_artifacts = ["tech.units:indriya"],
+    spdx_identifier = "BSD-3-Clause",
+    supplier = "Person: Jean-Marie Dautelle, Werner Keil, Otávio Gonçalves de Santana, Martin Desruisseaux, Thodoris Bais, Daniel Dias, Jacob Glickman, Magesh Kasthuri",
+    url = "https://github.com/unitsofmeasurement/indriya",
+)
+
+library_license(
+    name = "ini4j",
+    display_name = "ini4j (JetBrains's fork)",
+    forked_from = {
+        "group_id": "org.ini4j",
+        "artifact_id": "ini4j",
+        "version": "0.5.4",
+        "maven_repository_url": "https://repo1.maven.org/maven2",
+        "source_code_url": "https://sourceforge.net/projects/ini4j",
+        "supplier": "Person: Ivan Szkiba",
+    },
+    license_url = "https://github.com/JetBrains/intellij-deps-ini4j/blob/master/LICENSE.txt",
+    maven_artifacts = ["org.jetbrains.intellij.deps:ini4j"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: Ivan Szkiba <szkiba at SourceForge>",
+    url = "https://github.com/JetBrains/intellij-deps-ini4j",
+)
+
+library_license(
+    name = "intellij-coverage",
+    display_name = "IntelliJ IDEA Code Coverage Agent",
+    license_url = "https://github.com/JetBrains/intellij-coverage/blob/master/LICENSE",
+    maven_artifacts = ["org.jetbrains.intellij.deps:intellij-coverage-agent"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: JetBrains s.r.o.",
+    url = "https://github.com/jetbrains/intellij-coverage",
+)
+
+library_license(
+    name = "intellij-test-discovery",
+    display_name = "IntelliJ IDEA Test Discovery Agent",
+    license_url = "https://github.com/JetBrains/intellij-coverage/blob/master/LICENSE",
+    maven_artifacts = ["org.jetbrains.intellij.deps:intellij-test-discovery-agent"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: JetBrains s.r.o.",
+    url = "https://github.com/JetBrains/intellij-coverage/tree/master/test-discovery",
+)
+
+library_license(
+    name = "jetbrains.markdown",
+    display_name = "intellij-markdown",
+    license_url = "https://github.com/JetBrains/markdown/blob/master/LICENSE",
+    maven_artifacts = ["org.jetbrains:markdown-jvm"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: JetBrains s.r.o.",
+    url = "https://github.com/JetBrains/markdown",
+)
+
+library_license(
+    name = "io.github.z4kn4fein.semver.jvm",
+    display_name = "io.github.z4kn4fein.semver.jvm",
+    license_url = "https://github.com/z4kn4fein/kotlin-semver/blob/main/LICENSE",
+    maven_artifacts = ["io.github.z4kn4fein:semver-jvm"],
+    spdx_identifier = "MIT",
+    supplier = "Person: Peter Csajtai",
+    url = "https://github.com/z4kn4fein/kotlin-semver/",
+)
+
+library_license(
+    name = "io.modelcontextprotocol.kotlin.sdk",
+    display_name = "io.modelcontextprotocol.kotlin.sdk",
+    license_url = "https://github.com/modelcontextprotocol/kotlin-sdk/blob/master/LICENSE",
+    maven_artifacts = ["io.modelcontextprotocol:kotlin-sdk-jvm"],
+    spdx_identifier = "MIT",
+    supplier = "Organization: JetBrains s.r.o.",
+    url = "https://github.com/modelcontextprotocol/kotlin-sdk/",
+)
+
+library_license(
+    name = "isorelax",
+    display_name = "ISO RELAX",
+    license_url = "https://sourceforge.net/projects/iso-relax/",
+    maven_artifacts = ["isorelax:isorelax"],
+    spdx_identifier = "MIT",
+    supplier = "Person: Asami Tomoharu, Murata Makoto, Kohsuke Kawaguchi",
+    url = "https://sourceforge.net/projects/iso-relax/",
+)
+
+library_license(
+    name = "jackson",
+    copyright_text = "Copyright (C) 2008 Tatu Saloranta, Christopher Currie, Paul Brown",
+    display_name = "Jackson",
+    license_url = "https://github.com/FasterXML/jackson-core/blob/2.14/LICENSE",
+    maven_artifacts = [
+        "com.fasterxml.jackson.core:jackson-core",
+        "tools.jackson.core:jackson-core",
+    ],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: Tatu Saloranta, Christopher Currie, Paul Brown",
+    url = "https://github.com/FasterXML/jackson",
+)
+
+library_license(
+    name = "jackson-databind",
+    copyright_text = "Copyright (C) 2008 Tatu Saloranta, Christopher Currie, Paul Brown",
+    display_name = "Jackson Databind",
+    license_url = "https://github.com/FasterXML/jackson-databind/blob/2.16/LICENSE",
+    maven_artifacts = [
+        "com.fasterxml.jackson.core:jackson-databind",
+        "tools.jackson.core:jackson-databind",
+    ],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: Tatu Saloranta, Christopher Currie, Paul Brown",
+    url = "https://github.com/FasterXML/jackson-databind",
+)
+
+library_license(
+    name = "jackson3-dataformat-cbor",
+    display_name = "Jackson Dataformat CBOR",
+    license_url = "https://github.com/FasterXML/jackson-dataformats-binary/blob/2.14/pom.xml",
+    maven_artifacts = ["tools.jackson.dataformat:jackson-dataformat-cbor"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: Tatu Saloranta, Christopher Currie, Paul Brown",
+    url = "https://github.com/FasterXML/jackson-dataformats-binary",
+)
+
+library_license(
+    name = "jackson-dataformat-toml",
+    display_name = "Jackson Dataformat TOML",
+    license_url = "https://github.com/FasterXML/jackson-dataformats-text/blob/2.16/pom.xml",
+    maven_artifacts = [
+        "com.fasterxml.jackson.dataformat:jackson-dataformat-toml",
+        "tools.jackson.dataformat:jackson-dataformat-toml",
+    ],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: Tatu Saloranta, Christopher Currie, Paul Brown",
+    url = "https://github.com/FasterXML/jackson-dataformats-text",
+)
+
+library_license(
+    name = "jackson-dataformat-xml",
+    display_name = "Jackson Dataformat XML",
+    license_url = "https://github.com/FasterXML/jackson-dataformat-xml/blob/2.19/LICENSE",
+    maven_artifacts = [
+        "com.fasterxml.jackson.dataformat:jackson-dataformat-xml",
+        "tools.jackson.dataformat:jackson-dataformat-xml",
+    ],
+    spdx_identifier = "Apache-2.0",
+    url = "https://github.com/FasterXML/jackson-dataformat-xml",
+)
+
+library_license(
+    name = "jackson-dataformat-yaml",
+    display_name = "Jackson Dataformat YAML",
+    license_url = "https://github.com/FasterXML/jackson-dataformats-text/blob/2.16/pom.xml",
+    maven_artifacts = [
+        "com.fasterxml.jackson.dataformat:jackson-dataformat-yaml",
+        "tools.jackson.dataformat:jackson-dataformat-yaml",
+    ],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: Tatu Saloranta, Christopher Currie, Paul Brown",
+    url = "https://github.com/FasterXML/jackson-dataformats-text",
+)
+
+library_license(
+    name = "jackson-datatype-jdk8",
+    display_name = "Jackson Datatype JDK8",
+    license_url = "https://github.com/FasterXML/jackson-modules-java8/blob/2.18/LICENSE",
+    maven_artifacts = ["com.fasterxml.jackson.datatype:jackson-datatype-jdk8"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: Nick Williams, Tatu Saloranta, Michael O'Keeffe",
+    url = "https://github.com/FasterXML/jackson-modules-java8",
+)
+
+library_license(
+    name = "jackson-datatype-joda",
+    display_name = "Jackson Datatype Joda",
+    license_url = "https://github.com/FasterXML/jackson-datatype-joda/blob/2.18/LICENSE",
+    maven_artifacts = ["com.fasterxml.jackson.datatype:jackson-datatype-joda"],
+    spdx_identifier = "Apache-2.0",
+    url = "https://github.com/FasterXML/jackson-datatype-joda",
+)
+
+library_license(
+    name = "jackson-datatype-jsr310",
+    display_name = "Jackson Datatype JSR310",
+    license_url = "https://github.com/FasterXML/jackson-modules-java8/blob/2.18/LICENSE",
+    maven_artifacts = ["com.fasterxml.jackson.datatype:jackson-datatype-jsr310"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: Nick Williams, Tatu Saloranta, Michael O'Keeffe",
+    url = "https://github.com/FasterXML/jackson-modules-java8",
+)
+
+library_license(
+    name = "jackson-module-kotlin",
+    display_name = "Jackson Module Kotlin",
+    license_url = "https://github.com/FasterXML/jackson-module-kotlin/blob/2.16/LICENSE",
+    maven_artifacts = [
+        "com.fasterxml.jackson.module:jackson-module-kotlin",
+        "tools.jackson.module:jackson-module-kotlin",
+    ],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: Tatu Saloranta, Christopher Currie, Paul Brown, Jayson Minard, Drew Stephens, Vyacheslav Artemyev, Dmitry Spikhalskiy",
+    url = "https://github.com/FasterXML/jackson-module-kotlin",
+)
+
+library_license(
+    name = "jackson-annotations",
+    copyright_text = "Copyright (C) 2008 Tatu Saloranta, Christopher Currie, Paul Brown",
+    display_name = "jackson-annotations",
+    license_url = "https://github.com/FasterXML/jackson-core/blob/2.14/LICENSE",
+    maven_artifacts = ["com.fasterxml.jackson.core:jackson-annotations"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: Tatu Saloranta, Christopher Currie, Paul Brown",
+    url = "https://github.com/FasterXML/jackson",
+)
+
+library_license(
+    name = "jackson-jr-objects",
+    display_name = "jackson-jr-objects",
+    license_url = "https://github.com/FasterXML/jackson-jr/blob/2.16/LICENSE",
+    maven_artifacts = [
+        "com.fasterxml.jackson.jr:jackson-jr-objects",
+        "tools.jackson.jr:jackson-jr-objects",
+    ],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: Tatu Saloranta, Christopher Currie, Paul Brown",
+    url = "https://github.com/FasterXML/jackson-jr",
+)
+
+library_license(
+    name = "jacoco",
+    display_name = "JaCoCo",
+    libraries = [
+        "@lib//:java-coverage-_ja_co_co",
+        "@lib//:java-coverage-tests-_ja_co_co",
+    ],
+    license_url = "https://www.jacoco.org/jacoco/trunk/doc/license.html",
+    spdx_identifier = "EPL-1.0",
+    supplier = "Organization: Mountainminds GmbH & Co. KG and Contributors",
+    url = "https://www.eclemma.org/jacoco/",
+)
+
+library_license(
+    name = "oromatcher",
+    display_name = "Jakarta ORO",
+    license_url = "https://svn.apache.org/repos/asf/jakarta/oro/trunk/LICENSE",
+    maven_artifacts = ["oro:oro"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: Daniel Savarese, Jon S. Stevens, Takashi Okamoto, Mark Murphy, Michael Davey, Harald Kuhn",
+    url = "https://jakarta.apache.org/oro/",
+)
+
+library_license(
+    name = "javapoet",
+    display_name = "Java Poet",
+    license_url = "https://github.com/square/javapoet/blob/master/LICENSE.txt",
+    maven_artifacts = ["com.squareup:javapoet"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: Square, Inc.",
+    url = "https://github.com/square/javapoet",
+)
+
+library_license(
+    name = "java-server-pages-jsp-for-visual-studio-code",
+    attached_to = "//plugins/textmate",
+    display_name = "Java Server Pages (JSP) for Visual Studio Code",
+    license_url = "https://github.com/pthorsson/vscode-jsp/blob/master/LICENSE",
+    spdx_identifier = "MIT",
+    url = "https://github.com/pthorsson/vscode-jsp",
+    version = "0.0.3",
+)
+
+library_license(
+    name = "jetbrains.intellij.deps.java.atk.wrapper.linux",
+    display_name = "java-atk-wrapper",
+    forked_from = {
+        "group_id": "org.gnome",
+        "artifact_id": "java-atk-wrapper",
+        "source_code_url": "https://gitlab.gnome.org/GNOME/java-atk-wrapper",
+    },
+    license_url = "https://github.com/JetBrains/intellij-deps-java-atk-wrapper/blob/master/COPYING.LESSER",
+    maven_artifacts = ["org.jetbrains.intellij.deps:intellij-deps-java-atk-wrapper"],
+    spdx_identifier = "LGPL-2.1-only",
+    supplier = "Organization: JetBrains s.r.o.",
+    url = "https://github.com/JetBrains/intellij-deps-java-atk-wrapper",
+)
+
+library_license(
+    name = "java-compatibility",
+    display_name = "java-compatibility",
+    license_url = "https://github.com/JetBrains/intellij-deps-java-compatibility/raw/master/LICENSE",
+    maven_artifacts = ["org.jetbrains.intellij.deps:java-compatibility"],
+    spdx_identifier = "GPL-2.0 WITH Classpath-exception-2.0",
+    url = "https://github.com/JetBrains/intellij-deps-java-compatibility",
+)
+
+library_license(
+    name = "java-diff-utils",
+    display_name = "java-diff-utils",
+    license_url = "https://github.com/java-diff-utils/java-diff-utils/blob/master/LICENSE",
+    maven_artifacts = ["io.github.java-diff-utils:java-diff-utils"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: Tobias Warneke",
+    url = "https://github.com/java-diff-utils/java-diff-utils",
+)
+
+library_license(
+    name = "java-websocket",
+    display_name = "Java-WebSocket",
+    license_url = "https://github.com/TooTallNate/Java-WebSocket/blob/master/LICENSE",
+    maven_artifacts = ["org.java-websocket:Java-WebSocket"],
+    spdx_identifier = "MIT",
+    supplier = "Person: Nathan Rajlich <nathan@tootallnate.net>, Marcel Prestel <admin@marci4.de>",
+    url = "https://github.com/TooTallNate/Java-WebSocket",
+)
+
+library_license(
+    name = "javax.activation",
+    display_name = "JavaBeans Activation Framework",
+    license_url = "https://github.com/javaee/activation/blob/master/LICENSE.txt",
+    maven_artifacts = ["com.sun.activation:javax.activation"],
+    spdx_identifier = "CDDL-1.1",
+    supplier = "Person: Bill Shannon",
+    url = "https://github.com/javaee/activation",
+)
+
+library_license(
+    name = "javacpp-linux-x64",
+    display_name = "javacpp-linux-x64",
+    license_url = "https://android.googlesource.com/platform/prebuilts/tools/+/refs/tags/studio-2022.3.1-beta2/common/m2/repository/org/bytedeco/ffmpeg-LICENSE.md",
+    maven_artifacts = ["org.jetbrains.intellij.deps.android.tools.streaming.ffmpeg-bundle:javacpp-linux-x86_64"],
+    spdx_identifier = "LGPL-2.1-or-later",
+    supplier = "Organization: Google LLC",
+    url = "https://android.googlesource.com/platform/prebuilts/tools/+/refs/tags/studio-2022.3.1-beta2/common/m2/repository/org/bytedeco",
+)
+
+library_license(
+    name = "javacpp-macos-aarch64",
+    display_name = "javacpp-macos-aarch64",
+    license_url = "https://android.googlesource.com/platform/prebuilts/tools/+/refs/tags/studio-2022.3.1-beta2/common/m2/repository/org/bytedeco/ffmpeg-LICENSE.md",
+    maven_artifacts = ["org.jetbrains.intellij.deps.android.tools.streaming.ffmpeg-bundle:javacpp-macosx-arm64"],
+    spdx_identifier = "LGPL-2.1-or-later",
+    supplier = "Organization: Google LLC",
+    url = "https://android.googlesource.com/platform/prebuilts/tools/+/refs/tags/studio-2022.3.1-beta2/common/m2/repository/org/bytedeco",
+)
+
+library_license(
+    name = "javacpp-macos-x64",
+    display_name = "javacpp-macos-x64",
+    license_url = "https://android.googlesource.com/platform/prebuilts/tools/+/refs/tags/studio-2022.3.1-beta2/common/m2/repository/org/bytedeco/ffmpeg-LICENSE.md",
+    maven_artifacts = ["org.jetbrains.intellij.deps.android.tools.streaming.ffmpeg-bundle:javacpp-macosx-x86_64"],
+    spdx_identifier = "LGPL-2.1-or-later",
+    supplier = "Organization: Google LLC",
+    url = "https://android.googlesource.com/platform/prebuilts/tools/+/refs/tags/studio-2022.3.1-beta2/common/m2/repository/org/bytedeco",
+)
+
+library_license(
+    name = "javacpp-windows-x64",
+    display_name = "javacpp-windows-x64",
+    license_url = "https://android.googlesource.com/platform/prebuilts/tools/+/refs/tags/studio-2022.3.1-beta2/common/m2/repository/org/bytedeco/ffmpeg-LICENSE.md",
+    maven_artifacts = ["org.jetbrains.intellij.deps.android.tools.streaming.ffmpeg-bundle:javacpp-windows-x86_64"],
+    spdx_identifier = "LGPL-2.1-or-later",
+    supplier = "Organization: Google LLC",
+    url = "https://android.googlesource.com/platform/prebuilts/tools/+/refs/tags/studio-2022.3.1-beta2/common/m2/repository/org/bytedeco",
+)
+
+library_license(
+    name = "javawriter",
+    attached_to = "//android/android:core",
+    display_name = "javawriter",
+    license_url = "https://github.com/square/javapoet/blob/master/LICENSE.txt",
+    spdx_identifier = "Apache-2.0",
+    url = "https://github.com/square/javawriter",
+    version = "custom revision",
+)
+
+library_license(
+    name = "javax-inject",
+    display_name = "javax inject",
+    license_url = "https://github.com/javax-inject/javax-inject",
+    maven_artifacts = ["javax.inject:javax.inject"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: https://groups.google.com/g/atinject-observer",
+    url = "https://github.com/javax-inject/javax-inject",
+)
+
+library_license(
+    name = "jaxb-api",
+    display_name = "JAXB (Java Architecture for XML Binding) API",
+    license_url = "https://github.com/javaee/jaxb-spec/blob/master/LICENSE.txt",
+    maven_artifacts = ["javax.xml.bind:jaxb-api"],
+    spdx_identifier = "CDDL-1.1",
+    supplier = "Person: Roman Grigoriadi, Martin Grebac, Iaroslav Savytskyi",
+    url = "https://github.com/javaee/jaxb-spec",
+)
+
+library_license(
+    name = "jaxb-runtime",
+    display_name = "JAXB (JSR 222) Reference Implementation",
+    license_url = "https://github.com/javaee/jaxb-v2/blob/master/LICENSE",
+    maven_artifacts = ["org.glassfish.jaxb:jaxb-runtime"],
+    spdx_identifier = "CDDL-1.1",
+    supplier = "Organization: Eclipse Foundation",
+    url = "https://github.com/javaee/jaxb-v2",
+)
+
+library_license(
+    name = "jaxen",
+    copyright_text = "Copyright (C) 2001 The Jaxen Project",
+    display_name = "Jaxen",
+    license_url = "https://github.com/jaxen-xpath/jaxen/blob/master/LICENSE.txt",
+    maven_artifacts = ["jaxen:jaxen"],
+    spdx_identifier = "BSD-3-Clause",
+    supplier = "Organization: The Jaxen Project",
+    url = "https://github.com/jaxen-xpath/jaxen",
+)
+
+library_license(
+    name = "jsonpath",
+    display_name = "Jayway JsonPath",
+    license_url = "https://github.com/json-path/JsonPath/blob/master/LICENSE",
+    maven_artifacts = ["com.jayway.jsonpath:json-path"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: Kalle Stenflo <kalle.stenflo (a) gmail.com>",
+    url = "https://github.com/json-path/JsonPath",
+)
+
+library_license(
+    name = "jb-jdi",
+    display_name = "jb-jdi",
+    license_url = "https://github.com/JetBrains/intellij-deps-jdi/raw/master/LICENSE.txt",
+    maven_artifacts = ["org.jetbrains.intellij.deps:jb-jdi"],
+    spdx_identifier = "GPL-2.0 WITH Classpath-exception-2.0",
+    url = "https://github.com/JetBrains/intellij-deps-jdi",
+)
+
+library_license(
+    name = "jcef",
+    display_name = "JCEF",
+    license_url = "https://bitbucket.org/chromiumembedded/java-cef/src/master/LICENSE.txt",
+    maven_artifacts = ["org.jetbrains.intellij.deps.jcef:jcef"],
+    spdx_identifier = "BSD-3-Clause",
+    supplier = "Person: Marshall A. Greenblatt",
+    url = "https://bitbucket.org/chromiumembedded/java-cef",
+)
+
+library_license(
+    name = "jcip",
+    display_name = "JCIP Annotations",
+    license = "Creative Commons 2.5 Attribution",
+    license_url = "https://creativecommons.org/licenses/by/2.5",
+    maven_artifacts = ["net.jcip:jcip-annotations"],
+    supplier = "Person: Tim Peierls, Brian Goetz",
+    url = "https://jcip.net",
+)
+
+library_license(
+    name = "jcodings",
+    display_name = "JCodings",
+    license_url = "https://github.com/jruby/jcodings/blob/master/LICENSE.txt",
+    maven_artifacts = ["org.jruby.joni:joni"],
+    spdx_identifier = "MIT",
+    transitive = True,
+    url = "https://github.com/jruby/jcodings",
+    version = "1.0.55",
+)
+
+library_license(
+    name = "jdom-jetbrains-s-fork",
+    attached_to = "//platform/util/jdom",
+    display_name = "JDOM (JetBrains's fork)",
+    forked_from = {
+        "group_id": "org.jdom",
+        "artifact_id": "jdom2",
+        "version": "2.0.6",
+        "maven_repository_url": "https://repo1.maven.org/maven2",
+        "source_code_url": "https://github.com/hunterhacker/jdom",
+    },
+    license = "JDOM License",
+    license_url = "https://github.com/JetBrains/intellij-deps-jdom/blob/master/LICENSE.txt",
+    url = "https://github.com/JetBrains/intellij-deps-jdom/",
+    version = "2",
+)
+
+library_license(
+    name = "jediterm-core",
+    display_name = "jediterm-core",
+    license_url = "https://github.com/JetBrains/jediterm/blob/master/LICENSE-APACHE-2.0.txt",
+    maven_artifacts = ["org.jetbrains.jediterm:jediterm-core"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: JetBrains s.r.o.",
+    url = "https://github.com/JetBrains/jediterm",
+)
+
+library_license(
+    name = "jediterm-ui",
+    display_name = "jediterm-ui",
+    license_url = "https://github.com/JetBrains/jediterm/blob/master/LICENSE-APACHE-2.0.txt",
+    maven_artifacts = ["org.jetbrains.jediterm:jediterm-ui"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: JetBrains s.r.o.",
+    url = "https://github.com/JetBrains/jediterm",
+)
+
+library_license(
+    name = "jetbrains-annotations",
+    display_name = "JetBrains Annotations",
+    license_url = "https://github.com/JetBrains/java-annotations/blob/master/LICENSE.txt",
+    maven_artifacts = ["org.jetbrains:annotations"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: JetBrains s.r.o.",
+    url = "https://github.com/JetBrains/java-annotations",
+)
+
+library_license(
+    name = "jetbrains-runtime",
+    attached_to = "//platform/platform-impl:ide-impl",
+    display_name = "JetBrains Runtime",
+    license_url = "https://github.com/JetBrains/JetBrainsRuntime/blob/master/LICENSE",
+    spdx_identifier = "GPL-2.0 WITH Classpath-exception-2.0",
+    url = "https://github.com/JetBrains/JetBrainsRuntime",
+    version = "21",
+)
+
+library_license(
+    name = "jbr-api",
+    display_name = "JetBrains Runtime API",
+    license_url = "https://github.com/JetBrains/JetBrainsRuntime/blob/main/LICENSE",
+    maven_artifacts = ["org.jetbrains.runtime:jbr-api"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: JetBrains s.r.o.",
+    url = "https://github.com/JetBrains/JetBrainsRuntime",
+)
+
+library_license(
+    name = "jetcheck",
+    display_name = "jetCheck",
+    license_url = "https://github.com/JetBrains/jetCheck/blob/master/LICENSE",
+    maven_artifacts = ["org.jetbrains:jetCheck"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: JetBrains s.r.o.",
+    url = "https://github.com/JetBrains/jetCheck",
+)
+
+library_license(
+    name = "jettison",
+    display_name = "Jettison",
+    license_url = "https://github.com/codehaus/jettison/blob/master/pom.xml",
+    maven_artifacts = ["org.codehaus.jettison:jettison"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: The Jettison Team",
+    url = "https://github.com/codehaus/jettison",
+)
+
+library_license(
+    name = "jetbrains.intellij.deps.eclipse.jgit",
+    display_name = "JGit (Settings Sync and SettingsRepo)",
+    license = "Eclipse Distribution License 1.0",
+    license_url = "https://www.eclipse.org/org/documents/edl-v10.php",
+    maven_artifacts = ["org.jetbrains.intellij.deps:org.eclipse.jgit"],
+    supplier = "Organization: Eclipse Foundation",
+    url = "https://www.eclipse.org/jgit/",
+)
+
+library_license(
+    name = "eclipse.jgit.ssh.apache",
+    display_name = "JGit SSH Apache",
+    license = "Eclipse Distribution License 1.0",
+    license_url = "https://www.eclipse.org/org/documents/edl-v10.php",
+    maven_artifacts = ["org.eclipse.jgit:org.eclipse.jgit.ssh.apache"],
+    supplier = "Organization: Eclipse Foundation",
+    url = "https://www.eclipse.org/jgit/",
+)
+
+library_license(
+    name = "eclipse.jgit.ssh.apache.agent",
+    display_name = "JGit SSH Apache Agent",
+    license = "Eclipse Distribution License 1.0",
+    license_url = "https://www.eclipse.org/org/documents/edl-v10.php",
+    maven_artifacts = ["org.eclipse.jgit:org.eclipse.jgit.ssh.apache.agent"],
+    supplier = "Organization: Eclipse Foundation",
+    url = "https://www.eclipse.org/jgit/",
+)
+
+library_license(
+    name = "jgoodies-common",
+    display_name = "JGoodies Common",
+    license_url = "https://opensource.org/licenses/BSD-3-Clause",
+    maven_artifacts = ["com.jgoodies:jgoodies-common"],
+    spdx_identifier = "BSD-3-Clause",
+    supplier = "Person: Karsten Lentzsch",
+    url = "https://www.jgoodies.com/freeware/libraries/looks/",
+)
+
+library_license(
+    name = "jgoodies-forms",
+    display_name = "JGoodies Forms",
+    license_url = "https://opensource.org/licenses/BSD-3-Clause",
+    maven_artifacts = ["com.jgoodies:forms"],
+    spdx_identifier = "BSD-3-Clause",
+    supplier = "Person: Karsten Lentzsch",
+    url = "https://www.jgoodies.com/freeware/libraries/forms/",
+)
+
+library_license(
+    name = "jing",
+    display_name = "Jing",
+    license_url = "https://opensource.org/license/bsd-3-clause/",
+    maven_artifacts = ["thaiopensource:jing"],
+    spdx_identifier = "BSD-3-Clause",
+    supplier = "Organization: Thai Open Source Software Center Ltd",
+    url = "https://relaxng.org/jclark/jing.html",
+)
+
+library_license(
+    name = "jline",
+    display_name = "Jline",
+    license_url = "https://github.com/jline/jline3/blob/master/LICENSE.txt",
+    maven_artifacts = ["org.jline:jline"],
+    spdx_identifier = "BSD-3-Clause",
+    supplier = "Person: Guillaume Nodet",
+    url = "https://github.com/jline/jline3",
+)
+
+library_license(
+    name = "jline.terminal",
+    display_name = "jline.terminal",
+    license_url = "https://github.com/jline/jline3/blob/master/LICENSE.txt",
+    maven_artifacts = ["org.jline:jline-terminal"],
+    spdx_identifier = "BSD-3-Clause",
+    supplier = "Person: Guillaume Nodet",
+    url = "https://github.com/jline/jline3",
+)
+
+library_license(
+    name = "jline.terminal.jansi",
+    display_name = "jline.terminal.jansi",
+    license_url = "https://github.com/jline/jline3/blob/master/LICENSE.txt",
+    maven_artifacts = ["org.jline:jline-terminal-jansi"],
+    spdx_identifier = "BSD-3-Clause",
+    supplier = "Person: Guillaume Nodet",
+    url = "https://github.com/jline/jline3",
+)
+
+library_license(
+    name = "jline.terminal.jna",
+    display_name = "jline.terminal.jna",
+    license_url = "https://github.com/jline/jline3/blob/master/LICENSE.txt",
+    maven_artifacts = ["org.jline:jline-terminal-jna"],
+    spdx_identifier = "BSD-3-Clause",
+    supplier = "Person: Guillaume Nodet",
+    url = "https://github.com/jline/jline3",
+)
+
+library_license(
+    name = "jna",
+    display_name = "JNA",
+    license_url = "https://github.com/java-native-access/jna/blob/master/LICENSE",
+    maven_artifacts = ["net.java.dev.jna:jna-platform"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: Timothy Wall, Matthias Bläsing <mblaesing@doppel-helix.eu>",
+    url = "https://github.com/java-native-access/jna",
+)
+
+library_license(
+    name = "joni",
+    display_name = "Joni",
+    license_url = "https://github.com/jruby/joni/blob/master/LICENSE",
+    maven_artifacts = ["org.jruby.joni:joni"],
+    spdx_identifier = "MIT",
+    supplier = "Person: Marcin Mielzynski <lopx@gazeta.pl>",
+    url = "https://github.com/jruby/joni",
+)
+
+library_license(
+    name = "jps-javac-extension",
+    display_name = "jps-javac-extension",
+    license_url = "https://github.com/JetBrains/jps-javac-extension/blob/master/LICENSE.txt",
+    maven_artifacts = ["org.jetbrains.jps:jps-javac-extension"],
+    spdx_identifier = "Apache-2.0",
+    url = "https://github.com/JetBrains/jps-javac-extension/",
+)
+
+library_license(
+    name = "jsch-agent-proxy",
+    display_name = "jsch-agent-proxy",
+    license_url = "https://github.com/ymnk/jsch-agent-proxy/blob/master/LICENSE.txt",
+    maven_artifacts = [
+        "com.jcraft:jsch.agentproxy.sshagent",
+        "com.jcraft:jsch.agentproxy.connector-factory",
+    ],
+    spdx_identifier = "BSD-3-Clause",
+    supplier = "Person: Atsuhiko Yamanaka",
+    url = "https://github.com/ymnk/jsch-agent-proxy",
+)
+
+library_license(
+    name = "org.json-json",
+    display_name = "JSON in Java",
+    license = "JSON License",
+    license_url = "https://www.json.org/license.html",
+    maven_artifacts = ["org.json:json"],
+    supplier = "Person: Douglas Crockford <douglas@crockford.com>",
+    url = "https://github.com/stleary/JSON-java",
+)
+
+library_license(
+    name = "json-schema-schema06.json",
+    attached_to = "//json",
+    display_name = "JSON Schema (schema06.json)",
+    license_url = "https://github.com/json-schema-org/json-schema-spec/blob/main/LICENSE",
+    spdx_identifier = "BSD-3-Clause",
+    url = "https://json-schema.org/draft-06/schema#",
+    version = "draft-06",
+)
+
+library_license(
+    name = "json-schema-schema07.json",
+    attached_to = "//json",
+    display_name = "JSON Schema (schema07.json)",
+    license_url = "https://github.com/json-schema-org/json-schema-spec/blob/main/LICENSE",
+    spdx_identifier = "BSD-3-Clause",
+    url = "https://json-schema.org/draft-07/schema#",
+    version = "draft-07",
+)
+
+library_license(
+    name = "json-schema-schema.json",
+    attached_to = "//json",
+    display_name = "JSON Schema (schema.json)",
+    license_url = "https://github.com/json-schema-org/json-schema-spec/blob/main/LICENSE",
+    spdx_identifier = "BSD-3-Clause",
+    url = "https://json-schema.org/draft-04/schema#",
+    version = "draft-04",
+)
+
+library_license(
+    name = "jsoup",
+    copyright_text = "Copyright (C) 2009 Jonathan Hedley",
+    display_name = "jsoup",
+    license_url = "https://jsoup.org/license",
+    maven_artifacts = ["org.jsoup:jsoup"],
+    spdx_identifier = "MIT",
+    supplier = "Organization: Jonathan Hedley",
+    url = "https://jsoup.org",
+)
+
+library_license(
+    name = "jsp",
+    display_name = "JSP API",
+    license_url = "https://github.com/javaee/javaee-jsp-api/blob/master/LICENSE",
+    maven_artifacts = ["javax.servlet.jsp:javax.servlet.jsp-api"],
+    spdx_identifier = "CDDL-1.1",
+    supplier = "Organization: GlassFish Community",
+    url = "https://javaee.github.io/javaee-jsp-api/",
+)
+
+library_license(
+    name = "jspecify",
+    display_name = "jspecify",
+    license_url = "https://github.com/jspecify/jspecify/blob/main/LICENSE",
+    maven_artifacts = ["org.jspecify:jspecify"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: Google LLC",
+    url = "https://github.com/jspecify/jspecify",
+)
+
+library_license(
+    name = "jsr305",
+    display_name = "jsr305",
+    license_url = "https://github.com/amaembo/jsr-305/blob/master/ri/LICENSE",
+    maven_artifacts = ["com.google.code.findbugs:jsr305"],
+    spdx_identifier = "BSD-3-Clause",
+    supplier = "Organization: JSR305 expert group",
+    url = "https://github.com/amaembo/jsr-305",
+)
+
+library_license(
+    name = "jsvg",
+    display_name = "jsvg",
+    license_url = "https://github.com/weisJ/jsvg/blob/master/LICENSE",
+    maven_artifacts = ["com.github.weisj:jsvg"],
+    spdx_identifier = "MIT",
+    supplier = "Person: Jannis Weis",
+    url = "https://github.com/weisJ/jsvg",
+)
+
+library_license(
+    name = "junit4",
+    copyright_text = "Copyright (C) 2002 Marc Philipp, David Saff, Kevin Cooney, Stefan Birkner",
+    display_name = "JUnit4",
+    license_url = "https://junit.org/junit4/license.html",
+    maven_artifacts = ["junit:junit"],
+    spdx_identifier = "EPL-1.0",
+    supplier = "Person: Marc Philipp, David Saff, Kevin Cooney, Stefan Birkner",
+    url = "https://junit.org/junit4/",
+)
+
+library_license(
+    name = "junit6",
+    display_name = "JUnit6",
+    license_url = "https://github.com/junit-team/junit5/blob/main/LICENSE.md",
+    maven_artifacts = ["org.junit.jupiter:junit-jupiter-api"],
+    spdx_identifier = "EPL-2.0",
+    supplier = "Person: Marc Philipp, David Saff, Kevin Cooney, Stefan Birkner",
+    url = "https://junit.org/junit5/",
+)
+
+library_license(
+    name = "junit6jupiter",
+    display_name = "JUnit6Jupiter",
+    libraries = [
+        "@lib//:fleet-test-runtime-_j_unit6_jupiter",
+        "@lib//:libraries-junit6-jupiter-_j_unit6_jupiter",
+    ],
+    license_url = "https://github.com/junit-team/junit5/blob/main/LICENSE.md",
+    spdx_identifier = "EPL-2.0",
+    supplier = "Person: Stefan Bechtold <stefan.bechtold@me.com>, Johannes Link <business@johanneslink.net>, Marc Philipp <mail@marcphilipp.de>, Matthias Merdes <matthias.merdes@heidelpay.com>, Sam Brannen <sam@sambrannen.com>, Christian Stein <sormuras@gmail.com>, Juliette de Rancourt <derancourt.juliette@gmail.com>, M.P. Korstanje <mpkorstanje@junit.org>",
+    url = "https://junit.org/junit5/",
+)
+
+library_license(
+    name = "junit6launcher",
+    display_name = "JUnit6Launcher",
+    license_url = "https://github.com/junit-team/junit5/blob/main/LICENSE.md",
+    maven_artifacts = ["org.junit.platform:junit-platform-launcher"],
+    spdx_identifier = "EPL-2.0",
+    supplier = "Person: Stefan Bechtold <stefan.bechtold@me.com>, Johannes Link <business@johanneslink.net>, Marc Philipp <mail@marcphilipp.de>, Matthias Merdes <matthias.merdes@heidelpay.com>, Sam Brannen <sam@sambrannen.com>, Christian Stein <sormuras@gmail.com>, Juliette de Rancourt <derancourt.juliette@gmail.com>, M.P. Korstanje <mpkorstanje@junit.org>",
+    url = "https://junit.org/junit5/",
+)
+
+library_license(
+    name = "junit6params",
+    display_name = "JUnit6Params",
+    license_url = "https://github.com/junit-team/junit5/blob/main/LICENSE.md",
+    maven_artifacts = ["org.junit.jupiter:junit-jupiter-params"],
+    spdx_identifier = "EPL-2.0",
+    supplier = "Person: Stefan Bechtold <stefan.bechtold@me.com>, Johannes Link <business@johanneslink.net>, Marc Philipp <mail@marcphilipp.de>, Matthias Merdes <matthias.merdes@heidelpay.com>, Sam Brannen <sam@sambrannen.com>, Christian Stein <sormuras@gmail.com>, Juliette de Rancourt <derancourt.juliette@gmail.com>, M.P. Korstanje <mpkorstanje@junit.org>",
+    url = "https://junit.org/junit5/",
+)
+
+library_license(
+    name = "junit6suites",
+    display_name = "JUnit6Suites",
+    license_url = "https://github.com/junit-team/junit5/blob/main/LICENSE.md",
+    maven_artifacts = ["org.junit.platform:junit-platform-suite"],
+    spdx_identifier = "EPL-2.0",
+    supplier = "Person: Stefan Bechtold <stefan.bechtold@me.com>, Johannes Link <business@johanneslink.net>, Marc Philipp <mail@marcphilipp.de>, Matthias Merdes <matthias.merdes@heidelpay.com>, Sam Brannen <sam@sambrannen.com>, Christian Stein <sormuras@gmail.com>, Juliette de Rancourt <derancourt.juliette@gmail.com>, M.P. Korstanje <mpkorstanje@junit.org>",
+    url = "https://junit.org/junit5/",
+)
+
+library_license(
+    name = "junit6vintage",
+    display_name = "JUnit6Vintage",
+    license_url = "https://github.com/junit-team/junit5/blob/main/LICENSE.md",
+    maven_artifacts = ["org.junit.vintage:junit-vintage-engine"],
+    spdx_identifier = "EPL-2.0",
+    supplier = "Person: Stefan Bechtold <stefan.bechtold@me.com>, Johannes Link <business@johanneslink.net>, Marc Philipp <mail@marcphilipp.de>, Matthias Merdes <matthias.merdes@heidelpay.com>, Sam Brannen <sam@sambrannen.com>, Christian Stein <sormuras@gmail.com>, Juliette de Rancourt <derancourt.juliette@gmail.com>, M.P. Korstanje <mpkorstanje@junit.org>",
+    url = "https://junit.org/junit5/",
+)
+
+library_license(
+    name = "junit5pioneer",
+    display_name = "JUnit Pioneer",
+    license_url = "https://github.com/junit-pioneer/junit-pioneer/blob/main/LICENSE.md",
+    maven_artifacts = ["org.junit-pioneer:junit-pioneer"],
+    spdx_identifier = "EPL-2.0",
+    supplier = "Person: Nicolai Parlog, Matthias Bünger, Simon Schrottner, Mihály Verhás, Daniel Kraus",
+    url = "https://junit-pioneer.org",
+)
+
+library_license(
+    name = "jzlib",
+    display_name = "jzlib",
+    license_url = "https://github.com/ymnk/jzlib/raw/master/LICENSE.txt",
+    maven_artifacts = ["com.jcraft:jzlib"],
+    spdx_identifier = "BSD-3-Clause",
+    supplier = "Organization: jcraft",
+    url = "http://www.jcraft.com/jzlib/",
+)
+
+library_license(
+    name = "kaml",
+    display_name = "kaml",
+    license_url = "https://github.com/charleskorn/kaml/blob/main/LICENSE",
+    maven_artifacts = ["com.charleskorn.kaml:kaml-jvm"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: Charles Korn",
+    url = "https://github.com/charleskorn/kaml",
+)
+
+library_license(
+    name = "kconfig-for-the-zephyr-project",
+    attached_to = "//plugins/textmate",
+    display_name = "Kconfig for the Zephyr Project",
+    license_url = "https://github.com/trond-snekvik/vscode-kconfig/blob/master/LICENSE",
+    spdx_identifier = "MIT",
+    url = "https://github.com/trond-snekvik/vscode-kconfig",
+    version = "1.2.0",
+)
+
+library_license(
+    name = "kodein-di-jvm",
+    display_name = "Kodein-DI",
+    license_url = "https://github.com/kosi-libs/Kodein/blob/master/LICENSE.txt",
+    maven_artifacts = ["org.kodein.di:kodein-di-jvm"],
+    spdx_identifier = "MIT",
+    supplier = "Person: Kodein Koders <dev@kodein.net>",
+    url = "https://github.com/kosi-libs/Kodein",
+)
+
+library_license(
+    name = "kotlinx-bcv",
+    display_name = "Kotlin Binary Compatibility Validator",
+    license_url = "https://github.com/Kotlin/binary-compatibility-validator/blob/master/LICENSE.TXT",
+    maven_artifacts = ["org.jetbrains.kotlinx:binary-compatibility-validator"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: JetBrains s.r.o.",
+    url = "https://github.com/Kotlin/binary-compatibility-validator",
+)
+
+library_license(
+    name = "kotlinx-coroutines-guava",
+    display_name = "Kotlin Coroutines for Guava",
+    license_url = "https://github.com/Kotlin/kotlinx.coroutines/blob/master/LICENSE.txt",
+    maven_artifacts = ["org.jetbrains.intellij.deps.kotlinx:kotlinx-coroutines-guava"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: JetBrains s.r.o.",
+    url = "https://github.com/Kotlin/kotlinx.coroutines",
+)
+
+library_license(
+    name = "kotlinx-coroutines-core",
+    display_name = "Kotlin Coroutines for JDK 8",
+    license_url = "https://github.com/Kotlin/kotlinx.coroutines/blob/master/LICENSE.txt",
+    maven_artifacts = ["org.jetbrains.intellij.deps.kotlinx:kotlinx-coroutines-core-jvm"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: JetBrains s.r.o.",
+    url = "https://github.com/Kotlin/kotlinx.coroutines",
+)
+
+library_license(
+    name = "kotlinx-coroutines-slf4j",
+    display_name = "Kotlin Coroutines for Slf4j",
+    license_url = "https://github.com/Kotlin/kotlinx.coroutines/blob/master/LICENSE.txt",
+    maven_artifacts = ["org.jetbrains.intellij.deps.kotlinx:kotlinx-coroutines-slf4j"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: JetBrains s.r.o.",
+    url = "https://github.com/Kotlin/kotlinx.coroutines",
+)
+
+library_license(
+    name = "kotlinx-io-core",
+    display_name = "Kotlin library providing basic IO primitives",
+    license_url = "https://github.com/Kotlin/kotlinx-io/blob/master/LICENSE",
+    maven_artifacts = ["org.jetbrains.kotlinx:kotlinx-io-core-jvm"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: JetBrains s.r.o.",
+    url = "https://github.com/Kotlin/kotlinx-io",
+)
+
+library_license(
+    name = "io.github.oshai.kotlin.logging.jvm",
+    display_name = "Kotlin Logging",
+    license_url = "https://github.com/oshai/kotlin-logging/blob/master/LICENSE",
+    maven_artifacts = ["io.github.oshai:kotlin-logging-jvm"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: Ohad Shai",
+    url = "https://github.com/oshai/kotlin-logging/",
+)
+
+library_license(
+    name = "kotlinx-serialization-cbor",
+    display_name = "Kotlin multiplatform / multi-format serialization",
+    license_url = "https://github.com/Kotlin/kotlinx.serialization/blob/master/LICENSE.txt",
+    maven_artifacts = ["org.jetbrains.kotlinx:kotlinx-serialization-cbor-jvm"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: JetBrains s.r.o.",
+    url = "https://github.com/Kotlin/kotlinx.serialization",
+)
+
+library_license(
+    name = "kotlinx-serialization-core",
+    display_name = "Kotlin multiplatform / multi-format serialization",
+    license_url = "https://github.com/Kotlin/kotlinx.serialization/blob/master/LICENSE.txt",
+    maven_artifacts = ["org.jetbrains.kotlinx:kotlinx-serialization-core-jvm"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: JetBrains s.r.o.",
+    url = "https://github.com/Kotlin/kotlinx.serialization",
+)
+
+library_license(
+    name = "kotlinx-serialization-json",
+    display_name = "Kotlin multiplatform / multi-format serialization",
+    license_url = "https://github.com/Kotlin/kotlinx.serialization/blob/master/LICENSE.txt",
+    maven_artifacts = ["org.jetbrains.kotlinx:kotlinx-serialization-json-jvm"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: JetBrains s.r.o.",
+    url = "https://github.com/Kotlin/kotlinx.serialization",
+)
+
+library_license(
+    name = "kotlinx-serialization-json-io",
+    display_name = "Kotlin multiplatform / multi-format serialization",
+    license_url = "https://github.com/Kotlin/kotlinx.serialization/blob/master/LICENSE.txt",
+    maven_artifacts = ["org.jetbrains.kotlinx:kotlinx-serialization-json-io-jvm"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: JetBrains s.r.o.",
+    url = "https://github.com/Kotlin/kotlinx.serialization",
+)
+
+library_license(
+    name = "kotlinx-serialization-protobuf",
+    display_name = "Kotlin multiplatform / multi-format serialization",
+    license_url = "https://github.com/Kotlin/kotlinx.serialization/blob/master/LICENSE.txt",
+    maven_artifacts = ["org.jetbrains.kotlinx:kotlinx-serialization-protobuf-jvm"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: JetBrains s.r.o.",
+    url = "https://github.com/Kotlin/kotlinx.serialization",
+)
+
+library_license(
+    name = "kotlin-reflect",
+    display_name = "Kotlin reflection library",
+    license_url = "https://github.com/JetBrains/kotlin/blob/master/license/LICENSE.txt",
+    maven_artifacts = ["org.jetbrains.kotlin:kotlin-reflect"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: JetBrains s.r.o.",
+    url = "https://github.com/JetBrains/kotlin",
+)
+
+library_license(
+    name = "kotlin-stdlib",
+    display_name = "Kotlin Standard Library",
+    license_url = "https://github.com/JetBrains/kotlin/blob/master/license/LICENSE.txt",
+    maven_artifacts = ["org.jetbrains.kotlin:kotlin-stdlib"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: JetBrains s.r.o.",
+    url = "https://github.com/JetBrains/kotlin",
+)
+
+library_license(
+    name = "kotlin-test-assertions-core-jvm",
+    display_name = "Kotlin Test Framework",
+    license_url = "https://github.com/kotest/kotest/blob/master/LICENSE",
+    maven_artifacts = ["io.kotest:kotest-assertions-core-jvm"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: Stephen Samuel <sam@sksamuel.com>",
+    url = "https://github.com/kotest/kotest",
+)
+
+library_license(
+    name = "kotlin-metadata",
+    display_name = "kotlin-metadata",
+    libraries = ["@lib//:libraries-kotlin-metadata-kotlin-metadata"],
+    license_url = "https://github.com/JetBrains/kotlin/blob/master/license/LICENSE.txt",
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: JetBrains s.r.o.",
+    url = "https://github.com/JetBrains/kotlin",
+)
+
+library_license(
+    name = "kotlin-metadata-jvm",
+    display_name = "kotlin-metadata-jvm",
+    libraries = ["@lib//:android-core-kotlin-metadata-jvm"],
+    license_url = "https://github.com/JetBrains/kotlin/blob/master/license/LICENSE.txt",
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: JetBrains s.r.o.",
+    url = "https://github.com/JetBrains/kotlin",
+)
+
+library_license(
+    name = "kotlinx-datetime-jvm",
+    display_name = "kotlinx-datetime-jvm",
+    license_url = "https://github.com/Kotlin/kotlinx-datetime/blob/master/LICENSE.txt",
+    maven_artifacts = ["org.jetbrains.kotlinx:kotlinx-datetime-jvm"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: JetBrains s.r.o.",
+    url = "https://github.com/Kotlin/kotlinx-datetime",
+)
+
+library_license(
+    name = "kotlinx-document-store-mvstore",
+    display_name = "kotlinx-document-store-mvstore",
+    license_url = "https://github.com/lamba92/kotlin.document.store/blob/master/LICENSE",
+    maven_artifacts = ["com.github.lamba92:kotlinx-document-store-mvstore"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: Lamberto Basti",
+    url = "https://github.com/lamba92/kotlin.document.store",
+)
+
+library_license(
+    name = "kotlinx-html-jvm",
+    display_name = "kotlinx.html",
+    license_url = "https://github.com/Kotlin/kotlinx.html/blob/master/LICENSE",
+    maven_artifacts = ["org.jetbrains.kotlinx:kotlinx-html-jvm"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: JetBrains s.r.o.",
+    url = "https://github.com/Kotlin/kotlinx.html",
+)
+
+library_license(
+    name = "kryo",
+    display_name = "kryo",
+    license_url = "https://github.com/EsotericSoftware/kryo/blob/master/LICENSE.md",
+    maven_artifacts = ["com.esotericsoftware:kryo5"],
+    spdx_identifier = "BSD-3-Clause",
+    supplier = "Person: Nathan Sweet",
+    url = "https://github.com/EsotericSoftware/kryo",
+)
+
+library_license(
+    name = "kryo-kryo",
+    display_name = "Kryo",
+    license_url = "https://github.com/EsotericSoftware/kryo/blob/master/LICENSE.md",
+    maven_artifacts = ["com.esotericsoftware.kryo:kryo"],
+    spdx_identifier = "BSD-3-Clause",
+    supplier = "Person: Nathan Sweet <nathan.sweet@gmail.com>",
+    url = "https://github.com/EsotericSoftware/kryo",
+)
+
+library_license(
+    name = "ktor-client-core",
+    display_name = "Ktor Client Core",
+    license_url = "https://github.com/ktorio/ktor/blob/main/LICENSE",
+    maven_artifacts = ["io.ktor:ktor-client-core-jvm"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: JetBrains s.r.o.",
+    url = "https://github.com/ktorio/ktor/tree/main/ktor-client/ktor-client-core",
+)
+
+library_license(
+    name = "ktor-client-auth",
+    display_name = "ktor-client-auth",
+    license_url = "https://github.com/ktorio/ktor/blob/main/LICENSE",
+    maven_artifacts = ["io.ktor:ktor-client-auth-jvm"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: JetBrains s.r.o.",
+    url = "https://github.com/ktorio/ktor",
+)
+
+library_license(
+    name = "ktor-client-cio-internal",
+    display_name = "ktor-client-cio-internal",
+    license_url = "https://github.com/ktorio/ktor/blob/main/LICENSE",
+    maven_artifacts = ["io.ktor:ktor-client-cio-jvm"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: JetBrains s.r.o.",
+    url = "https://github.com/ktorio/ktor",
+)
+
+library_license(
+    name = "ktor-client-content-negotiation",
+    display_name = "ktor-client-content-negotiation",
+    license_url = "https://github.com/ktorio/ktor/blob/main/LICENSE",
+    maven_artifacts = ["io.ktor:ktor-client-content-negotiation-jvm"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: JetBrains s.r.o.",
+    url = "https://github.com/ktorio/ktor",
+)
+
+library_license(
+    name = "ktor-client-encoding",
+    display_name = "ktor-client-encoding",
+    license_url = "https://github.com/ktorio/ktor/blob/main/LICENSE",
+    maven_artifacts = ["io.ktor:ktor-client-encoding-jvm"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: JetBrains s.r.o.",
+    url = "https://github.com/ktorio/ktor",
+)
+
+library_license(
+    name = "ktor-client-java",
+    display_name = "ktor-client-java",
+    license_url = "https://github.com/ktorio/ktor/blob/main/LICENSE",
+    maven_artifacts = ["io.ktor:ktor-client-java-jvm"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: JetBrains s.r.o.",
+    url = "https://github.com/ktorio/ktor",
+)
+
+library_license(
+    name = "ktor-client-logging",
+    display_name = "ktor-client-logging",
+    license_url = "https://github.com/ktorio/ktor/blob/main/LICENSE",
+    maven_artifacts = ["io.ktor:ktor-client-logging-jvm"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: JetBrains s.r.o.",
+    url = "https://github.com/ktorio/ktor",
+)
+
+library_license(
+    name = "ktor-serialization-gson",
+    display_name = "ktor-serialization-gson",
+    license_url = "https://github.com/ktorio/ktor/blob/main/LICENSE",
+    maven_artifacts = ["io.ktor:ktor-serialization-gson-jvm"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: JetBrains s.r.o.",
+    url = "https://github.com/ktorio/ktor",
+)
+
+library_license(
+    name = "ktor-serialization-kotlinx-json",
+    display_name = "ktor-serialization-kotlinx-json",
+    license_url = "https://github.com/ktorio/ktor/blob/main/LICENSE",
+    maven_artifacts = ["io.ktor:ktor-serialization-kotlinx-json-jvm"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: JetBrains s.r.o.",
+    url = "https://github.com/ktorio/ktor",
+)
+
+library_license(
+    name = "ktor-network-tls",
+    display_name = "ktor.io TLS",
+    license_url = "https://github.com/ktorio/ktor/blob/main/LICENSE",
+    maven_artifacts = ["io.ktor:ktor-network-tls-jvm"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: JetBrains s.r.o.",
+    url = "https://github.com/ktorio/ktor",
+)
+
+library_license(
+    name = "kxml2",
+    display_name = "kXML2",
+    license_url = "https://github.com/kobjects/kxml2/blob/master/license.txt",
+    maven_artifacts = ["net.sf.kxml:kxml2"],
+    spdx_identifier = "BSD-2-Clause",
+    supplier = "Organization: Stefan Haustein, Oberhausen, Rhld., Germany",
+    url = "https://github.com/kobjects/kxml2/",
+)
+
+library_license(
+    name = "org.jetbrains.intellij.deps.languagetool-languagetool-core",
+    display_name = "Language Tool (JetBrains's fork)",
+    forked_from = {
+        "group_id": "org.languagetool",
+        "artifact_id": "languagetool-core",
+        "revision": "5c6be17808cee3edc84ce53df97236521f8a8f7e",
+        "source_code_url": "https://github.com/languagetool-org/languagetool",
+    },
+    license_url = "https://github.com/JetBrains/languagetool/blob/master/COPYING.txt",
+    maven_artifacts = ["org.jetbrains.intellij.deps.languagetool:languagetool-core"],
+    spdx_identifier = "LGPL-2.1-only",
+    supplier = "Person: Daniel Naber, Marcin Miłkowski",
+    url = "https://github.com/JetBrains/languagetool",
+)
+
+library_license(
+    name = "org.jetbrains.intellij.deps.languagetool-language-en",
+    display_name = "Language Tool (JetBrains's fork, English)",
+    forked_from = {
+        "group_id": "org.languagetool",
+        "artifact_id": "language-en",
+        "revision": "5c6be17808cee3edc84ce53df97236521f8a8f7e",
+        "source_code_url": "https://github.com/languagetool-org/languagetool",
+    },
+    license_url = "https://github.com/JetBrains/languagetool/blob/master/COPYING.txt",
+    maven_artifacts = ["org.jetbrains.intellij.deps.languagetool:language-en"],
+    spdx_identifier = "LGPL-2.1-only",
+    supplier = "Person: Daniel Naber, Marcin Miłkowski",
+    url = "https://github.com/JetBrains/languagetool",
+)
+
+library_license(
+    name = "log4j",
+    display_name = "Log4j",
+    license_url = "https://github.com/qos-ch/slf4j/blob/master/log4j-over-slf4j/LICENSE.txt",
+    maven_artifacts = ["org.slf4j:log4j-over-slf4j"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: QOS.ch Sarl",
+    url = "https://www.slf4j.org/legacy.html#log4j-over-slf4j",
+)
+
+library_license(
+    name = "org.lwjgl.lwjgl.tinyfd",
+    display_name = "LWJGL",
+    license_url = "https://github.com/LWJGL/lwjgl3/blob/master/LICENSE.md",
+    maven_artifacts = ["org.lwjgl:lwjgl-tinyfd"],
+    spdx_identifier = "BSD-3-Clause",
+    supplier = "Person: Ioannis Tsakpinis <iotsakp@gmail.com>",
+    url = "https://github.com/LWJGL/lwjgl3",
+)
+
+library_license(
+    name = "lz4-java",
+    display_name = "lz4-java",
+    license_url = "https://github.com/lz4/lz4-java/blob/master/LICENSE.txt",
+    maven_artifacts = ["at.yawk.lz4:lz4-java"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: Adrien Grand <jpountz@gmail.com>, Rei Odaira <Rei.Odaira@gmail.com>, Jonas Konrad <me@yawk.at>",
+    url = "https://github.com/lz4/lz4-java",
+)
+
+library_license(
+    name = "maven3",
+    attached_to = "//plugins/maven/maven3-server-common:server-m3-common",
+    display_name = "Maven3",
+    libraries = ["@lib//:maven-server-m3-common-org-apache-maven-archetype-archetype-common-2-2"],
+    license_url = "https://github.com/apache/maven/blob/master/LICENSE",
+    maven_artifacts = ["org.apache.maven.shared:maven-dependency-tree"],
+    spdx_identifier = "Apache-2.0",
+    url = "https://maven.apache.org/",
+    version = "3.6.1",
+)
+
+library_license(
+    name = "apache.maven.archetype.catalog-no-trans-321",
+    display_name = "Maven archetype catalog",
+    license_url = "https://github.com/apache/maven-archetype",
+    maven_artifacts = ["org.apache.maven.archetype:archetype-catalog"],
+    spdx_identifier = "Apache-2.0",
+    url = "https://maven.apache.org/archetype/archetype-common/index.html",
+)
+
+library_license(
+    name = "apache.maven.archetype.common-no-trans-3.2.1",
+    display_name = "Maven archetype common",
+    libraries = ["@lib//:maven-server-indexer-apache-maven-archetype-common-no-trans-3-2-1"],
+    license_url = "https://github.com/apache/maven-archetype",
+    spdx_identifier = "Apache-2.0",
+    url = "https://maven.apache.org/archetype/archetype-common/index.html",
+)
+
+library_license(
+    name = "apache.maven.core-3.8.3",
+    display_name = "Maven core",
+    license_url = "https://github.com/apache/maven/blob/master/LICENSE",
+    maven_artifacts = ["org.apache.maven:maven-core"],
+    spdx_identifier = "Apache-2.0",
+    url = "https://maven.apache.org/ref/3.8.6/maven-core/",
+)
+
+library_license(
+    name = "jetbrains.idea.maven.indexer.api.rt",
+    display_name = "Maven indexer",
+    license_url = "https://github.com/apache/maven-indexer",
+    maven_artifacts = ["org.jetbrains.idea.maven:maven-indexer-api-rt"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: The Apache Software Foundation",
+    url = "https://maven.apache.org/maven-indexer/indexer-core/index.html",
+)
+
+library_license(
+    name = "maven-resolver-provider",
+    display_name = "Maven Resolver Provider",
+    license_url = "https://github.com/apache/maven-resolver/blob/master/LICENSE",
+    maven_artifacts = [
+        "org.apache.maven:maven-resolver-provider",
+        "org.apache.maven.resolver:maven-resolver-connector-basic",
+        "org.apache.maven.resolver:maven-resolver-transport-http",
+        "org.apache.maven.resolver:maven-resolver-transport-file",
+        "org.apache.maven:maven-model",
+        "org.apache.maven:maven-model-builder",
+        "org.codehaus.plexus:plexus-interpolation",
+        "org.apache.maven:maven-artifact",
+        "org.apache.maven:maven-builder-support",
+        "org.eclipse.sisu:org.eclipse.sisu.inject",
+        "org.apache.maven:maven-repository-metadata",
+        "org.apache.maven.resolver:maven-resolver-api",
+        "org.apache.maven.resolver:maven-resolver-spi",
+        "org.apache.maven.resolver:maven-resolver-util",
+        "org.apache.maven.resolver:maven-resolver-impl",
+        "org.apache.maven.resolver:maven-resolver-named-locks",
+    ],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: The Apache Software Foundation",
+    url = "https://maven.apache.org/ref/3.6.1/maven-resolver-provider/",
+)
+
+library_license(
+    name = "apache.maven.wagon.provider.api-3.5.2",
+    display_name = "Maven wagon provider api",
+    license_url = "https://github.com/apache/maven-wagon",
+    maven_artifacts = ["org.apache.maven.wagon:wagon-provider-api"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: The Apache Software Foundation",
+    url = "https://maven.apache.org/wagon/wagon-provider-api/index.html",
+)
+
+library_license(
+    name = "io.takari.maven.wrapper",
+    display_name = "Maven Wrapper",
+    license_url = "https://github.com/takari/maven-wrapper/blob/master/LICENSE.txt",
+    maven_artifacts = ["io.takari:maven-wrapper"],
+    spdx_identifier = "Apache-2.0",
+    url = "https://github.com/takari/maven-wrapper",
+)
+
+library_license(
+    name = "mdx-for-visual-studio-code",
+    attached_to = "//plugins/textmate",
+    display_name = "MDX for Visual Studio Code",
+    license_url = "https://github.com/mdx-js/mdx-analyzer/blob/main/packages/vscode-mdx/LICENSE",
+    spdx_identifier = "MIT",
+    url = "https://github.com/mdx-js/mdx-analyzer/tree/main/packages/vscode-mdx",
+    version = "1.8.7",
+)
+
+library_license(
+    name = "memoryfilesystem",
+    display_name = "Memory File System",
+    license_url = "https://github.com/marschall/memoryfilesystem#faq",
+    maven_artifacts = ["com.github.marschall:memoryfilesystem"],
+    spdx_identifier = "MIT",
+    supplier = "Person: Philippe Marschall <philippe.marschall@gmail.com>",
+    url = "https://github.com/marschall/memoryfilesystem",
+)
+
+library_license(
+    name = "mercurial-prompthooks",
+    attached_to = "//plugins/hg4idea:vcs-hg",
+    display_name = "mercurial_prompthooks",
+    license = "GPLv2 (used as hg extension called from hg executable)",
+    license_url = "https://github.com/willemv/mercurial_prompthooks/blob/master/LICENSE.txt",
+    url = "https://github.com/willemv/mercurial_prompthooks",
+    version = "custom revision",
+)
+
+library_license(
+    name = "microba",
+    attached_to = "//libraries/microba",
+    display_name = "microba",
+    license_url = "https://microba.sourceforge.net/license.txt",
+    spdx_identifier = "BSD-3-Clause",
+    supplier = "Person: Michael Baranov",
+    url = "https://microba.sourceforge.net/",
+    version = "custom revision",
+)
+
+library_license(
+    name = "miglayout-swing",
+    display_name = "MigLayout",
+    license_url = "https://github.com/mikaelgrev/miglayout/blob/master/src/site/resources/docs/license.txt",
+    maven_artifacts = ["com.miglayout:miglayout-swing"],
+    spdx_identifier = "BSD-3-Clause",
+    supplier = "Organization: MiG InfoCom AB",
+    url = "https://github.com/mikaelgrev/miglayout/",
+)
+
+library_license(
+    name = "mockito",
+    display_name = "Mockito",
+    license_url = "https://github.com/mockito/mockito/blob/main/LICENSE",
+    maven_artifacts = ["org.mockito:mockito-core"],
+    spdx_identifier = "MIT",
+    supplier = "Person: Szczepan Faber, Brice Dutheil, Rafael Winterhalter, Tim van der Lippe",
+    url = "https://site.mockito.org",
+)
+
+library_license(
+    name = "mockito-kotlin",
+    display_name = "Mockito Kotlin",
+    license_url = "https://github.com/mockito/mockito-kotlin/blob/main/LICENSE",
+    maven_artifacts = ["org.mockito.kotlin:mockito-kotlin"],
+    spdx_identifier = "MIT",
+    supplier = "Person: Niek Haarman",
+    url = "https://github.com/mockito/mockito-kotlin",
+)
+
+library_license(
+    name = "io.mockk",
+    display_name = "MockK",
+    license_url = "https://github.com/mockk/mockk/blob/master/LICENSE",
+    maven_artifacts = ["io.mockk:mockk"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: Oleksii Pylypenko <oleksiy.pylypenko@gmail.com>, Mattia Tommasone <raibaz@gmail.com>",
+    url = "https://mockk.io",
+)
+
+library_license(
+    name = "io.mockk.jvm",
+    display_name = "MockK JVM",
+    license_url = "https://github.com/mockk/mockk/blob/master/LICENSE",
+    maven_artifacts = ["io.mockk:mockk-jvm"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: Oleksii Pylypenko <oleksiy.pylypenko@gmail.com>, Mattia Tommasone <raibaz@gmail.com>",
+    url = "https://mockk.io",
+)
+
+library_license(
+    name = "org.carrot2-morfologik-fsa",
+    display_name = "morfologik-fsa",
+    license_url = "https://github.com/morfologik/morfologik-stemming/blob/master/LICENSE.txt",
+    maven_artifacts = ["org.carrot2:morfologik-fsa"],
+    spdx_identifier = "BSD-3-Clause",
+    supplier = "Person: Dawid Weiss, Marcin Miłkowski",
+    url = "https://github.com/morfologik/morfologik-stemming",
+)
+
+library_license(
+    name = "org.carrot2-morfologik-fsa-builders",
+    display_name = "morfologik-fsa-builders",
+    license_url = "https://github.com/morfologik/morfologik-stemming/blob/master/LICENSE.txt",
+    maven_artifacts = ["org.carrot2:morfologik-fsa-builders"],
+    spdx_identifier = "BSD-3-Clause",
+    supplier = "Person: Dawid Weiss, Marcin Miłkowski",
+    url = "https://github.com/morfologik/morfologik-stemming",
+)
+
+library_license(
+    name = "org.carrot2-morfologik-speller",
+    display_name = "morfologik-speller",
+    license_url = "https://github.com/morfologik/morfologik-stemming/blob/master/LICENSE.txt",
+    maven_artifacts = ["org.carrot2:morfologik-speller"],
+    spdx_identifier = "BSD-3-Clause",
+    supplier = "Person: Dawid Weiss, Marcin Miłkowski",
+    url = "https://github.com/morfologik/morfologik-stemming",
+)
+
+library_license(
+    name = "org.carrot2-morfologik-stemming",
+    display_name = "morfologik-stemming",
+    license_url = "https://github.com/morfologik/morfologik-stemming/blob/master/LICENSE.txt",
+    maven_artifacts = ["org.carrot2:morfologik-stemming"],
+    spdx_identifier = "BSD-3-Clause",
+    supplier = "Person: Dawid Weiss, Marcin Miłkowski",
+    url = "https://github.com/morfologik/morfologik-stemming",
+)
+
+library_license(
+    name = "mvstore",
+    display_name = "mvstore",
+    license_url = "https://github.com/h2database/h2database/blob/master/LICENSE.txt",
+    maven_artifacts = ["com.h2database:h2-mvstore"],
+    spdx_identifier = "EPL-1.0",
+    supplier = "Person: Thomas Mueller <thomas.tom.mueller at gmail dot com>",
+    url = "https://github.com/h2database/h2database",
+)
+
+library_license(
+    name = "nanoxml",
+    attached_to = "//platform/util/nanoxml",
+    display_name = "NanoXML",
+    license = "zlib/libpng",
+    license_url = "https://github.com/saulhidalgoaular/nanoxml/raw/master/LICENSE.txt",
+    supplier = "Person: Marc De Scheemaecker, Saul Hidalgo",
+    url = "https://central.sonatype.com/artifact/be.cyberelf.nanoxml/nanoxml/2.2.3",
+    version = "2.2.3",
+)
+
+library_license(
+    name = "nest-asyncio",
+    attached_to = "//python:python-community-impl",
+    display_name = "nest_asyncio",
+    license_url = "https://github.com/erdewit/nest_asyncio/blob/master/LICENSE",
+    spdx_identifier = "BSD-2-Clause",
+    url = "https://github.com/erdewit/nest_asyncio",
+    version = "custom revision",
+)
+
+library_license(
+    name = "net.loomchild-segment-2.0.1",
+    display_name = "net.loomchild.segment",
+    license_url = "https://github.com/loomchild/segment/blob/master/LICENSE.txt",
+    maven_artifacts = ["net.loomchild:segment"],
+    spdx_identifier = "MIT",
+    supplier = "Person: Jarek Lipski",
+    url = "https://github.com/loomchild/segment",
+)
+
+library_license(
+    name = "netty",
+    display_name = "netty",
+    license_url = "https://github.com/netty/netty/blob/4.1/LICENSE.txt",
+    maven_artifacts = ["io.netty:netty-all"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: The Netty project",
+    url = "https://netty.io",
+)
+
+library_license(
+    name = "netty-buffer",
+    copyright_text = "Copyright (C) 2013 The Netty project",
+    display_name = "netty-buffer",
+    license_url = "https://github.com/netty/netty/blob/4.1/LICENSE.txt",
+    maven_artifacts = ["io.netty:netty-buffer"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: The Netty project",
+    url = "https://netty.io",
+)
+
+library_license(
+    name = "netty-codec-compression",
+    display_name = "netty-codec-compression",
+    license_url = "https://github.com/netty/netty/blob/4.1/LICENSE.txt",
+    maven_artifacts = ["io.netty:netty-codec-compression"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: The Netty project",
+    url = "https://netty.io",
+)
+
+library_license(
+    name = "netty-codec-http",
+    display_name = "netty-codec-http",
+    license_url = "https://github.com/netty/netty/blob/4.1/LICENSE.txt",
+    maven_artifacts = ["io.netty:netty-codec-http2"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: The Netty project",
+    url = "https://netty.io",
+)
+
+library_license(
+    name = "netty-codec-protobuf",
+    display_name = "netty-codec-protobuf",
+    license_url = "https://github.com/netty/netty/blob/4.1/LICENSE.txt",
+    maven_artifacts = ["io.netty:netty-codec-protobuf"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: The Netty project",
+    url = "https://netty.io",
+)
+
+library_license(
+    name = "netty-handler-proxy",
+    display_name = "netty-handler-proxy",
+    license_url = "https://github.com/netty/netty/blob/4.1/LICENSE.txt",
+    maven_artifacts = ["io.netty:netty-handler-proxy"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: The Netty project",
+    url = "https://netty.io",
+)
+
+library_license(
+    name = "netty-tcnative-boringssl",
+    display_name = "netty-tcnative-boringssl",
+    license_url = "https://github.com/netty/netty/blob/4.1/LICENSE.txt",
+    maven_artifacts = ["io.netty:netty-tcnative-boringssl-static"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: The Netty project",
+    url = "https://netty.io",
+)
+
+library_license(
+    name = "ngram-slp",
+    display_name = "ngram-slp",
+    license_url = "https://github.com/SLP-team/SLP-Core/blob/master/LICENSE",
+    maven_artifacts = ["org.jetbrains.intellij.deps.completion:ngram-slp"],
+    spdx_identifier = "MIT",
+    supplier = "Organization: SLP-team",
+    url = "https://github.com/SLP-team/SLP-Core",
+)
+
+library_license(
+    name = "night-config-toml",
+    display_name = "Night Config",
+    license_url = "https://github.com/TheElectronWill/night-config/blob/master/LICENSE.txt",
+    maven_artifacts = ["com.electronwill.night-config:toml"],
+    spdx_identifier = "LGPL-3.0-only",
+    url = "https://github.com/TheElectronWill/night-config",
+)
+
+library_license(
+    name = "objenesis",
+    display_name = "Objenesis",
+    license_url = "https://github.com/easymock/objenesis/blob/master/LICENSE.txt",
+    maven_artifacts = ["org.objenesis:objenesis"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: Henri Tremblay, Joe Walnes, Leonardo Mesquita",
+    url = "https://objenesis.org/",
+)
+
+library_license(
+    name = "opencsv",
+    copyright_text = "Copyright (C) 2005 Scott Conway <sconway@users.sourceforge.net>, Andrew Rucker Jones <arjones@t-online.de>",
+    display_name = "opencsv",
+    license_url = "https://sourceforge.net/p/opencsv/source/ci/master/tree/LICENSE",
+    maven_artifacts = ["com.opencsv:opencsv"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: Scott Conway <sconway@users.sourceforge.net>, Andrew Rucker Jones <arjones@t-online.de>",
+    url = "https://opencsv.sourceforge.net/",
+)
+
+library_license(
+    name = "opentelemetry",
+    display_name = "opentelemetry",
+    license_url = "https://github.com/open-telemetry/opentelemetry-java/blob/main/LICENSE",
+    maven_artifacts = ["io.opentelemetry:opentelemetry-sdk"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: The OpenTelemetry Authors",
+    url = "https://opentelemetry.io/",
+)
+
+library_license(
+    name = "opentelemetry-exporter-otlp-common",
+    display_name = "opentelemetry-exporter-otlp-common",
+    license_url = "https://github.com/open-telemetry/opentelemetry-java/blob/main/LICENSE",
+    maven_artifacts = ["io.opentelemetry:opentelemetry-exporter-otlp-common"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: The OpenTelemetry Authors",
+    url = "https://opentelemetry.io/",
+)
+
+library_license(
+    name = "opentelemetry-exporter-otlp-library",
+    display_name = "opentelemetry-exporter-otlp-library",
+    license_url = "https://github.com/open-telemetry/opentelemetry-java/blob/main/LICENSE",
+    maven_artifacts = ["io.opentelemetry:opentelemetry-exporter-otlp"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: The OpenTelemetry Authors",
+    url = "https://opentelemetry.io/",
+)
+
+library_license(
+    name = "opentelemetry-exporter-sender-jdk",
+    display_name = "opentelemetry-exporter-sender-jdk",
+    license_url = "https://github.com/open-telemetry/opentelemetry-java/blob/main/LICENSE",
+    maven_artifacts = ["io.opentelemetry:opentelemetry-exporter-sender-jdk"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: The OpenTelemetry Authors",
+    url = "https://opentelemetry.io/",
+)
+
+library_license(
+    name = "opentelemetry-extension-kotlin",
+    display_name = "opentelemetry-extension-kotlin",
+    license_url = "https://github.com/open-telemetry/opentelemetry-java/blob/main/LICENSE",
+    maven_artifacts = ["io.opentelemetry:opentelemetry-extension-kotlin"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: The OpenTelemetry Authors",
+    url = "https://opentelemetry.io/",
+)
+
+library_license(
+    name = "opentelemetry-sdk-autoconfigure-spi",
+    display_name = "opentelemetry-sdk-autoconfigure-spi",
+    license_url = "https://github.com/open-telemetry/semantic-conventions-java/blob/main/LICENSE",
+    maven_artifacts = ["io.opentelemetry:opentelemetry-sdk-extension-autoconfigure-spi"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: The OpenTelemetry Authors",
+    url = "https://opentelemetry.io/",
+)
+
+library_license(
+    name = "opentelemetry-semconv",
+    display_name = "opentelemetry-semconv",
+    license_url = "https://github.com/open-telemetry/semantic-conventions-java/blob/main/LICENSE",
+    maven_artifacts = ["io.opentelemetry.semconv:opentelemetry-semconv"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: The OpenTelemetry Authors",
+    url = "https://opentelemetry.io/",
+)
+
+library_license(
+    name = "opentest4j",
+    display_name = "opentest4j",
+    license_url = "https://github.com/ota4j-team/opentest4j/blob/master/LICENSE",
+    maven_artifacts = ["org.opentest4j:opentest4j"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: Stefan Bechtold <stefan.bechtold@me.com>, Johannes Link <business@johanneslink.net>, Marc Philipp <mail@marcphilipp.de>, Matthias Merdes <matthias.merdes@heidelpay.com>, Sam Brannen <sam@sambrannen.com>",
+    url = "https://github.com/ota4j-team/opentest4j",
+)
+
+library_license(
+    name = "xtext-xbase",
+    display_name = "org.eclipse.xtext.xbase",
+    license_url = "https://github.com/eclipse/xtext-lib/blob/master/LICENSE",
+    maven_artifacts = ["org.eclipse.xtext:org.eclipse.xtext.xbase.lib"],
+    spdx_identifier = "EPL-2.0",
+    supplier = "Person: Sven Efftinge, Sebastian Benz, Lorenzo Bettini, Arne Deutsch, Christian Dietrich, Moritz Eysholdt, Dennis Hübner, Jan Köhnlein, Anton Kosyakov, Stefan Oehme, Holger Schill, Christian Schneider, Miro Spönemann, Karsten Thoms, Titouan Vervack, Tamas Miklossy, Michael Clay, Knut Wannheden, Sebastian Zarnekow",
+    url = "https://github.com/eclipse/xtext-lib",
+)
+
+library_license(
+    name = "overlayscrollbars",
+    attached_to = "//:main",
+    display_name = "OverlayScrollbars",
+    license_url = "https://github.com/KingSora/OverlayScrollbars/blob/master/LICENSE",
+    spdx_identifier = "MIT",
+    url = "https://kingsora.github.io/OverlayScrollbars",
+    version = "2.1.1",
+)
+
+library_license(
+    name = "plexus-utils",
+    display_name = "Plexus Utils",
+    license_url = "https://github.com/codehaus-plexus/plexus-utils/blob/master/LICENSE.txt",
+    maven_artifacts = ["org.codehaus.plexus:plexus-utils"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: The Codehaus Foundation, Inc.",
+    url = "https://github.com/codehaus-plexus/plexus-utils",
+)
+
+library_license(
+    name = "plexus-archiver",
+    display_name = "plexus-archiver",
+    license_url = "https://github.com/codehaus-plexus/plexus-archiver/blob/master/LICENSE",
+    maven_artifacts = ["org.codehaus.plexus:plexus-archiver"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: The Codehaus Foundation, Inc.",
+    url = "https://github.com/codehaus-plexus/plexus-archiver",
+)
+
+library_license(
+    name = "pngencoder",
+    copyright_text = "Copyright (C) 2020 Looklet",
+    display_name = "pngencoder",
+    license_url = "https://github.com/pngencoder/pngencoder/blob/develop/LICENSE",
+    maven_artifacts = ["com.pngencoder:pngencoder"],
+    spdx_identifier = "MIT",
+    supplier = "Organization: Looklet",
+    url = "https://github.com/pngencoder/pngencoder",
+)
+
+library_license(
+    name = "google.protobuf.java.util",
+    display_name = "protobuf-java-util",
+    license_url = "https://github.com/protocolbuffers/protobuf/blob/main/LICENSE",
+    maven_artifacts = ["com.google.protobuf:protobuf-java-util"],
+    spdx_identifier = "BSD-3-Clause",
+    supplier = "Organization: Google LLC",
+    url = "https://developers.google.com/protocol-buffers",
+)
+
+library_license(
+    name = "google.protobuf.kotlin",
+    display_name = "protobuf-kotlin",
+    license_url = "https://github.com/protocolbuffers/protobuf/blob/main/LICENSE",
+    maven_artifacts = ["com.google.protobuf:protobuf-kotlin"],
+    spdx_identifier = "BSD-3-Clause",
+    supplier = "Organization: Google LLC",
+    url = "https://developers.google.com/protocol-buffers",
+)
+
+library_license(
+    name = "protobuf",
+    display_name = "Protocol Buffers",
+    license_url = "https://github.com/google/protobuf/blob/master/LICENSE",
+    maven_artifacts = ["com.google.protobuf:protobuf-java"],
+    spdx_identifier = "BSD-3-Clause",
+    url = "https://developers.google.com/protocol-buffers",
+)
+
+library_license(
+    name = "proxy-vole",
+    display_name = "Proxy Vole",
+    license_url = "https://github.com/akuhtz/proxy-vole/blob/master/LICENSE.md",
+    maven_artifacts = ["org.bidib.com.github.markusbernhardt:proxy-vole"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: Markus Bernhardt <markus.bernhardt@me.com>",
+    url = "https://github.com/akuhtz/proxy-vole",
+)
+
+library_license(
+    name = "pty4j",
+    display_name = "pty4j",
+    license_url = "https://github.com/JetBrains/pty4j/blob/master/LICENSE",
+    maven_artifacts = ["org.jetbrains.pty4j:pty4j"],
+    spdx_identifier = "EPL-1.0",
+    supplier = "Organization: JetBrains s.r.o.",
+    url = "https://github.com/JetBrains/pty4j",
+)
+
+library_license(
+    name = "pydev-portions-debugger-runtime-console",
+    attached_to = "//python:python-pydev",
+    display_name = "PyDev (portions: debugger runtime, console)",
+    license_url = "https://github.com/fabioz/Pydev/blob/master/LICENSE.txt",
+    spdx_identifier = "EPL-1.0",
+    url = "https://pydev.org/",
+    version = "git snapshot",
+)
+
+library_license(
+    name = "qdox-java-parser",
+    copyright_text = "Copyright (C) 2002 Robert Scholte, Joe Walnes, Aslak Hellesoy, Paul Hammant, Mike Williams, Mauro Talevi",
+    display_name = "qdox-java-parser",
+    license_url = "https://github.com/paul-hammant/qdox/blob/master/LICENSE.txt",
+    maven_artifacts = ["com.thoughtworks.qdox:qdox"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: Robert Scholte, Joe Walnes, Aslak Hellesoy, Paul Hammant, Mike Williams, Mauro Talevi",
+    url = "https://github.com/paul-hammant/qdox",
+)
+
+library_license(
+    name = "rd-core",
+    display_name = "rd core",
+    license_url = "https://github.com/JetBrains/rd/blob/master/LICENSE",
+    maven_artifacts = ["com.jetbrains.rd:rd-core"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: Ivan Migalev <ivan.migalev@jetbrains.com>, Mikhail Filippov <Mikhail.Filippov@jetbrains.com>",
+    url = "https://github.com/JetBrains/rd/tree/master/rd-kt/rd-core",
+)
+
+library_license(
+    name = "rd-framework",
+    display_name = "rd framework",
+    license_url = "https://github.com/JetBrains/rd/blob/master/LICENSE",
+    maven_artifacts = ["com.jetbrains.rd:rd-framework"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: JetBrains s.r.o.",
+    url = "https://github.com/JetBrains/rd/tree/master/rd-kt/rd-framework",
+)
+
+library_license(
+    name = "rd-gen",
+    display_name = "rd generator",
+    license_url = "https://github.com/JetBrains/rd/blob/master/LICENSE",
+    maven_artifacts = ["com.jetbrains.rd:rd-gen"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: JetBrains s.r.o.",
+    url = "https://github.com/JetBrains/rd/tree/master/rd-kt/rd-gen",
+)
+
+library_license(
+    name = "rd-swing",
+    display_name = "rd Swing integration",
+    license_url = "https://github.com/JetBrains/rd/blob/master/LICENSE",
+    maven_artifacts = ["com.jetbrains.rd:rd-swing"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: Ivan Migalev <ivan.migalev@jetbrains.com>, Mikhail Filippov <Mikhail.Filippov@jetbrains.com>",
+    url = "https://github.com/JetBrains/rd/tree/master/rd-kt/rd-swing",
+)
+
+library_license(
+    name = "rd-text",
+    display_name = "rd text buffers",
+    license_url = "https://github.com/JetBrains/rd/blob/master/LICENSE",
+    maven_artifacts = ["com.jetbrains.rd:rd-text"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: Ivan Migalev <ivan.migalev@jetbrains.com>, Mikhail Filippov <Mikhail.Filippov@jetbrains.com>",
+    url = "https://github.com/JetBrains/rd/tree/master/rd-kt/rd-text",
+)
+
+library_license(
+    name = "rngom-20051226-patched.jar",
+    display_name = "Relax NG Object Model",
+    libraries = [
+        "//xml/relaxng/lib:relaxng-rngom-20051226-patched",
+        "//xml/relaxng/lib:relaxng-tests-rngom-20051226-patched",
+    ],
+    license_url = "https://github.com/kohsuke/rngom/blob/master/licenceheader.txt",
+    spdx_identifier = "MIT",
+    url = "https://github.com/kohsuke/rngom",
+    version = "custom revision",
+)
+
+library_license(
+    name = "rhino",
+    display_name = "Rhino JavaScript Engine",
+    license_url = "https://github.com/mozilla/rhino/blob/master/LICENSE.txt",
+    maven_artifacts = ["org.mozilla:rhino-runtime"],
+    spdx_identifier = "MPL-2.0",
+    supplier = "Organization: The Mozilla Foundation",
+    url = "https://github.com/mozilla/rhino",
+)
+
+library_license(
+    name = "roboto",
+    attached_to = "//platform/platform-resources:resources",
+    display_name = "Roboto",
+    license_url = "https://github.com/google/roboto/blob/master/LICENSE",
+    spdx_identifier = "Apache-2.0",
+    url = "https://github.com/googlefonts/roboto",
+    version = "1.100141",
+)
+
+library_license(
+    name = "sa-jdwp",
+    display_name = "sa-jdwp",
+    license_url = "https://github.com/JetBrains/jdk-sa-jdwp/raw/master/LICENSE.txt",
+    maven_artifacts = ["org.jetbrains.intellij.deps:sa-jdwp"],
+    spdx_identifier = "GPL-2.0 WITH Classpath-exception-2.0",
+    url = "https://github.com/JetBrains/jdk-sa-jdwp",
+)
+
+library_license(
+    name = "io.github.smiley4.schema.kenerator.core",
+    display_name = "Schema Kenerator",
+    license_url = "https://github.com/SMILEY4/schema-kenerator/blob/develop/LICENSE",
+    maven_artifacts = [
+        "io.github.smiley4:schema-kenerator-core",
+        "io.github.smiley4:schema-kenerator-jsonschema",
+        "io.github.smiley4:schema-kenerator-serialization",
+    ],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: smiley4",
+    url = "https://github.com/SMILEY4/schema-kenerator",
+)
+
+library_license(
+    name = "semver4j",
+    display_name = "semver4j",
+    license_url = "https://github.com/vdurmont/semver4j/blob/master/LICENSE.md",
+    maven_artifacts = ["com.vdurmont:semver4j"],
+    spdx_identifier = "MIT",
+    supplier = "Person: Vincent DURMONT <vdurmont@gmail.com>",
+    url = "https://github.com/vdurmont/semver4j",
+)
+
+library_license(
+    name = "jetbrains.skiko.awt.compose",
+    display_name = "Skiko",
+    license_url = "https://github.com/JetBrains/skiko/blob/master/LICENSE",
+    maven_artifacts = ["org.jetbrains.skiko:skiko-awt"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: JetBrains s.r.o.",
+    url = "https://github.com/JetBrains/skiko/",
+)
+
+library_license(
+    name = "jetbrains.skiko.awt.runtime.all",
+    display_name = "Skiko Runtime",
+    license_url = "https://github.com/JetBrains/skiko/blob/master/LICENSE",
+    maven_artifacts = ["org.jetbrains.skiko:skiko-awt-runtime-all"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: JetBrains s.r.o.",
+    url = "https://github.com/JetBrains/skiko/",
+)
+
+library_license(
+    name = "slf4j-api",
+    display_name = "slf4j-api",
+    license_url = "https://www.slf4j.org/license.html",
+    maven_artifacts = ["org.slf4j:slf4j-api"],
+    spdx_identifier = "MIT",
+    supplier = "Organization: QOS.ch Sarl",
+    url = "https://slf4j.org/",
+)
+
+library_license(
+    name = "slf4j-jdk14",
+    display_name = "slf4j-jdk14",
+    license_url = "https://www.slf4j.org/license.html",
+    maven_artifacts = ["org.slf4j:slf4j-jdk14"],
+    spdx_identifier = "MIT",
+    supplier = "Organization: QOS.ch Sarl",
+    url = "https://slf4j.org/",
+)
+
+library_license(
+    name = "snakeyaml",
+    copyright_text = "Copyright (C) 2008 Andrey Somov, Alexander Maslov, Jordan Angold",
+    display_name = "SnakeYAML",
+    license_url = "https://bitbucket.org/snakeyaml/snakeyaml/src/master/LICENSE.txt",
+    maven_artifacts = ["org.yaml:snakeyaml"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: Andrey Somov, Alexander Maslov, Jordan Angold",
+    url = "https://bitbucket.org/snakeyaml/snakeyaml/",
+)
+
+library_license(
+    name = "snakeyaml-engine",
+    copyright_text = "Copyright (C) 2018 Andrey Somov, Alexander Maslov",
+    display_name = "snakeyaml-engine",
+    license_url = "https://bitbucket.org/snakeyaml/snakeyaml-engine/src/master/LICENSE.txt",
+    maven_artifacts = ["org.snakeyaml:snakeyaml-engine"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: Andrey Somov, Alexander Maslov",
+    url = "https://bitbucket.org/snakeyaml/snakeyaml-engine/",
+)
+
+library_license(
+    name = "sonatype-nexus-indexer",
+    attached_to = "//plugins/maven/maven3-server-common:server-m3-common",
+    display_name = "Sonatype Nexus: Indexer",
+    license_url = "https://central.sonatype.com/artifact/org.sonatype.nexus/nexus-indexer",
+    maven_artifacts = [
+        "org.sonatype.nexus:nexus-indexer",
+        "org.sonatype.nexus:nexus-indexer-artifact",
+    ],
+    spdx_identifier = "EPL-1.0",
+    url = "https://central.sonatype.com/artifact/org.sonatype.nexus/nexus-indexer",
+    version = "3.0.4",
+)
+
+library_license(
+    name = "sourcecodepro",
+    attached_to = "//platform/platform-resources:resources",
+    display_name = "SourceCodePro",
+    license = "OFL",
+    license_url = "https://github.com/adobe-fonts/source-code-pro/blob/master/LICENSE.md",
+    url = "https://github.com/adobe-fonts/source-code-pro",
+    version = "2.010",
+)
+
+library_license(
+    name = "squareup.okio.jvm",
+    display_name = "Squareup Okio",
+    license_url = "https://github.com/square/okio/blob/master/LICENSE.txt",
+    maven_artifacts = ["com.squareup.okio:okio-jvm"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: Square, Inc.",
+    url = "https://github.com/square/okio",
+)
+
+library_license(
+    name = "sshj",
+    copyright_text = "Copyright (C) 2009 iterate GmbH",
+    display_name = "SSHJ",
+    license_url = "https://github.com/hierynomus/sshj/blob/master/LICENSE",
+    maven_artifacts = ["org.jetbrains.intellij.deps:sshj"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: iterate GmbH",
+    url = "https://github.com/hierynomus/sshj",
+)
+
+library_license(
+    name = "streamex",
+    copyright_text = "Copyright (C) 2015 Tagir Valeev <amaembo@gmail.com>",
+    display_name = "StreamEx",
+    license_url = "https://github.com/amaembo/streamex/blob/master/LICENSE",
+    maven_artifacts = ["one.util:streamex"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: Tagir Valeev <amaembo@gmail.com>",
+    url = "https://github.com/amaembo/streamex",
+)
+
+library_license(
+    name = "uk.webcompere.system.stubs.jupiter",
+    display_name = "System Stubs Jupiter",
+    license_url = "https://github.com/webcompere/system-stubs/blob/main/LICENSE",
+    maven_artifacts = ["uk.org.webcompere:system-stubs-jupiter"],
+    spdx_identifier = "MIT",
+    supplier = "Person: Ashley Frieze",
+    url = "https://github.com/webcompere/system-stubs",
+)
+
+library_license(
+    name = "testcontainers",
+    display_name = "Testcontainers Core",
+    license_url = "https://github.com/testcontainers/testcontainers-java/blob/main/LICENSE",
+    maven_artifacts = ["org.testcontainers:testcontainers"],
+    spdx_identifier = "MIT",
+    supplier = "Person: Richard North",
+    url = "https://java.testcontainers.org",
+)
+
+library_license(
+    name = "testcontainers-junit-jupiter",
+    display_name = "Testcontainers JUnit5",
+    license_url = "https://github.com/testcontainers/testcontainers-java/blob/main/LICENSE",
+    maven_artifacts = ["org.testcontainers:testcontainers-junit-jupiter"],
+    spdx_identifier = "MIT",
+    supplier = "Person: Richard North",
+    url = "https://java.testcontainers.org",
+)
+
+library_license(
+    name = "testng",
+    display_name = "TestNG",
+    license_url = "https://github.com/cbeust/testng/blob/master/LICENSE.txt",
+    maven_artifacts = ["org.testng:testng"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: Cedric Beust <cedric@beust.com>, Julien Herr <julien@herr.fr>, Krishnan Mahadevan <krishnan.mahadevan1978@gmail.com>",
+    url = "https://testng.org/",
+)
+
+library_license(
+    name = "the-erlang-ls-extension-for-vscode",
+    attached_to = "//plugins/textmate",
+    display_name = "The Erlang LS extension for VSCode",
+    license_url = "https://github.com/erlang-ls/vscode/blob/main/LICENSE.md",
+    spdx_identifier = "Apache-2.0",
+    url = "https://github.com/mblode/vscode-twig-language-2",
+    version = "0.0.43",
+)
+
+library_license(
+    name = "libthrift",
+    display_name = "Thrift",
+    license_url = "https://github.com/apache/thrift/blob/master/LICENSE",
+    maven_artifacts = ["org.apache.thrift:libthrift"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: Apache Thrift Developers <dev@thrift.apache.org>",
+    url = "https://thrift.apache.org/",
+)
+
+library_license(
+    name = "trang-core.jar",
+    display_name = "Trang",
+    libraries = [
+        "//xml/relaxng/lib:relaxng-trang-core",
+        "//xml/relaxng/lib:relaxng-tests-trang-core",
+    ],
+    license_url = "https://opensource.org/license/bsd-3-clause/",
+    spdx_identifier = "BSD-3-Clause",
+    url = "https://relaxng.org/jclark/trang.html",
+    version = "custom revision",
+)
+
+library_license(
+    name = "trove",
+    display_name = "Trove4j (JetBrains's fork)",
+    forked_from = {
+        "group_id": "net.sf.trove4j",
+        "artifact_id": "trove4j",
+        "source_code_url": "https://sourceforge.net/p/trove4j/cvs",
+    },
+    license_url = "https://github.com/JetBrains/intellij-deps-trove4j/blob/master/LICENSE.txt",
+    maven_artifacts = ["org.jetbrains.intellij.deps:trove4j"],
+    spdx_identifier = "LGPL-2.1-only",
+    supplier = "Organization: JetBrains s.r.o.",
+    url = "https://github.com/JetBrains/intellij-deps-trove4j",
+)
+
+library_license(
+    name = "javax.measure-unit-api-1.0",
+    copyright_text = "Copyright (C) 2014 Jean-Marie Dautelle, Werner Keil, Otávio Gonçalves de Santana, Martin Desruisseaux, Thodoris Bais, Daniel Dias, Jacob Glickman, Magesh Kasthuri, Chris Senior, Leonardo de Moura Rocha Lima, Almas Shaikh, Karen Legrand, Rajmahendra Hegde, Mohamed Mahmoud Taman, Werner Keil, Mohammed Al-Moayed, Werner Keil",
+    display_name = "unit-api",
+    license_url = "https://github.com/unitsofmeasurement/unit-api/blob/master/LICENSE",
+    maven_artifacts = ["javax.measure:unit-api"],
+    spdx_identifier = "BSD-3-Clause",
+    supplier = "Person: Jean-Marie Dautelle, Werner Keil, Otávio Gonçalves de Santana, Martin Desruisseaux, Thodoris Bais, Daniel Dias, Jacob Glickman, Magesh Kasthuri, Chris Senior, Leonardo de Moura Rocha Lima, Almas Shaikh, Karen Legrand, Rajmahendra Hegde, Mohamed Mahmoud Taman, Werner Keil, Mohammed Al-Moayed, Werner Keil",
+    url = "https://github.com/unitsofmeasurement/unit-api",
+)
+
+library_license(
+    name = "tech.uom.lib-uom-lib-common-1.1",
+    display_name = "uom-lib-common",
+    license_url = "https://github.com/unitsofmeasurement/uom-lib/blob/master/LICENSE",
+    maven_artifacts = ["tech.uom.lib:uom-lib-common"],
+    spdx_identifier = "BSD-3-Clause",
+    supplier = "Person: Jean-Marie Dautelle, Werner Keil",
+    url = "https://github.com/unitsofmeasurement/uom-lib",
+)
+
+library_license(
+    name = "vavr",
+    display_name = "vavr",
+    license_url = "https://github.com/vavr-io/vavr/blob/master/LICENSE",
+    maven_artifacts = ["io.vavr:vavr"],
+    spdx_identifier = "MIT",
+    supplier = "Person: Daniel Dietrich",
+    url = "https://vavr.io/",
+)
+
+library_license(
+    name = "velocity",
+    display_name = "Velocity",
+    license_url = "https://github.com/apache/velocity-engine/blob/master/LICENSE",
+    maven_artifacts = ["org.apache.velocity:velocity-engine-core"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: The Apache Software Foundation",
+    url = "https://velocity.apache.org/",
+)
+
+library_license(
+    name = "vim-script-language-support-for-atom",
+    attached_to = "//plugins/textmate",
+    display_name = "Vim Script language support for Atom",
+    license_url = "https://github.com/AlexPl292/language-viml/blob/master/LICENSE.txt",
+    spdx_identifier = "MIT",
+    url = "https://github.com/AlexPl292/language-viml",
+    version = "1.2.1",
+)
+
+library_license(
+    name = "visual-studio-code",
+    attached_to = "//plugins/textmate",
+    display_name = "Visual Studio Code",
+    license_url = "https://github.com/Microsoft/vscode-react-native/blob/master/LICENSE.txt",
+    spdx_identifier = "MIT",
+    url = "https://github.com/Microsoft/vscode/",
+    version = "1.90.0",
+)
+
+library_license(
+    name = "vs-code-twig-language-2",
+    attached_to = "//plugins/textmate",
+    display_name = "VS Code Twig Language 2",
+    license_url = "https://github.com/mblode/vscode-twig-language-2/blob/master/LICENSE.md",
+    spdx_identifier = "MIT",
+    url = "https://github.com/mblode/vscode-twig-language-2",
+    version = "0.9.4",
+)
+
+library_license(
+    name = "winp",
+    copyright_text = "Copyright (C) 2004 Kohsuke Kawaguchi",
+    display_name = "winp",
+    license_url = "https://github.com/jenkinsci/winp/blob/master/LICENSE.txt",
+    maven_artifacts = ["org.jetbrains.intellij.deps.winp:winp"],
+    spdx_identifier = "MIT",
+    supplier = "Person: Kohsuke Kawaguchi",
+    url = "https://github.com/jenkinsci/winp",
+)
+
+library_license(
+    name = "xerces",
+    display_name = "Xerces",
+    license_url = "https://svn.apache.org/repos/asf/xerces/java/trunk/LICENSE",
+    maven_artifacts = ["xerces:xercesImpl"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: The Apache Software Foundation",
+    url = "https://xerces.apache.org/xerces2-j/",
+)
+
+library_license(
+    name = "sqlite",
+    display_name = "Xerial SQLite JDBC",
+    license_url = "https://github.com/xerial/sqlite-jdbc/blob/master/LICENSE",
+    maven_artifacts = ["org.xerial:sqlite-jdbc"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: Xerial Project",
+    url = "https://github.com/xerial/sqlite-jdbc",
+)
+
+library_license(
+    name = "sqlite-native",
+    display_name = "Xerial SQLite JDBC",
+    license_url = "https://github.com/xerial/sqlite-jdbc/blob/master/LICENSE",
+    maven_artifacts = ["org.sqlite:native"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: Xerial Project",
+    url = "https://github.com/xerial/sqlite-jdbc",
+)
+
+library_license(
+    name = "xerial.snappy.java",
+    display_name = "xerial.snappy.java",
+    license_url = "https://github.com/xerial/snappy-java/blob/master/LICENSE",
+    maven_artifacts = ["org.xerial.snappy:snappy-java"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: xerial.org",
+    url = "https://github.com/xerial/snappy-java",
+)
+
+library_license(
+    name = "xml-apis-ext",
+    display_name = "xml-apis-ext",
+    license_url = "https://svn.apache.org/viewvc/xerces/xml-commons/trunk/java/external/LICENSE?view=markup",
+    maven_artifacts = ["xml-apis:xml-apis-ext"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: The Apache Software Foundation",
+    url = "https://xerces.apache.org/xml-commons/components/external/",
+)
+
+library_license(
+    name = "xml-resolver",
+    display_name = "xml-resolver",
+    license_url = "https://svn.apache.org/viewvc/xerces/xml-commons/trunk/LICENSE?view=markup",
+    maven_artifacts = ["xml-resolver:xml-resolver"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: The Apache Software Foundation",
+    url = "https://xerces.apache.org/xml-commons/components/resolver/",
+)
+
+library_license(
+    name = "xmlbeans",
+    display_name = "XMLBeans",
+    license_url = "https://svn.jetbrains.org/idea/Trunk/bundled/WebServices/resources/lib/xmlbeans-2.3.0/xmlbeans.LICENSE",
+    maven_artifacts = ["org.apache.xmlbeans:xmlbeans"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: Cezar Andrei, Radu Preotiuc, Radu Preotiuc, Wing Yew Poon, Jacob Danner, POI Team",
+    url = "https://xmlbeans.apache.org/",
+)
+
+library_license(
+    name = "xml-rpc",
+    copyright_text = "Copyright (C) 2001 Daniel Rall, Jon Scott Stevens, John Wilson, Jochen Wiedmann, Jason van Zyl, Siegfried Goeschl, Andrew Evers, Henri Gomez, Ryan Hoegg, Leonard Richarson, Hannes Wallnoefer",
+    display_name = "XmlRPC",
+    license_url = "https://ws.apache.org/xmlrpc/xmlrpc2/license.html",
+    maven_artifacts = ["org.apache.ws.xmlrpc:xmlrpc"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: Daniel Rall, Jon Scott Stevens, John Wilson, Jochen Wiedmann, Jason van Zyl, Siegfried Goeschl, Andrew Evers, Henri Gomez, Ryan Hoegg, Leonard Richarson, Hannes Wallnoefer",
+    url = "https://ws.apache.org/xmlrpc/xmlrpc2/",
+)
+
+library_license(
+    name = "xmlunit-core",
+    display_name = "XMLUnit for Java 2.x",
+    license_url = "https://raw.githubusercontent.com/xmlunit/xmlunit/main/LICENSE",
+    maven_artifacts = ["org.xmlunit:xmlunit-core"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Person: Stefan Bodewig",
+    url = "https://github.com/xmlunit/xmlunit",
+)
+
+library_license(
+    name = "xstream",
+    display_name = "XStream",
+    license_url = "https://x-stream.github.io/license.html",
+    maven_artifacts = ["com.thoughtworks.xstream:xstream"],
+    spdx_identifier = "BSD-3-Clause",
+    supplier = "Organization: XStream Committers",
+    url = "https://x-stream.github.io/",
+)
+
+library_license(
+    name = "xz",
+    display_name = "XZ for Java",
+    license_url = "https://git.tukaani.org/?p=xz-java.git;a=blob;f=COPYING;h=8dd17645c4610c3d5eed9bcdd2699ecfac00406b;hb=refs/heads/master",
+    maven_artifacts = ["org.tukaani:xz"],
+    spdx_identifier = "CC0-1.0",
+    supplier = "Person: Lasse Collin <lasse.collin@tukaani.org>",
+    url = "https://tukaani.org/xz/java.html",
+)
+
+library_license(
+    name = "zip-signer",
+    display_name = "zip-signer",
+    license_url = "https://github.com/JetBrains/marketplace-zip-signer/blob/master/LICENSE",
+    maven_artifacts = ["org.jetbrains:marketplace-zip-signer"],
+    spdx_identifier = "Apache-2.0",
+    supplier = "Organization: JetBrains s.r.o.",
+    url = "https://github.com/JetBrains/marketplace-zip-signer",
+)
+
+library_license(
+    name = "zstd-jni",
+    display_name = "zstd-jni",
+    license_url = "https://github.com/luben/zstd-jni/blob/master/LICENSE",
+    maven_artifacts = ["com.github.luben:zstd-jni"],
+    spdx_identifier = "BSD-2-Clause",
+    supplier = "Organization: com.github.luben",
+    url = "https://github.com/luben/zstd-jni",
+)
+
+# The libraries of JetBrains that have no license page. The license files of a product leave them out.
+library_license(
+    name = "jetbrains",
+    libraries = ["//plugins/jshell/execution:java-jshell-execution-jshell-frontend"],
+    license = "JetBrains",
+    maven_artifacts = [
+        "ai.grazie.api:*",
+        "ai.grazie.client:*",
+        "ai.grazie.model:*",
+        "ai.grazie.nlp:*",
+        "ai.grazie.spell:gec-spell-engine-local",
+        "ai.grazie.spell:hunspell-en",
+        "ai.grazie.tasks-library:*",
+        "ai.grazie.utils:*",
+        "ai.grazie:*",
+        "cloud.jetbrains.sdk.ml:jbai-ner-api",
+        "cloud.jetbrains.sdk.ml:jbai-tree-api",
+        "com.jetbrains.cloudconfig:cloudconfig",
+        "com.jetbrains.fus.reporting:ap-validation-all",
+        "com.jetbrains.fus.reporting:fus-api",
+        "com.jetbrains.fus.reporting:fus-api-jvm",
+        "com.jetbrains.infra:download-pgp-verifier",
+        "com.jetbrains.intellij.documentation:tips-appcode",
+        "com.jetbrains.intellij.documentation:tips-big-data-tools",
+        "com.jetbrains.intellij.documentation:tips-clion",
+        "com.jetbrains.intellij.documentation:tips-database-plugin",
+        "com.jetbrains.intellij.documentation:tips-datagrip",
+        "com.jetbrains.intellij.documentation:tips-goland",
+        "com.jetbrains.intellij.documentation:tips-intellij-idea",
+        "com.jetbrains.intellij.documentation:tips-intellij-idea-community",
+        "com.jetbrains.intellij.documentation:tips-phpstorm",
+        "com.jetbrains.intellij.documentation:tips-pycharm",
+        "com.jetbrains.intellij.documentation:tips-pycharm-community",
+        "com.jetbrains.intellij.documentation:tips-rubymine",
+        "com.jetbrains.intellij.documentation:tips-webstorm",
+        "com.jetbrains.intellij.platform:workspace-model-codegen",
+        "com.jetbrains.ml.models:python-imports-ranking-model",
+        "com.jetbrains.mlapi:catboost-shadow-need-slf4j",
+        "com.jetbrains.mlapi:mlapi-catboost",
+        "com.jetbrains.mlapi:mlapi-core",
+        "com.jetbrains.qodana:qodana-sarif",
+        "com.jetbrains:*",
+        "completion.ml.python.features:ml-completion-prev-exprs-models",
+        "org.jetbrains.compose.components:components-ui-tooling-preview-desktop",
+        "org.jetbrains.diogen:diogen-analysis",
+        "org.jetbrains.intellij.deps.completion:completion-log-events",
+        "org.jetbrains.intellij.deps.completion:completion-ranking-cpp",
+        "org.jetbrains.intellij.deps.completion:completion-ranking-css",
+        "org.jetbrains.intellij.deps.completion:completion-ranking-dart",
+        "org.jetbrains.intellij.deps.completion:completion-ranking-go",
+        "org.jetbrains.intellij.deps.completion:completion-ranking-html",
+        "org.jetbrains.intellij.deps.completion:completion-ranking-java",
+        "org.jetbrains.intellij.deps.completion:completion-ranking-js",
+        "org.jetbrains.intellij.deps.completion:completion-ranking-kotlin",
+        "org.jetbrains.intellij.deps.completion:completion-ranking-php",
+        "org.jetbrains.intellij.deps.completion:completion-ranking-python",
+        "org.jetbrains.intellij.deps.completion:completion-ranking-python-with-full-line",
+        "org.jetbrains.intellij.deps.completion:completion-ranking-ruby",
+        "org.jetbrains.intellij.deps.completion:completion-ranking-rust",
+        "org.jetbrains.intellij.deps.completion:completion-ranking-scala",
+        "org.jetbrains.intellij.deps.completion:completion-ranking-sh",
+        "org.jetbrains.intellij.deps.completion:completion-ranking-swift",
+        "org.jetbrains.intellij.deps.completion:completion-ranking-typescript",
+        "org.jetbrains.intellij.deps.ift:git-learning-project",
+        "org.jetbrains.intellij.deps.kotlinx:kotlinx-coroutines-debug",
+        "org.jetbrains.intellij.deps.searchEverywhere.model:*",
+        "org.jetbrains.intellij.deps:debugger-memory-agent",
+        "org.jetbrains.intellij.deps:rwmutex-idea",
+        "org.jetbrains.intellij.plugins:structure-intellij",
+        "org.jetbrains.kotlin:allopen-compiler-plugin-for-ide",
+        "org.jetbrains.kotlin:assignment-compiler-plugin-for-ide",
+        "org.jetbrains.kotlin:compose-compiler-plugin-for-ide",
+        "org.jetbrains.kotlin:js-plain-objects-compiler-plugin-for-ide",
+        "org.jetbrains.kotlin:kotlin-analysis-api-fir-diagnostics",
+        "org.jetbrains.kotlin:kotlin-analysis-api-implementation",
+        "org.jetbrains.kotlin:kotlin-analysis-api-implementation-cli-options",
+        "org.jetbrains.kotlin:kotlin-analysis-api-implementation-light-classes",
+        "org.jetbrains.kotlin:kotlin-analysis-api-platform-interface",
+        "org.jetbrains.kotlin:kotlin-analysis-api-scripting-support",
+        "org.jetbrains.kotlin:kotlin-analysis-api-surface",
+        "org.jetbrains.kotlin:kotlin-analysis-api-syntax-implementation",
+        "org.jetbrains.kotlin:kotlin-analysis-api-syntax-surface",
+        "org.jetbrains.kotlin:kotlin-build-common-for-ide",
+        "org.jetbrains.kotlin:kotlin-build-tools-api",
+        "org.jetbrains.kotlin:kotlin-build-tools-api-jps",
+        "org.jetbrains.kotlin:kotlin-build-tools-cri-impl",
+        "org.jetbrains.kotlin:kotlin-build-tools-impl",
+        "org.jetbrains.kotlin:kotlin-compiler-tests-for-ide",
+        "org.jetbrains.kotlin:kotlin-daemon-client-for-ide",
+        "org.jetbrains.kotlin:kotlin-dataframe-compiler-plugin-for-ide",
+        "org.jetbrains.kotlin:kotlin-dist-for-ide",
+        "org.jetbrains.kotlin:kotlin-gradle-plugin-idea",
+        "org.jetbrains.kotlin:kotlin-gradle-plugin-idea-browser-debug",
+        "org.jetbrains.kotlin:kotlin-gradle-plugin-idea-proto",
+        "org.jetbrains.kotlin:kotlin-gradle-statistics-for-ide",
+        "org.jetbrains.kotlin:kotlin-import-models",
+        "org.jetbrains.kotlin:kotlin-jps-plugin-classpath",
+        "org.jetbrains.kotlin:kotlin-main-kts",
+        "org.jetbrains.kotlin:kotlin-objcexport-header-generator-for-ide",
+        "org.jetbrains.kotlin:kotlin-script-runtime",
+        "org.jetbrains.kotlin:kotlin-scripting-common",
+        "org.jetbrains.kotlin:kotlin-scripting-compiler-impl",
+        "org.jetbrains.kotlin:kotlin-scripting-dependencies",
+        "org.jetbrains.kotlin:kotlin-scripting-jvm",
+        "org.jetbrains.kotlin:kotlin-swift-export-for-ide",
+        "org.jetbrains.kotlin:kotlin-test",
+        "org.jetbrains.kotlin:kotlin-test-junit5",
+        "org.jetbrains.kotlin:kotlin-tooling-core",
+        "org.jetbrains.kotlin:kotlinx-serialization-compiler-plugin-for-ide",
+        "org.jetbrains.kotlin:lombok-compiler-plugin-for-ide",
+        "org.jetbrains.kotlin:noarg-compiler-plugin-for-ide",
+        "org.jetbrains.kotlin:parcelize-compiler-plugin-for-ide",
+        "org.jetbrains.kotlin:sam-with-receiver-compiler-plugin-for-ide",
+        "org.jetbrains.kotlin:scripting-compiler-plugin-for-ide",
+        "org.jetbrains.kotlinx:kotlinx-collections-immutable-jvm",
+        "org.jetbrains.nativecerts:jvm-native-trusted-roots",
+        "org.jetbrains.patronus:codeowners-lib-core",
+        "org.jetbrains.patronus:codeowners-lib-serialization",
+        "org.jetbrains.teamcity:serviceMessages",
+        "org.jetbrains.terminal:*",
+        "org.jetbrains:apple-notary-api-kotlin-client",
+    ],
+)
+
+# Every entry above. The call must be the last one, because it reads the rules that the package has declared.
+library_license_set(
+    name = "library-licenses",
+    visibility = ["//visibility:public"],
+)

@@ -613,6 +613,8 @@ libraries/kotlinc/kotlin-analysis-api-surface intellij.libraries.kotlinc.kotlin.
 libraries/kotlinc/kotlin-analysis-api-syntax-implementation intellij.libraries.kotlinc.kotlin.analysis.api.syntax.implementation
 libraries/kotlinc/kotlin-analysis-api-syntax-surface intellij.libraries.kotlinc.kotlin.analysis.api.syntax.surface
 libraries/kotlinc/kotlin-build-common intellij.libraries.kotlinc.kotlin.build.common
+libraries/kotlinc/kotlin-build-tools-api intellij.libraries.kotlinc.kotlin.build.tools.api
+libraries/kotlinc/kotlin-build-tools-api-jps intellij.libraries.kotlinc.kotlin.build.tools.api.jps
 libraries/kotlinc/kotlin-daemon-client intellij.libraries.kotlinc.kotlin.daemon.client
 libraries/kotlinc/kotlin-dataframe-compiler-plugin intellij.libraries.kotlinc.kotlin.dataframe.compiler.plugin
 libraries/kotlinc/kotlin-main-kts intellij.libraries.kotlinc.kotlin.main.kts
@@ -2040,6 +2042,7 @@ plugins/tasks/tests/live intellij.tasks.tests.live
 plugins/tasks/tests/vcs intellij.tasks.tests.vcs
 plugins/terminal intellij.terminal*
 plugins/terminal/backend intellij.terminal.backend
+plugins/terminal/backend/hyperlinks intellij.terminal.backend.hyperlinks
 plugins/terminal/backend/vcs intellij.terminal.backend.vcs
 plugins/terminal/backend/vcs/tests intellij.terminal.backend.vcs.tests
 plugins/terminal/cloud intellij.terminal.cloud

@@ -7,19 +7,30 @@ import com.intellij.psi.util.parentOfType
 import org.jetbrains.kotlin.analysis.api.KaImplementationDetail
 import org.jetbrains.kotlin.analysis.api.KaSession
 import org.jetbrains.kotlin.analysis.api.diagnostics.KaDiagnosticWithPsi
+import org.jetbrains.kotlin.analysis.api.diagnostics.KaSeverity
 import org.jetbrains.kotlin.analysis.api.diagnostics.diagnostics
+import org.jetbrains.kotlin.analysis.api.expressions.expressionType
 import org.jetbrains.kotlin.analysis.api.fir.diagnostics.KaFirDiagnostic
+import org.jetbrains.kotlin.analysis.api.projectStructure.KaDanglingFileResolutionMode
 import org.jetbrains.kotlin.analysis.api.projectStructure.copyOrigin
+import org.jetbrains.kotlin.analysis.api.resolution.KaFunctionCall
 import org.jetbrains.kotlin.analysis.api.resolution.function
+import org.jetbrains.kotlin.analysis.api.resolution.resolveSuccessfulCall
 import org.jetbrains.kotlin.analysis.api.resolution.resolveSuccessfulSymbol
 import org.jetbrains.kotlin.analysis.api.resolution.single
+import org.jetbrains.kotlin.analysis.api.resolution.symbol
 import org.jetbrains.kotlin.analysis.api.resolution.tryResolveCall
 import org.jetbrains.kotlin.analysis.api.session.analyze
+import org.jetbrains.kotlin.analysis.api.session.analyzeCopy
 import org.jetbrains.kotlin.analysis.api.symbols.KaFunctionSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaNamedFunctionSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.importableFqName
+import org.jetbrains.kotlin.analysis.api.symbols.pointers.KaSymbolPointer
+import org.jetbrains.kotlin.analysis.api.symbols.pointers.restoreSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.receiverType
+import org.jetbrains.kotlin.analysis.api.types.KaClassType
 import org.jetbrains.kotlin.analysis.api.types.KaDefinitelyNotNullType
+import org.jetbrains.kotlin.analysis.api.types.KaErrorType
 import org.jetbrains.kotlin.analysis.api.types.KaType
 import org.jetbrains.kotlin.analysis.api.types.KaTypeParameterType
 import org.jetbrains.kotlin.analysis.api.types.KaTypePointer
@@ -37,6 +48,7 @@ import org.jetbrains.kotlin.psi.KtPropertyAccessor
 import org.jetbrains.kotlin.psi.KtPsiFactory
 import org.jetbrains.kotlin.psi.KtTypeArgumentList
 import org.jetbrains.kotlin.psi.KtTypeProjection
+import org.jetbrains.kotlin.psi.psiUtil.getQualifiedExpressionForSelectorOrThis
 
 private val INLINE_REIFIED_FUNCTIONS_WITH_INSIGNIFICANT_TYPE_ARGUMENTS: Set<String> = setOf("kotlin.arrayOf")
 
@@ -65,6 +77,71 @@ fun areTypeArgumentsRedundant(
     val newCallExpression = buildCallExpressionWithoutTypeArgs(callExpression) ?: return false
     return areTypeArgumentsEqual(callExpression, newCallExpression, approximateFlexible)
 }
+
+/**
+ * Returns the type argument lists of [typeArgumentLists] that are safe to remove together. All the lists must be in one file.
+ * Each call keeps its target, its inferred type arguments and its result type. Use this for automatic rewrites.
+ */
+context(_: KaSession)
+fun filterRemovableTypeArgumentsPreservingResolution(typeArgumentLists: List<KtTypeArgumentList>): List<KtTypeArgumentList> {
+    var candidates = typeArgumentLists.mapNotNull { typeArgumentList ->
+        val call = typeArgumentList.parent as? KtCallExpression ?: return@mapNotNull null
+        val resolution = call.resolveSuccessfulCall()?.function ?: return@mapNotNull null
+        val symbol = resolution.symbol
+        if (isInlineReifiedFunction(symbol)) return@mapNotNull null
+
+        val types = resolution.collectRigidCallTypes(call) ?: return@mapNotNull null
+        if (call.hasErrors()) return@mapNotNull null
+        TypeArgumentsCandidate(call, symbol.createPointer(), types)
+    }
+    while (candidates.isNotEmpty()) {
+        val fileCopy = candidates.first().call.containingKtFile.copied()
+        val updatedCalls = candidates.map { PsiTreeUtil.findSameElementInCopy(it.call, fileCopy) }
+        updatedCalls.forEach { it.typeArgumentList?.delete() }
+        val confirmed = analyzeCopy(fileCopy, KaDanglingFileResolutionMode.PREFER_SELF) {
+            candidates.filterIndexed { index, candidate -> candidate.hasSameResolution(updatedCalls[index]) }
+        }
+        if (confirmed.size == candidates.size) break
+        // A removal that fails can change the check of another call, so check the rest again without it.
+        candidates = confirmed
+    }
+    return candidates.mapNotNull { it.call.typeArgumentList }
+}
+
+private class TypeArgumentsCandidate(
+    val call: KtCallExpression,
+    val symbolPointer: KaSymbolPointer<KaFunctionSymbol>,
+    val types: List<KaTypePointer<KaType>>,
+)
+
+context(_: KaSession)
+private fun TypeArgumentsCandidate.hasSameResolution(updatedCall: KtCallExpression): Boolean {
+    val updatedResolution = updatedCall.resolveSuccessfulCall()?.function ?: return false
+    if (updatedResolution.symbol != symbolPointer.restoreSymbol()) return false
+
+    val updatedTypes = updatedResolution.collectRigidCallTypes(updatedCall) ?: return false
+    val originalTypes = restoreTypes(types) ?: return false
+    val inferredTypes = restoreTypes(updatedTypes) ?: return false
+    return areAllTypesEqual(originalTypes, inferredTypes, approximateFlexible = false) && !updatedCall.hasErrors()
+}
+
+context(_: KaSession)
+private fun KaFunctionCall<*>.collectRigidCallTypes(call: KtCallExpression): List<KaTypePointer<KaType>>? {
+    val typeArguments = symbol.typeParameters.map { typeArgumentsMapping[it] ?: return null }
+    if (typeArguments.isEmpty()) return null
+    val resultType = call.getQualifiedExpressionForSelectorOrThis().expressionType ?: return null
+    val types = typeArguments + resultType
+    if (!types.all { it.isRigidClassType() }) return null
+    return types.map { it.createPointer() }
+}
+
+context(_: KaSession)
+private fun KtCallExpression.hasErrors(): Boolean = diagnostics().any { it.severity == KaSeverity.ERROR }
+
+context(_: KaSession)
+private fun KaType.isRigidClassType(): Boolean =
+    this is KaClassType && this !is KaErrorType && !hasFlexibleNullability &&
+            qualifiers.all { qualifier -> qualifier.typeArguments.all { it.type?.isRigidClassType() == true } }
 
 private fun buildCallExpressionWithoutTypeArgs(element: KtCallExpression): KtCallExpression? {
     val context = element.findContextToAnalyze() ?: return null

@@ -1,14 +1,15 @@
 package com.intellij.ide.starter.driver.reused.recovery
 
+import com.intellij.driver.client.Driver
 import com.intellij.driver.model.RdTarget
-import com.intellij.driver.sdk.Project
 import com.intellij.driver.sdk.getOpenProjects
 import com.intellij.driver.sdk.reloadChangedSettings
 import com.intellij.driver.sdk.step
+import com.intellij.driver.sdk.ui.syncVfs
 import com.intellij.driver.sdk.withoutPauseOnIndicators
 import com.intellij.ide.starter.driver.driver.remoteDev.RemoteDevBackgroundRun
 import com.intellij.ide.starter.driver.engine.BackgroundRun
-import com.intellij.ide.starter.driver.engine.syncVfsWithRestoredProjectFiles
+import com.intellij.ide.starter.driver.nextRestartLaunchNameOf
 import com.intellij.ide.starter.driver.reused.ReusedSessionStrategy
 import com.intellij.ide.starter.ide.IDETestContext
 import com.intellij.ide.starter.project.NoProject
@@ -33,7 +34,6 @@ import kotlin.time.Duration.Companion.minutes
  */
 internal class IdeStateRecovery(
   private val strategy: ReusedSessionStrategy,
-  private val extensionContext: ExtensionContext,
   private val testContext: IDETestContext,
   private val runTimeout: Duration,
   private val baseline: ReusedSessionBaseline,
@@ -50,11 +50,16 @@ internal class IdeStateRecovery(
   private var cacheStateAtStart: CacheStateSnapshot = emptyMap()
 
   /** Starts the reused IDE and captures its saved, stable baseline on the first call. */
-  fun startIde(): BackgroundRun = startFromBaseline { strategy.startIde(extensionContext, testContext, runTimeout) }
+  fun startIde(context: ExtensionContext): BackgroundRun =
+    startFromBaseline(context) { strategy.startIde(context, testContext, runTimeout, launchName = "") }
+
+  /** Starts a replacement of the closed [bgRun], without a restore and without a wait. */
+  fun startReplacement(context: ExtensionContext, bgRun: BackgroundRun): BackgroundRun =
+    strategy.startIde(context, testContext, runTimeout, nextRestartLaunchNameOf(bgRun.runContext.launchName))
 
   /** Stops [bgRun], as the strategy of this session decides an IDE of it may be stopped. */
   fun closeIde(bgRun: BackgroundRun) {
-    withoutPauseOnIndicators { strategy.closeIde(extensionContext, bgRun) }
+    withoutPauseOnIndicators { strategy.closeIde(bgRun) }
   }
 
   /**
@@ -62,11 +67,11 @@ internal class IdeStateRecovery(
    *
    * A live IDE is restored in place, see [recoverLiveIde]. An IDE that stopped during the previous test restarts at once.
    */
-  fun recoverForNextTest(bgRun: BackgroundRun): BackgroundRun {
+  fun recoverForNextTest(context: ExtensionContext, bgRun: BackgroundRun): BackgroundRun {
     // An earlier run matters only while a process of it lives, for example one whose close failed.
     startedRuns.retainAll { run -> run !== bgRun && run.hasAliveProcess() }
     startedRuns.add(bgRun)
-    return if (bgRun.hasAliveProcess()) recoverLiveIde(bgRun) else restartStoppedIde(bgRun)
+    return if (bgRun.hasAliveProcess()) recoverLiveIde(context, bgRun) else restartStoppedIde(context, bgRun)
   }
 
   /**
@@ -74,7 +79,7 @@ internal class IdeStateRecovery(
    *
    * It restarts the IDE when a changed setting cannot reload, and force-kills and restarts it when the restore fails.
    */
-  private fun recoverLiveIde(bgRun: BackgroundRun): BackgroundRun {
+  private fun recoverLiveIde(context: ExtensionContext, bgRun: BackgroundRun): BackgroundRun {
     val threadName = "Reused IDE live recovery for ${bgRun.formatForRecoveryLog()}"
     val worker = newDaemonExecutor(threadName)
     val restore = runCatching {
@@ -82,8 +87,8 @@ internal class IdeStateRecovery(
     }
     worker.shutdown()
     return restore.fold(
-      onSuccess = { plan -> if (plan.requiresRestart) restartForSettings(bgRun, plan) else bgRun },
-      onFailure = { failure -> restartAfterFailure(bgRun, worker, failure) },
+      onSuccess = { plan -> if (plan.requiresRestart) restartForSettings(context, bgRun, plan) else bgRun },
+      onFailure = { failure -> restartAfterFailure(context, bgRun, worker, failure) },
     )
   }
 
@@ -109,7 +114,7 @@ internal class IdeStateRecovery(
     bgRun.driver.closeProjects()
 
     if (baseline.restore(testContext)) {
-      bgRun.syncVfsWithRestoredProjectFiles()
+      step("Sync the VFS with the restored project files") { bgRun.driver.syncVfs() }
     }
     val restoredRecentProjectsSettingsExists = testContext.recentProjectsSettingsFileExists()
     bgRun.driver.reloadChangedSettings(
@@ -120,20 +125,21 @@ internal class IdeStateRecovery(
     bgRun.driver.rollBackCacheState(settingsRecoveryPlan.cacheStateChanges, cacheStateAtStart)
 
     bgRun.driver.reopenProjects(baseline.openedProjectPaths)
-    bgRun.driver.waitForProjectsWithNoPendingIndexingWork("starting the next reused IDE test")
     bgRun.waitForIdeFrameIfNeeded()
+    bgRun.driver.waitForProjectsSettled()
     bgRun.driver.checkNoUnexpectedWindows(baseline.visibleWindows)
     bgRun.focusReopenedIdeFrameIfNeeded()
     return settingsRecoveryPlan
   }
 
   /** Restarts [bgRun], which stopped during the previous test, from the baseline. Nothing is left to restore in place. */
-  private fun restartStoppedIde(bgRun: BackgroundRun): BackgroundRun {
+  private fun restartStoppedIde(context: ExtensionContext, bgRun: BackgroundRun): BackgroundRun {
     val bgRunLabel = bgRun.formatForRecoveryLog()
     logError("[ReusedRecovery] The IDE stopped during the previous test: $bgRunLabel; restarting from the initial state")
     // An earlier attempt can leave a live run.
     forceKillEveryRun(worker = null, failure = null)
     return restartFromBaseline(
+      context,
       bgRun,
       reason = "The IDE stopped during the previous test: $bgRunLabel. Recovery restarts it from the initial state",
       details = bgRunLabel,
@@ -141,22 +147,29 @@ internal class IdeStateRecovery(
   }
 
   /** Closes [bgRun] and restarts it from the baseline, because a setting that the previous test changed cannot reload. */
-  private fun restartForSettings(bgRun: BackgroundRun, settingsRecoveryPlan: SettingsRecoveryPlan): BackgroundRun {
-    val planText = settingsRecoveryPlan.formatForRecoveryLog()
-    logOutput("[ReusedRecovery] Settings require restart after project reopen: $planText")
+  private fun restartForSettings(context: ExtensionContext, bgRun: BackgroundRun, plan: SettingsRecoveryPlan): BackgroundRun {
+    val planText = plan.formatForRecoveryLog()
+    val reason = "Settings require restart after project reopen: $planText"
+    logOutput("[ReusedRecovery] $reason")
     return runCatching { closeIde(bgRun) }.fold(
-      onSuccess = { restartFromBaseline(bgRun, reason = "Settings require restart after project reopen: $planText", details = planText) },
-      onFailure = { failure -> restartAfterFailure(bgRun, worker = null, failure = failure) },
+      onSuccess = { restartFromBaseline(context, bgRun, reason, details = planText) },
+      onFailure = { failure -> restartAfterFailure(context, bgRun, worker = null, failure = failure) },
     )
   }
 
   /** Force-kills [bgRun] and the [worker] that drives it, and restarts the IDE from the baseline after [failure]. */
-  private fun restartAfterFailure(bgRun: BackgroundRun, worker: ExecutorService?, failure: Throwable): BackgroundRun {
+  private fun restartAfterFailure(
+    context: ExtensionContext,
+    bgRun: BackgroundRun,
+    worker: ExecutorService?,
+    failure: Throwable,
+  ): BackgroundRun {
     // Read before the kill, so the label reports the state the IDE had when recovery failed.
     val bgRunLabel = bgRun.formatForRecoveryLog()
     logError("[ReusedRecovery] Failed to recover responsive IDE in place for $bgRunLabel; restarting from the initial state", failure)
     forceKillEveryRun(worker, failure)
     return restartFromBaseline(
+      context,
       bgRun,
       reason = "Responsive IDE recovery failed for $bgRunLabel. Recovery force-killed that IDE and restarts from the initial state",
       details = failure.stackTraceToString(),
@@ -212,9 +225,8 @@ internal class IdeStateRecovery(
    *
    * The caller has closed [failedRun], so no IDE of the session writes its files while the baseline is restored.
    */
-  private fun restartFromBaseline(failedRun: BackgroundRun, reason: String, details: String): BackgroundRun {
-    // The old IDE is closed, so the restart closes nothing.
-    val restartedRun = startFromBaseline { failedRun.restart(close = {}) }
+  private fun restartFromBaseline(context: ExtensionContext, failedRun: BackgroundRun, reason: String, details: String): BackgroundRun {
+    val restartedRun = startFromBaseline(context) { startReplacement(context, failedRun) }
     reportRecoveryRestartRequired(
       reason = reason,
       details = details,
@@ -229,23 +241,16 @@ internal class IdeStateRecovery(
    * The first start restores the prepared project files and captures the baseline after it. A failed preparation or
    * capture closes the run.
    */
-  private fun startFromBaseline(start: () -> BackgroundRun): BackgroundRun = withoutPauseOnIndicators {
-    val hasBaseline = baseline.isCaptured
-    val projectFilesRestored = baseline.restoreBeforeStart(testContext)
+  private fun startFromBaseline(context: ExtensionContext, start: () -> BackgroundRun): BackgroundRun = withoutPauseOnIndicators {
+    // the IDE takes in the rewound files before `%setupSDK`, as in `newTestContextFromCache`
+    testContext.syncProjectFilesOnStart = baseline.restoreBeforeStart(testContext)
     val bgRun = start()
     startedRuns.add(bgRun)
     try {
-      waitForStartedIde(bgRun)
-      if (projectFilesRestored) {
-        bgRun.syncVfsWithRestoredProjectFiles()
-      }
-      strategy.waitUntilReady(extensionContext, bgRun)
-      if (!hasBaseline) {
+      awaitReady(context, bgRun)
+      settleOrKill(bgRun) { saveAndStabilizeStateForReuse() }
+      if (!baseline.isCaptured) {
         captureBaseline(bgRun)
-      }
-      else {
-        bgRun.driver.waitForProjectsWithNoPendingIndexingWork("starting the first test on the reused IDE")
-        bgRun.driver.saveAndStabilizeStateForReuse()
       }
       cacheStateAtStart = bgRun.driver.captureCacheState()
       bgRun
@@ -257,17 +262,34 @@ internal class IdeStateRecovery(
     }
   }
 
-  /** Waits until [bgRun] has opened the configured project and has no startup work. Call it once after each IDE start. */
-  fun waitForStartedIde(bgRun: BackgroundRun) {
-    val projects = getOrOpenInitialProjects(bgRun)
-    bgRun.waitForIdeFrameIfNeeded()
-    bgRun.driver.waitForProjectsInitialized(projects)
-    bgRun.driver.waitForStartupWorkFinished()
+  /**
+   * Waits until [bgRun] is ready for a test of the session. Call it once after each IDE start.
+   *
+   * The project comes first, because a headless IDE opens it only here and runs the setup script after that.
+   */
+  fun awaitReady(context: ExtensionContext, bgRun: BackgroundRun) {
+    try {
+      openInitialProject(bgRun)
+      bgRun.awaitReady()
+      bgRun.waitForIdeFrameIfNeeded()
+      settleOrKill(bgRun) { waitForProjectsSettled() }
+    }
+    catch (failure: Throwable) {
+      // a failed setup script stops the IDE, so a wait can fail with a lost connection
+      val reason = ((bgRun as? RemoteDevBackgroundRun)?.backendRun ?: bgRun).runContext.readFailureCause() ?: throw failure
+      throw IllegalStateException("The setup script failed: $reason", failure)
+    }
+    strategy.waitUntilReady(context, bgRun)
+  }
+
+  /** A stuck call of [settle] holds the lock of the Driver client. A graceful close would then hang, so a failure kills the IDE. */
+  private fun settleOrKill(bgRun: BackgroundRun, settle: Driver.() -> Unit) {
+    runCatching {
+      callWithTimeout(10.minutes, "Wait until the open projects settle") { withoutPauseOnIndicators { bgRun.driver.settle() } }
+    }.onFailure { bgRun.forceKill() }.getOrThrow()
   }
 
   private fun captureBaseline(bgRun: BackgroundRun) {
-    bgRun.driver.waitForProjectsWithNoPendingIndexingWork("capturing live recovery baseline")
-    bgRun.driver.saveAndStabilizeStateForReuse()
     baseline.capture(
       testContext,
       bgRun.driver.getOpenProjects(RdTarget.BACKEND).map { project -> project.getBasePath() },
@@ -275,18 +297,16 @@ internal class IdeStateRecovery(
     )
   }
 
-  private fun getOrOpenInitialProjects(bgRun: BackgroundRun): Array<Project> {
-    if (testContext.testCase.projectInfo == NoProject) {
-      return emptyArray()
-    }
+  private fun openInitialProject(bgRun: BackgroundRun) {
+    if (testContext.testCase.projectInfo == NoProject) return
     openInitialProjectIfNeeded(bgRun)
 
-    return bgRun.driver.step("Ensure configured project is open") {
+    bgRun.driver.step("Ensure configured project is open") {
       val projectPath = testContext.resolvedProjectHome.toAbsolutePath().toString()
+      bgRun.driver.waitForOpenedProject(projectPath, RdTarget.BACKEND, INITIAL_PROJECT_OPEN_TIMEOUT)
       if (bgRun is RemoteDevBackgroundRun) {
         bgRun.driver.waitForOpenedProject(projectPath, RdTarget.FRONTEND, INITIAL_PROJECT_OPEN_TIMEOUT)
       }
-      arrayOf(bgRun.driver.waitForOpenedProject(projectPath, RdTarget.BACKEND, INITIAL_PROJECT_OPEN_TIMEOUT))
     }
   }
 

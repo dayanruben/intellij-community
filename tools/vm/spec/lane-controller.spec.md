@@ -97,6 +97,8 @@ targets:
   - ../crates/avl-vm/src/worker/docker.rs
   - ../crates/avl-vm/src/worker/docker/remote.rs
   - ../crates/avl-vm/src/worker/container.rs
+  - ../crates/avl-vm/src/worker/channel/container.rs
+  - ../crates/avl-vm/src/worker/channel/container/published.rs
   - ../crates/avl-vm/src/worker/container/install.rs
   - ../crates/avl-testkit/src/tartfake.rs
   - ../crates/avl-vm/src/worker/parallels.rs
@@ -376,10 +378,31 @@ The rest of the scenario matrix is in
   of the session runs from the copy of this pin. A CLI that `CONTAINER_BIN` names runs as it is.
   [@test] ../crates/avl-vm/src/worker/container/install/tests.rs
 
-- On Apple `container`, each build and each container gets a nameserver, and each container gets the memory and the
-  CPUs of one worker. A container that stops while it starts is refused with its log and its boot log.
+- On Apple `container`, the workers share one host-only network, so a worker leaves DNS port 53 of the host free. The
+  controller makes the network when it is absent and never deletes it. A worker gets no nameserver. An explicit
+  `AIR_VM_NETWORK=nat` keeps the default network of the engine with a nameserver. The modes `softnet` and `bridged` are
+  refused `invalid_environment`. A network of that name with another mode is refused `container_network_conflict`. A
+  worker with another network in its create record is made again.
+  [@test] ../crates/avl-base/src/config/tests/container_backend.rs (`a_container_worker_is_host_only_by_default`)
+  [@test] ../crates/avl-vm/src/worker/container/tests.rs (`a_worker_on_the_nat_network_is_made_again_on_the_host_only_one`)
+  [@test] ../crates/avl-vm/src/worker/container/tests.rs (`an_explicit_nat_keeps_the_nameserver_and_makes_no_network`)
+  [@test] ../crates/avl-vm/src/worker/container/tests.rs (`a_network_of_the_name_with_another_mode_is_refused`)
+
+- On Apple `container`, each build gets a nameserver, and each container gets the memory and the CPUs of one worker. A
+  container that stops while it starts is refused with its log and its boot log.
   [@test] ../crates/avl-vm/src/worker/container/tests.rs (`a_start_speaks_the_apple_dialect`)
   [@test] ../crates/avl-vm/src/worker/container/tests.rs (`a_container_that_stops_while_starting_quotes_both_logs`)
+
+- On Apple `container`, the controller never runs `exec -i`, because the engine keeps its pipe open until the container
+  stops. A connection to the daemon goes through a Unix socket that the container publishes. The stdin of a guest
+  command is a private file in a directory that the container mounts read-only. The file goes when the command ends.
+  [@test] ../crates/avl-vm/src/worker/channel/container/tests.rs
+  [@test] ../crates/avl-guest/src/relay/tests.rs (`the_socket_bridges_each_connection_and_ends_an_unanswered_one`)
+
+- A published socket that no daemon answers is a refused connection. A socket path that macOS cannot use is refused
+  `unsafe_share_path` before the create.
+  [@test] ../crates/avl-vm/src/worker/channel/container/tests.rs (`a_daemon_that_does_not_listen_is_a_refused_connection`)
+  [@test] ../crates/avl-vm/src/worker/channel/container/tests.rs (`a_create_removes_a_stale_socket_and_refuses_a_path_it_cannot_declare`)
 
 - The daemon accepts declared directories as data inputs. A changed file, path, permission, or link changes their identity.
   [@test] ../crates/avl-report/src/digest/tests.rs
@@ -636,7 +659,7 @@ The lane daemon reads the other launch inputs from the runtime descriptor at its
 The lane `UI_LIVE` drives real agents on the JetBrains Central account of the developer. Its lane document states a
 live context. The live context names the run input of the Central login and the host command that fills it. It also
 names the declared Central runtime, the pinned proxy port and the agents that Central wires. Last, it names the live
-runtimes and the unpack root of the project. No field of the lane document holds a credential.
+runtimes, the unpack root of the project and the hosts that the agents reach. No field of the lane document holds a credential.
 
 - Only the lane `UI_LIVE` states a live context, and it cannot launch without one.
   [@test] ../crates/avl-wire/src/program/lane/tests.rs (`a_live_context_fits_the_live_lane_only`)
@@ -665,7 +688,7 @@ runtimes and the unpack root of the project. No field of the lane document holds
   Central step. The refusal names the missing runtimes and the descriptor of the live lane.
   [@test] ../crates/avl-guest/src/lane/live/tests.rs (`a_descriptor_without_the_live_runtimes_is_refused_naming_the_live_descriptor`)
 
-- Before the lane IDE launches, the lane daemon provisions the guest account with the declared Central CLI. It pins
+- Before the lane IDE launches, the lane daemon provisions the guest account with the declared Air CLI. It pins
   the release track, the analytics and the port, and imports the login on stdin. Then it starts the proxy, wires each
   agent and requires the proxy on the pinned port. The login file is deleted after the import, whatever its outcome.
   [@test] ../crates/avl-guest/src/lane/live/central/tests.rs (`the_provisioning_pins_the_configuration_imports_on_stdin_starts_the_proxy_and_wires_every_agent`)
@@ -678,14 +701,29 @@ runtimes and the unpack root of the project. No field of the lane document holds
   [@test] ../crates/avl-guest/src/lane/live/central/tests.rs (`a_step_that_outlives_its_bound_fails_by_its_name`)
   [@test] ../crates/avl-guest/src/lane/live/tests.rs (`a_rejected_login_fails_at_the_import_with_the_literal_prefix_and_the_end_still_clears_the_account`)
 
+- A live run on a host-only worker serves an HTTP proxy on the socket that the worker mounts, from its start to its end.
+  The proxy takes only `CONNECT` to port 443 of a host that the live context names. The run ends with a note that names
+  the hosts that the guest reached and those that the proxy refused. The socket file stays.
+  [@test] ../crates/avl-vm/src/daemon/command/tests/lanes.rs (`a_live_run_on_a_host_only_worker_serves_the_proxy_until_its_end`)
+  [@test] ../crates/avl-vm/src/daemon/live_proxy/tests.rs (`an_allowed_host_gets_a_tunnel_with_the_bytes_after_the_head`)
+  [@test] ../crates/avl-vm/src/daemon/live_proxy/tests.rs (`another_host_another_port_and_a_plain_request_are_refused`)
+  [@test] ../crates/avl-vm/src/daemon/live_proxy/tests.rs (`the_end_of_the_proxy_closes_its_tunnels_and_keeps_the_socket_file`)
+
+- In a guest that mounts the proxy socket, the lane daemon relays a loopback port to it. The Air CLI and the launchers
+  of the live agents get the port as their HTTPS proxy. The lane IDE gets it as its proxy setting. A guest without the
+  socket uses its own network.
+  [@test] ../crates/avl-guest/src/lane/live/tests.rs (`a_live_run_over_a_mounted_proxy_gives_it_to_the_air_cli_the_agents_and_the_ide`)
+  [@test] ../crates/avl-guest/src/lane/live/proxy/tests.rs (`the_relay_carries_the_bytes_both_ways_until_it_ends`)
+  [@test] ../crates/avl-guest/src/lane/live/proxy/tests.rs (`a_guest_without_the_socket_has_no_proxy`)
+
 - The lane home gets only the Central wiring of the guest account. That is the proxy variables and the key helper of
   Claude Code, and the model provider of Codex. The files that carry a token are readable by their owner only.
   [@test] ../crates/avl-guest/src/lane/live/home/tests.rs (`a_central_launch_copies_only_the_wiring_keeps_the_trust_seed_and_writes_no_vendor_key`)
   [@test] ../crates/avl-guest/src/lane/live/home/tests.rs (`a_copied_wiring_that_names_no_local_proxy_fails_the_seed`)
 
 - The bin directory gets the launchers of the live runtimes, the Node executables of the guest, and the Central
-  guard. The guard passes only the subcommands that read on to the Central CLI, with the account home.
-  [@test] ../crates/avl-guest/src/lane/live/home/tests.rs (`the_central_guard_passes_reads_to_the_central_cli_with_the_account_home_and_refuses_the_rest`)
+  guard. The guard passes only the subcommands that read on to the Air CLI, with the account home.
+  [@test] ../crates/avl-guest/src/lane/live/home/tests.rs (`the_central_guard_passes_reads_to_the_air_cli_with_the_account_home_and_refuses_the_rest`)
   [@test] ../crates/avl-guest/src/lane/live/home/tests.rs (`the_launchers_export_their_environment_and_the_node_executables_are_linked`)
 
 - The lane IDE of a live lane gets no fake ACP registry and no Codex mock model. Its project unpacks outside the
@@ -701,7 +739,7 @@ runtimes and the unpack root of the project. No field of the lane document holds
 
 - At the end of each iteration, the lane daemon deletes the credential copies of the lane home. This also occurs after
   a failed launch, and always before the verdict. Then it stops the proxy, ends the agent processes of the account, and deletes
-  the Central state and the agent homes of the account. It never runs `central logout`.
+  the Central state and the agent homes of the account. It never runs `air logout`.
   [@test] ../crates/avl-guest/src/lane/live/home/tests.rs (`the_end_of_a_run_deletes_the_copied_wiring_and_the_account_keeps_its_own`)
   [@test] ../crates/avl-guest/src/lane/live/central/tests.rs (`the_teardown_stops_the_proxy_and_deletes_the_accounts_central_and_agent_homes_whole_never_logging_out`)
   [@test] ../crates/avl-guest/src/lane/live/tests.rs (`one_live_iteration_provisions_seeds_and_tears_down_with_fake_clis`)
@@ -1068,9 +1106,15 @@ The daemon's half and the IDE's half of supervision are in
   [@test] ../crates/avl-vm/src/daemon/start/tests.rs
 
 - The controller reaches the daemon through the hypervisor exec channel and the `relay` verb of the guest
-  agent. It never connects to the network address of the guest.
+  agent. On Apple `container` it uses a published socket instead. It never connects to the network address of the
+  guest.
   [@test] ../crates/avl-vm/src/daemon/http/connector/tests.rs
   [@test] ../crates/avl-host-sys/src/proc/tests.rs
+
+- The daemon answers each request of one connection, and the controller sends its next request on the connection that
+  is idle. So a warm run pays one relay, and not one for each request.
+  [@test] ../crates/avl-guest/src/lane/channel/tests.rs (`one_connection_carries_every_request_until_the_client_closes_it`)
+  [@test] ../crates/avl-vm/src/daemon/http/connector/tests.rs (`two_requests_to_one_worker_reuse_one_relay`)
 
 - The `relay` verb bridges its standard input and output to one port on the loopback address of the guest.
   [@test] ../crates/avl-guest/src/relay/tests.rs
@@ -2617,6 +2661,7 @@ The [controller to-do list](../docs/ui-lane-controller-todo.md) holds the open w
 - [The UI-lane tooling is one Rust implementation in one cargo workspace that Bazel builds](../openspec/changes/archive/2026-09-26-the-ui-lane-tooling-is-rust/design.md)
 - [A lease release keeps a parked warm daemon, and an acquisition prefers the warm slot](../openspec/changes/archive/2026-10-10-a-warm-daemon-survives-a-lease-release/design.md)
 - [The controller reaches the guest daemon and the image-build SSH through the exec channel](../openspec/changes/archive/2026-11-08-the-controller-reaches-the-guest-through-the-exec-channel/design.md)
+- [A worker on Apple container is reached without `exec -i`](../openspec/changes/archive/2026-12-28-a-worker-on-apple-container-is-reached-without-exec-i/design.md)
 - [The lane IDE runs closed under the guest agent, and the HTTP bridge is the only way in](../../../../plugins/air/openspec/changes/archive/2026-10-09-the-lane-ide-is-a-closed-process-that-the-http-bridge-reaches/design.md)
 - [Flow UI Scenarios](../../../../plugins/air/spec/docs/flow-ui-scenarios.spec.md)
 - [Scenario Traces](scenario-trace.spec.md)

@@ -11,7 +11,6 @@ import com.intellij.openapi.util.InvalidDataException;
 import com.intellij.openapi.util.JDOMUtil;
 import com.intellij.openapi.util.Pair;
 import com.intellij.openapi.util.TraceableDisposable;
-import com.intellij.openapi.util.Trinity;
 import com.intellij.openapi.util.io.FileUtil;
 import com.intellij.openapi.vfs.StandardFileSystems;
 import com.intellij.openapi.vfs.VfsUtilCore;
@@ -38,6 +37,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
 import java.util.function.Predicate;
 
 @ApiStatus.Internal
@@ -50,8 +50,8 @@ public final class VirtualFilePointerContainerImpl extends TraceableDisposable i
 
   private static final int UNINITIALIZED = -1;
   private static final boolean TRACE_CREATION = LOG.isDebugEnabled() || ApplicationManager.getApplication().isUnitTestMode();
-  private static final Trinity<String[], VirtualFile[], VirtualFile[]> EMPTY =
-    new Trinity<>(ArrayUtilRt.EMPTY_STRING_ARRAY, VirtualFile.EMPTY_ARRAY, VirtualFile.EMPTY_ARRAY);
+  private static final AtomicReferenceFieldUpdater<VirtualFilePointerContainerImpl, CachedThings> CACHED_THINGS =
+    AtomicReferenceFieldUpdater.newUpdater(VirtualFilePointerContainerImpl.class, CachedThings.class, "myCachedThings");
 
   private final ConcurrentList<VirtualFilePointer> myList = ContainerUtil.createConcurrentList();
   private final ConcurrentList<VirtualFilePointer> myJarDirectories = ContainerUtil.createConcurrentList();
@@ -59,8 +59,7 @@ public final class VirtualFilePointerContainerImpl extends TraceableDisposable i
   private final VirtualFilePointerManager myVirtualFilePointerManager;
   private final Disposable myParent;
   private final VirtualFilePointerListener myListener;
-  private volatile Trinity<String[], VirtualFile[], VirtualFile[]> myCachedThings;
-  private volatile long myTimeStampOfCachedThings = UNINITIALIZED;
+  private volatile CachedThings myCachedThings = CachedThings.empty(UNINITIALIZED);
   private boolean myDisposed;
 
   @ApiStatus.Internal
@@ -120,16 +119,16 @@ public final class VirtualFilePointerContainerImpl extends TraceableDisposable i
   public void moveUp(@NotNull String url) {
     int index = indexOf(url);
     if (index <= 0) return;
-    dropCaches();
     ContainerUtil.swapElements(myList, index - 1, index);
+    dropCaches();
   }
 
   @Override
   public void moveDown(@NotNull String url) {
     int index = indexOf(url);
     if (index < 0 || index + 1 >= myList.size()) return;
-    dropCaches();
     ContainerUtil.swapElements(myList, index, index + 1);
+    dropCaches();
   }
 
   private int indexOf(@NotNull String url) {
@@ -152,22 +151,22 @@ public final class VirtualFilePointerContainerImpl extends TraceableDisposable i
   @Override
   public void add(@NotNull VirtualFile file) {
     checkDisposed();
-    dropCaches();
     myList.addIfAbsent(create(file));
+    dropCaches();
   }
 
   @Override
   public void add(@NotNull String url) {
     checkDisposed();
-    dropCaches();
     myList.addIfAbsent(create(url));
+    dropCaches();
   }
 
   @Override
   public void remove(@NotNull VirtualFilePointer pointer) {
     checkDisposed();
-    dropCaches();
     boolean result = myList.remove(pointer);
+    dropCaches();
     LOG.assertTrue(result);
   }
 
@@ -180,7 +179,6 @@ public final class VirtualFilePointerContainerImpl extends TraceableDisposable i
   @Override
   public void addAll(@NotNull VirtualFilePointerContainer that) {
     checkDisposed();
-    dropCaches();
 
     addAll(Arrays.asList(that.getUrls()));
 
@@ -188,6 +186,7 @@ public final class VirtualFilePointerContainerImpl extends TraceableDisposable i
     List<VirtualFilePointer> jarRecursiveDups = ContainerUtil.map(((VirtualFilePointerContainerImpl)that).myJarRecursiveDirectories, this::duplicate);
     myJarDirectories.addAllAbsent(jarDups);
     myJarRecursiveDirectories.addAllAbsent(jarRecursiveDups);
+    dropCaches();
   }
 
   public void addAll(@NotNull Collection<String> urls) {
@@ -195,31 +194,38 @@ public final class VirtualFilePointerContainerImpl extends TraceableDisposable i
     myList.addAllAbsent(ContainerUtil.map(urls, url->create(url)));
   }
 
+  /**
+   * Call it after each change of the lists.
+   * The new instance fails the publication in {@link #cacheThings} of each build that started before the change.
+   */
   private void dropCaches() {
-    myTimeStampOfCachedThings = -1; // make it never equal to myVirtualFilePointerManager.getModificationCount()
-    myCachedThings = EMPTY;
+    myCachedThings = CachedThings.empty(UNINITIALIZED); // UNINITIALIZED never equals myVirtualFilePointerManager.getModificationCount()
   }
 
   @Override
   public String @NotNull [] getUrls() {
-    if (myTimeStampOfCachedThings == UNINITIALIZED) {
+    if (myCachedThings.modificationCount == UNINITIALIZED) {
       // optimization: when querying urls, and nothing was cached yet, do not access disk (in cacheThings()) - can be expensive
       return ContainerUtil.map2Array(myList, ArrayUtil.EMPTY_STRING_ARRAY, VirtualFilePointer::getUrl);
     }
-    return getOrCache().first;
+    return getOrCache().urls;
   }
 
-  private @NotNull Trinity<String[], VirtualFile[], VirtualFile[]> getOrCache() {
+  private @NotNull CachedThings getOrCache() {
     checkDisposed();
-    long timeStamp = myTimeStampOfCachedThings;
-    Trinity<String[], VirtualFile[], VirtualFile[]> cached = myCachedThings;
-    return timeStamp == myVirtualFilePointerManager.getModificationCount() ? cached : cacheThings();
+    CachedThings cached = myCachedThings;
+    long modificationCount = myVirtualFilePointerManager.getModificationCount();
+    return cached.modificationCount == modificationCount ? cached : cacheThings(cached, modificationCount);
   }
 
-  private @NotNull Trinity<String[], VirtualFile[], VirtualFile[]> cacheThings() {
-    Trinity<String[], VirtualFile[], VirtualFile[]> result;
+  /**
+   * Builds the things from the current lists and caches them only when no {@link #dropCaches} happened after {@code cached} was read.
+   * The caller reads {@code modificationCount} before the build, so a change of the count during the build makes the cache invalid.
+   */
+  private @NotNull CachedThings cacheThings(@NotNull CachedThings cached, long modificationCount) {
+    CachedThings result;
     if (isEmpty()) {
-      result = EMPTY;
+      result = CachedThings.empty(modificationCount);
     }
     else {
       List<VirtualFile> cachedFiles = new ArrayList<>(myList.size());
@@ -283,10 +289,9 @@ public final class VirtualFilePointerContainerImpl extends TraceableDisposable i
       String[] urlsArray = ArrayUtilRt.toStringArray(cachedUrls);
       VirtualFile[] directories = VfsUtilCore.toVirtualFileArray(cachedDirectories);
       VirtualFile[] files = allFilesAreDirs ? directories : VfsUtilCore.toVirtualFileArray(cachedFiles);
-      result = Trinity.create(urlsArray, files, directories);
+      result = new CachedThings(modificationCount, urlsArray, files, directories);
     }
-    myCachedThings = result;
-    myTimeStampOfCachedThings = myVirtualFilePointerManager.getModificationCount();
+    CACHED_THINGS.compareAndSet(this, cached, result);
     return result;
   }
 
@@ -297,12 +302,12 @@ public final class VirtualFilePointerContainerImpl extends TraceableDisposable i
 
   @Override
   public VirtualFile @NotNull [] getFiles() {
-    return getOrCache().second;
+    return getOrCache().files;
   }
 
   @Override
   public VirtualFile @NotNull [] getDirectories() {
-    return getOrCache().third;
+    return getOrCache().directories;
   }
 
   @Override
@@ -316,8 +321,8 @@ public final class VirtualFilePointerContainerImpl extends TraceableDisposable i
 
   @Override
   public void clear() {
-    dropCaches();
     killAll();
+    dropCaches();
   }
 
   @Override
@@ -413,11 +418,11 @@ public final class VirtualFilePointerContainerImpl extends TraceableDisposable i
 
   @Override
   public boolean removeJarDirectory(@NotNull String directoryUrl) {
-    dropCaches();
     Predicate<VirtualFilePointer> filter = ptr -> FileUtil.pathsEqual(ptr.getUrl(), directoryUrl);
     boolean removed0 = myList.removeIf(filter);
     boolean removed1 = myJarDirectories.removeIf(filter);
     boolean removed2 = myJarRecursiveDirectories.removeIf(filter);
+    dropCaches();
     return removed0 || removed1 || removed2;
   }
 
@@ -426,5 +431,27 @@ public final class VirtualFilePointerContainerImpl extends TraceableDisposable i
     List<Pair<String, Boolean>> jars = ContainerUtil.map(myJarDirectories, ptr -> Pair.create(ptr.getUrl(), false));
     List<Pair<String, Boolean>> recJars = ContainerUtil.map(myJarRecursiveDirectories, ptr -> Pair.create(ptr.getUrl(), true));
     return ContainerUtil.concat(jars, recJars);
+  }
+
+  private static final class CachedThings {
+    final long modificationCount;
+    final String @NotNull [] urls;
+    final VirtualFile @NotNull [] files;
+    final VirtualFile @NotNull [] directories;
+
+    CachedThings(long modificationCount,
+                 String @NotNull [] urls,
+                 VirtualFile @NotNull [] files,
+                 VirtualFile @NotNull [] directories) {
+      this.modificationCount = modificationCount;
+      this.urls = urls;
+      this.files = files;
+      this.directories = directories;
+    }
+
+    /** Returns a new instance on each call, because {@link #cacheThings} compares the instances. */
+    static @NotNull CachedThings empty(long modificationCount) {
+      return new CachedThings(modificationCount, ArrayUtilRt.EMPTY_STRING_ARRAY, VirtualFile.EMPTY_ARRAY, VirtualFile.EMPTY_ARRAY);
+    }
   }
 }

@@ -1,6 +1,7 @@
 // Copyright 2000-2026 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package com.jetbrains.python.sdk.add.v2
 
+import com.intellij.execution.CommandLineUtil
 import com.intellij.execution.target.BrowsableTargetEnvironmentType
 import com.intellij.execution.target.TargetBrowserHints
 import com.intellij.execution.target.TargetEnvironmentConfiguration
@@ -63,6 +64,10 @@ import com.intellij.python.sdk.backend.NativePythonInterpreter
 import com.intellij.python.sdk.backend.PySdkBundle
 import com.intellij.python.sdk.backend.PythonInterpreter
 import com.intellij.python.sdk.backend.PythonInterpreterRegistry
+import com.intellij.python.sdk.backend.USER_HOME_ENV_REF_PREFIX
+import com.intellij.python.sdk.backend.portablePathEnvRef
+import com.intellij.python.sdk.backend.portableTargetEnvRef
+import com.intellij.python.sdk.backend.resolveTargetHomeEnvRef
 import com.intellij.python.sdk.backend.TargetPythonInterpreter
 import com.intellij.python.sdk.backend.binaryPathString
 import com.intellij.python.sdk.backend.detectPythonEnvironment
@@ -280,6 +285,9 @@ data class EelFileSystem(
 
   override suspend fun fileExists(path: PathHolder.Eel): Boolean = path.path.exists()
 
+  override suspend fun probeFileExists(path: PathHolder.Eel): PyResult<Boolean> =
+    withContext(Dispatchers.IO) { PyResult.success(fileExists(path)) }
+
   override suspend fun directoryExists(path: PathHolder.Eel): Boolean = withContext(Dispatchers.IO) { path.path.isDirectory() }
 
   override fun resolveChild(dir: PathHolder.Eel, name: String): PathHolder.Eel = PathHolder.Eel(dir.path.resolve(name))
@@ -470,7 +478,9 @@ data class EelFileSystem(
   override suspend fun flavorAndDataOf(pythonBinary: PathHolder.Eel): PyFlavorAndData<*, *> = guessLocalFlavorAndData(pythonBinary.path)
 
   override suspend fun resolveEnvRef(projectDir: Path, envRef: PyEnvRef): PathHolder.Eel? = withContext(Dispatchers.IO) {
-    val path = envRef.value.toNioPathOrNull() ?: return@withContext null
+    val text = envRef.value
+    val path = if (text.startsWith(USER_HOME_ENV_REF_PREFIX)) userHome.resolve(text.removePrefix(USER_HOME_ENV_REF_PREFIX))
+    else text.toNioPathOrNull() ?: return@withContext null
     // A relative env ref and an absolute directory name the root of an environment, an absolute file names its binary.
     val absolute = path.takeIf { it.isAbsolute }?.normalize()
     val binary = when {
@@ -481,8 +491,22 @@ data class EelFileSystem(
     binary?.let { PathHolder.Eel(it) }
   }
 
-  override suspend fun sdkHomeAndData(pyProject: PyProject, ref: PyInterpreterRef): PyResult<Pair<String, PythonSdkAdditionalData>> {
-    val pythonBinary = evoProviderOf(ref).getOr { return it }.pythonBinaryOf(pyProject, ref.envRef, this).getOr { return it }
+  override suspend fun portableEnvRef(projectDir: Path, envRef: PyEnvRef): PyEnvRef = withContext(Dispatchers.IO) {
+    val path = envRef.value.toNioPathOrNull()
+    // Any other relative path is inside the project, so it is portable.
+    if (path == null || !path.isAbsolute && !path.startsWith("..")) return@withContext envRef
+    val base = projectDir.normalize()
+    portablePathEnvRef(base.resolve(path).normalize(), base, userHome)
+  }
+
+  private val userHome: Path get() = eelApi.userInfo.home.asNioPath()
+
+  override suspend fun sdkHomeAndData(
+    pyProject: PyProject,
+    ref: PyInterpreterRef,
+    knownBinary: PathHolder.Eel?,
+  ): PyResult<Pair<String, PythonSdkAdditionalData>> {
+    val pythonBinary = knownBinary ?: evoProviderOf(ref).getOr { return it }.pythonBinaryOf(pyProject, ref.envRef, this).getOr { return it }
     val data = sdkProviderOf(ref).getOr { return it }.sdkDataOf(pyProject, ref.envRef, pythonBinary, this)
     // The SDK home path is the path of the VFS file, so it matches what the SDK table holds for the same binary.
     val file = withContext(Dispatchers.IO) { VirtualFileManager.getInstance().refreshAndFindFileByNioPath(pythonBinary.path) }
@@ -494,6 +518,9 @@ data class EelFileSystem(
     return PathHolder.Eel(workingDir.resolve(dirName))
   }
 }
+
+private const val FILE_EXISTS = "file-exists"
+private const val FILE_MISSING = "file-missing"
 
 /**
  * A [FileSystem] on a legacy target (see [TargetEnvironmentConfiguration]).
@@ -636,6 +663,18 @@ internal data class TargetFileSystem(
 
   override suspend fun fileExists(path: PathHolder.Target): Boolean {
     return executeCommand("test -f ${path.pathString}").isSuccess
+  }
+
+  override suspend fun probeFileExists(path: PathHolder.Target): PyResult<Boolean> {
+    // The answer is the output, not the exit code: a lost connection can also give exit code 1.
+    val quoted = CommandLineUtil.posixQuote(path.pathString)
+    val output = executeCommand("if test -f $quoted; then echo $FILE_EXISTS; else echo $FILE_MISSING; fi").getOr { return it }
+    // A login shell can print its own lines before the answer.
+    return when (output.trim().lines().last()) {
+      FILE_EXISTS -> PyResult.success(true)
+      FILE_MISSING -> PyResult.success(false)
+      else -> PyResult.localizedError(PySdkBundle.message("python.sdk.target.no.answer", userReadableName))
+    }
   }
 
   override suspend fun directoryExists(path: PathHolder.Target): Boolean = executeCommand("test -d ${path.pathString}").isSuccess
@@ -898,11 +937,22 @@ internal data class TargetFileSystem(
   override suspend fun flavorAndDataOf(pythonBinary: PathHolder.Target): PyFlavorAndData<*, *> =
     PyFlavorAndData(PyFlavorData.Empty, UnixPythonSdkFlavor.getInstance())
 
-  override suspend fun resolveEnvRef(projectDir: Path, envRef: PyEnvRef): PathHolder.Target =
-    PathHolder.Target(envRef.value)
+  override suspend fun resolveEnvRef(projectDir: Path, envRef: PyEnvRef): PathHolder.Target? {
+    if (!envRef.value.startsWith(USER_HOME_ENV_REF_PREFIX)) return PathHolder.Target(envRef.value)
+    return getHomePath()?.let { PathHolder.Target(resolveTargetHomeEnvRef(envRef, it.pathString)) }
+  }
 
-  override suspend fun sdkHomeAndData(pyProject: PyProject, ref: PyInterpreterRef): PyResult<Pair<String, PythonSdkAdditionalData>> {
-    val pythonBinary = evoProviderOf(ref).getOr { return it }.pythonBinaryOf(pyProject, ref.envRef, this).getOr { return it }
+  override suspend fun portableEnvRef(projectDir: Path, envRef: PyEnvRef): PyEnvRef {
+    if (!envRef.value.startsWith("/")) return envRef
+    return getHomePath()?.let { portableTargetEnvRef(envRef.value, it.pathString) } ?: envRef
+  }
+
+  override suspend fun sdkHomeAndData(
+    pyProject: PyProject,
+    ref: PyInterpreterRef,
+    knownBinary: PathHolder.Target?,
+  ): PyResult<Pair<String, PythonSdkAdditionalData>> {
+    val pythonBinary = knownBinary ?: evoProviderOf(ref).getOr { return it }.pythonBinaryOf(pyProject, ref.envRef, this).getOr { return it }
     val data = sdkProviderOf(ref).getOr { return it }.sdkDataOf(pyProject, ref.envRef, pythonBinary, this)
     val targetData = PyTargetAwareAdditionalData(data, targetEnvironmentConfiguration).also { it.interpreterPath = pythonBinary.pathString }
     return PyResult.success(pythonBinary.pathString to targetData)

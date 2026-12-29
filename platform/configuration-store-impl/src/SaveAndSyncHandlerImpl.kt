@@ -62,12 +62,13 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flatMapConcat
 import kotlinx.coroutines.flow.flowOf
@@ -99,6 +100,9 @@ internal class SaveAndSyncHandlerImpl @JvmOverloads constructor(
 ) : SaveAndSyncHandler() {
   private val refreshKnownLocalRootsRequests = MutableSharedFlow<Unit>(replay = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
   private val scopedVfsRefreshScheduler = ScopedVfsRefreshScheduler()
+  /** `null` until the handler starts to listen: the registry holds the configuration of the scheduler */
+  @Volatile
+  private var dirtyFilesRefreshScheduler: DirtyFilesRefreshScheduler? = null
   private val refreshOpenedFilesRequests = MutableSharedFlow<Unit>(replay = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
   private val saveRequests = MutableSharedFlow<Unit>(replay = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
@@ -151,6 +155,35 @@ internal class SaveAndSyncHandlerImpl @JvmOverloads constructor(
         refreshGate = { getVfsRefreshGate(settings) },
         beforeRefresh = ::notifyBeforeRefresh,
       )
+
+      try {
+        val registryManager = serviceAsync<RegistryManager>()
+        val refreshOnDirtyFiles = registryManager.`is`("vfs.refresh.on.dirty.files")
+        val refreshOnIdle = registryManager.`is`("vfs.background.refresh.on.idle")
+        if (refreshOnDirtyFiles || refreshOnIdle) {
+          dirtyFilesRefreshScheduler = DirtyFilesRefreshScheduler(
+            dirtyFilesModCount = { ManagingFS.getInstance().dirtyFilesModCount },
+            refreshDelaysLadder = if (refreshOnDirtyFiles) DEFAULT_REFRESH_DELAYS else emptyList(),
+            idlePeriodToFullRefresh = if (refreshOnIdle) registryManager.backgroundVfsRefreshInterval() else null,
+          ).also {
+            it.launchProcessing(
+              coroutineScope = this,
+              userActivity = serviceAsync<IdleTracker>().events,
+              canRefresh = { canRefreshInBackground(settings) },
+              refresh = {
+                // RefreshQueue.refresh ties its session to the calling coroutine, so scope shutdown cancels the refresh.
+                // Give each refresh its own job, so the invokeOnCompletion()s does not pile up on the long-lived polling job:
+                coroutineScope { refreshAllLocalRootsInBackground(refreshQueue) }
+              },
+            )
+          }
+        }
+      }
+      catch (e: Throwable) {
+        rethrowControlFlowException(e)
+        // a failure here must not end this coroutine: the save requests processing starts below
+        LOG.error("Cannot start the background VFS refresh", e)
+      }
 
       launch(CoroutineName("refresh opened files requests flow processing")) {
         // not collectLatest - wait for previous execution
@@ -206,6 +239,7 @@ internal class SaveAndSyncHandlerImpl @JvmOverloads constructor(
     session.addAllFiles(*ManagingFS.getInstance().localRoots)
 
     refreshSession.getAndSet(session)?.cancel()
+    dirtyFilesRefreshScheduler?.resetBase()
     LOG.debug("VFS refresh started (refreshRequests)")
     session.launch()
   }
@@ -228,6 +262,31 @@ internal class SaveAndSyncHandlerImpl @JvmOverloads constructor(
       return ScopedVfsRefreshGate.DropPending
     }
     return if (isSyncBlockedTemporarily()) ScopedVfsRefreshGate.RetryLater else ScopedVfsRefreshGate.Ready
+  }
+
+  /**
+   * Waits until all the open projects are configured.
+   * @return `true` if [DirtyFilesRefreshScheduler] can start its refresh now
+   */
+  private suspend fun canRefreshInBackground(settings: GeneralSettings): Boolean {
+    // not isSyncBlockedTemporarily(): it writes to the log on each call, and the scheduler calls this function on each poll
+    if (!settings.isBackgroundSync || blockSyncCount.get() != 0 || suppressPeriodicRefreshReasons.isNotEmpty()) {
+      LOG.trace {
+        "Background VFS refresh rejected: isBackgroundSync=${settings.isBackgroundSync}, blocked=${blockSyncCount.get()}, " +
+        "suppressed by: ${suppressPeriodicRefreshReasons.joinToString()}"
+      }
+      return false
+    }
+    val schedulerJob = currentCoroutineContext().job
+    try {
+      // After a wait the state is not the same: more files are dirty, the user is not idle. So the scheduler must start anew
+      return areProjectsConfigured { schedulerJob.isActive }
+    }
+    catch (_: CancellationException) {
+      // the wait runs in the scope of the project: when the project closes, the wait ends with a cancellation, but the scheduler lives
+      currentCoroutineContext().ensureActive()
+      return false
+    }
   }
 
   private fun isSyncBlockedTemporarily(): Boolean {
@@ -453,6 +512,7 @@ internal class SaveAndSyncHandlerImpl @JvmOverloads constructor(
     }
 
     LOG.debug("VFS refresh started (background sync)")
+    dirtyFilesRefreshScheduler?.resetBase()
     queue.refresh(true, roots.toList())
     return true
   }
@@ -478,6 +538,7 @@ internal class SaveAndSyncHandlerImpl @JvmOverloads constructor(
 
     val session = RefreshQueue.getInstance().createSession(true, true, null, modalityState)
     session.addAllFiles(*ManagingFS.getInstance().localRoots)
+    dirtyFilesRefreshScheduler?.resetBase()
     session.launch()
     LOG.debug("VFS refresh started")
   }
@@ -560,7 +621,12 @@ internal class SaveAndSyncHandlerImpl @JvmOverloads constructor(
   private suspend fun createBackgroundRefreshController(settings: GeneralSettings): BackgroundRefreshController {
     val registryManager = serviceAsync<RegistryManager>()
     return if (registryManager.`is`("vfs.background.refresh.on.idle")) {
-      IdleBackgroundRefreshController(settings, registryManager)
+      // The refresh on idle is the work of [DirtyFilesRefreshScheduler] => there is nothing to control here
+      object : BackgroundRefreshController {
+        override fun start() = Unit
+        override fun applicationActivated() = Unit
+        override fun applicationDeactivated() = Unit
+      }
     }
     else {
       UnfocusedBackgroundRefreshController(settings, registryManager)
@@ -572,62 +638,6 @@ internal class SaveAndSyncHandlerImpl @JvmOverloads constructor(
     fun start()
     fun applicationActivated()
     fun applicationDeactivated()
-  }
-
-  private enum class BackgroundRefreshEvents { START, STOP }
-
-  /**
-   * Runs vfs refresh in the background when the user is inactive
-   */
-  @OptIn(FlowPreview::class)
-  private inner class IdleBackgroundRefreshController(
-    private val settings: GeneralSettings,
-    private val registryManager: RegistryManager,
-  ) : BackgroundRefreshController {
-    private var isStarted = false
-    private var refreshJob: Job? = null
-
-    @Volatile
-    private var jobNumber: Int = 0
-
-    override fun start() {
-      check(!isStarted)
-      isStarted = true
-
-      coroutineScope.launch(CoroutineName("idle background sync")) {
-        val interval = registryManager.backgroundVfsRefreshInterval()
-        val idleTracker = serviceAsync<IdleTracker>()
-
-        val inactivityEvents = idleTracker.events.debounce(interval).map { BackgroundRefreshEvents.START }
-        // drop(1) to skip the repeating first event immediately firing
-        val activityEvents = idleTracker.events.drop(1).map { BackgroundRefreshEvents.STOP }
-
-        merge(inactivityEvents, activityEvents).collect { event ->
-          when (event) {
-            BackgroundRefreshEvents.START -> this@launch.startRefreshWindow()
-            BackgroundRefreshEvents.STOP -> stopRefreshWindow()
-          }
-        }
-      }
-    }
-
-    private fun CoroutineScope.startRefreshWindow() {
-      if (!settings.isBackgroundSync || refreshJob != null) return
-
-      val currentJobNumber = jobNumber
-      refreshJob = this.launch(CoroutineName("background sync")) {
-        val interval = registryManager.backgroundVfsRefreshInterval()
-        backgroundRefreshWindow(settings, interval) { currentJobNumber == jobNumber }
-      }
-    }
-
-    private fun stopRefreshWindow() {
-      jobNumber += 1
-      refreshJob = null
-    }
-
-    override fun applicationActivated() = Unit
-    override fun applicationDeactivated() = Unit
   }
 
   /**
@@ -672,18 +682,7 @@ internal class SaveAndSyncHandlerImpl @JvmOverloads constructor(
     val queue = serviceAsync<RefreshQueue>()
     try {
       while (keepRefreshing()) {
-        val projectManager = ProjectManager.getInstanceIfCreated()
-
-        // do not store projects themselves to avoid "leak" if a project is closed while waiting for other to be configured
-        val projectHashes = projectManager?.openProjects?.filter { !it.isDisposed }?.map { it.locationHash }.orEmpty()
-        val canTryRefresh = settings.isBackgroundSync &&
-                            projectHashes.isNotEmpty() &&
-                            projectManager != null &&
-                            // wait for all projects to be configured. `true` if all are already configured
-                            // Skip waiting in `Light` mode: a) in Light project stays in dumb mode until the upgrade, so the wait
-                            // never ends, and b) nothing in Light that a refresh can slow down: no indexing, no scanning
-                            (IdeProductMode.isMonolithLight ||
-                             projectHashes.all { awaitConfiguration(projectManager.findOpenProjectByHash(it), keepRefreshing) })
+        val canTryRefresh = settings.isBackgroundSync && areProjectsConfigured(keepRefreshing)
 
         if (canTryRefresh && keepRefreshing() && refreshAllLocalRootsInBackground(queue)) {
           sessions.incrementAndGet()
@@ -696,6 +695,24 @@ internal class SaveAndSyncHandlerImpl @JvmOverloads constructor(
         logBackgroundRefresh(NANOSECONDS.toMillis(System.nanoTime() - startTime), sessions.get(), 0)
       }
     }
+  }
+
+  /**
+   * Waits until all the open projects are configured. The wait ends with a cancellation when [keepWaiting] returns `false`.
+   * @return `true` if there are open projects, and all of them were configured already, so there was no wait.
+   */
+  private suspend fun areProjectsConfigured(keepWaiting: () -> Boolean): Boolean {
+    val projectManager = ProjectManager.getInstanceIfCreated()
+
+    // do not store projects themselves to avoid "leak" if a project is closed while waiting for other to be configured
+    val projectHashes = projectManager?.openProjects?.filter { !it.isDisposed }?.map { it.locationHash }.orEmpty()
+    return projectHashes.isNotEmpty() &&
+           projectManager != null &&
+           // wait for all projects to be configured. `true` if all are already configured
+           // Skip waiting in `Light` mode: a) in Light project stays in dumb mode until the upgrade, so the wait
+           // never ends, and b) nothing in Light that a refresh can slow down: no indexing, no scanning
+           (IdeProductMode.isMonolithLight ||
+            projectHashes.all { awaitConfiguration(projectManager.findOpenProjectByHash(it), keepWaiting) })
   }
 }
 

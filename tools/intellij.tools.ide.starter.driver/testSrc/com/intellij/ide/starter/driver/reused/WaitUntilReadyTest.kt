@@ -13,11 +13,13 @@ import com.intellij.ide.starter.runner.IDEHandle
 import com.intellij.ide.starter.runner.IDERunContext
 import com.intellij.ide.starter.testContextCache.CachedProjectConfiguration
 import com.intellij.ide.starter.testContextCache.createDummyTestContext
+import com.intellij.tools.ide.performanceTesting.commands.SdkObject
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Disabled
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtensionContext
@@ -26,6 +28,7 @@ import java.lang.reflect.Proxy
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.reflect.KClass
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 
 /**
@@ -44,6 +47,15 @@ class WaitUntilReadyTest {
     assertEquals(1, summary.testsFailedCount)
     assertEquals(NOT_READY, summary.failures.single().exception.message)
     assertFalse(checkNotNull(FailingReadinessStrategy.startedRun).process.isAlive)
+  }
+
+  @Test
+  fun `a failed setup script fails the first start with its reason`() {
+    val summary = executeReusedIdeRecoveryScenario(FailingSetupScriptScenario::class.java)
+
+    val failure = summary.failures.single().exception
+    val messages = generateSequence(failure) { it.cause }.map { it.message.orEmpty() }
+    assertTrue(messages.any { "Failed to find SdkType: $UNKNOWN_SDK_TYPE" in it }, failure::stackTraceToString)
   }
 
   @Test
@@ -90,7 +102,42 @@ class WaitUntilReadyTest {
     val session = session(strategy, tempDir)
     session.beforeTestOnIde(extensionContext)
 
-    assertThrows(IllegalStateException::class.java) { session.restartInTest(extensionContext) { error("The close failed") } }
+    assertThrows(IllegalStateException::class.java) {
+      session.restartInTest(extensionContext) {
+        process.kill()
+        error("The start failed")
+      }
+    }
+
+    assertEquals("old", session.currentRun.process.id)
+    assertNoAfterCallback(session, strategy)
+  }
+
+  @Test
+  fun `the IDE of a recovery gets the context of the next test`(@TempDir tempDir: Path) {
+    val strategy = RecordingStrategy(isReady = false)
+    val session = session(strategy, tempDir)
+    session.beforeTestOnIde(extensionContext)
+    session.markRecoveryNeeded()
+    session.currentRun.process.kill()
+    val nextTest = unusedProxy<ExtensionContext>()
+
+    assertThrows(IllegalStateException::class.java) { session.recoverForNextTest(nextTest) }
+
+    assertEquals(2, strategy.startContexts.size)
+    strategy.startContexts.forEach { assertSame(nextTest, it) }
+  }
+
+  @Test
+  fun `an IDE that a failed recovery closed gets no after-callback`(@TempDir tempDir: Path) {
+    val strategy = RecordingStrategy(isReady = false)
+    val session = session(strategy, tempDir)
+    session.beforeTestOnIde(extensionContext)
+    session.afterTestOnIde(extensionContext)
+    session.markRecoveryNeeded()
+    session.currentRun.process.kill()
+
+    assertThrows(IllegalStateException::class.java) { session.recoverForNextTest(extensionContext) }
 
     assertEquals("old", session.currentRun.process.id)
     assertNoAfterCallback(session, strategy)
@@ -122,11 +169,9 @@ class WaitUntilReadyTest {
     val testContext = createDummyTestContext("wait-until-ready", tempDir)
     testContext.ide.vmOptions.inHeadlessMode()
     val recovery = IdeStateRecovery(
-      strategy, extensionContext, testContext, runTimeout = 1.minutes, baseline = ReusedSessionBaseline(cachedTestContextOf(testContext)),
+      strategy, testContext, runTimeout = 1.minutes, baseline = ReusedSessionBaseline(cachedTestContextOf(testContext)),
     )
-    val oldRun = backgroundRun("old", testContext, unusedProxy())
-    oldRun.restarter = { backgroundRun("new", testContext, IdleIdeDriver { strategy.events += "openProject:new" }.proxy) }
-    return ReusedIdeSession(strategy, recovery, oldRun)
+    return ReusedIdeSession(strategy, recovery, backgroundRun("old", testContext, unusedProxy()))
   }
 }
 
@@ -136,6 +181,22 @@ class FailingReadinessScenario {
   companion object {
     @ReusedProject
     private val project: CachedProjectConfiguration = cachedProjectConfiguration(Files.createTempDirectory("reused-not-ready-project"))
+  }
+
+  @Test
+  fun `the test does not run`() {
+  }
+}
+
+@ReusedRun
+@Disabled("Executed only through WaitUntilReadyTest")
+class FailingSetupScriptScenario {
+  companion object {
+    @ReusedProject
+    private val project: CachedProjectConfiguration =
+      cachedProjectConfiguration(Files.createTempDirectory("reused-failed-setup-project")).let {
+        CachedProjectConfiguration(it.testCase.copy(sdk = SdkObject("sdk", UNKNOWN_SDK_TYPE, Path.of("no-such-sdk"))), it.setup)
+      }
   }
 
   @Test
@@ -157,12 +218,26 @@ internal class FailingReadinessStrategy : ReusedSessionStrategy {
 private class RecordingStrategy(private val isReady: Boolean = true) : ReusedSessionStrategy {
   val events = mutableListOf<String>()
 
+  /** The contexts of [startIde] and [waitUntilReady]. */
+  val startContexts = mutableListOf<ExtensionContext>()
+
+  override fun startIde(
+    context: ExtensionContext,
+    testContext: IDETestContext,
+    ideRunTimeout: Duration,
+    launchName: String,
+  ): BackgroundRun {
+    startContexts += context
+    return backgroundRun("new", testContext, IdleIdeDriver { events += "openProject:new" }.proxy)
+  }
+
   override fun waitUntilReady(context: ExtensionContext, bgRun: BackgroundRun) {
+    startContexts += context
     events += "waitUntilReady:${bgRun.process.id}"
     check(isReady) { NOT_READY }
   }
 
-  override fun closeIde(context: ExtensionContext, bgRun: BackgroundRun) {
+  override fun closeIde(bgRun: BackgroundRun) {
     events += "closeIde:${bgRun.process.id}"
   }
 
@@ -188,8 +263,10 @@ private val extensionContext: ExtensionContext = unusedProxy()
 private fun backgroundRun(processId: String, testContext: IDETestContext, driver: Driver): BackgroundRun {
   val process = object : IDEHandle {
     override val id: String = processId
-    override val isAlive: Boolean = true
-    override fun kill() {}
+    override var isAlive: Boolean = true
+    override fun kill() {
+      isAlive = false
+    }
   }
   val runContext = IDERunContext(testContext, commandLine = { IDECommandLine.StartIdeWithoutProject })
   return BackgroundRun(CompletableDeferred(), driver, process, runContext)
@@ -225,7 +302,7 @@ private class IdleIdeDriver(private val onProjectOpen: () -> Unit) {
         }
         "getOpenProjects" -> if (projectPath == null) emptyArray() else arrayOf(project)
         "getBasePath" -> projectPath
-        "isOpen", "isInitialized", "haveCommandsFinished" -> true
+        "isOpen", "isInitialized", "hasSetupScriptFinished", "isProjectLoaded" -> true
         "toString" -> clazz.simpleName
         else -> when (method.returnType) {
           Void.TYPE -> null
@@ -242,4 +319,5 @@ private inline fun <reified T> unusedProxy(): T =
     error("Unexpected call: ${method.name}")
   } as T
 
+private const val UNKNOWN_SDK_TYPE = "NoSuchSdkType"
 private const val NOT_READY = "The IDE of the test is not ready"

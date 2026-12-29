@@ -7,6 +7,7 @@ import com.intellij.codeInspection.InspectionProfile
 import com.intellij.codeInspection.InspectionToolProvider
 import com.intellij.codeInspection.LocalInspectionEP
 import com.intellij.codeInspection.LocalInspectionTool
+import com.intellij.configurationStore.SchemeDataHolder
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.extensions.DefaultPluginDescriptor
@@ -15,6 +16,7 @@ import com.intellij.openapi.extensions.PluginId
 import com.intellij.openapi.extensions.TechnologyFilter
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.util.JDOMUtil
 import com.intellij.profile.ProfileChangeAdapter
 import com.intellij.profile.codeInspection.BaseInspectionProfileManager
 import com.intellij.profile.codeInspection.InspectionProfileManager
@@ -27,6 +29,7 @@ import com.intellij.testFramework.junit5.TestApplication
 import com.intellij.testFramework.junit5.TestDisposable
 import com.intellij.testFramework.junit5.fixture.projectFixture
 import com.intellij.testFramework.publishTechnologyChange
+import org.jdom.Element
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -176,11 +179,7 @@ internal class InspectionProfileTechsTest {
 
   @Test
   fun `a tool of a tool provider follows the module of its provider`() {
-    val registrar = InspectionToolRegistrar.getInstance()
-    ApplicationManager.getApplication().extensionArea
-      .getExtensionPoint<InspectionToolProvider>("com.intellij.inspectionToolProvider")
-      .registerExtension(InspectionToolProvider { arrayOf(ProviderTool::class.java) }, javaModule, testDisposable)
-    val providerTool = registrar.createTools().single { it.shortName == PROVIDER_TOOL }
+    val providerTool = providerTool(ProviderTool::class.java, PROVIDER_TOOL, javaModule)
     assertNull(providerTool.extension)
 
     val filter = installFilter(applicable = setOf(plainModule.pluginId))
@@ -195,7 +194,7 @@ internal class InspectionProfileTechsTest {
   @Test
   fun `the children of a dynamic group tool follow their group tool`() {
     val filter = installFilter(applicable = setOf(plainModule.pluginId, javaModule.pluginId))
-    val groupTool = LocalInspectionToolWrapper(GroupTool()).also { it.setProviderModule(javaModule) }
+    val groupTool = providerTool(GroupTool::class.java, GROUP_TOOL, javaModule)
     val profile = projectProfile(listOf(extensionTool(PLAIN_TOOL, plainModule), groupTool))
     assertEquals(setOf(PLAIN_TOOL, GROUP_TOOL, GROUP_CHILD), shortNames(profile.tools))
     profile.setErrorLevel(HighlightDisplayKey.find(GROUP_CHILD)!!, HighlightDisplayLevel.ERROR, project)
@@ -210,11 +209,88 @@ internal class InspectionProfileTechsTest {
     assertEquals(HighlightDisplayLevel.ERROR, profile.getTools(GROUP_CHILD, project).level)
   }
 
-  /** A profile that the manager of [project] owns. Its base profile is a shared profile with the same tools. */
-  private fun projectProfile(tools: List<InspectionToolWrapper<*, *>>): InspectionProfileImpl {
+  @Test
+  fun `a tech change does not change the written locked profile`() {
+    val filter = installFilter(applicable = setOf(plainModule.pluginId))
+    val stored = JDOMUtil.load("""
+      <profile version="1.0" is_locked="true">
+        <option name="myName" value="locked" />
+        <inspection_tool class="$PLAIN_TOOL" enabled="true" level="WARNING" enabled_by_default="true" />
+      </profile>
+    """.trimIndent())
+    val profile = projectProfile(listOf(extensionTool(PLAIN_TOOL, plainModule), extensionTool(JAVA_TOOL, javaModule)), stored)
+    val written = JDOMUtil.write(writeProfile(profile))
+    assertEquals(setOf(PLAIN_TOOL), writtenToolNames(profile))
+
+    filter.restrict(project, setOf(plainModule.pluginId, javaModule.pluginId))
+    publishFilterChange(project)
+    assertEquals(setOf(PLAIN_TOOL, JAVA_TOOL), shortNames(profile.tools))
+    assertFalse(profile.getTools(JAVA_TOOL, project).isEnabled)
+    assertEquals(written, JDOMUtil.write(writeProfile(profile)))
+
+    // a tool that the user enables is written
+    profile.enableTool(JAVA_TOOL, project)
+    assertEquals(setOf(PLAIN_TOOL, JAVA_TOOL), writtenToolNames(profile))
+  }
+
+  @Test
+  fun `a locked profile keeps the disable of a dynamic group child`() {
+    installFilter(applicable = setOf(plainModule.pluginId))
+    // no module registers the group tool, so the filter of the project accepts it
+    val groupTool = LocalInspectionToolWrapper(GroupTool())
+    val stored = JDOMUtil.load("""
+      <profile version="1.0" is_locked="true">
+        <option name="myName" value="locked" />
+        <inspection_tool class="$GROUP_TOOL" enabled="true" level="WARNING" enabled_by_default="true" />
+      </profile>
+    """.trimIndent())
+    val tools = listOf(extensionTool(PLAIN_TOOL, plainModule), groupTool)
+    val profile = projectProfile(tools, stored)
+    // the profile loads the children of an enabled group tool, and a locked profile does not disable them
+    assertTrue(profile.getTools(GROUP_CHILD, project).isEnabled)
+
+    profile.setToolEnabled(GROUP_CHILD, false, project)
+    assertEquals(setOf(GROUP_TOOL, GROUP_CHILD), writtenToolNames(profile))
+
+    val reloaded = projectProfile(tools, writeProfile(profile))
+    assertFalse(reloaded.getTools(GROUP_CHILD, project).isEnabled)
+  }
+
+  @Test
+  fun `a locked profile keeps the entry of a tool that its file lists`() {
+    installFilter(applicable = setOf(plainModule.pluginId))
+    val stored = JDOMUtil.load("""
+      <profile version="1.0" is_locked="true">
+        <option name="myName" value="locked" />
+        <inspection_tool class="$PLAIN_TOOL" enabled="true" level="WARNING" enabled_by_default="true" />
+      </profile>
+    """.trimIndent())
+    val profile = projectProfile(listOf(extensionTool(PLAIN_TOOL, plainModule)), stored)
+
+    // the disabled tool now has the state of a tool that the file does not list, and the entry must stay
+    profile.setToolEnabled(PLAIN_TOOL, false, project)
+    assertEquals(setOf(PLAIN_TOOL), writtenToolNames(profile))
+  }
+
+  private fun writeProfile(profile: InspectionProfileImpl): Element = Element("profile").also { profile.writeExternal(it) }
+
+  private fun writtenToolNames(profile: InspectionProfileImpl): Set<String> {
+    return writeProfile(profile).getChildren("inspection_tool").mapTo(HashSet()) { it.getAttributeValue("class") }
+  }
+
+  /**
+   * A profile that the manager of [project] owns. Its base profile is a shared profile with the same tools.
+   * A profile with [stored] reads it as a scheme manager gives the content of its file.
+   */
+  private fun projectProfile(tools: List<InspectionToolWrapper<*, *>>, stored: Element? = null): InspectionProfileImpl {
     val supplier = InspectionToolsSupplier.Simple(tools)
     val base = InspectionProfileImpl("base", supplier, appProfileManager, null, null)
-    val profile = InspectionProfileImpl("of project", supplier, ProjectInspectionProfileManager.getInstance(project), base, null)
+    val dataHolder = stored?.let { element ->
+      object : SchemeDataHolder<InspectionProfileImpl> {
+        override fun read(): Element = element.clone()
+      }
+    }
+    val profile = InspectionProfileImpl("of project", supplier, ProjectInspectionProfileManager.getInstance(project), base, dataHolder)
     profile.initInspectionTools(project)
     // the profile stops its listeners, so it does not answer the filter change of a later test
     Disposer.register(testDisposable) { profile.cleanup(project) }
@@ -238,6 +314,14 @@ internal class InspectionProfileTechsTest {
     extension.enabledByDefault = true
     extension.pluginDescriptor = module
     return LocalInspectionToolWrapper(extension)
+  }
+
+  /** A tool that an `inspectionToolProvider` of [module] gives. The registrar gives the module of the provider to the tool. */
+  private fun providerTool(toolClass: Class<out LocalInspectionTool>, shortName: String, module: PluginDescriptor): InspectionToolWrapper<*, *> {
+    ApplicationManager.getApplication().extensionArea
+      .getExtensionPoint<InspectionToolProvider>("com.intellij.inspectionToolProvider")
+      .registerExtension(InspectionToolProvider { arrayOf(toolClass) }, module, testDisposable)
+    return InspectionToolRegistrar.getInstance().createTools().single { it.shortName == shortName }
   }
 
   /** Installs a filter that restricts the project to the modules of [applicable]. */
