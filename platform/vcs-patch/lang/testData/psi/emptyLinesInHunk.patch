@@ -1,0 +1,9 @@
+--- a.txt
++++ a.txt
+@@ -1,5 +1,5 @@
+ one
+
+
+-two
+
++three

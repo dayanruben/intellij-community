@@ -38,6 +38,13 @@ pub(crate) struct ArchiveItem {
     pub(crate) mappings: Vec<Mapping>,
     #[serde(default)]
     pub(crate) overlay: Option<String>,
+    /// Points each link of the archive to the place that its target resolves to, when the target goes through another link.
+    /// A component refuses such a link, and the frameworks of macOS have them.
+    #[serde(default)]
+    pub(crate) shorten_links: bool,
+    /// Replaces each link of the archive by a copy of its target. An installer of Windows holds no links.
+    #[serde(default)]
+    pub(crate) copy_links: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -150,6 +157,48 @@ fn validate_layout_link(name: &str, target: &str) -> Result<()> {
     Ok(())
 }
 
+/// The target of the link `name` without another link of `links` on its way.
+fn shorten_link(name: &str, target: &str, links: &HashMap<String, String>) -> Result<String> {
+    const MAX_LINKS: usize = 40;
+
+    let mut resolved: Vec<String> = segments(&distpath::dir(name));
+    let mut pending: Vec<String> = segments(target);
+    pending.reverse();
+    let mut followed = 0;
+    while let Some(part) = pending.pop() {
+        if part == ".." {
+            if resolved.pop().is_none() {
+                bail!("layout asset link {name:?} escapes its tree: {target}");
+            }
+            continue;
+        }
+        resolved.push(part);
+        if let Some(next) = links.get(&resolved.join("/")) {
+            followed += 1;
+            if followed > MAX_LINKS {
+                bail!("layout asset link {name:?} is in a cycle: {target}");
+            }
+            resolved.pop();
+            pending.extend(segments(next).into_iter().rev());
+        }
+    }
+    if followed == 0 {
+        return Ok(target.to_owned());
+    }
+    let base = segments(&distpath::dir(name));
+    let common = base.iter().zip(&resolved).take_while(|(first, second)| first == second).count();
+    let mut parts = vec!["..".to_owned(); base.len() - common];
+    parts.extend_from_slice(&resolved[common..]);
+    Ok(if parts.is_empty() { ".".to_owned() } else { parts.join("/") })
+}
+
+fn segments(path: &str) -> Vec<String> {
+    path.split('/')
+        .filter(|part| !part.is_empty() && *part != ".")
+        .map(str::to_owned)
+        .collect()
+}
+
 fn host_path(root: &Path, relative: &str) -> PathBuf {
     let mut path = root.to_path_buf();
     for part in relative.split('/').filter(|part| !part.is_empty() && *part != ".") {
@@ -220,6 +269,76 @@ impl TreePlanner {
         Ok(())
     }
 
+    /// Shortens the links of `names`, see [`ArchiveItem::shorten_links`].
+    fn shorten_links(&mut self, names: &[String]) -> Result<()> {
+        let links: HashMap<String, String> = self
+            .claimed
+            .iter()
+            .filter_map(|(name, node)| match node {
+                TreeNode::Symlink(target) => Some((name.clone(), target.clone())),
+                _ => None,
+            })
+            .collect();
+        for name in names {
+            if let Some(target) = links.get(name) {
+                let short = shorten_link(name, target, &links)?;
+                self.claimed.insert(name.clone(), TreeNode::Symlink(short));
+            }
+        }
+        Ok(())
+    }
+
+    /// Replaces the links of `names` by their targets, see [`ArchiveItem::copy_links`]. Returns the source and the destination of
+    /// each file to copy.
+    fn copy_links(&mut self, names: &[String]) -> Result<Vec<(String, String)>> {
+        let planned: BTreeMap<String, TreeNode> = self.claimed.iter().map(|(name, node)| (name.clone(), node.clone())).collect();
+        let mut copies = Vec::new();
+        for name in names {
+            if let Some(TreeNode::Symlink(_)) = planned.get(name) {
+                self.claimed.remove(name);
+                self.copy_node(&planned, name, name, &mut copies)?;
+            }
+        }
+        Ok(copies)
+    }
+
+    fn copy_node(
+        &mut self,
+        planned: &BTreeMap<String, TreeNode>,
+        source: &str,
+        destination: &str,
+        copies: &mut Vec<(String, String)>,
+    ) -> Result<()> {
+        match planned.get(source) {
+            None => bail!("the target {source:?} of the layout asset link {destination:?} is not in its archives"),
+            Some(TreeNode::Symlink(target)) => {
+                let target = distpath::join(&distpath::dir(source), target);
+                if target == "." || format!("{destination}/").starts_with(&format!("{target}/")) {
+                    bail!("the target {target:?} of the layout asset link {destination:?} holds the link");
+                }
+                self.copy_node(planned, &target, destination, copies)
+            }
+            Some(TreeNode::File { executable }) => {
+                self.claimed
+                    .insert(destination.to_owned(), TreeNode::File { executable: *executable });
+                copies.push((source.to_owned(), destination.to_owned()));
+                Ok(())
+            }
+            Some(TreeNode::Directory) => {
+                self.claimed.insert(destination.to_owned(), TreeNode::Directory);
+                let prefix = format!("{source}/");
+                for name in planned.keys() {
+                    if let Some(child) = name.strip_prefix(&prefix)
+                        && !child.contains('/')
+                    {
+                        self.copy_node(planned, name, &format!("{destination}/{child}"), copies)?;
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
+
     fn into_entries(self) -> Vec<(String, TreeNode)> {
         let mut entries: Vec<(String, TreeNode)> = self.claimed.into_iter().collect();
         entries.sort_by(|(first, _), (second, _)| first.split('/').cmp(second.split('/')));
@@ -239,6 +358,8 @@ pub(crate) fn run(spec: &Spec, output_dir: &Path, metadata_file: &Path) -> Resul
 
     // Pass 1: plan all entries and validate link graph before writing.
     let mut planner = TreePlanner::default();
+    let mut long_links: Vec<String> = Vec::new();
+    let mut copied_links: Vec<String> = Vec::new();
     let mut selected_mappings: Vec<Option<(usize, JavaGlob)>> = Vec::with_capacity(spec.items.len());
     let mut compiled_includes: Vec<Vec<IncludeRule>> = Vec::with_capacity(spec.items.len());
     let mut compiled_executables: Vec<Vec<JavaGlob>> = Vec::with_capacity(spec.items.len());
@@ -324,7 +445,15 @@ pub(crate) fn run(spec: &Spec, output_dir: &Path, metadata_file: &Path) -> Resul
                 EntryKind::Symlink => {
                     let link_target = normalize_layout_link_target(&entry.target);
                     validate_layout_link(&target, &link_target)?;
-                    planner.claim(&target, TreeNode::Symlink(link_target))?;
+                    if planner.claim(&target, TreeNode::Symlink(link_target))? {
+                        // Without the short links, a copy cannot find a target that goes through another link.
+                        if item.shorten_links || item.copy_links {
+                            long_links.push(target.clone());
+                        }
+                        if item.copy_links {
+                            copied_links.push(target);
+                        }
+                    }
                 }
             }
             Ok(())
@@ -334,6 +463,8 @@ pub(crate) fn run(spec: &Spec, output_dir: &Path, metadata_file: &Path) -> Resul
         compiled_executables.push(executables);
     }
 
+    planner.shorten_links(&long_links)?;
+    let copies = planner.copy_links(&copied_links)?;
     let entries = planner.into_entries();
     let mut directories_map: BTreeMap<String, bool> = BTreeMap::from([(".".to_owned(), true)]);
     let mut links_map: BTreeMap<String, String> = BTreeMap::new();
@@ -414,6 +545,11 @@ pub(crate) fn run(spec: &Spec, output_dir: &Path, metadata_file: &Path) -> Resul
             fscopy::set_mode(&destination, filemeta::file_mode(executable))?;
             Ok(())
         })?;
+    }
+
+    for (source, destination) in &copies {
+        let destination = host_path(output_dir, destination);
+        fs::copy(host_path(output_dir, source), &destination).with_context(|| destination.display().to_string())?;
     }
 
     let mut inventory = Vec::with_capacity(entries.len() + 1);

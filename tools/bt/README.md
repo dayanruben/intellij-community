@@ -55,6 +55,16 @@ When a lane configures `classTimeBudget`, violations appear in the digest as adv
 and in `--json` without failing exit 0. Pass `--enforce-time-budget` to fail with exit 3 when a class exceeds its
 budget.
 
+## CI
+
+A TeamCity build runs its tests with the Bazel runner, because the runner imports the tests and the logs. bt helps it in
+two steps:
+
+- `bt ci-plan --parameter <name>` runs before the tests. It sets the parameter to `--local_test_jobs=<n>`, from the CPUs
+  and the memory of the agent. `bins/bt/src/ci_plan.rs` holds the numbers.
+- `test-metadata` runs after the tests. It names each class over the `classTimeBudget` of a lane in one warning of the
+  build log, and never fails the build.
+
 ## Areas
 
 `bt.json` at the checkout root names each area: a repo-relative directory, and the lane table of that directory.

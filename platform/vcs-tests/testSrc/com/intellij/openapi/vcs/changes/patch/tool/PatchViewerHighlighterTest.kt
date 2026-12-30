@@ -6,9 +6,14 @@ import com.intellij.openapi.application.EDT
 import com.intellij.openapi.diff.impl.patch.PatchReader
 import com.intellij.openapi.diff.impl.patch.TextFilePatch
 import com.intellij.openapi.editor.colors.EditorColorsManager
+import com.intellij.openapi.editor.colors.EditorColorsScheme
 import com.intellij.openapi.editor.colors.TextAttributesKey
 import com.intellij.openapi.editor.highlighter.EditorHighlighter
 import com.intellij.openapi.editor.markup.TextAttributes
+import com.intellij.openapi.vcs.changes.patch.tool.PatchViewerHighlighters.createSideBySideViewerHighlighter
+import com.intellij.openapi.vcs.changes.patch.tool.PatchViewerHighlighters.createUnifiedViewerHighlighter
+import com.intellij.platform.vcs.patch.shared.highlighting.hunk.Piece
+import com.intellij.platform.vcs.patch.shared.highlighting.viewer.PatchViewerHighlighter
 import com.intellij.testFramework.common.timeoutRunBlocking
 import com.intellij.testFramework.junit5.TestApplication
 import kotlinx.coroutines.CoroutineScope
@@ -16,6 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
+import java.awt.Color
 
 private const val KEYWORD = "JAVA_KEYWORD"
 private const val BLOCK_COMMENT = "JAVA_BLOCK_COMMENT"
@@ -50,6 +56,22 @@ class PatchViewerHighlighterTest {
     assertThat(keysAt(pieces, text, "int c")).containsExactly(KEYWORD)
     val keyword = EditorColorsManager.getInstance().globalScheme.getAttributes(TextAttributesKey.find(KEYWORD))
     assertThat(pieceAt(pieces, text, "int c").attributes.backgroundColor).isEqualTo(keyword.backgroundColor)
+  }
+
+  @Test
+  fun colorSchemeChangeRemapsThePieces() {
+    onEdt {
+      val (text, highlighter) = unifiedHighlighter(javaPatch(" int a;", "-int b;", "+int c;"), this)
+      highlighter.setText(text)
+      highlighter.awaitHighlighting()
+      val scheme = EditorColorsManager.getInstance().globalScheme.clone() as EditorColorsScheme
+      val keyword = TextAttributes().apply { foregroundColor = Color(1, 2, 3) }
+      scheme.setAttributes(TextAttributesKey.find(KEYWORD), keyword)
+      highlighter.setColorScheme(scheme)
+      val pieces = pieces(highlighter, text)
+      assertThat(keysAt(pieces, text, "int c")).containsExactly(KEYWORD)
+      assertThat(pieceAt(pieces, text, "int c").attributes.foregroundColor).isEqualTo(keyword.foregroundColor)
+    }
   }
 
   @Test
@@ -180,7 +202,7 @@ class PatchViewerHighlighterTest {
     val patch = patch(TWO_HUNK_PATCH)
     val state = SideBySidePatchChangeBuilder().build(patch.hunks)
     val scheme = EditorColorsManager.getInstance().globalScheme
-    val highlighter = PatchViewerHighlighter.createSideBySideViewerHighlighter(null, scheme, patch, state, side, this)
+    val highlighter = createSideBySideViewerHighlighter(null, scheme, patch, state, side, this)
     val text = side.select(state.patchContent1, state.patchContent2).toString()
     highlighter.setText(text)
     highlighter.awaitHighlighting()
@@ -209,7 +231,7 @@ class PatchViewerHighlighterTest {
     val patch = patch(patchText)
     val state = PatchChangeBuilder().build(patch.hunks)
     val scheme = EditorColorsManager.getInstance().globalScheme
-    return state.patchContent.toString() to PatchViewerHighlighter.createUnifiedViewerHighlighter(null, scheme, patch, state, cs)
+    return state.patchContent.toString() to createUnifiedViewerHighlighter(null, scheme, patch, state, cs)
   }
 
   private fun pieces(highlighter: EditorHighlighter, text: String): List<Piece> {

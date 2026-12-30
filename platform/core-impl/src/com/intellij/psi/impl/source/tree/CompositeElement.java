@@ -37,7 +37,6 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Objects;
-import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
 
 public class CompositeElement extends TreeElement {
   private static final Logger LOG = Logger.getInstance(CompositeElement.class);
@@ -45,6 +44,7 @@ public class CompositeElement extends TreeElement {
   private static final VarHandleWrapper firstChildAccessor = VarHandleWrapper.getFactory().create(CompositeElement.class, "firstChild", Object.class);
   private static final VarHandleWrapper lastChildAccessor = VarHandleWrapper.getFactory().create(CompositeElement.class, "lastChild", Object.class);
   private static final VarHandleWrapper myCachedLengthAccessor = VarHandleWrapper.getFactory().create(CompositeElement.class, "myCachedLength", Object.class);
+  private static final VarHandleWrapper myWrapperAccessor = VarHandleWrapper.getFactory().create(CompositeElement.class, "myWrapper", Object.class);
 
 
   public static final CompositeElement[] EMPTY_ARRAY = new CompositeElement[0];
@@ -70,9 +70,12 @@ public class CompositeElement extends TreeElement {
    */
   private volatile @Nullable Object myCachedLength = null;
 
-  private volatile PsiElement myWrapper;
-  private static final AtomicReferenceFieldUpdater<CompositeElement, PsiElement>
-    myWrapperUpdater = AtomicReferenceFieldUpdater.newUpdater(CompositeElement.class, PsiElement.class, "myWrapper");
+  /**
+   * A versioned reference to {@link PsiElement}.
+   * @see #doSetMyWrapper
+   * @see #doGetMyWrapper
+   */
+  private volatile @Nullable Object myWrapper = null;
 
 
   public CompositeElement(@NotNull IElementType type) {
@@ -97,7 +100,7 @@ public class CompositeElement extends TreeElement {
     firstChildAccessor.setVolatile(clone, null);
     lastChildAccessor.setVolatile(clone, null);
     myCachedLengthAccessor.setVolatile(clone, null);
-    clone.myWrapper = null;
+    myWrapperAccessor.setVolatile(clone, null);
 
     clone.postClone(this);
 
@@ -177,12 +180,51 @@ public class CompositeElement extends TreeElement {
     }
   }
 
+  private void doSetMyWrapper(long version, @Nullable PsiElement wrapper) {
+    if (version == -1) {
+      this.myWrapper = wrapper;
+    }
+    else {
+      setVersionedField(myWrapperAccessor, version, wrapper);
+    }
+  }
+
+  private @Nullable PsiElement doGetMyWrapper(long version) {
+    if (version == -1) {
+      return (PsiElement)this.myWrapper;
+    }
+    else {
+      return (PsiElement)getVersionedField(this.myWrapper, version);
+    }
+  }
+
+  private @NotNull PsiElement doPutMyWrapperIfAbsent(long version, @NotNull PsiElement wrapper) {
+    if (version == -1) {
+      return myWrapperAccessor.compareAndSet(this, null, wrapper)
+             ? wrapper
+             : Objects.requireNonNull((PsiElement)this.myWrapper);
+    }
+    else {
+      return (PsiElement)putVersionedFieldIfAbsent(myWrapperAccessor, version, wrapper);
+    }
+  }
+
+  @Override
+  @ApiStatus.Internal
+  public void liveVersionChanged(long minVersion) {
+    super.liveVersionChanged(minVersion);
+    cleanUpVersionedField(firstChildAccessor, firstChild, minVersion);
+    cleanUpVersionedField(lastChildAccessor, lastChild, minVersion);
+    cleanUpVersionedField(myCachedLengthAccessor, myCachedLength, minVersion);
+    cleanUpVersionedField(myWrapperAccessor, myWrapper, minVersion);
+  }
+
   public void subtreeChanged() {
     CompositeElement compositeElement = this;
     while(compositeElement != null) {
       compositeElement.clearCaches();
       if (!(compositeElement instanceof PsiElement)) {
-        PsiElement psi = compositeElement.myWrapper;
+        PsiElement psi = compositeElement.getCachedPsi();
         if (psi instanceof ASTDelegatePsiElement) {
           ((ASTDelegatePsiElement)psi).subtreeChanged();
         }
@@ -722,7 +764,9 @@ public class CompositeElement extends TreeElement {
     throw new IllegalStateException("Null parent of " + cur + " " + cur.getClass());
   }
 
-  final void setCachedLength(int cachedLength) {
+  /** Sets the cached text length of this node. The caller must know the length: the next read of the length returns it without a walk. */
+  @ApiStatus.Internal
+  public final void setCachedLength(int cachedLength) {
     long version = getVersionForReading();
     doSetMyCachedLength(version, cachedLength);
   }
@@ -888,20 +932,37 @@ public class CompositeElement extends TreeElement {
    * Don't call this method, it's here for implementation reasons.
    */
   final @Nullable PsiElement getCachedPsi() {
-    return myWrapper;
+    long version = getVersionForReading();
+    return doGetMyWrapper(version);
   }
 
   @Override
   public final PsiElement getPsi() {
+    return getPsiVersioned(getVersionForReading());
+  }
+
+  @Override
+  @ApiStatus.Internal
+  public final @Nullable PsiElement getPsiVersioned(long version) {
     ProgressIndicatorProvider.checkCanceled(); // We hope this method is being called often enough to cancel daemon processes smoothly
 
-    PsiElement wrapper = myWrapper;
+    long effectiveVersion;
+    if (isVersioned()) {
+      effectiveVersion = version == -1 ? InternalPsiVersioning.getCurrentPsiVersion() : version;
+    }
+    else {
+      effectiveVersion = -1;
+    }
+    PsiElement wrapper = doGetMyWrapper(effectiveVersion);
     if (wrapper != null) {
       return wrapper;
     }
 
     wrapper = createPsiNoLock();
-    return myWrapperUpdater.compareAndSet(this, null, wrapper) ? wrapper : Objects.requireNonNull(myWrapper);
+    if (wrapper == null) {
+      return null;
+    }
+    return doPutMyWrapperIfAbsent(effectiveVersion, wrapper);
   }
 
   @Override
@@ -920,15 +981,17 @@ public class CompositeElement extends TreeElement {
   }
 
   public void setPsi(@NotNull PsiElement psi) {
-    PsiElement prev = myWrapper;
+    long version = getVersionForReading();
+    PsiElement prev = doGetMyWrapper(version);
     if (prev != null && prev != psi) {
       DebugUtil.onInvalidated(prev);
     }
-    myWrapper = psi;
+    doSetMyWrapper(version, psi);
   }
 
   void clearPsi() {
-    myWrapper = null;
+    long version = getVersionForReading();
+    doSetMyWrapper(version, null);
   }
 
   @Override

@@ -47,8 +47,8 @@ bool_flag(
     name = "ij_plugin_force_exact_build_compatibility",
     build_setting_default = False,
     visibility = [
+        "//build:__pkg__",
         "//platform/build-scripts/bazel-rules:__pkg__",
-        "@@//build:__pkg__",
     ],
 )
 
@@ -64,6 +64,13 @@ string_flag(
         "false",
     ],
     visibility = ["//platform/build-scripts/bazel-rules:__pkg__"],
+)
+
+# A release build of a product that reads `ide_eap`. The Linux root directory of the installers depends on it.
+config_setting(
+    name = "ide_release",
+    flag_values = {":ide_eap": "false"},
+    visibility = ["//visibility:public"],
 )
 
 # The build date of the IDE in seconds since the epoch, as `SOURCE_DATE_EPOCH` gives it to the build scripts.

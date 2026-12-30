@@ -11,7 +11,8 @@ load("//build:host_platforms.bzl", "platform_parts")
 load("//platform/build-scripts/bazel-rules/ij-ide-build-settings:defs.bzl", "INSTALLER_STAMPS_ATTRS", "installer_stamps_execution_requirements")
 load(":dist_archive_tree.bzl", "DistArchiveTreeInfo")
 load(":dist_content.bzl", "DistPlatformPayloadInfo")
-load(":dist_plugin_descriptor.bzl", "dist_stamp_class_consumer_transition")
+load(":dist_extracted_tree.bzl", "DistExtractedTreeInfo")
+load(":dist_plugin_descriptor.bzl", "DistPluginStampsInfo", "dist_stamp_class_consumer_transition", "plugin_stamps_table")
 load(":ij_plugin_component.bzl", "IJ_PLUGIN_COMPONENTS_ATTR", "ij_plugin_component")
 
 IntellijDevComponentInfo = provider(
@@ -54,6 +55,8 @@ IntellijDistInfo = provider(
         "core_classpath": "The `core-classpath.txt` of a local launch as a file of its own, or None.",
         "plugin_classpath": "The `plugins/plugin-classpath.txt` of a local launch as a file of its own, or None.",
         "sibling_vm_options": "The sibling vmoptions file `<name>.dist.vmoptions` of an export, or None.",
+        "plugin_stamps": """The stamps table `<name>.plugin-stamps.txt`: one `<main module>\t<version suffix>\t<range>` line per
+plugin component with `DistPluginStampsInfo`, in module order. It holds no build number. A plugin that another build packs has no line.""",
         "resolved_layout": "The `<name>.resolved-layout.json` of a layout-only distribution, or None.",
         "resolved_files": "depset of all component, replacement, and metadata files referenced by `resolved_layout`, or empty depset.",
     },
@@ -383,6 +386,48 @@ def _place_archive_trees(ctx, files, records, destinations, executables):
             records.append(record)
     return lists.values()
 
+def _home_trees_component(ctx):
+    """Places the directory of each `home_trees` target. The collector takes the hashes and the modes from its inventory."""
+    if ctx.attr.files or ctx.attr.executable_files or ctx.attr.unpacked_archives or ctx.attr.directory_files or ctx.attr.archive_trees:
+        fail("%s: only_home_trees excludes files, executable_files, directory_files, unpacked_archives and archive_trees" % ctx.label)
+    placed = {}
+    metadata = []
+    destinations = []
+    catalogue_records = []
+    for target, directory in ctx.attr.home_trees.items():
+        if not directory or directory.startswith("/") or directory.endswith("/"):
+            fail("%s: %s needs a relative directory without a final '/', not '%s'" % (ctx.label, target.label, directory))
+        if directory in placed:
+            fail("%s: duplicate destination: %s" % (ctx.label, directory))
+        info = target[DistExtractedTreeInfo]
+        placed[directory] = info.tree
+        metadata.append(info.metadata)
+        destinations.append({"source": info.tree.path, "homePath": directory, "tree": True})
+        catalogue_records.append({"source": info.tree.path, "metadata": info.metadata.path, "relativePath": info.tree.basename, "tree": True, "links": True})
+    args = ctx.actions.args()
+    if placed:
+        catalogue = ctx.actions.declare_file(ctx.label.name + ".metadata-catalogue.json")
+        ctx.actions.write(catalogue, json.encode(catalogue_records))
+        records = ctx.actions.declare_file(ctx.label.name + ".jars.json")
+        ctx.actions.write(records, json.encode(destinations))
+        args.add("--metadata-catalogue=" + catalogue.path)
+        args.add("--jars-file=" + records.path)
+        inputs = [catalogue, records] + metadata
+    else:
+        records = ctx.actions.declare_file(ctx.label.name + ".files.json")
+        ctx.actions.write(records, "[]")
+        args.add("--files-file=" + records.path)
+        inputs = [records]
+    return _collect_component(
+        ctx,
+        files = placed.values(),
+        collection_args = [args],
+        inputs = inputs,
+        mnemonic = "IntellijDevFiles",
+        progress_message = "Naming the files of %d directories for %%{label}" % len(placed),
+        placement = DistPlacementInfo(files = {}, trees = placed, executables = []),
+    )
+
 def _packed_jars_component_impl(ctx):
     if ctx.attr.plugin_classpath_prefix and not ctx.attr.platform_payload:
         fail("%s: plugin_classpath_prefix needs platform_payload" % ctx.label)
@@ -418,6 +463,11 @@ def _packed_jars_component_impl(ctx):
             plugin_classpath_prefix = ctx.file.plugin_classpath_prefix,
             main_class = ctx.attr.main_class,
         )
+
+    if ctx.attr.only_home_trees:
+        return _home_trees_component(ctx)
+    if ctx.attr.home_trees:
+        fail("%s: home_trees needs only_home_trees" % ctx.label)
 
     if not ctx.attr.files and not ctx.attr.executable_files and not ctx.attr.unpacked_archives and not ctx.attr.archive_trees:
         fail("%s: either platform_payload or nonempty files, executable_files, unpacked_archives or archive_trees is required" % ctx.label)
@@ -521,6 +571,13 @@ intellij_packed_jars_component = rule(
             providers = [DistArchiveTreeInfo],
             doc = "Maps a `dist_archive_tree` target to a distribution directory. Each file goes to " +
                   "`<directory>/<path in the archive>`. Two targets can map to one directory.",
+        ),
+        "home_trees": attr.label_keyed_string_dict(
+            providers = [DistExtractedTreeInfo],
+            doc = "Maps a `dist_extracted_tree` target to a distribution directory. Only with `only_home_trees`.",
+        ),
+        "only_home_trees": attr.bool(
+            doc = "Whether the component holds only `home_trees`. Then `home_trees` can be empty, as in a build without the resource of a `select`.",
         ),
         "plugin_classpath_prefix": attr.label(
             allow_single_file = True,
@@ -643,7 +700,7 @@ def _sibling_vm_options(ctx, home):
     return file
 
 def _component_views(targets):
-    """One view of each component target: `struct(info, placement, output_groups)`.
+    """One view of each component target: `struct(info, placement, output_groups, plugin_stamps)`.
 
     `info` has the fields of `IntellijDevComponentInfo`. A component of an `ij_plugin` target is a view of the same
     shape, see `_ij_plugin_views`, so the composition reads both kinds the same way.
@@ -653,6 +710,7 @@ def _component_views(targets):
             info = target[IntellijDevComponentInfo],
             placement = target[DistPlacementInfo] if DistPlacementInfo in target else None,
             output_groups = target[OutputGroupInfo] if OutputGroupInfo in target else None,
+            plugin_stamps = target[DistPluginStampsInfo] if DistPluginStampsInfo in target else None,
         )
         for target in targets
     ]
@@ -666,7 +724,7 @@ def _ij_plugin_views(targets, stamp_class):
     views = []
     for target in targets:
         component = ij_plugin_component(target, stamp_class)
-        views.append(struct(info = component, placement = component.placement, output_groups = component.output_groups))
+        views.append(struct(info = component, placement = component.placement, output_groups = component.output_groups, plugin_stamps = component.plugin_stamps))
     return views
 
 def _replacements(ctx):
@@ -729,6 +787,13 @@ def _check_class_files(ctx, home, resolved_layout = None, resolved_files = None)
         execution_requirements = installer_stamps_execution_requirements(ctx),
     )
     return [checked]
+
+def _plugin_stamps(ctx, component_views):
+    """Writes the stamps table of the distribution, see `plugin_stamps` of `IntellijDistInfo`."""
+    stamps = {view.info.name: view.plugin_stamps for view in component_views if view.plugin_stamps}
+    table = ctx.actions.declare_file(ctx.label.name + ".plugin-stamps.txt")
+    ctx.actions.write(table, plugin_stamps_table(stamps))
+    return table
 
 def _compose(ctx, component_views):
     local_launch = ctx.attr.local_launch
@@ -848,6 +913,7 @@ def _compose(ctx, component_views):
             placement = placement,
             core_classpath = core_classpath,
             plugin_classpath = plugin_classpath,
+            plugin_stamps = _plugin_stamps(ctx, component_views),
             sibling_vm_options = sibling_vm_options,
             resolved_layout = resolved_layout,
             resolved_files = resolved_files,

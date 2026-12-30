@@ -14,6 +14,7 @@ import io.opentelemetry.api.common.AttributeKey
 import io.opentelemetry.api.common.Attributes
 import io.opentelemetry.api.trace.Span
 import kotlinx.serialization.Serializable
+import org.jetbrains.annotations.ApiStatus
 import org.jetbrains.intellij.build.BuildContext
 import org.jetbrains.intellij.build.BuildOptions
 import org.jetbrains.intellij.build.JvmArchitecture
@@ -242,11 +243,17 @@ private fun buildNonBundledPlugins(
     }
   }
 
-  val helpPluginSpec = buildHelpPlugin(
-    pluginVersion = context.pluginBuildNumber,
-    targetDir = context.nonBundledPluginsToBePublished,
-    context = context,
-  )
+  // only the repository of archived plugins reads the help plugin too
+  val helpPluginSpec = if (isPlanOnly) {
+    null
+  }
+  else {
+    buildHelpPlugin(
+      pluginVersion = context.pluginBuildNumber,
+      targetDir = context.nonBundledPluginsToBePublished,
+      context = context,
+    )
+  }
   if (helpPluginSpec != null) {
     val helpDirectoryName = helpPluginSpec.pluginZip.fileName.toString().removeSuffix(".zip")
     descriptorCacheContainer.forPlugin(context.nonBundledPluginsToBePublished.resolve(helpDirectoryName))
@@ -486,7 +493,9 @@ private class KeymapPluginsReport(
   @JvmField val plugins: List<KeymapPluginReportEntry>,
 )
 
-internal fun buildKeymapPlugins(targetDir: Path, context: BuildContext): List<Pair<Path, ByteArray>> {
+/** Builds the zips of the keymap plugins into [targetDir], and gives the descriptor of each zip. */
+@ApiStatus.Internal
+fun buildKeymapPlugins(targetDir: Path, context: BuildContext): List<Pair<Path, ByteArray>> {
   val keymapDir = context.paths.communityHomeDir.resolve("platform/platform-resources/src/keymaps")
   return spanBuilder("build keymap plugins").use {
     buildKeymapPlugins(

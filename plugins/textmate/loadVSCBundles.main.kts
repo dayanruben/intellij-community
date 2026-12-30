@@ -31,7 +31,6 @@ import kotlin.io.path.extension
 import kotlin.io.path.fileVisitor
 import kotlin.io.path.isDirectory
 import kotlin.io.path.isRegularFile
-import kotlin.io.path.moveTo
 import kotlin.io.path.name
 import kotlin.io.path.useDirectoryEntries
 import kotlin.io.path.visitFileTree
@@ -158,10 +157,18 @@ run {
                         gitSource("https://github.com/Azure/bicep", "src") {
                           copy("vscode-bicep/LICENSE", "LICENSE")
                           copy("vscode-bicep/package.json", "package.json")
-                          copy("vscode-bicep/syntaxes", "syntaxes")
-                          copy("vscode-bicep/vscode-snippets", "vscode-snippets")
-                          copy("textmate/language-configuration.json", "syntaxes/language-configuration.json")
-                          copy("textmate/bicep.tmlanguage", "syntaxes/bicep.tmlanguage")
+                          copy("vscode-bicep/resources/language", "resources/language")
+                          copy("vscode-bicep/resources/configuration/jsonc-snippets.jsonc", "resources/configuration/jsonc-snippets.jsonc")
+                          copy("textmate/language-configuration.json", "resources/language/language-configuration.json")
+                          copy("textmate/bicep.tmlanguage", "resources/language/bicep.tmlanguage")
+                        })
+
+    importCuratedBundle("blood",
+                        gitSource("https://github.com/anomalyco/blood-textmate") {
+                          copy("LICENSE")
+                          copy("package.json")
+                          copy("language-configuration.json")
+                          copy("syntaxes")
                         })
 
     importCuratedBundle("viml",
@@ -183,7 +190,6 @@ run {
                         gitSource("https://github.com/mblode/vscode-twig-language-2") {
                           copy("LICENSE.md")
                           copy("package.json")
-                          copy("src/snippets")
                           copy("src/syntaxes")
                           copy("src/languages")
                         })
@@ -213,7 +219,7 @@ run {
                           copy("package.json")
                           copy("package.nls.json")
                           copy("asciidoc-language-configuration.json")
-                          copy("syntaxes")
+                          copy("syntaxes/asciidoc.tmLanguage.json")
                           copy("snippets")
                         })
 
@@ -253,10 +259,12 @@ run {
                         })
 
     importCuratedBundle("kotlin",
+                        // The grammar has the Apache 2.0 license. The LICENSE.txt in kotlin-vscode covers the released extension.
+                        localSource(kotlinVscodeBundleDir.parent) {
+                          copy("LICENSE.txt", "LICENSE")
+                        },
                         localSource(kotlinVscodeBundleDir) {
-                          copy("LICENSE")
                           copy("package.json")
-                          copy("language-configuration.json")
                           copy("syntaxes")
                         })
 
@@ -268,7 +276,8 @@ run {
     logStage("Applying local patch")
     runCommand(
       bundlesDir,
-      listOf("git", "apply", "--allow-empty", patchFile.toString()),
+      // Some upstream files have CRLF line endings, and the patch has LF.
+      listOf("git", "apply", "--allow-empty", "--ignore-whitespace", patchFile.toString()),
     )
     logDetail("Processed ${patchFile.fileName}")
 
@@ -330,6 +339,7 @@ fun loadVscodeExtensions(): Int {
       target.resolve("build").deleteRecursively()
       target.resolve("src").deleteRecursively()
       target.resolve("resources").deleteRecursively()
+      target.resolve("preview-styles").deleteRecursively()
       target.resolve("yarn.lock").deleteRecursively()
       target.resolve("cgmanifest.json").deleteRecursively()
       importedBundleCount++
@@ -447,7 +457,8 @@ fun cloneLatestSparse(repoUrl: String, destination: Path, sparsePaths: List<Stri
 
 fun replaceTargetBundlesDirectory() {
   targetBundlesDir.deleteRecursively()
-  bundlesDir.moveTo(targetBundlesDir)
+  // A move of a directory fails when the temporary directory is on another file system.
+  bundlesDir.copyToRecursively(targetBundlesDir, overwrite = false, followLinks = false)
 }
 
 fun runCommand(workingDir: Path, command: List<String>, failOnError: Boolean = true): Boolean {
@@ -476,7 +487,7 @@ fun cleanupBundlesDir() {
   val extensionsToClean = setOf("js", "ts", "mts", "png")
   bundlesDir.visitFileTree(fileVisitor {
     onPreVisitDirectory { directory, _ ->
-      if (directory.startsWith(".")) {
+      if (directory.name.startsWith(".")) {
         directory.deleteRecursively()
         FileVisitResult.SKIP_SUBTREE
       }
@@ -492,6 +503,13 @@ fun cleanupBundlesDir() {
           file.name.equals("README.md", ignoreCase = true) ||
           file.extension in extensionsToClean) {
         file.deleteExisting()
+      }
+      FileVisitResult.CONTINUE
+    }
+
+    onPostVisitDirectory { directory, _ ->
+      if (directory.useDirectoryEntries { it.none() }) {
+        directory.deleteExisting()
       }
       FileVisitResult.CONTINUE
     }

@@ -895,6 +895,18 @@ abstract class BasicCompletionWeigherTestGenerated {
         }
 
         @Test
+        @TestMetadata("ExpectedTypeInferredTypeArguments.kt")
+        fun testExpectedTypeInferredTypeArguments() {
+            runTest("../../completion/testData/weighers/basic/ExpectedTypeInferredTypeArguments.kt")
+        }
+
+        @Test
+        @TestMetadata("ExpectedTypeParameterBound.kt")
+        fun testExpectedTypeParameterBound() {
+            runTest("../../completion/testData/weighers/basic/ExpectedTypeParameterBound.kt")
+        }
+
+        @Test
         @TestMetadata("ExpectedTypeTypeParameters.kt")
         fun testExpectedTypeTypeParameters() {
             runTest("../../completion/testData/weighers/basic/ExpectedTypeTypeParameters.kt")

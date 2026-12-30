@@ -553,7 +553,7 @@ def _modular_loader(tables, product):
     """Whether the generated plan says `product` starts through the modular loader, which reads the repository at every start."""
     return getattr(_plan(tables, product), "modular_loader", False)
 
-def _platform_components(tables, product, runtime_module_repository = False, platform_set = None):
+def _platform_components(tables, product, runtime_module_repository = False, platform_set = None, package = None):
     """The platform component labels of one split product, for a distribution declared outside the build package.
 
     Returns `struct(components, component_names)` in composition order, with absolute labels into the package of the product.
@@ -563,14 +563,14 @@ def _platform_components(tables, product, runtime_module_repository = False, pla
     product whose plan has none fails.
 
     `platform_set` is the `name` of a platform set that the platform set macro declares for another target platform.
-    It defaults to the entry's `platform_set`. A community product fails with it, because the community half owns
-    those sets.
+    It defaults to the entry's `platform_set`. `package` is the package that declares `platform_set`. It defaults to the
+    package of the product.
     """
     community = _community_product(tables, product)
     if community != None and platform_set == None:
         build_package = community.build_package
     else:
-        build_package = tables.product_package(product)
+        build_package = package or tables.product_package(product)
     platform_set = platform_set or (community.product if community != None else tables.product)(product).platform_set
     layout = _platform_component_layout(tables, product)
     components = ["%s:%s_%s" % (build_package, platform_set, entry.suffix) for entry in layout]
@@ -598,7 +598,7 @@ def _residual_jar_target_name(platform_set, destination):
     """
     return platform_set + "_platform_jar_" + destination.replace("/", "_")
 
-def _platform_set(tables, product, name, target_platform, visibility, installer = False, builtin_modules = None):
+def _platform_set(tables, product, name, target_platform, visibility, installer = False, builtin_modules = None, license_entries = []):
     """The platform set of one split product. The factory result documents it as `platform_set`."""
     community = _community_product(tables, product)
     if community != None and not installer:
@@ -617,6 +617,8 @@ def _platform_set(tables, product, name, target_platform, visibility, installer 
         fail("Only a platform set of a target platform is the set of an installer; the host set of '%s' composes the repository for the rows that ask" % product)
     if builtin_modules and not installer:
         fail("Only the platform set of an installer takes `builtin_modules`; '%s' is no installer set" % name)
+    if license_entries and not installer:
+        fail("Only the platform set of an installer takes `license_entries`; '%s' is no installer set" % name)
 
     # The product files target of the installer export, and the files of it that replace the ones of the set, by
     # destination: `replacement_files` of the export. `product_files_component` fills both.
@@ -870,7 +872,7 @@ def _platform_set(tables, product, name, target_platform, visibility, installer 
                 platform_payload = None if _modular_loader(tables, product) else ":" + name + "_platform_payload",
                 runtime_module_repository = installer,
                 library_metadata = ":" + library_metadata_target if installer else None,
-                license_entries = [from_half(e) for e in getattr(plan, "third_party_license_entries", [])] if installer else [],
+                license_entries = [from_half(e) for e in getattr(plan, "third_party_license_entries", [])] + license_entries if installer else [],
                 third_party_libraries_html = files + "/third-party-libraries.html" if installer else None,
                 third_party_libraries_json = files + "/third-party-libraries.json" if installer else None,
                 mac_app_files = ["%s/Contents/%s" % (files, path) for path in mac_app_paths],
@@ -1581,6 +1583,19 @@ _RUN_CONFIGURATION_ATTRS = {
     "compile_clion_backend_before_run": attr.bool(default = False, configurable = False, doc = "The before-run step of a run configuration. The `check_before_run` hook of the tables checks it, and no launcher runs it. Without the hook, the attribute fails."),
 }
 
+_COMPONENTS_DIST_ATTRS = {
+    "additional_modules": attr.string_list(default = [], configurable = False, doc = "Plugin modules included on top of the product's own, as -Dadditional.modules is for a dev launch."),
+    "create_local_launch": attr.bool(default = False, configurable = False, doc = "Also declare a metadata-only target with the _launch suffix."),
+    "layout_only": attr.bool(default = False, configurable = False, doc = "Compose resolved-layout.json with replacements applied without copying a .dist export."),
+    "local_launch_only": attr.bool(default = False, configurable = False, doc = "Declare only the metadata-only <name>_launch target without a full .dist export."),
+    "platform_component_names": attr.string_list(mandatory = True, doc = "The names of [platform_components], for the composer's completeness check."),
+    "platform_components": attr.label_list(mandatory = True, doc = "Reusable ordered platform components for this product and target platform."),
+    "product": attr.string(mandatory = True, configurable = False, doc = "The build/dev-build.json key of the product, e.g. 'idea'; it keys the generated components and the product info."),
+    "target_platform": attr.string(default = "", configurable = False, doc = "The HOST_PLATFORMS key to assemble for, e.g. 'linux_aarch64'; empty means the host platform."),
+    "replacement_files": attr.string_keyed_label_dict(default = {}, configurable = False, doc = "`replacement_files` of the export, see `intellij_components_dist`."),
+    "replacement_trees": attr.label_list(default = [], doc = "`replacement_trees` of the export, see `intellij_components_dist`."),
+}
+
 def intellij_dist_declarations(tables):
     """Binds the declarations of a split distribution to the generated tables of one half.
 
@@ -1617,7 +1632,7 @@ def intellij_dist_declarations(tables):
     Returns a struct of the macros and the helpers below.
     """
 
-    def platform_set(product, name = None, target_platform = "", visibility = None, installer = False, builtin_modules = None):
+    def platform_set(product, name = None, target_platform = "", visibility = None, installer = False, builtin_modules = None, license_entries = []):
         """The platform set of one split product: its components for one target platform, which its distributions share.
 
         `product` is the `build/dev-build.json` key and a product entry. The community rules take it as `platform_prefix`.
@@ -1637,6 +1652,8 @@ def intellij_dist_declarations(tables):
         `BuildContext.generateRuntimeModuleRepository` gives every installer one, and its `product-info.json` names the
         repository, so every distribution of the set must compose it. Its product files also hold
         `license/third-party-libraries.{html,json}`, as `createBuildThirdPartyLibraryListJob` writes them.
+        `license_entries` adds license entries that the plan does not know. It is a list or a `select`, see
+        `dist_product_files`.
 
         `builtin_modules`, for an installer set only, is the output of `listBundledPlugins`. The set then declares its
         launch files a second time. The second `product-info.json` has these lists and the source revision, and the second
@@ -1647,15 +1664,16 @@ def intellij_dist_declarations(tables):
         `installer_product_info` and `installer_product_info_without_runtime` of the result are `product-info.json` of
         that export with and without the bundled runtime, for an installer set only, else `None`.
         """
-        return _platform_set(tables, product, name, target_platform, visibility, installer, builtin_modules)
+        return _platform_set(tables, product, name, target_platform, visibility, installer, builtin_modules, license_entries)
 
-    def platform_components(product, runtime_module_repository = False, platform_set = None):
+    def platform_components(product, runtime_module_repository = False, platform_set = None, package = None):
         """The platform component labels of one split product. See `_platform_components`."""
         return _platform_components(
             tables,
             product,
             runtime_module_repository = runtime_module_repository,
             platform_set = platform_set,
+            package = package,
         )
 
     def declare_components_dist(
@@ -1736,9 +1754,42 @@ def intellij_dist_declarations(tables):
             compile_clion_backend_before_run = compile_clion_backend_before_run,
         )
 
+    def components_dist_impl(
+            name,
+            visibility,
+            platform_components,
+            platform_component_names,
+            product,
+            additional_modules,
+            target_platform,
+            create_local_launch,
+            layout_only,
+            local_launch_only,
+            replacement_files,
+            replacement_trees):
+        declare_components_dist(
+            name = name,
+            visibility = visibility,
+            platform_components = platform_components,
+            platform_component_names = platform_component_names,
+            product = product,
+            additional_modules = additional_modules,
+            target_platform = target_platform,
+            create_local_launch = create_local_launch,
+            layout_only = layout_only,
+            local_launch_only = local_launch_only,
+            catalogue = _plugin_component_catalogue(tables, product),
+            export_attrs = {"replacement_files": replacement_files, "replacement_trees": replacement_trees},
+        )
+
     return struct(
         platform_set = platform_set,
         platform_components = platform_components,
+        components_dist = macro(
+            doc = "Assembles the distribution of a product as a Bazel output.",
+            implementation = components_dist_impl,
+            attrs = _COMPONENTS_DIST_ATTRS,
+        ),
         declare_components_dist = declare_components_dist,
         check_plan = check_plan,
         run_configurations = run_configurations,

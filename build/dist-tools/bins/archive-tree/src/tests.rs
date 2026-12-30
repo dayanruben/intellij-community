@@ -200,6 +200,8 @@ fn item(archive: &Path) -> ArchiveItem {
         executables: Vec::new(),
         mappings: Vec::new(),
         overlay: None,
+        shorten_links: false,
+        copy_links: false,
     }
 }
 
@@ -612,6 +614,99 @@ fn a_hard_link_without_a_file_target_fails() {
     let outside = dir.path().join("outside.tar.gz");
     write_tar_gz(&outside, &[TarFixture::hard_link("bin/ld.bfd", "../outside")]);
     assert_refused(&dir, vec![item(&outside)], "has the unsafe target");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_chain_of_a_framework_becomes_short_on_request() {
+    let root = TempDir::new().unwrap();
+    let archive = root.path().join("framework.tar.gz");
+    write_tar_gz(
+        &archive,
+        &[
+            TarFixture::file("Versions/A/Tool", "tool", 0o755),
+            TarFixture::symlink("Versions/Current", "A"),
+            TarFixture::symlink("Tool", "Versions/Current/Tool"),
+        ],
+    );
+    assert_refused(&root, vec![item(&archive)], "unsupported symbolic link chain");
+
+    let (output, metadata) = extract(
+        &root,
+        vec![ArchiveItem {
+            shorten_links: true,
+            ..item(&archive)
+        }],
+    )
+    .unwrap();
+    assert_eq!(fs::read_link(output.join("Tool")).unwrap(), Path::new("Versions/A/Tool"));
+    assert_eq!(fs::read_link(output.join("Versions/Current")).unwrap(), Path::new("A"));
+    assert!(
+        metadata
+            .iter()
+            .any(|(name, entry)| name.ends_with("/Tool") && entry.symlink_target == "Versions/A/Tool"),
+        "{metadata:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_becomes_a_copy_of_its_target_on_request() {
+    let root = TempDir::new().unwrap();
+    let archive = root.path().join("framework.tar.gz");
+    write_tar_gz(
+        &archive,
+        &[
+            TarFixture::file("Versions/A/Tool", "tool", 0o755),
+            TarFixture::file("Versions/A/Resources/Info.plist", "plist", 0o644),
+            TarFixture::symlink("Versions/Current", "A"),
+            TarFixture::symlink("Resources", "Versions/Current/Resources"),
+            TarFixture::symlink("Tool", "Versions/Current/Tool"),
+        ],
+    );
+    let (output, metadata) = extract(
+        &root,
+        vec![ArchiveItem {
+            copy_links: true,
+            ..item(&archive)
+        }],
+    )
+    .unwrap();
+    for (path, content) in [
+        ("Tool", "tool"),
+        ("Resources/Info.plist", "plist"),
+        ("Versions/Current/Tool", "tool"),
+        ("Versions/Current/Resources/Info.plist", "plist"),
+        ("Versions/A/Tool", "tool"),
+    ] {
+        assert_eq!(fs::read_to_string(output.join(path)).unwrap(), content, "{path}");
+    }
+    assert!(!fs::symlink_metadata(output.join("Versions/Current")).unwrap().is_symlink());
+    assert!(
+        metadata
+            .iter()
+            .any(|(name, entry)| name.ends_with("/Current/Tool") && entry.executable),
+        "{metadata:?}"
+    );
+    assert!(metadata.iter().all(|(_, entry)| entry.symlink_target.is_empty()), "{metadata:?}");
+}
+
+#[test]
+fn a_copy_of_a_link_to_its_parent_fails() {
+    let root = TempDir::new().unwrap();
+    let archive = root.path().join("cycle.tar.gz");
+    write_tar_gz(
+        &archive,
+        &[
+            TarFixture::file("dir/file", "file", 0o644),
+            TarFixture::symlink("dir/self", "../dir"),
+        ],
+    );
+    let copied = ArchiveItem {
+        copy_links: true,
+        ..item(&archive)
+    };
+    assert_refused(&root, vec![copied], "holds the link");
 }
 
 #[test]

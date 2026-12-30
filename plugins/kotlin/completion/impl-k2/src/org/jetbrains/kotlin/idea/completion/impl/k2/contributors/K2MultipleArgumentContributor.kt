@@ -12,10 +12,12 @@ import org.jetbrains.kotlin.analysis.api.resolution.KaCallCandidate
 import org.jetbrains.kotlin.analysis.api.resolution.KaFunctionCall
 import org.jetbrains.kotlin.analysis.api.resolution.collectCallCandidates
 import org.jetbrains.kotlin.analysis.api.signatures.KaFunctionSignature
+import org.jetbrains.kotlin.analysis.api.signatures.KaVariableSignature
+import org.jetbrains.kotlin.analysis.api.symbols.KaParameterSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaVariableSymbol
+import org.jetbrains.kotlin.analysis.api.types.KaErrorType
 import org.jetbrains.kotlin.analysis.api.types.KaType
 import org.jetbrains.kotlin.analysis.api.types.upperBoundIfFlexible
-import org.jetbrains.kotlin.idea.base.analysis.api.utils.isPossiblySubTypeOf
 import org.jetbrains.kotlin.idea.completion.api.serialization.SerializableInsertHandler
 import org.jetbrains.kotlin.idea.completion.impl.k2.K2CompletionSectionContext
 import org.jetbrains.kotlin.idea.completion.impl.k2.K2CompletionSetupScope
@@ -25,6 +27,7 @@ import org.jetbrains.kotlin.idea.completion.impl.k2.contributors.helpers.KtSymbo
 import org.jetbrains.kotlin.idea.completion.impl.k2.handlers.K2SmartCompletionTailOffsetProviderImpl
 import org.jetbrains.kotlin.idea.completion.impl.k2.handlers.Tail
 import org.jetbrains.kotlin.idea.completion.impl.k2.handlers.tryGetOffset
+import org.jetbrains.kotlin.idea.completion.impl.k2.isUnifiableSubtypeOf
 import org.jetbrains.kotlin.idea.completion.impl.k2.lookups.factories.KotlinFirLookupElementFactory
 import org.jetbrains.kotlin.idea.completion.impl.k2.smartCastTypeForSymbol
 import org.jetbrains.kotlin.idea.util.positionContext.KotlinNameReferencePositionContext
@@ -108,12 +111,24 @@ internal class K2MultipleArgumentContributor : K2SimpleCompletionContributor<Kot
             // For this contributor, we need at least 2 missing arguments
             if (missingValueParameters.size <= 1) continue
 
-            val missingArgumentMapping = missingValueParameters.associateBy({ it.name }, { it.returnType.upperBoundIfFlexible() })
+            val missingArgumentMapping = missingValueParameters.associateBy({ it.name }, { it.getExpectedType() })
 
             signatures.add(MissingArgumentData(applicableCandidate.signature, missingArgumentMapping))
         }
 
         return signatures
+    }
+
+    /**
+     * Returns the type that is expected for this parameter.
+     *
+     * In an incomplete call, a type parameter of the called function that is not inferred yet appears as an error type.
+     * If this is the whole type of the parameter, we use the declared type instead.
+     */
+    context(_: KaSession)
+    private fun KaVariableSignature<KaParameterSymbol>.getExpectedType(): KaType {
+        val type = returnType.upperBoundIfFlexible()
+        return if (type is KaErrorType) symbol.returnType.upperBoundIfFlexible() else type
     }
 
     data class MultiArgumentSignatureData(
@@ -140,8 +155,7 @@ internal class K2MultipleArgumentContributor : K2SimpleCompletionContributor<Kot
             val originalType = correspondingVariable.symbol.returnType
             val typeWithSmartCast = smartCastTypeForSymbol(correspondingVariable.symbol, originalType, correspondingVariable.scopeKind)
                 ?: originalType
-            // We use isPossiblySubTypeOf until KT-84184 is fixed to avoid false-negatives
-            if (!typeWithSmartCast.isPossiblySubTypeOf(type)) break
+            if (!typeWithSmartCast.isUnifiableSubtypeOf(type, correspondingVariable.symbol)) break
             matchingVariableSymbols.add(correspondingVariable.symbol)
         }
 

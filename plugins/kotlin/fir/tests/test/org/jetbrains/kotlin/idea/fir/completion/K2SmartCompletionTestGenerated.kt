@@ -548,6 +548,12 @@ abstract class K2SmartCompletionTestGenerated {
     @TestMetadata("../../completion/testData/smart/generics")
     class Generics : AbstractK2SmartCompletionTest() {
         @Test
+        @TestMetadata("GenericExpectedTypeVariable.kt")
+        fun testGenericExpectedTypeVariable() {
+            runTest("../../completion/testData/smart/generics/GenericExpectedTypeVariable.kt")
+        }
+
+        @Test
         @TestMetadata("GenericFunction1.kt")
         fun testGenericFunction1() {
             runTest("../../completion/testData/smart/generics/GenericFunction1.kt")
@@ -581,6 +587,120 @@ abstract class K2SmartCompletionTestGenerated {
         @TestMetadata("GenericMethodArgument.kt")
         fun testGenericMethodArgument() {
             runTest("../../completion/testData/smart/generics/GenericMethodArgument.kt")
+        }
+
+        @Test
+        @TestMetadata("GenericReturnTypeEnclosingTypeParameter.kt")
+        fun testGenericReturnTypeEnclosingTypeParameter() {
+            runTest("../../completion/testData/smart/generics/GenericReturnTypeEnclosingTypeParameter.kt")
+        }
+
+        @Test
+        @TestMetadata("GenericReturnTypeFromDispatchReceiver.kt")
+        fun testGenericReturnTypeFromDispatchReceiver() {
+            runTest("../../completion/testData/smart/generics/GenericReturnTypeFromDispatchReceiver.kt")
+        }
+
+        @Test
+        @TestMetadata("GenericReturnTypeFromExtensionReceiver.kt")
+        fun testGenericReturnTypeFromExtensionReceiver() {
+            runTest("../../completion/testData/smart/generics/GenericReturnTypeFromExtensionReceiver.kt")
+        }
+
+        @Test
+        @TestMetadata("GenericReturnTypeMismatch.kt")
+        fun testGenericReturnTypeMismatch() {
+            runTest("../../completion/testData/smart/generics/GenericReturnTypeMismatch.kt")
+        }
+
+        @Test
+        @TestMetadata("GenericReturnTypePreferredOverAnonymousObject.kt")
+        fun testGenericReturnTypePreferredOverAnonymousObject() {
+            runTest("../../completion/testData/smart/generics/GenericReturnTypePreferredOverAnonymousObject.kt")
+        }
+
+        @Test
+        @TestMetadata("GenericReturnTypeStdlib.kt")
+        fun testGenericReturnTypeStdlib() {
+            runTest("../../completion/testData/smart/generics/GenericReturnTypeStdlib.kt")
+        }
+
+        @Test
+        @TestMetadata("TypeParameterArgument.kt")
+        fun testTypeParameterArgument() {
+            runTest("../../completion/testData/smart/generics/TypeParameterArgument.kt")
+        }
+
+        @Test
+        @TestMetadata("TypeParameterArgumentEnclosingTypeParameter.kt")
+        fun testTypeParameterArgumentEnclosingTypeParameter() {
+            runTest("../../completion/testData/smart/generics/TypeParameterArgumentEnclosingTypeParameter.kt")
+        }
+
+        @Test
+        @TestMetadata("TypeParameterArgumentGenericBound.kt")
+        fun testTypeParameterArgumentGenericBound() {
+            runTest("../../completion/testData/smart/generics/TypeParameterArgumentGenericBound.kt")
+        }
+
+        @Test
+        @TestMetadata("TypeParameterArgumentKeywords.kt")
+        fun testTypeParameterArgumentKeywords() {
+            runTest("../../completion/testData/smart/generics/TypeParameterArgumentKeywords.kt")
+        }
+
+        @Test
+        @TestMetadata("TypeParameterArgumentKeywordsGenericBound.kt")
+        fun testTypeParameterArgumentKeywordsGenericBound() {
+            runTest("../../completion/testData/smart/generics/TypeParameterArgumentKeywordsGenericBound.kt")
+        }
+
+        @Test
+        @TestMetadata("TypeParameterArgumentKeywordsNullableBound.kt")
+        fun testTypeParameterArgumentKeywordsNullableBound() {
+            runTest("../../completion/testData/smart/generics/TypeParameterArgumentKeywordsNullableBound.kt")
+        }
+
+        @Test
+        @TestMetadata("TypeParameterArgumentMultipleBounds.kt")
+        fun testTypeParameterArgumentMultipleBounds() {
+            runTest("../../completion/testData/smart/generics/TypeParameterArgumentMultipleBounds.kt")
+        }
+
+        @Test
+        @TestMetadata("TypeParameterArgumentOverload.kt")
+        fun testTypeParameterArgumentOverload() {
+            runTest("../../completion/testData/smart/generics/TypeParameterArgumentOverload.kt")
+        }
+
+        @Test
+        @TestMetadata("TypeParameterArgumentThis.kt")
+        fun testTypeParameterArgumentThis() {
+            runTest("../../completion/testData/smart/generics/TypeParameterArgumentThis.kt")
+        }
+
+        @Test
+        @TestMetadata("TypeParameterArgumentThisUnbounded.kt")
+        fun testTypeParameterArgumentThisUnbounded() {
+            runTest("../../completion/testData/smart/generics/TypeParameterArgumentThisUnbounded.kt")
+        }
+
+        @Test
+        @TestMetadata("TypeParameterArgumentUnbounded.kt")
+        fun testTypeParameterArgumentUnbounded() {
+            runTest("../../completion/testData/smart/generics/TypeParameterArgumentUnbounded.kt")
+        }
+
+        @Test
+        @TestMetadata("TypeParameterArgumentUnboundedNonNullable.kt")
+        fun testTypeParameterArgumentUnboundedNonNullable() {
+            runTest("../../completion/testData/smart/generics/TypeParameterArgumentUnboundedNonNullable.kt")
+        }
+
+        @Test
+        @TestMetadata("TypeParameterArgumentUnboundedOverload.kt")
+        fun testTypeParameterArgumentUnboundedOverload() {
+            runTest("../../completion/testData/smart/generics/TypeParameterArgumentUnboundedOverload.kt")
         }
     }
 
@@ -923,6 +1043,12 @@ abstract class K2SmartCompletionTestGenerated {
             }
 
             @Test
+            @TestMetadata("GenericClassPositionInsideInheritor.kt")
+            fun testGenericClassPositionInsideInheritor() {
+                runTest("../../completion/testData/smart/inheritors/GenericClassPositionInsideInheritor.kt")
+            }
+
+            @Test
             @TestMetadata("GenericClassRecursiveCall.kt")
             fun testGenericClassRecursiveCall() {
                 runTest("../../completion/testData/smart/inheritors/GenericClassRecursiveCall.kt")
@@ -944,6 +1070,66 @@ abstract class K2SmartCompletionTestGenerated {
             @TestMetadata("GenericObjectTypeArgumentMismatch.kt")
             fun testGenericObjectTypeArgumentMismatch() {
                 runTest("../../completion/testData/smart/inheritors/GenericObjectTypeArgumentMismatch.kt")
+            }
+
+            @Test
+            @TestMetadata("TypeParameterExpected.kt")
+            fun testTypeParameterExpected() {
+                runTest("../../completion/testData/smart/inheritors/TypeParameterExpected.kt")
+            }
+
+            @Test
+            @TestMetadata("TypeParameterExpectedFromEnclosingFunction.kt")
+            fun testTypeParameterExpectedFromEnclosingFunction() {
+                runTest("../../completion/testData/smart/inheritors/TypeParameterExpectedFromEnclosingFunction.kt")
+            }
+
+            @Test
+            @TestMetadata("TypeParameterExpectedGenericBound.kt")
+            fun testTypeParameterExpectedGenericBound() {
+                runTest("../../completion/testData/smart/inheritors/TypeParameterExpectedGenericBound.kt")
+            }
+
+            @Test
+            @TestMetadata("TypeParameterExpectedMultipleBounds.kt")
+            fun testTypeParameterExpectedMultipleBounds() {
+                runTest("../../completion/testData/smart/inheritors/TypeParameterExpectedMultipleBounds.kt")
+            }
+
+            @Test
+            @TestMetadata("TypeParameterExpectedMultipleBoundsOverload.kt")
+            fun testTypeParameterExpectedMultipleBoundsOverload() {
+                runTest("../../completion/testData/smart/inheritors/TypeParameterExpectedMultipleBoundsOverload.kt")
+            }
+
+            @Test
+            @TestMetadata("TypeParameterExpectedNullable.kt")
+            fun testTypeParameterExpectedNullable() {
+                runTest("../../completion/testData/smart/inheritors/TypeParameterExpectedNullable.kt")
+            }
+
+            @Test
+            @TestMetadata("TypeParameterExpectedTransitiveBound.kt")
+            fun testTypeParameterExpectedTransitiveBound() {
+                runTest("../../completion/testData/smart/inheritors/TypeParameterExpectedTransitiveBound.kt")
+            }
+
+            @Test
+            @TestMetadata("TypeParameterExpectedUnavailableNestedTypeArgument.kt")
+            fun testTypeParameterExpectedUnavailableNestedTypeArgument() {
+                runTest("../../completion/testData/smart/inheritors/TypeParameterExpectedUnavailableNestedTypeArgument.kt")
+            }
+
+            @Test
+            @TestMetadata("TypeParameterExpectedUnavailableTypeArgument.kt")
+            fun testTypeParameterExpectedUnavailableTypeArgument() {
+                runTest("../../completion/testData/smart/inheritors/TypeParameterExpectedUnavailableTypeArgument.kt")
+            }
+
+            @Test
+            @TestMetadata("TypeParameterExpectedWithoutBound.kt")
+            fun testTypeParameterExpectedWithoutBound() {
+                runTest("../../completion/testData/smart/inheritors/TypeParameterExpectedWithoutBound.kt")
             }
         }
     }
@@ -1078,6 +1264,78 @@ abstract class K2SmartCompletionTestGenerated {
         }
 
         @Test
+        @TestMetadata("FunctionTypeMismatch.kt")
+        fun testFunctionTypeMismatch() {
+            runTest("../../completion/testData/smart/multipleArgsItem/FunctionTypeMismatch.kt")
+        }
+
+        @Test
+        @TestMetadata("FunctionTypeSubtype.kt")
+        fun testFunctionTypeSubtype() {
+            runTest("../../completion/testData/smart/multipleArgsItem/FunctionTypeSubtype.kt")
+        }
+
+        @Test
+        @TestMetadata("GenericConstructorTypeParameter.kt")
+        fun testGenericConstructorTypeParameter() {
+            runTest("../../completion/testData/smart/multipleArgsItem/GenericConstructorTypeParameter.kt")
+        }
+
+        @Test
+        @TestMetadata("GenericFunction.kt")
+        fun testGenericFunction() {
+            runTest("../../completion/testData/smart/multipleArgsItem/GenericFunction.kt")
+        }
+
+        @Test
+        @TestMetadata("GenericFunctionNestedTypeArgument.kt")
+        fun testGenericFunctionNestedTypeArgument() {
+            runTest("../../completion/testData/smart/multipleArgsItem/GenericFunctionNestedTypeArgument.kt")
+        }
+
+        @Test
+        @TestMetadata("GenericFunctionTypeArgumentMismatch.kt")
+        fun testGenericFunctionTypeArgumentMismatch() {
+            runTest("../../completion/testData/smart/multipleArgsItem/GenericFunctionTypeArgumentMismatch.kt")
+        }
+
+        @Test
+        @TestMetadata("GenericFunctionTypeMismatch.kt")
+        fun testGenericFunctionTypeMismatch() {
+            runTest("../../completion/testData/smart/multipleArgsItem/GenericFunctionTypeMismatch.kt")
+        }
+
+        @Test
+        @TestMetadata("GenericFunctionTypeParameter.kt")
+        fun testGenericFunctionTypeParameter() {
+            runTest("../../completion/testData/smart/multipleArgsItem/GenericFunctionTypeParameter.kt")
+        }
+
+        @Test
+        @TestMetadata("GenericFunctionTypeParameterBound.kt")
+        fun testGenericFunctionTypeParameterBound() {
+            runTest("../../completion/testData/smart/multipleArgsItem/GenericFunctionTypeParameterBound.kt")
+        }
+
+        @Test
+        @TestMetadata("GenericFunctionTypeParameterBoundMismatch.kt")
+        fun testGenericFunctionTypeParameterBoundMismatch() {
+            runTest("../../completion/testData/smart/multipleArgsItem/GenericFunctionTypeParameterBoundMismatch.kt")
+        }
+
+        @Test
+        @TestMetadata("GenericFunctionTypeParameterRecursiveCall.kt")
+        fun testGenericFunctionTypeParameterRecursiveCall() {
+            runTest("../../completion/testData/smart/multipleArgsItem/GenericFunctionTypeParameterRecursiveCall.kt")
+        }
+
+        @Test
+        @TestMetadata("GenericFunctionTypeSubtype.kt")
+        fun testGenericFunctionTypeSubtype() {
+            runTest("../../completion/testData/smart/multipleArgsItem/GenericFunctionTypeSubtype.kt")
+        }
+
+        @Test
         @TestMetadata("MemberSmartCast.kt")
         fun testMemberSmartCast() {
             runTest("../../completion/testData/smart/multipleArgsItem/MemberSmartCast.kt")
@@ -1129,6 +1387,12 @@ abstract class K2SmartCompletionTestGenerated {
         @TestMetadata("SmartCastTypeMismatch.kt")
         fun testSmartCastTypeMismatch() {
             runTest("../../completion/testData/smart/multipleArgsItem/SmartCastTypeMismatch.kt")
+        }
+
+        @Test
+        @TestMetadata("TypeArgumentMismatch.kt")
+        fun testTypeArgumentMismatch() {
+            runTest("../../completion/testData/smart/multipleArgsItem/TypeArgumentMismatch.kt")
         }
     }
 

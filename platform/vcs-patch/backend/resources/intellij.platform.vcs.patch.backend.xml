@@ -1,0 +1,31 @@
+<idea-plugin>
+  <!-- region Generated dependencies - run `Generate Product Layouts` to regenerate -->
+  <dependencies>
+    <module name="intellij.platform.analysis"/>
+    <module name="intellij.platform.analysis.impl"/>
+    <module name="intellij.platform.backend.baseline"/>
+    <module name="intellij.platform.core"/>
+    <module name="intellij.platform.core.impl"/>
+    <module name="intellij.platform.editor.ex"/>
+    <module name="intellij.platform.editor.ui"/>
+    <module name="intellij.platform.ide"/>
+    <module name="intellij.platform.ide.core"/>
+    <module name="intellij.platform.lang.impl"/>
+    <module name="intellij.platform.vcs"/>
+    <module name="intellij.platform.vcs.core"/>
+    <module name="intellij.platform.vcs.log.impl"/>
+    <module name="intellij.platform.vcs.patch.lang"/>
+    <module name="intellij.platform.vcs.patch.shared"/>
+  </dependencies>
+  <!-- endregion -->
+  <extensions defaultExtensionNs="com.intellij">
+    <completion.contributor language="Patch"
+                            implementationClass="com.intellij.platform.vcs.patch.backend.PatchPathCompletionContributor"/>
+    <highlightingPassFactory implementation="com.intellij.platform.vcs.patch.backend.PatchFenceFramePassFactory"/>
+    <psi.referenceContributor language="Patch" implementation="com.intellij.platform.vcs.patch.backend.PatchPathReferenceContributor"/>
+    <psi.referenceContributor language="Patch"
+                              implementation="com.intellij.platform.vcs.patch.backend.PatchCommitHashReferenceContributor"/>
+    <platform.backend.documentation.psiTargetProvider
+      implementation="com.intellij.platform.vcs.patch.backend.PatchCommitHashDocumentationTargetProvider"/>
+  </extensions>
+</idea-plugin>

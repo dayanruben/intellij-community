@@ -133,6 +133,7 @@ jvm_library(
         "//libraries/mockito",
         "//platform/testFramework",
         "//platform/testFramework/junit5",
+        "//platform/testFramework/junit5/codeInsight",
         "//libraries/junit6",
         "//platform/diff-impl",
         "//libraries/assertj-core",
@@ -151,6 +152,7 @@ jvm_library(
         "//platform/diff-impl/tests/testFramework",
         "//platform/lang-api:lang",
         "//platform/diff-api:diff",
+        "//platform/vcs-patch/shared",
     ],
 )
 ### auto-generated section `build intellij.platform.vcs.tests` end
@@ -183,6 +185,10 @@ jvm_library(
         "//platform/vcs-impl:vcs-impl-tests_test_lib",
         "//platform/vcs-log/graph:vcs-log-graph-impl-tests_test_lib",
         "//platform/vcs-log/impl:vcs-log-impl-tests_test_lib",
+        "//platform/vcs-patch/lang:vcs-patch-lang-tests_test_lib",
+        "//platform/vcs-patch/backend:vcs-patch-backend-tests_test_lib",
+        "//platform/vcs-patch/frontend:vcs-patch-frontend-tests_test_lib",
+        "//platform/vcs-patch/shared:vcs-patch-shared-tests_test_lib",
         "//platform/vcs-tests:vcs-tests_test_lib",
         "//plugins/tasks/tests/vcs:vcs_test_lib",
         "//plugins/git4idea/intellij.vcs.git.coverage:vcs-git-coverage-tests_test_lib",

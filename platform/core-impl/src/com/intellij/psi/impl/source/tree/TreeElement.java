@@ -55,7 +55,8 @@ public abstract class TreeElement extends ElementBase implements ASTNode, Repars
    * If {@link creationVersion} is equal to `-1`, then this element is non-versioned.
    */
   // not final because of `clone` and possibility of transitioning to versioned state during insertion
-  private volatile long creationVersion = InternalPsiVersioning.getCreationPsiVersionForElement();
+  @ApiStatus.Internal
+  protected volatile long creationVersion = InternalPsiVersioning.getCreationPsiVersionForElement();
 
   /*
     The following fields represent edges in the syntax tree graph.
@@ -106,39 +107,71 @@ public abstract class TreeElement extends ElementBase implements ASTNode, Repars
 
   /**
    * This function performs a lock-free modification of an edge in the graph.
+   * Tree element fields are compacted by subsequent writes instead of being registered for asynchronous cleanup.
    */
   @ApiStatus.Internal
   protected final void setVersionedField(@NotNull VarHandleWrapper wrapper, long version, @Nullable Object payload) {
+    long minVersion = PsiVersionRegistry.getInstance().minVersionForCleaning();
     while (true) { // loop because of compareAndSet
       Object currentlyStoredValue = wrapper.getVolatile(this);
-      Object newValue = PsiVersionedField.craftNewValue(currentlyStoredValue, creationVersion, version, payload);
+      Object newValue = PsiVersionedField.craftNewValue(currentlyStoredValue, creationVersion, version, payload, minVersion);
       if (newValue == currentlyStoredValue) {
         return;
       }
       if (wrapper.compareAndSet(this, currentlyStoredValue, newValue)) {
-        if (PsiVersionedField.needsCleanup(currentlyStoredValue)) {
-          // we make an attempt to compact a map.
-          runGarbageCollection(wrapper, newValue);
-        }
         return;
       }
     }
   }
 
   /**
-   * A procedure to clean up stale versions.
-   * <p>
-   * This cleanup is relevant only for maps -- only then we know that there are multiple versions, of which some can be cleaned up.
-   * We do not do the traditional compare-and-swap loop here -- if an attempt of garbage collection fails,
-   * then it means that someone else made progress, and they themselves will initiate another round of garbage collection.
-   * This makes the cleanup procedure wait-free.
+   * Atomically stores {@code payload} for {@code version} if no value is currently reachable for {@code version},
+   * and returns the stored value.
+   * In contrast to other fields in this class that are mutated in more transactional way, {@link CompositeElement#myWrapper}
+   * is populated in atomic-style manner, which makes us to enable a CAS operation.
+   * <p>Tree element fields are compacted by subsequent writes instead of being registered for asynchronous cleanup.
    */
-  private void runGarbageCollection(@NotNull VarHandleWrapper wrapper, @Nullable Object storedValue) {
-    long minVersionForCleaning = PsiVersionRegistry.getInstance().minVersionForCleaning();
-    Object cleanedValue = PsiVersionedField.craftCleanedUp(storedValue, creationVersion, minVersionForCleaning);
-    if (cleanedValue != storedValue) {
-      wrapper.compareAndSet(this, storedValue, cleanedValue);
+  @ApiStatus.Internal
+  protected final @NotNull Object putVersionedFieldIfAbsent(@NotNull VarHandleWrapper wrapper, long version, @NotNull Object payload) {
+    long minVersion = PsiVersionRegistry.getInstance().minVersionForCleaning();
+    while (true) {
+      Object stored = wrapper.getVolatile(this);
+      Object existing = PsiVersionedField.get(stored, creationVersion, version);
+      if (existing != null) {
+        return existing;
+      }
+      Object updated = PsiVersionedField.craftNewValue(stored, creationVersion, version, payload, minVersion);
+      if (updated == stored) {
+        return payload;
+      }
+      if (wrapper.compareAndSet(this, stored, updated)) {
+        return payload;
+      }
     }
+  }
+
+  @ApiStatus.Internal
+  protected final void cleanUpVersionedField(@NotNull VarHandleWrapper wrapper, @Nullable Object currentValue, long minVersion) {
+    long ownerVersion = creationVersion;
+    if (ownerVersion != -1L && currentValue instanceof VersionedPayloadMap) {
+      Object cleanedValue = PsiVersionedField.craftCleanedUp(currentValue, ownerVersion, minVersion);
+      if (cleanedValue != currentValue) {
+        wrapper.compareAndSet(this, currentValue, cleanedValue);
+      }
+    }
+  }
+
+  @Override
+  @ApiStatus.Internal
+  public void liveVersionChanged(long minVersion) {
+    super.liveVersionChanged(minVersion);
+    if (creationVersion == -1L) {
+      return;
+    }
+    cleanUpVersionedField(myParentAccessor, myParent, minVersion);
+    cleanUpVersionedField(myNextSiblingAccessor, myNextSibling, minVersion);
+    cleanUpVersionedField(myPrevSiblingAccessor, myPrevSibling, minVersion);
+    cleanUpVersionedField(myStartOffsetInParentAccessor, myStartOffsetInParent, minVersion);
   }
 
   /**
@@ -292,6 +325,14 @@ public abstract class TreeElement extends ElementBase implements ASTNode, Repars
   @ApiStatus.Internal
   protected TreeElement getLastChildNodeVersioned(long version) {
     return getLastChildNode();
+  }
+
+  /**
+   * An optimized version of {@link #getPsi()} that allows skipping querying the thread-local version.
+   */
+  @ApiStatus.Internal
+  public @Nullable PsiElement getPsiVersioned(long version) {
+    return getPsi();
   }
 
   @Override
@@ -577,7 +618,7 @@ public abstract class TreeElement extends ElementBase implements ASTNode, Repars
         // a non-versioned tree element already has erased offsetInParent; we can safely abort the loop
         break;
       } else if (cur.creationVersion != -1 &&
-                 PsiVersionedField.isErasedFor(myStartOffsetInParentAccessor.getVolatile(cur), cur.creationVersion, version)) {
+                 PsiVersionedField.isErasedFor(cur.myStartOffsetInParent, cur.creationVersion, version)) {
         // offsetInParent is explicitly erased for this version, and so are the offsets of the next elements.
         // a reader at an older version cannot fill it for this version, so we can abort here also.
         break;

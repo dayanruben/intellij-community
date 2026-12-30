@@ -27,7 +27,11 @@ interface TechnologyFilter {
    */
   fun isEveryModuleApplicable(project: Project): Boolean
 
-  /** Whether the extensions of [module] apply to [project]. [module] is a plugin or a content module. */
+  /**
+   * Whether the extensions of [module] apply to [project]. [module] is a plugin or a content module.
+   * The result is `false` for a module that needs a technology until the stored settings of [project] are loaded,
+   * because [project] has no enabled technology before the load.
+   */
   fun isApplicable(module: PluginDescriptor, project: Project): Boolean
 
   /**
@@ -36,13 +40,13 @@ interface TechnologyFilter {
   fun getModificationCount(project: Project): Long
 
   /**
-   * Returns when the stored settings of [project] are loaded and [project] has an enabled technology.
-   * Returns at once when the product declares no technology, or when [project] can have no enabled technology.
+   * Returns a flow that tells whether [project] has an enabled technology.
+   * The flow holds `false` until the stored settings of [project] are loaded. The flow holds `true` when the product
+   * declares no technology, or when [project] can have no enabled technology.
+   * The flow keeps no state: [StateFlow.value] asks the filter and takes no lock, and each collector follows the changes
+   * on its own.
    */
-  suspend fun awaitLoaded(project: Project)
-
-  /** `true` when [awaitLoaded] returns at once for [project]. The read takes no lock. */
-  fun isLoaded(project: Project): Boolean
+  fun hasEnabledTechnologyFlow(project: Project): StateFlow<Boolean>
 
   /**
    * Returns a flow that tells whether [project] needs the backend.
@@ -51,6 +55,16 @@ interface TechnologyFilter {
    * declares no technology, or when [project] can have no enabled technology.
    */
   fun needsBackendFlow(project: Project): StateFlow<Boolean>
+
+  /**
+   * Returns a flow that tells whether the extensions of [module] apply to [project].
+   * The flow holds the result of [isApplicable].
+   * The flow keeps no state: [StateFlow.value] asks the filter, and each collector follows the changes on its own.
+   * A close of [project] sends no change, so a collector runs in a coroutine scope of [project].
+   *
+   * Use it for work that must follow an enable and a disable, for example a state that [project] stores.
+   */
+  fun isApplicableFlow(module: PluginDescriptor, project: Project): StateFlow<Boolean>
 
   companion object {
     /**

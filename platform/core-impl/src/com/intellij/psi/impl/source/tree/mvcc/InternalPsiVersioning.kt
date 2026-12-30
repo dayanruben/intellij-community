@@ -19,7 +19,9 @@ import com.intellij.openapi.progress.Cancellation
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.startup.ProjectActivity
 import com.intellij.openapi.util.registry.Registry
+import com.intellij.psi.util.PsiVersioningService
 import com.intellij.util.concurrency.ThreadingAssertions
+import com.intellij.util.runSuppressing
 import kotlinx.coroutines.ThreadContextElement
 import org.jetbrains.annotations.ApiStatus.Internal
 import org.jetbrains.annotations.TestOnly
@@ -103,16 +105,20 @@ object InternalPsiVersioning {
       return action()
     }
     val registry = PsiVersionRegistry.instance
-    val latestVersion = if (isInsideVersioningButNotLocks()) {
-      getCurrentPsiVersion()
-    } else {
-      registry.latestPublishedVersion
-    }
-    // todo: the process of entering into versioned environment should run a double-checked-locking loop where we would be able to avoid concurrent garbage collection of the frozen version.
     return ApplicationManagerEx.getApplicationEx().withLocksProhibited(LOCK_PROHIBITION_FREEZE_PSI_VERSION_ADVICE) {
-      registry.rememberFrozenVersion(latestVersion) {
-        initFreezePsiVersionSection(false, latestVersion).use {
-          action()
+      if (isInsideVersioningButNotLocks()) {
+        val currentVersion = getCurrentPsiVersion()
+        registry.rememberFrozenVersion(currentVersion) {
+          initFreezePsiVersionSection(false, currentVersion).use {
+            action()
+          }
+        }
+      }
+      else {
+        registry.rememberLatestPublishedVersion { frozenVersion ->
+          initFreezePsiVersionSection(false, frozenVersion).use {
+            action()
+          }
         }
       }
     }
@@ -220,6 +226,18 @@ object InternalPsiVersioning {
   @JvmStatic
   fun isInForkedTimeline(): Boolean {
     return getCurrentPsiVersion() % MAIN_TIMELINE_DELTA != 0L
+  }
+
+  /**
+   * Checks whether [PsiVersioningService.forkTimeline] created [forkedVersion] from exactly the main version [mainVersion].
+   *
+   * Returns `true` when the PSI is not versioned, because each timeline then sees the same PSI.
+   */
+  internal fun isForkedFrom(forkedVersion: PsiVersioningService.OpaquePsiVersion, mainVersion: Long): Boolean {
+    if (forkedVersion !is PsiVersioningServiceImpl.OpaquePsiVersionImpl) {
+      return true
+    }
+    return forkedVersion.actualVersion == mainVersion + FORKED_TIMELINE_DELTA
   }
 
   /**
@@ -397,8 +415,13 @@ object InternalPsiVersioning {
      */
     val frozenPsiVersionsRegistry: ConcurrentMap<Long, Int> = ConcurrentHashMap<Long, Int>().apply { put(0, 1) }
 
+    private val minVersionUpdateLock = Any()
+
+    @Volatile
+    private var cachedMinVersionForCleaning: Long = 0L
+
     fun <T> rememberFrozenVersion(version: Long, action: () -> T): T {
-      frozenPsiVersionsRegistry.compute(version) { _, v -> if (v == null) 1 else v + 1 }
+      rememberFrozenVersionUnsafe(version)
       try {
         return action()
       } finally {
@@ -406,18 +429,57 @@ object InternalPsiVersioning {
       }
     }
 
+    fun <T> rememberLatestPublishedVersion(action: (Long) -> T): T {
+      val frozenVersion = capturePublishedVersion()
+      try {
+        return action(frozenVersion)
+      } finally {
+        decrementFrozenVersion(frozenVersion)
+      }
+    }
+
+    private fun capturePublishedVersion(): Long {
+      while (true) {
+        val currentVersion = latestPublishedVersion
+        rememberFrozenVersionUnsafe(currentVersion)
+        if (latestPublishedVersion == currentVersion) {
+          return currentVersion
+        }
+        decrementFrozenVersion(currentVersion)
+      }
+    }
+
     fun rememberFrozenVersionUnsafe(version: Long) {
-      frozenPsiVersionsRegistry.compute(version) { _, v -> if (v == null) 1 else v + 1 }
+      var addedNewKey = false
+      frozenPsiVersionsRegistry.compute(version) { _, v ->
+        if (v == null) {
+          addedNewKey = true
+          1
+        }
+        else {
+          v + 1
+        }
+      }
+      if (addedNewKey) {
+        recomputeMinVersionForCleaning()
+      }
     }
 
     fun forgetFrozenVersionUnsafe(version: Long) {
       decrementFrozenVersion(version)
     }
-    fun minVersionForCleaning(): Long {
+
+    fun minVersionForCleaning(): Long = cachedMinVersionForCleaning
+
+    private fun recomputeMinVersionForCleaning(): Long {
       // we select the lowest even version for cleanup -- we need to retain only this version for guaranteed semantics preservation
       // there is always at least one frozen version, so we never observe an empty collection
-      return frozenPsiVersionsRegistry.keys.minOf {
-        it - (it % MAIN_TIMELINE_DELTA)
+      synchronized(minVersionUpdateLock) {
+        val minVersion = frozenPsiVersionsRegistry.keys.minOf {
+          it - (it % MAIN_TIMELINE_DELTA)
+        }
+        cachedMinVersionForCleaning = minVersion
+        return minVersion
       }
     }
 
@@ -427,8 +489,7 @@ object InternalPsiVersioning {
 
     fun incrementVersion(expected: Long) {
       val nextVersion = expected + MAIN_TIMELINE_DELTA
-      // the published version is always frozen, we have no right to remove it until it ends
-      frozenPsiVersionsRegistry[nextVersion] = 1
+      // the published version is always frozen: the reference that the write action holds now belongs to the publication
       val versionAdvanced = version.compareAndSet(expected, nextVersion)
       assert(versionAdvanced) {
         "Version modification failed: could not increment the version with $expected, because global version version is ${version.get()}"
@@ -447,7 +508,8 @@ object InternalPsiVersioning {
         }
       }
       if (newValue == null) {
-        garbageCollector?.liveVersionsChanged(minVersionForCleaning())
+        val minVersion = recomputeMinVersionForCleaning()
+        garbageCollector?.liveVersionsChanged(minVersion)
       }
     }
 
@@ -504,12 +566,12 @@ object InternalPsiVersioning {
   @JvmStatic
   @Internal
   fun recordVersionedChange(cleanable: PsiVersionCleanable) {
-    val version = getCurrentPsiVersion()
     val batch = currentThreadContext()[PsiVersionWriteContextElement.Key]?.currentlyModifiedCleanables
     if (batch != null) {
       batch.add(cleanable)
     }
     else {
+      val version = getCurrentPsiVersion()
       PsiVersionRegistry.instance.registerCleanablesForVersion(version, listOf(cleanable))
     }
   }
@@ -647,16 +709,23 @@ object InternalPsiVersioning {
       val existingVersion = psiVersionRegistry.latestPublishedVersion
       val newVersion = existingVersion + MAIN_TIMELINE_DELTA
       val currentlyModifiedCleanables = CurrentlyModifiedCleanables()
+      // the cleanup must keep the values that the write action stores before it publishes them
+      psiVersionRegistry.rememberFrozenVersionUnsafe(newVersion)
       @Suppress("DEPRECATION")
       val threadContextInstallation = installThreadContext(context + PsiVersionWriteContextElement(newVersion, currentlyModifiedCleanables), true)
       threadLocalVersioningTracker.set(newVersion)
       object : AccessToken() {
         override fun finish() {
-          psiVersionRegistry.registerCleanablesForVersion(newVersion, currentlyModifiedCleanables.drain())
-          threadContextInstallation.finish()
-          threadLocalVersioningTracker.remove()
-          val latestVersion = psiVersionRegistry.latestPublishedVersion
-          psiVersionRegistry.incrementVersion(latestVersion)
+          runSuppressing({
+            psiVersionRegistry.registerCleanablesForVersion(newVersion, currentlyModifiedCleanables.drain())
+          }, {
+            threadContextInstallation.finish()
+          }, {
+            threadLocalVersioningTracker.remove()
+          }, {
+            val latestVersion = psiVersionRegistry.latestPublishedVersion
+            psiVersionRegistry.incrementVersion(latestVersion)
+          })
         }
       }
     } else if (context[PsiVersionWriteContextElement.Key] == null) {

@@ -61,7 +61,6 @@ import org.jetbrains.intellij.build.impl.projectStructureMapping.ContentReport
 import org.jetbrains.intellij.build.impl.projectStructureMapping.ProjectedContentReport
 import org.jetbrains.intellij.build.impl.projectStructureMapping.getIncludedModules
 import org.jetbrains.intellij.build.impl.projectStructureMapping.projectContentReport
-import org.jetbrains.intellij.build.impl.sbom.SoftwareBillOfMaterialsImpl
 import org.jetbrains.intellij.build.io.DEFAULT_TIMEOUT
 import org.jetbrains.intellij.build.io.copyDir
 import org.jetbrains.intellij.build.io.logFreeDiskSpace
@@ -303,16 +302,7 @@ private fun layoutShared(context: BuildContext) {
       Files.copy(from, to, StandardCopyOption.REPLACE_EXISTING)
     }
     context.productProperties.copyAdditionalFiles(context.paths.distAllDir, context)
-    for (file in context.productProperties.sharedDistFiles()) {
-      val target = context.paths.distAllDir.resolve(file.relativePath)
-      Files.createDirectories(target.parent)
-      file.write(target, context)
-    }
-    for (tree in context.productProperties.sharedDistArchiveTrees()) {
-      val targetDir = context.paths.distAllDir.resolve(tree.relativePath)
-      Files.createDirectories(targetDir)
-      tree.write(targetDir, context)
-    }
+    context.productProperties.writeSharedDistFiles(context.paths.distAllDir, context)
     registerPlatformDistFiles(context.distributionState().platformLayout, context)
     context.productProperties.registerDistFiles(context)
   }
@@ -583,12 +573,6 @@ fun buildDistributions(context: BuildContext): ProjectedContentReport? = block("
     val distDirs = buildOsSpecificDistributions(context)
 
     lookForJunkFiles(context = context, paths = listOf(context.paths.distAllDir) + distDirs.map { it.outDir })
-
-    fork("generate software bill of materials") {
-      context.executeStep(spanBuilder("generate software bill of materials"), SoftwareBillOfMaterials.STEP_ID) {
-        SoftwareBillOfMaterialsImpl(context = context, distributions = distDirs, distributionFiles = contentReport.bundled().toList()).generate()
-      }
-    }
 
     if (context.productProperties.buildCrossPlatformDistribution) {
       if (distDirs.size == SUPPORTED_DISTRIBUTIONS.size) {

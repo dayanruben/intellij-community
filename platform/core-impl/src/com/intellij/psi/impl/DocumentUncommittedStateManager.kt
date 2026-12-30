@@ -12,6 +12,8 @@ import com.intellij.openapi.editor.impl.FrozenDocument
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Key
 import com.intellij.openapi.util.UserDataHolderEx
+import com.intellij.psi.PsiDocumentManager
+import com.intellij.psi.impl.source.PsiFileImpl
 import com.intellij.psi.impl.source.tree.mvcc.InternalPsiVersioning
 import com.intellij.psi.impl.source.tree.mvcc.InternalPsiVersioning.isInForkedTimeline
 import com.intellij.psi.impl.source.tree.mvcc.PsiVersionCleanable
@@ -375,10 +377,11 @@ internal class DocumentUncommittedStateManager(private val project: Project) : P
       LOG.error("Commits are not permitted in `freezePsiVersion`")
       return action.get()
     }
-    val timeline = initPreacquiredTimeline(actualDocument)
+    val (timeline, psiSetters) = prepareIsolatedTimeline(actualDocument)
     try {
       return PsiVersioningService.executeWithTimeline(timeline.version) {
         try {
+          psiSetters.forEach { it.run() }
           action.get()
         } finally {
           // we need to check for side effects here because in this block we still have a forked timeline
@@ -390,6 +393,47 @@ internal class DocumentUncommittedStateManager(private val project: Project) : P
       // Normally, the number of holders in `timeline` is now `1` -- the timeline is going to be reused between versions.
       timeline.release()
     }
+  }
+
+  /**
+   * Prepares the PSI files of [document] and acquires a timeline that the prepared trees match.
+   *
+   * The caller holds no lock, so a write action can publish a new version between the preparation and the fork.
+   * On EDT, the preparation itself can run a transferred write action while it waits for the PSI lock.
+   * The prepared trees are then older than the fork, so this method prepares the files again.
+   *
+   * @return the acquired timeline, and the actions that [preparePsiFilesForIsolatedCommit] returns for it
+   */
+  private fun prepareIsolatedTimeline(document: Document): Pair<IsolatedTimeline, List<Runnable>> {
+    while (true) {
+      // A frozen version lets the preparation read one consistent version of the PSI.
+      val (preparedVersion, psiSetters) = PsiVersioningService.freezePsiVersion {
+        InternalPsiVersioning.getCurrentPsiVersion() to preparePsiFilesForIsolatedCommit(document)
+      }
+      val timeline = initPreacquiredTimeline(document, preparedVersion)
+      if (timeline != null) {
+        return timeline to psiSetters
+      }
+    }
+  }
+
+  /**
+   * Finds the AST nodes of the stubbed PSI of each cached file of [document], and does not change this PSI on the main timeline.
+   * It is not allowed to have stubs alive in a PSI tree in an isolated timeline.
+   *
+   * @return the actions that set the trees without stubs and without spine refs, and the AST refs, in the isolated timeline.
+   */
+  private fun preparePsiFilesForIsolatedCommit(document: Document): List<Runnable> {
+    val documentManager = PsiDocumentManager.getInstance(project) as? PsiDocumentManagerEx ?: return emptyList()
+    val setters = ArrayList<Runnable>()
+    for (viewProvider in documentManager.getCachedViewProviders(document)) {
+      for (file in viewProvider.allFiles) {
+        if (file is PsiFileImpl && file.isValid) {
+          setters.add(file.prepareForIsolatedCommit())
+        }
+      }
+    }
+    return setters
   }
 
   /**
@@ -438,18 +482,29 @@ internal class DocumentUncommittedStateManager(private val project: Project) : P
   }
 
   /**
-   * Returns timeline with number of holders of at least `2`
+   * Returns timeline with number of holders of at least `2`,
+   * or `null` when the main version changed after [preparedVersion].
+   *
+   * A reused timeline can start at an older version. A publish of [document] ends its timeline, so no publish came after that version.
+   * It cannot start at a version newer than [preparedVersion] while [preparedVersion] is the latest published version.
    */
-  private fun initPreacquiredTimeline(document: Document): IsolatedTimeline = synchronized(timelineLock) {
+  private fun initPreacquiredTimeline(document: Document, preparedVersion: Long): IsolatedTimeline? = synchronized(timelineLock) {
     val existing = isolatedTimelines[document]
     if (existing != null) {
       require(existing.getNumberOfHolders() > 0) {
         "Registered timelines must have at least one holder"
       }
+      if (InternalPsiVersioning.getCurrentPsiVersion() != preparedVersion) {
+        return@synchronized null
+      }
       existing.acquire()
       return@synchronized existing
     }
     val created = IsolatedTimeline(PsiVersioningService.forkTimeline())
+    if (!InternalPsiVersioning.isForkedFrom(created.version, preparedVersion)) {
+      created.release()
+      return@synchronized null
+    }
     val installed = isolatedTimelines.putIfAbsent(document, created)
     if (installed != null) {
       error("Breach of mutual exclusion: the document '$document' already has an associated timeline")

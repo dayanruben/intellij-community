@@ -119,9 +119,19 @@ public final class PythonLanguageLevelPusher implements FilePropertyPusher<Langu
     return LanguageLevel.getDefault();
   }
 
+  /**
+   * The current level of the module that holds [file], or {@code null} when the layout has no level for it. It wins over
+   * the level that the caller read before: a file scan reads the level of a module once, and the layout can change while
+   * the scan runs.
+   */
   @Override
   public @Nullable LanguageLevel getImmediateValue(@NotNull Project project, @Nullable VirtualFile file) {
-    return null;
+    if (file == null) return null;
+    // The caller has the forced level, see `getImmediateValue(Module)`.
+    if (ApplicationManager.getApplication().isUnitTestMode() && LanguageLevel.FORCE_LANGUAGE_LEVEL != null) return null;
+
+    final Module module = ModuleUtilCore.findModuleForFile(file, project);
+    return module != null ? PythonLanguageLevels.layoutOf(project).getModuleLevels().get(module) : null;
   }
 
   /**
@@ -216,8 +226,8 @@ public final class PythonLanguageLevelPusher implements FilePropertyPusher<Langu
   }
 
   /**
-   * Queues a task that pushes the levels of [layout] to the roots. Reparses the open files when the level of a module
-   * changed since [previous].
+   * Queues a task that pushes the current levels to the roots, see {@link MyDumbModeTask}. Reparses the open files when
+   * the level of a module changed from [previous] to [layout].
    */
   private void doPush(@NotNull Project project, @NotNull PythonLanguageLevelLayout layout, @NotNull PythonLanguageLevelLayout previous) {
     final boolean levelOfModuleChanged = ContainerUtil.exists(layout.getModuleLevels().entrySet(), entry -> {
@@ -225,7 +235,7 @@ public final class PythonLanguageLevelPusher implements FilePropertyPusher<Langu
       return before != null && before != entry.getValue();
     });
     if (!layout.getModuleLevels().isEmpty() || !layout.getInterpreterLevels().isEmpty()) {
-      new MyDumbModeTask(project, layout).queue(project);
+      new MyDumbModeTask(project).queue(project);
     }
     if (levelOfModuleChanged) {
       ApplicationManager.getApplication().invokeLater(() -> {
@@ -433,14 +443,17 @@ public final class PythonLanguageLevelPusher implements FilePropertyPusher<Langu
     }
   }
 
+  /**
+   * Pushes the layout that is current when the task runs. The queue does not keep the order of the requests: a task from a
+   * background thread enters it later than a task from the EDT. So a task that holds a layout of its own can push an old
+   * layout last.
+   */
   private final class MyDumbModeTask extends DumbModeTask {
     private final @NotNull Project project;
-    private final @NotNull PythonLanguageLevelLayout layout;
     private final SimpleMessageBusConnection connection;
 
-    private MyDumbModeTask(@NotNull Project project, @NotNull PythonLanguageLevelLayout layout) {
+    private MyDumbModeTask(@NotNull Project project) {
       this.project = project;
-      this.layout = layout;
       connection = project.getMessageBus().simpleConnect();
       connection.subscribe(ModuleRootListener.TOPIC, new ModuleRootListener() {
         @Override
@@ -464,7 +477,7 @@ public final class PythonLanguageLevelPusher implements FilePropertyPusher<Langu
       //final PerformanceWatcher.Snapshot snapshot = PerformanceWatcher.takeSnapshot();
       indicator.setIndeterminate(true);
       indicator.setText(IndexingBundle.message("progress.indexing.scanning"));
-      final List<Runnable> tasks = ReadAction.compute(() -> getRootUpdateTasks(project, layout));
+      final List<Runnable> tasks = ReadAction.compute(() -> getRootUpdateTasks(project, PythonLanguageLevels.layoutOf(project)));
       // The push reindexes every indexed Python file, and each reindex drops the PSI caches in a write action.
       // The token merges these drops into one write action.
       try (AccessToken ignored = GistManager.getInstance().mergeDependentCacheInvalidations()) {
@@ -478,7 +491,7 @@ public final class PythonLanguageLevelPusher implements FilePropertyPusher<Langu
 
     @Override
     public @Nullable DumbModeTask tryMergeWith(@NotNull DumbModeTask taskFromQueue) {
-      if (taskFromQueue instanceof MyDumbModeTask queued && queued.project.equals(project) && queued.layout.equals(layout)) {
+      if (taskFromQueue instanceof MyDumbModeTask queued && queued.project.equals(project)) {
         return this;
       }
       return null;

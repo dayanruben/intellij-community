@@ -91,6 +91,10 @@ c:com.intellij.lang.LanguageExtension
 - a:matchesLanguage(com.intellij.lang.Language):Z
 com.intellij.lang.ParserDefinition
 - *:reparseSpace(com.intellij.lang.ASTNode,java.lang.CharSequence):com.intellij.lang.ASTNode
+a:com.intellij.lang.PsiBuilderFactory
+- *:createChildrenReparseBuilder(com.intellij.openapi.project.Project,com.intellij.lang.ASTNode,com.intellij.lexer.Lexer,com.intellij.lang.Language,java.lang.CharSequence,com.intellij.psi.tree.IReparseableChildrenElementType$ChildrenReparse):com.intellij.lang.PsiBuilder
+com.intellij.lang.SyntaxTreeBuilder
+- *:markSafePoint():V
 com.intellij.lexer.RestartableLexer
 - *a:isRestartableState(I):Z
 - *a:start(java.lang.CharSequence,I,I,I,com.intellij.lexer.TokenIterator):V
@@ -284,12 +288,12 @@ c:com.intellij.openapi.editor.markup.UnmodifiableTextAttributes
 *:com.intellij.openapi.extensions.TechnologyFilter
 - *sf:Companion:com.intellij.openapi.extensions.TechnologyFilter$Companion
 - sf:TOPIC:com.intellij.util.messages.Topic
-- a:awaitLoaded(com.intellij.openapi.project.Project,kotlin.coroutines.Continuation):java.lang.Object
 - *s:getInstance():com.intellij.openapi.extensions.TechnologyFilter
 - a:getModificationCount(com.intellij.openapi.project.Project):J
+- a:hasEnabledTechnologyFlow(com.intellij.openapi.project.Project):kotlinx.coroutines.flow.StateFlow
 - a:isApplicable(com.intellij.openapi.extensions.PluginDescriptor,com.intellij.openapi.project.Project):Z
+- a:isApplicableFlow(com.intellij.openapi.extensions.PluginDescriptor,com.intellij.openapi.project.Project):kotlinx.coroutines.flow.StateFlow
 - a:isEveryModuleApplicable(com.intellij.openapi.project.Project):Z
-- a:isLoaded(com.intellij.openapi.project.Project):Z
 - a:needsBackendFlow(com.intellij.openapi.project.Project):kotlinx.coroutines.flow.StateFlow
 - a:supportsTechnologies():Z
 *f:com.intellij.openapi.extensions.TechnologyFilter$Companion
@@ -553,6 +557,11 @@ f:com.intellij.psi.stubs.StubBuildCachedValuesManager
 com.intellij.psi.templateLanguages.TemplateLanguageFileViewProvider
 - com.intellij.psi.FileViewProvider
 - *:getContentElementType(com.intellij.lang.Language):com.intellij.psi.tree.IElementType
+*:com.intellij.psi.tree.IReparseableChildrenElementType
+- a:isSafePoint(com.intellij.lang.ASTNode,com.intellij.lang.ASTNode):Z
+- a:reparseChildren(com.intellij.lang.ASTNode,com.intellij.lang.ASTNode,java.lang.CharSequence,com.intellij.psi.tree.IReparseableChildrenElementType$ChildrenReparse):com.intellij.lang.ASTNode
+*:com.intellij.psi.tree.IReparseableChildrenElementType$ChildrenReparse
+- a:getCutChild():com.intellij.lang.ASTNode
 a:com.intellij.psi.util.CachedValuesManager
 - *s:getGlobalKeyForClass(java.lang.Class):com.intellij.openapi.util.Key
 f:com.intellij.psi.util.PsiTreeUtilKt

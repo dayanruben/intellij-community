@@ -26,7 +26,6 @@ import com.intellij.psi.impl.source.tree.ForeignLeafPsiElement;
 import com.intellij.psi.impl.source.tree.mvcc.InternalPsiVersioning;
 import com.intellij.psi.util.PsiUtilCore;
 import com.intellij.util.ExceptionUtil;
-import com.intellij.util.containers.ContainerUtil;
 import com.intellij.util.messages.MessageBus;
 import com.intellij.util.text.CharArrayUtil;
 import com.intellij.util.text.ImmutableCharSequence;
@@ -40,6 +39,7 @@ import java.util.Comparator;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ThreadLocalRandom;
 
 public class PsiToDocumentSynchronizer {
   private static final Logger LOG = Logger.getInstance(PsiToDocumentSynchronizer.class);
@@ -239,7 +239,7 @@ public class PsiToDocumentSynchronizer {
       boolean isReadOnly = !document.isWritable();
       ex.setReadOnly(false);
 
-      for (Map.Entry<TextRange, CharSequence> entry : documentChangeTransaction.myAffectedFragments.descendingMap().entrySet()) {
+      for (Map.Entry<TextRange, CharSequence> entry : documentChangeTransaction.myAffectedFragments.toMap().descendingMap().entrySet()) {
         ex.replaceString(entry.getKey().getStartOffset(), entry.getKey().getEndOffset(), entry.getValue());
       }
 
@@ -289,7 +289,7 @@ public class PsiToDocumentSynchronizer {
   }
 
   public static class DocumentChangeTransaction{
-    private final TreeMap<TextRange, CharSequence> myAffectedFragments = new TreeMap<>(Comparator.comparingInt(range -> range.getStartOffset()));
+    private final AffectedFragments myAffectedFragments = new AffectedFragments();
     private final @NotNull PsiFile myChangeScope;
     private @NotNull ImmutableCharSequence myPsiText;
 
@@ -300,7 +300,7 @@ public class PsiToDocumentSynchronizer {
 
     @TestOnly
     public @NotNull Map<TextRange, CharSequence> getAffectedFragments() {
-      return myAffectedFragments;
+      return myAffectedFragments.toMap();
     }
 
     void replace(int psiStart, int length, @NotNull String replace, @Nullable PsiElement replacement) {
@@ -362,57 +362,186 @@ public class PsiToDocumentSynchronizer {
     }
 
     private void updateFragments(int start, int end, @NotNull String replace) {
-      int docStart = psiToDocumentOffset(start);
-      int docEnd = psiToDocumentOffset(end);
+      int docStart = myAffectedFragments.psiToDocumentOffset(start);
+      int docEnd = myAffectedFragments.psiToDocumentOffset(end);
 
-      TextRange startRange = findFragment(docStart);
-      TextRange endRange = findFragment(docEnd);
+      TextRange startRange = myAffectedFragments.findFragment(docStart);
+      TextRange endRange = myAffectedFragments.findFragment(docEnd);
 
       myPsiText = myPsiText.replace(start, end, replace);
 
       TextRange newFragment = new TextRange(startRange != null ? startRange.getStartOffset() : docStart,
                                             endRange != null ? endRange.getEndOffset() : docEnd);
-      CharSequence newReplacement = myPsiText.subSequence(documentToPsiOffset(newFragment.getStartOffset(), false),
-                                                          documentToPsiOffset(newFragment.getEndOffset(), true) + replace.length() - (end - start));
+      CharSequence newReplacement = myPsiText.subSequence(myAffectedFragments.documentToPsiOffset(newFragment.getStartOffset(), false),
+                                                          myAffectedFragments.documentToPsiOffset(newFragment.getEndOffset(), true) + replace.length() - (end - start));
 
-      myAffectedFragments.keySet().removeIf(range -> range.intersects(newFragment));
-      myAffectedFragments.put(newFragment, newReplacement);
+      myAffectedFragments.replace(newFragment, newReplacement);
     }
+  }
 
-    private TextRange findFragment(int docOffset) {
-      return ContainerUtil.find(myAffectedFragments.keySet(), range -> range.containsOffset(docOffset));
-    }
+  /**
+   * The affected fragments of a {@link DocumentChangeTransaction}: document ranges with their new text.
+   * Two fragments never touch: a new fragment grows over each fragment that contains its start or its end offset.
+   * <p>
+   * The fragments are a treap ordered by the start offset, and each node keeps the sum of the length deltas of its subtree.
+   * So each method takes O(log N) expected time, and a transaction with N changes does not take O(N^2) time.
+   */
+  private static final class AffectedFragments {
+    private @Nullable Node myRoot;
 
-    private int psiToDocumentOffset(int offset) {
-      for (Map.Entry<TextRange, CharSequence> entry : myAffectedFragments.entrySet()) {
-        int lengthAfter = entry.getValue().length();
-        TextRange range = entry.getKey();
-        if (range.getStartOffset() + lengthAfter < offset) {
-          offset += range.getLength() - lengthAfter;
-          continue;
-        }
+    private static final class Node {
+      final @NotNull TextRange range;
+      final @NotNull CharSequence replacement;
+      final int priority = ThreadLocalRandom.current().nextInt();
+      @Nullable Node left;
+      @Nullable Node right;
+      int deltaSum;
 
-        // for offsets inside replaced ranges, return the starts of the original affected fragments in document
-        return Math.min(range.getStartOffset(), offset);
+      Node(@NotNull TextRange range, @NotNull CharSequence replacement) {
+        this.range = range;
+        this.replacement = replacement;
+        deltaSum = delta();
       }
-      return offset;
+
+      int delta() {
+        return replacement.length() - range.getLength();
+      }
+
+      void update() {
+        deltaSum = deltaSum(left) + delta() + deltaSum(right);
+      }
     }
 
-    private int documentToPsiOffset(int offset, boolean greedyRight) {
-      int delta = 0;
-      for (Map.Entry<TextRange, CharSequence> entry : myAffectedFragments.entrySet()) {
-        int lengthAfter = entry.getValue().length();
-        TextRange range = entry.getKey();
-        // for offsets inside affected fragments, return either start or end of the updated range
-        if (range.containsOffset(offset)) {
-          return range.getStartOffset() + delta + (greedyRight ? lengthAfter : 0);
+    private static int deltaSum(@Nullable Node node) {
+      return node == null ? 0 : node.deltaSum;
+    }
+
+    int psiToDocumentOffset(int psiOffset) {
+      // the PSI end offsets of the fragments grow with their start offsets,
+      // so the descent finds the first fragment that does not end before psiOffset in PSI
+      Node found = null;
+      int deltaBeforeFound = 0;
+      int deltaBefore = 0;
+      for (Node node = myRoot; node != null; ) {
+        int deltaBeforeNode = deltaBefore + deltaSum(node.left);
+        if (node.range.getStartOffset() + deltaBeforeNode + node.replacement.length() < psiOffset) {
+          deltaBefore = deltaBeforeNode + node.delta();
+          node = node.right;
         }
-        if (range.getStartOffset() > offset) {
-          break;
+        else {
+          found = node;
+          deltaBeforeFound = deltaBeforeNode;
+          node = node.left;
         }
-        delta += lengthAfter - range.getLength();
       }
-      return offset + delta;
+      if (found == null) {
+        return psiOffset - deltaBefore;
+      }
+      // for offsets inside replaced ranges, return the starts of the original affected fragments in document
+      return Math.min(found.range.getStartOffset(), psiOffset - deltaBeforeFound);
+    }
+
+    int documentToPsiOffset(int docOffset, boolean greedyRight) {
+      Node floor = floor(docOffset);
+      if (floor == null) {
+        return docOffset;
+      }
+      TextRange range = floor.range;
+      int deltaBefore = deltaBefore(range.getStartOffset());
+      // for offsets inside affected fragments, return either start or end of the updated range
+      if (range.containsOffset(docOffset)) {
+        return range.getStartOffset() + deltaBefore + (greedyRight ? floor.replacement.length() : 0);
+      }
+      return docOffset + deltaBefore + floor.delta();
+    }
+
+    @Nullable TextRange findFragment(int docOffset) {
+      Node floor = floor(docOffset);
+      return floor != null && floor.range.containsOffset(docOffset) ? floor.range : null;
+    }
+
+    /**
+     * Removes each fragment that intersects {@code range}, and adds {@code range} with {@code replacement}.
+     * The caller makes {@code range} cover each fragment that intersects it, so these are the fragments that start in {@code range}.
+     */
+    void replace(@NotNull TextRange range, @NotNull CharSequence replacement) {
+      Pair<Node, Node> beforeAndRest = split(myRoot, range.getStartOffset());
+      Pair<Node, Node> insideAndAfter = split(beforeAndRest.second, range.getEndOffset() + 1);
+      myRoot = merge(merge(beforeAndRest.first, new Node(range, replacement)), insideAndAfter.second);
+    }
+
+    @NotNull TreeMap<TextRange, CharSequence> toMap() {
+      TreeMap<TextRange, CharSequence> map = new TreeMap<>(Comparator.comparingInt(TextRange::getStartOffset));
+      addTo(myRoot, map);
+      return map;
+    }
+
+    private static void addTo(@Nullable Node node, @NotNull Map<TextRange, CharSequence> map) {
+      if (node == null) return;
+      addTo(node.left, map);
+      map.put(node.range, node.replacement);
+      addTo(node.right, map);
+    }
+
+    /** The fragment with the greatest start offset at or before {@code docOffset}. */
+    private @Nullable Node floor(int docOffset) {
+      Node result = null;
+      for (Node node = myRoot; node != null; ) {
+        if (node.range.getStartOffset() <= docOffset) {
+          result = node;
+          node = node.right;
+        }
+        else {
+          node = node.left;
+        }
+      }
+      return result;
+    }
+
+    /** The sum of the length deltas of the fragments that start before {@code docOffset}. */
+    private int deltaBefore(int docOffset) {
+      int sum = 0;
+      for (Node node = myRoot; node != null; ) {
+        if (node.range.getStartOffset() < docOffset) {
+          sum += deltaSum(node.left) + node.delta();
+          node = node.right;
+        }
+        else {
+          node = node.left;
+        }
+      }
+      return sum;
+    }
+
+    /** Splits the nodes into the ones that start before {@code docOffset} and the others. */
+    private static @NotNull Pair<Node, Node> split(@Nullable Node node, int docOffset) {
+      if (node == null) {
+        return Pair.empty();
+      }
+      if (node.range.getStartOffset() < docOffset) {
+        Pair<Node, Node> split = split(node.right, docOffset);
+        node.right = split.first;
+        node.update();
+        return Pair.create(node, split.second);
+      }
+      Pair<Node, Node> split = split(node.left, docOffset);
+      node.left = split.second;
+      node.update();
+      return Pair.create(split.first, node);
+    }
+
+    /** Merges two trees; each node of {@code left} starts before each node of {@code right}. */
+    private static @Nullable Node merge(@Nullable Node left, @Nullable Node right) {
+      if (left == null) return right;
+      if (right == null) return left;
+      if (left.priority > right.priority) {
+        left.right = merge(left.right, right);
+        left.update();
+        return left;
+      }
+      right.left = merge(left, right.left);
+      right.update();
+      return right;
     }
   }
 }
