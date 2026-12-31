@@ -11,6 +11,7 @@ load("//platform/build-scripts/bazel-rules:dist_tool_info.bzl", "dist_tool_input
 load("//platform/build-scripts/bazel-rules:intellij_dist.bzl", "DistPlacementInfo", "IntellijDevComponentInfo", "IntellijDistInfo", "dist_home_path")
 load("//platform/build-scripts/bazel-rules:native_files_signing.bzl", "NATIVE_FILES_SIGNING_ATTRS", "SIGN_NATIVE_FILES_EXECUTION_REQUIREMENTS", "check_native_files_signatures", "native_files_signing_for", "sign_home")
 load("//platform/build-scripts/bazel-rules/ij-ide-build-settings:defs.bzl", "INSTALLER_STAMPS_ATTRS", "installer_stamps_execution_requirements")
+load(":ide_mac_archive_rules.bzl", "MacSitInfo")
 
 WindowsInstallerInfo = provider(
     doc = "The Windows NSIS `.exe` installer (and optional standalone `Uninstall.exe`) built by `ide_windows_installer`.",
@@ -33,6 +34,9 @@ IdeInstallerPlatformInfo = provider(
         "product_info_without_runtime": "File: `product-info.json` without bundled runtime.",
         "runtime_checksums": "Optional File: archive checksums JSON of the bundled runtime.",
         "linux_archive": "Optional File: `.tar.gz` archive for Linux platforms.",
+        "snaps": "Dictionary from the name of a snap to its `.snap` File. It is empty without `--//build:installer_snaps`.",
+        "mac_sit": "Optional `MacSitInfo`: the signed archive with runtime for macOS platforms.",
+        "mac_sit_without_runtime": "Optional `MacSitInfo`: the signed archive without runtime for macOS platforms.",
         "mac_zip": "Optional File: `.mac.zip` archive with runtime for macOS platforms.",
         "mac_zip_without_runtime": "Optional File: `.mac.zip` archive without runtime for macOS platforms.",
         "windows_zip": "Optional File: `.win.zip` archive with runtime for Windows platforms.",
@@ -144,6 +148,9 @@ def _ide_installer_platform_impl(ctx):
         product_info_without_runtime = ctx.file.product_info_without_runtime,
         runtime_checksums = ctx.file.runtime_checksums,
         linux_archive = ctx.file.linux_archive,
+        snaps = {name: _single_file(target, "snaps") for name, target in ctx.attr.snaps.items()},
+        mac_sit = ctx.attr.mac_sit[MacSitInfo] if ctx.attr.mac_sit else None,
+        mac_sit_without_runtime = ctx.attr.mac_sit_without_runtime[MacSitInfo] if ctx.attr.mac_sit_without_runtime else None,
         mac_zip = ctx.file.mac_zip,
         mac_zip_without_runtime = ctx.file.mac_zip_without_runtime,
         windows_zip = ctx.file.windows_zip,
@@ -171,12 +178,15 @@ packaging and validation.""",
         "dist": attr.label(mandatory = True, providers = [IntellijDistInfo]),
         "library_metadata": attr.label(allow_single_file = [".json"], mandatory = True),
         "linux_archive": attr.label(allow_single_file = True),
+        "mac_sit": attr.label(doc = "The `ide_mac_sit` target of `mac_zip`.", providers = [MacSitInfo]),
+        "mac_sit_without_runtime": attr.label(doc = "The `ide_mac_sit` target of `mac_zip_without_runtime`.", providers = [MacSitInfo]),
         "mac_zip": attr.label(allow_single_file = True),
         "mac_zip_without_runtime": attr.label(allow_single_file = True),
         "platform": attr.string(mandatory = True),
         "product_info": attr.label(allow_single_file = True, mandatory = True),
         "product_info_without_runtime": attr.label(allow_single_file = True, mandatory = True),
         "runtime_checksums": attr.label(allow_single_file = True),
+        "snaps": attr.string_keyed_label_dict(allow_files = [".snap"], doc = "The `ide_linux_snap` target of each snap name."),
         "windows_installer": attr.label(providers = [WindowsInstallerInfo]),
         "windows_zip": attr.label(allow_single_file = True),
         "windows_zip_without_runtime": attr.label(allow_single_file = True),
@@ -403,8 +413,6 @@ def _zip_archive_impl(ctx):
     if ctx.file.without_runtime:
         common_args.append("--without-runtime=" + ctx.file.without_runtime.path)
         direct_inputs.append(ctx.file.without_runtime)
-    for excluded in ctx.attr.excluded_runtime_paths:
-        common_args.append("--exclude-runtime=" + excluded)
 
     ctx.actions.run(
         inputs = depset(direct_inputs, transitive = [dist.resolved_files]),
@@ -446,7 +454,6 @@ launch paths.""",
             mandatory = True,
             providers = [IntellijDistInfo],
         ),
-        "excluded_runtime_paths": attr.string_list(doc = "Runtime paths to exclude relative to `jbr/` or `jbr/Contents/Home/`."),
         "launch_model": attr.label(
             allow_single_file = [".json"],
             doc = "Optional `ProductLaunchModel` JSON file (synthesized by `dist_launch_model`) providing `macBundle.rootDirectoryName`.",
@@ -540,8 +547,12 @@ def _repo_root_of(file):
     return file.path[:-len(rel) - 1]
 
 def _windows_installer_resources(_os, _inputs):
-    """`linux-archive nsis` runs parallel LZMA repacking across worker threads."""
-    return {"cpu": 8, "memory": 2048}
+    """`linux-archive nsis` runs parallel LZMA repacking across worker threads.
+
+    It takes about 14 minutes, and an archive takes one or two. So it reserves less than it uses: two installers must not
+    keep a macOS archive waiting, because Apple needs an hour after it.
+    """
+    return {"cpu": 4, "memory": 2048}
 
 def _windows_installer_impl(ctx):
     dist = ctx.attr.dist[IntellijDistInfo]
@@ -580,8 +591,6 @@ def _windows_installer_impl(ctx):
     args.add(ctx.file.launch_model, format = "--launch-model=%s")
     if ctx.attr.system_selector:
         args.add(ctx.attr.system_selector, format = "--system-selector=%s")
-    for excluded in ctx.attr.excluded_runtime_paths:
-        args.add(excluded, format = "--exclude-runtime=%s")
     if uninstaller:
         args.add(uninstaller, format = "--uninstaller-out=%s")
     args.add(exe, format = "--out=%s")
@@ -684,7 +693,6 @@ signer certificates against `codesignWindowsCertificate` (`CheckNativeFilesSigna
             mandatory = True,
             providers = [IntellijDistInfo],
         ),
-        "excluded_runtime_paths": attr.string_list(doc = "Runtime paths to exclude relative to `jbr/`."),
         "images": attr.label(
             allow_files = True,
             doc = "Filegroup of Windows installer artwork (`install.ico`, `uninstall.ico`, `logo.bmp`, `headerlogo.bmp`).",
@@ -771,11 +779,18 @@ def _ide_installer_inputs_impl(ctx):
             ("windowsUninstaller", info.windows_uninstaller),
             ("macZip", info.mac_zip),
             ("macZipWithoutRuntime", info.mac_zip_without_runtime),
+            ("macSit", info.mac_sit and info.mac_sit.sit),
+            ("macSitWithoutRuntime", info.mac_sit_without_runtime and info.mac_sit_without_runtime.sit),
+            ("macNotarizationLog", info.mac_sit and info.mac_sit.notarization_log),
+            ("macNotarizationLogWithoutRuntime", info.mac_sit_without_runtime and info.mac_sit_without_runtime.notarization_log),
             ("runtimeChecksums", info.runtime_checksums),
         ]:
             if file != None:
                 export[key] = rlocation_path(ctx, file)
                 runfile_files.append(file)
+        if info.snaps:
+            export["snaps"] = {name: rlocation_path(ctx, file) for name, file in info.snaps.items()}
+            runfile_files.extend(info.snaps.values())
         if is_linux_platform(platform) and info.linux_archive == None:
             fail("The Linux platform %s has no linux_archive" % platform, attr = "platforms")
         exports.append(export)

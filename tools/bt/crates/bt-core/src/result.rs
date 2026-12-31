@@ -18,6 +18,8 @@ use crate::runtime::Runtime;
 pub enum RunStatus {
     Pass,
     Fail,
+    /// A `--runs N` run in which each failed test also passed in another run. Its exit code is the one of [`Self::Fail`].
+    Flaky,
     NoTests,
     BuildFailed,
     Infra,
@@ -85,6 +87,52 @@ pub struct Failure {
     pub case: TestCase,
 }
 
+/// One test over the runs of `--runs N`: its last failure, and in how many of the runs it failed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RepeatedFailure {
+    pub failure: Failure,
+    pub failed: u32,
+    pub runs: u32,
+}
+
+/// Folds the `--runs_per_test=N` runs of a result into one answer a test: one failure a test with the count of the
+/// runs it failed in, the counts of each target as one run gives them, and the status `FLAKY` when every failed test
+/// also passed in another run. The failures of the result become one a test, in the order of the first failure of
+/// each, and the answer lists them in the same order.
+///
+/// Bazel reports each run as its own attempt, so [`collect_results`] counts the tests of a target N times and lists a
+/// test that failed in k runs k times. The runs of one target do not all report a test when a run stopped early, so
+/// the count of a run is the count over the runs divided by N, rounded up.
+pub fn fold_runs(result: &mut RunResult, runs: u32) -> Vec<RepeatedFailure> {
+    let runs = runs.max(1);
+    let mut repeats: Vec<RepeatedFailure> = Vec::new();
+    for failure in result.failures.drain(..) {
+        let same = |known: &RepeatedFailure| {
+            known.failure.label == failure.label
+                && known.failure.case.class_name == failure.case.class_name
+                && known.failure.case.name == failure.case.name
+        };
+        match repeats.iter_mut().find(|known| same(known)) {
+            Some(known) => {
+                known.failed = known.failed.saturating_add(1).min(runs);
+                known.failure = failure;
+            }
+            None => repeats.push(RepeatedFailure { failure, failed: 1, runs }),
+        }
+    }
+    result.failures = repeats.iter().map(|repeat| repeat.failure.clone()).collect();
+    for target in &mut result.targets {
+        target.tests = target.tests.div_ceil(runs);
+        target.skipped = target.skipped.div_ceil(runs);
+        target.failed = u32::try_from(repeats.iter().filter(|repeat| repeat.failure.label == target.label).count()).unwrap_or(u32::MAX);
+    }
+    if result.status == RunStatus::Fail && !repeats.is_empty() && repeats.iter().all(|repeat| repeat.failed < runs) {
+        result.status = RunStatus::Flaky;
+        result.exit_code = RunStatus::Flaky.exit_code();
+    }
+    repeats
+}
+
 /// One target or shard that passed only on a retry.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FlakyRun {
@@ -117,6 +165,77 @@ pub struct RunResult {
     /// The class seconds of each target that reported a test result, cached and failed shards included, with what
     /// makes them incomplete. `bt shards --write` reads them.
     pub class_reports: Vec<ClassReport>,
+}
+
+impl RunStatus {
+    /// How bad the status is: the status of several runs is the worst one.
+    const fn severity(self) -> u8 {
+        match self {
+            Self::Pass => 0,
+            Self::NoTests => 1,
+            Self::Flaky => 2,
+            Self::Fail => 3,
+            Self::BuildFailed => 4,
+            Self::Infra => 5,
+        }
+    }
+
+    /// The exit code of a run with this status.
+    pub const fn exit_code(self) -> u8 {
+        match self {
+            Self::Pass => exit::GREEN,
+            Self::NoTests => exit::NO_TESTS,
+            Self::Fail | Self::Flaky => exit::TEST_FAILED,
+            Self::BuildFailed => exit::BUILD_FAILED,
+            Self::Infra => exit::INFRA,
+        }
+    }
+}
+
+impl RunResult {
+    /// One result of several bazel runs, such as the runs of the classes of several targets: the worst status, the
+    /// durations summed, and the lists joined in the order of the runs.
+    pub fn merge(results: Vec<Self>) -> Self {
+        let mut merged = Self::empty();
+        let mut status = RunStatus::Pass;
+        for result in results {
+            if result.status.severity() > status.severity() {
+                status = result.status;
+            }
+            merged.duration_ms += result.duration_ms;
+            merged.targets.extend(result.targets);
+            merged.failures.extend(result.failures);
+            merged.flaky.extend(result.flaky);
+            merged.build_errors.extend(result.build_errors);
+            merged.degraded |= result.degraded;
+            merged.timings.extend(result.timings);
+            merged.lower_bounds.extend(result.lower_bounds);
+            merged.timeouts.extend(result.timeouts);
+            merged.class_reports.extend(result.class_reports);
+        }
+        merged.status = status;
+        merged.exit_code = status.exit_code();
+        merged
+    }
+
+    /// A green result of nothing: the start of a merge, and the base of a result that a test builds.
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self {
+            status: RunStatus::Pass,
+            exit_code: exit::GREEN,
+            duration_ms: 0,
+            targets: Vec::new(),
+            failures: Vec::new(),
+            flaky: Vec::new(),
+            build_errors: Vec::new(),
+            degraded: false,
+            timings: Vec::new(),
+            lower_bounds: Vec::new(),
+            timeouts: Vec::new(),
+            class_reports: Vec::new(),
+        }
+    }
 }
 
 /// The class seconds of one target over the reports of all its shards, and what makes them incomplete.

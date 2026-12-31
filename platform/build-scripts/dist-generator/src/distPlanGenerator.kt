@@ -743,6 +743,8 @@ internal data class ProductComponentPlan(
    * Only a product with [SplitDistribution.installer] has them.
    */
   @JvmField val licenseEntries: List<String> = emptyList(),
+  /** `ProductProperties.excludedRuntimePaths`: the files of the bundled runtime that no distribution of the product has. */
+  @JvmField val excludedRuntimePaths: List<String> = emptyList(),
   /** The names of the installer artifacts, or `null` for a product without [SplitDistribution.installer]. */
   @JvmField val installerArtifactNames: InstallerArtifactNames? = null,
   /** The ZKM runs of the installers, or `null` for a product without [SplitDistribution.installer] or without ZKM. */
@@ -1976,6 +1978,7 @@ private fun collectComponentPlan(
     else {
       emptyList()
     },
+    excludedRuntimePaths = properties.excludedRuntimePaths,
     installerArtifactNames = installerArtifactNames,
     installerZkm = installerZkm,
     installerPluginZips = if (config.installer && config.updatePlugins != DistUpdatePlugins.NONE) {
@@ -3418,6 +3421,8 @@ internal data class InstallerArtifactNames(
    * `ProductProperties.applicationInfoTarget` has one, because `--ide_eap` states at build time whether the build is a release.
    */
   @JvmField val linuxReleaseRootDirectory: String?,
+  /** The description of each snap package by its name, from `LinuxDistributionCustomizer.snaps`. */
+  @JvmField val snaps: Map<String, String>,
   /** [SplitDistribution.installerTargetPrefix], the prefix of the installer targets in `//build`. */
   @JvmField val targetPrefix: String,
   /** `ProductProperties.buildDocAuthoringAssets`: whether the installers publish the doc authoring assets. */
@@ -3461,6 +3466,7 @@ private fun installerArtifactNames(
     linuxReleaseRootDirectory = linuxCustomizer?.takeIf { properties.applicationInfoTarget != null }
       ?.getRootDirectoryName(releaseInfo, INSTALLER_BUILD_NUMBER_PLACEHOLDER)
       ?.takeIf { it != linuxRootDirectory },
+    snaps = linuxCustomizer?.snaps.orEmpty().associate { it.name to it.description },
     targetPrefix = targetPrefix,
     docAuthoringAssets = properties.buildDocAuthoringAssets,
   )

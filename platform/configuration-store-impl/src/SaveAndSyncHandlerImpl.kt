@@ -100,7 +100,7 @@ internal class SaveAndSyncHandlerImpl @JvmOverloads constructor(
 ) : SaveAndSyncHandler() {
   private val refreshKnownLocalRootsRequests = MutableSharedFlow<Unit>(replay = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
   private val scopedVfsRefreshScheduler = ScopedVfsRefreshScheduler()
-  /** `null` until the handler starts to listen: the registry holds the configuration of the scheduler */
+  /** `null` until the handler starts to listen, and if the registry disables the scheduler */
   @Volatile
   private var dirtyFilesRefreshScheduler: DirtyFilesRefreshScheduler? = null
   private val refreshOpenedFilesRequests = MutableSharedFlow<Unit>(replay = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
@@ -160,23 +160,22 @@ internal class SaveAndSyncHandlerImpl @JvmOverloads constructor(
         val registryManager = serviceAsync<RegistryManager>()
         val refreshOnDirtyFiles = registryManager.`is`("vfs.refresh.on.dirty.files")
         val refreshOnIdle = registryManager.`is`("vfs.background.refresh.on.idle")
-        if (refreshOnDirtyFiles || refreshOnIdle) {
+        val canRefresh = suspend { canRefreshInBackground(settings) }
+        val refresh = suspend {
+          // RefreshQueue.refresh ties its session to the calling coroutine, so scope shutdown cancels the refresh.
+          // Give each refresh its own job, so the invokeOnCompletion()s does not pile up on the long-lived polling job:
+          coroutineScope { refreshAllLocalRootsInBackground(refreshQueue) }
+        }
+        if (refreshOnDirtyFiles) {
           dirtyFilesRefreshScheduler = DirtyFilesRefreshScheduler(
             dirtyFilesModCount = { ManagingFS.getInstance().dirtyFilesModCount },
-            refreshDelaysLadder = if (refreshOnDirtyFiles) DEFAULT_REFRESH_DELAYS else emptyList(),
-            idlePeriodToFullRefresh = if (refreshOnIdle) registryManager.backgroundVfsRefreshInterval() else null,
           ).also {
-            it.launchProcessing(
-              coroutineScope = this,
-              userActivity = serviceAsync<IdleTracker>().events,
-              canRefresh = { canRefreshInBackground(settings) },
-              refresh = {
-                // RefreshQueue.refresh ties its session to the calling coroutine, so scope shutdown cancels the refresh.
-                // Give each refresh its own job, so the invokeOnCompletion()s does not pile up on the long-lived polling job:
-                coroutineScope { refreshAllLocalRootsInBackground(refreshQueue) }
-              },
-            )
+            it.launchProcessing(coroutineScope = this, canRefresh, refresh)
           }
+        }
+        else if (refreshOnIdle) { // not both: the refresh on dirty files does not wait for an idle user
+          OnIdleRefreshScheduler(registryManager.backgroundVfsRefreshInterval())
+            .launchProcessing(coroutineScope = this, serviceAsync<IdleTracker>().events, canRefresh, refresh)
         }
       }
       catch (e: Throwable) {
@@ -266,7 +265,7 @@ internal class SaveAndSyncHandlerImpl @JvmOverloads constructor(
 
   /**
    * Waits until all the open projects are configured.
-   * @return `true` if [DirtyFilesRefreshScheduler] can start its refresh now
+   * @return `true` if [DirtyFilesRefreshScheduler] or [OnIdleRefreshScheduler] can start its refresh now
    */
   private suspend fun canRefreshInBackground(settings: GeneralSettings): Boolean {
     // not isSyncBlockedTemporarily(): it writes to the log on each call, and the scheduler calls this function on each poll
@@ -498,23 +497,26 @@ internal class SaveAndSyncHandlerImpl @JvmOverloads constructor(
 
   private fun canSyncOrSave(): Boolean = !LaterInvocator.isInModalContext() && !ProgressManager.getInstance().hasModalProgressIndicator()
 
-  private suspend fun refreshAllLocalRootsInBackground(queue: RefreshQueue): Boolean {
-    val roots = ManagingFS.getInstance().localRoots
+  private suspend fun refreshAllLocalRootsInBackground(queue: RefreshQueue): RefreshResult {
+    val managingFS = ManagingFS.getInstance()
+    val roots = managingFS.localRoots
     if (roots.isEmpty()) {
-      return false
+      return RefreshResult.NOT_NEEDED
     }
     if (suppressPeriodicRefreshReasons.isNotEmpty()) {
       LOG.trace { "Periodic background VFS refresh skipped, suppressed by: ${suppressPeriodicRefreshReasons.joinToString()}" }
-      return false
+      return RefreshResult.NOT_NEEDED
     }
     if (isSyncBlockedTemporarily() || roots.none { it is NewVirtualFile && it.isDirty }) {
-      return false
+      return RefreshResult.NOT_NEEDED
     }
 
     LOG.debug("VFS refresh started (background sync)")
     dirtyFilesRefreshScheduler?.resetBase()
-    queue.refresh(true, roots.toList())
-    return true
+    // RefreshQueue does not tell if the refresh found changes, so compare the modification count of the VFS
+    val modCountBefore = managingFS.filesystemModificationCount
+    queue.refresh(recursive = true, roots.toList())
+    return if (managingFS.filesystemModificationCount != modCountBefore) RefreshResult.CHANGED else RefreshResult.NOT_CHANGED
   }
 
   override fun scheduleRefresh() {
@@ -621,7 +623,7 @@ internal class SaveAndSyncHandlerImpl @JvmOverloads constructor(
   private suspend fun createBackgroundRefreshController(settings: GeneralSettings): BackgroundRefreshController {
     val registryManager = serviceAsync<RegistryManager>()
     return if (registryManager.`is`("vfs.background.refresh.on.idle")) {
-      // The refresh on idle is the work of [DirtyFilesRefreshScheduler] => there is nothing to control here
+      // The background refresh is the work of [OnIdleRefreshScheduler] or [DirtyFilesRefreshScheduler] => there is nothing to control here
       object : BackgroundRefreshController {
         override fun start() = Unit
         override fun applicationActivated() = Unit
@@ -684,7 +686,7 @@ internal class SaveAndSyncHandlerImpl @JvmOverloads constructor(
       while (keepRefreshing()) {
         val canTryRefresh = settings.isBackgroundSync && areProjectsConfigured(keepRefreshing)
 
-        if (canTryRefresh && keepRefreshing() && refreshAllLocalRootsInBackground(queue)) {
+        if (canTryRefresh && keepRefreshing() && refreshAllLocalRootsInBackground(queue) != RefreshResult.NOT_NEEDED) {
           sessions.incrementAndGet()
         }
         delay(interval)

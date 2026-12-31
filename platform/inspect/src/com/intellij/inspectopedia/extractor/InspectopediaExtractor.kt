@@ -25,6 +25,7 @@ import com.intellij.codeInspection.options.OptTable
 import com.intellij.codeInspection.options.OptTableColumn
 import com.intellij.codeInspection.options.OptionController
 import com.intellij.ide.plugins.PluginManagerCore.getPluginSet
+import com.intellij.ide.plugins.PluginUtils
 import com.intellij.inspectopedia.extractor.data.Inspection
 import com.intellij.inspectopedia.extractor.data.OptionsPanelInfo
 import com.intellij.openapi.application.ApplicationInfo
@@ -63,6 +64,7 @@ internal class InspectopediaExtractor : ModernApplicationStarter() {
     val ideCode = appInfo.build.productCode.lowercase(Locale.getDefault())
     val ideName = appInfo.versionName
     val ideVersion = appInfo.shortVersion
+    val ideBuild = appInfo.build.asStringWithoutProductCode()
 
     val rootOutputPath = Path.of(args[1]).toAbsolutePath().normalize()
     val outputPath = rootOutputPath.resolve(ideCode)
@@ -90,7 +92,11 @@ internal class InspectopediaExtractor : ModernApplicationStarter() {
 
       val availablePlugins = getPluginSet().allPlugins.asSequence()
         .filter { pluginIdFilter.isEmpty() || pluginIdFilter.contains(it.pluginId.idString) }
-        .map { Plugin(id = it.pluginId.idString, name = it.name, version = it.version) }
+        .map { plugin ->
+          // an installer build runs the extractor on a distribution whose plugins still state the version of a source build
+          val version = plugin.version?.takeUnless(PluginUtils::isSourceBuildVersion) ?: ideBuild
+          Plugin(id = plugin.pluginId.idString, name = plugin.name, version = version)
+        }
         .distinct()
         .associateByTo(HashMap()) { it.id }
 

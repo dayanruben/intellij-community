@@ -494,6 +494,9 @@ pub struct RunPlan {
     /// The local test job limit to pass to Bazel for a multi-target run, or `None` when the run leaves the limit to
     /// Bazel. Ignored when `extra` or `passthrough` already sets `--local_test_jobs` or `--config=ci`.
     pub local_test_jobs: Option<usize>,
+    /// The runs of each test of `--runs N`, for a flaky test: `--runs_per_test=N` without the test cache. `None` and
+    /// `Some(1)` run each test once.
+    pub runs: Option<u32>,
 }
 
 pub const BEP_FLAG: &str = "--build_event_json_file";
@@ -501,6 +504,17 @@ pub const CONFIG_FLAG: &str = "--config";
 pub const LOCAL_TEST_JOBS_FLAG: &str = "--local_test_jobs";
 pub const TEST_FILTER_FLAG: &str = "--test_filter";
 pub const TEST_OUTPUT_FLAG: &str = "--test_output";
+
+/// The variable through which the JUnit runner takes several classes: `JB_TEST_FILTER`, a `;`-separated list of
+/// `class` and `class:method`. `BazelTestRun.addSelectorsFromJbEnv` of `community/platform/testFramework/bootstrap`
+/// reads it before `--test_filter`.
+pub const CLASS_LIST_ENV: &str = "JB_TEST_FILTER";
+
+/// The `--test_env` value of several classes: each `a.B#method` of bt becomes `a.B:method` of the runner.
+pub fn class_list_env(classes: &[String]) -> String {
+    let list: Vec<String> = classes.iter().map(|class| class.replacen('#', ":", 1)).collect();
+    format!("{CLASS_LIST_ENV}={}", list.join(";"))
+}
 
 /// The default `--local_test_jobs` limit for a multi-target run on a host with `host_cpus` logical CPUs.
 ///
@@ -596,7 +610,8 @@ pub fn build_bazel_args(plan: &RunPlan) -> Vec<String> {
 
     // A filter pins one class or one method, and the runner never splits a class across JVMs. `disabled` runs it in one
     // JVM, also for a target that declares its own `shard_count`.
-    if resolution.filter.is_some() || plan.unsharded || test_filter_override(&plan.passthrough).is_some() {
+    if resolution.filter.is_some() || !resolution.classes.is_empty() || plan.unsharded || test_filter_override(&plan.passthrough).is_some()
+    {
         args.push("--test_sharding_strategy=disabled".to_owned());
     }
     // A package goes through `--test_filter` too, and it keeps the shards of the target. The runner applies the value
@@ -604,8 +619,12 @@ pub fn build_bazel_args(plan: &RunPlan) -> Vec<String> {
     if let Some(filter) = resolution.filter.as_ref().or(resolution.include_package.as_ref()) {
         args.push(format!("--test_filter={filter}"));
     }
-    if plan.no_cache {
+    // A repeated run reads no cached result: a cached shard holds one run, and it would hide the flake.
+    if plan.no_cache || plan.runs.is_some_and(|runs| runs > 1) {
         args.push("--cache_test_results=no".to_owned());
+    }
+    if let Some(runs) = plan.runs.filter(|runs| *runs > 1) {
+        args.push(format!("--runs_per_test={runs}"));
     }
     // One failing target must not hide the rest when the run covers many.
     if resolution.multi_target {
@@ -620,6 +639,11 @@ pub fn build_bazel_args(plan: &RunPlan) -> Vec<String> {
         }
     }
     args.extend(plan.extra.iter().cloned());
+    // Several classes of one target run in one JVM through the list variable of the runner, which it reads before
+    // `--test_filter`.
+    if !resolution.classes.is_empty() {
+        args.push(format!("--test_env={}", class_list_env(&resolution.classes)));
+    }
     args.extend(plan.test_env.iter().map(|name| format!("--test_env={name}")));
     match &plan.target_pattern_file {
         Some(file) => args.push(format!("--target_pattern_file={file}")),

@@ -4,6 +4,8 @@ package com.intellij.util.indexing.dependencies
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Assertions
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 
 class FileIndexingStampTest {
   @Test
@@ -44,5 +46,30 @@ class FileIndexingStampTest {
     Assertions.assertNotEquals(ProjectIndexingDependenciesService.NULL_STAMP, ReadWriteFileIndexingStampImpl(42))
     Assertions.assertNotEquals(ReadWriteFileIndexingStampImpl(42), ProjectIndexingDependenciesService.NULL_STAMP)
     Assertions.assertNotEquals(WriteOnlyFileIndexingStampImpl(42), ProjectIndexingDependenciesService.NULL_STAMP)
+  }
+
+  @ParameterizedTest
+  @CsvSource(
+    "1, -1, 0x00000001FFFFFFFF",
+    "-1, 1, 0xFFFFFFFF00000001",
+  )
+  fun `read-write and write-only stamps store the same value when one component is negative`(
+    requestId: Int,
+    fileModCount: Int,
+    expectedStampHex: String,
+  ) {
+    val readWriteStamp = FileIndexingStampImpl.create(
+      requestId, fileModCount, allowReadingExistingStamp = true, forceCheckingForOutdatedIndexesUsingFileModCount = true,
+    )
+    val writeOnlyStamp = FileIndexingStampImpl.create(
+      requestId, fileModCount, allowReadingExistingStamp = false, forceCheckingForOutdatedIndexesUsingFileModCount = true,
+    )
+    val expectedStamp = expectedStampHex.removePrefix("0x").toULong(radix = 16)
+    val storedStamps = mutableListOf<ULong>()
+    readWriteStamp.store { storedStamps.add(it.toULong()) }
+    writeOnlyStamp.store { storedStamps.add(it.toULong()) }
+    assertThat(storedStamps).hasSize(2)
+    assertThat(storedStamps).containsExactly(expectedStamp, expectedStamp)
+    assertThat(storedStamps[0]).isEqualTo(storedStamps[1])
   }
 }

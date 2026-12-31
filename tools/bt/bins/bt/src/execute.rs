@@ -10,23 +10,24 @@ use serde::{Deserialize, Serialize};
 use crate::build::execute_build;
 use crate::ci_plan::execute_ci_plan;
 use crate::digest::{
-    DEFAULT_MAX_FRAMES, RenderOptions, RunTime, failure_detail, failure_message, failure_type, format_duration, render_digest,
-    rerun_filter, tail_lines, trim_frames,
+    DEFAULT_MAX_FRAMES, DIGEST_MAX_BYTES, DIGEST_MAX_LINES, RenderOptions, RunTime, bound_digest, failure_detail, failure_message,
+    failure_type, format_duration, render_digest, rerun_filter, tail_lines, trim_frames,
 };
-use crate::options::{Args, Invocation, parse_args};
+use crate::options::{Args, Invocation, lanes_text, parse_args};
 use crate::remote::brd_host::BrdHost;
 use crate::remote::{Host, HostLink, run_on_host};
 use crate::shards::execute_shards;
 use bt_core::affected_targets::{DEFAULT_BASE, Scope, Selection, TargetScope, read_change, select};
 use bt_core::bep::{BepSummary, parse_bep};
-use bt_core::evidence::{keep_bazel_output, keep_failed_evidence};
+use bt_core::changed_tests::{self, ChangedTests, changed_tests};
+use bt_core::evidence::{keep_bazel_output, keep_digest, keep_failed_evidence};
 use bt_core::lanes::{
     BEP_FLAG, LaneSpec, RunPlan, TestOutput, bazel_command, bep_override, build_bazel_args, default_local_test_jobs, own_package_tags,
     test_filter_override, test_output_override, wildcard_guards, without_tag_exclusions,
 };
 use bt_core::modules::{bt_wrapper, resolve_module};
 use bt_core::os_runtime::command_line;
-use bt_core::result::{Failure, FlakyRun, RunResult, RunStatus, ShardTimeout, TargetResult, collect_results};
+use bt_core::result::{Failure, FlakyRun, RunResult, RunStatus, ShardTimeout, TargetResult, collect_results, fold_runs};
 use bt_core::runtime::{Runtime, SpawnResult, repo_file};
 use bt_core::selector::{
     Resolution, Selector, SelectorKind, apparent_label, as_filter_or_package, canonical_filter, filter_class, no_tests_hint,
@@ -105,6 +106,35 @@ pub(crate) struct JsonPayload {
     /// The selection of an `--affected` run. Absent for every other run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) affected: Option<AffectedPayload>,
+    /// The selection of a `--changed` run. Absent for every other run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) changed: Option<ChangedPayload>,
+}
+
+/// The selection of a `--changed` run in the `--json` payload.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ChangedPayload {
+    /// The revision that the run compared with: `--base`, or `master`.
+    pub(crate) base: String,
+    pub(crate) merge_base: String,
+    pub(crate) changed_paths: usize,
+    /// The FQN of each test class that reaches the change.
+    pub(crate) classes: Vec<String>,
+    /// Why the list of accio is not complete, when it is not.
+    pub(crate) partial: Option<String>,
+}
+
+impl ChangedPayload {
+    fn of(changed: &ChangedTests) -> Self {
+        Self {
+            base: changed.change.base.clone(),
+            merge_base: changed.change.merge_base.clone(),
+            changed_paths: changed.change.paths.len(),
+            classes: changed.classes.clone(),
+            partial: changed.partial.clone(),
+        }
+    }
 }
 
 /// The selection of an `--affected` run in the `--json` payload.
@@ -169,6 +199,7 @@ pub(crate) fn to_json(result: &RunResult) -> JsonPayload {
         shard_advice: Vec::new(),
         degraded: result.degraded,
         affected: None,
+        changed: None,
     }
 }
 
@@ -190,6 +221,7 @@ pub(crate) fn infra_payload(message: &str) -> JsonPayload {
         shard_advice: Vec::new(),
         degraded: false,
         affected: None,
+        changed: None,
     }
 }
 
@@ -235,11 +267,16 @@ where
             None => execute_build(&args, runtime),
         },
         Invocation::Shards(args) => execute_shards(&args, runtime, &areas),
+        Invocation::Lanes => Ok(Outcome {
+            exit_code: exit::GREEN,
+            text: lanes_text(&areas).trim_end().to_owned(),
+            json: None,
+        }),
         Invocation::CiPlan(args) => execute_ci_plan(&args, runtime),
         Invocation::Run(args) => match &args.shared.host {
             Some(alias) => {
                 let host = Host { alias };
-                if args.selectors.is_empty() && args.module.is_none() && args.lane.is_none() {
+                if args.selectors.is_empty() && args.module.is_none() && args.lane.is_none() && !args.changed {
                     return Err(fail_usage("Pass a selector, --module or --lane; see --help"));
                 }
                 let argv = with_affected_base(&args, argv, runtime)?;
@@ -250,19 +287,19 @@ where
     }
 }
 
-/// The command line of an `--affected` run for a host, with `--base <merge base>` of this checkout in place of the
-/// `--base` of the caller. A revision such as `master` or `HEAD` names another commit in a host slot, while the merge
+/// The command line of an `--affected` or a `--changed` run for a host, with `--base <merge base>` of this checkout in
+/// place of the `--base` of the caller. A revision such as `master` or `HEAD` names another commit in a host slot, while the merge
 /// base is an ancestor of HEAD, so the host has it. The flag goes before `--`, whose arguments are bazel's.
 fn with_affected_base(args: &Args, argv: Vec<OsString>, runtime: &dyn Runtime) -> Result<Vec<OsString>, Refusal> {
-    if !args.affected {
-        return Ok(argv);
-    }
+    let flag = match (args.affected, args.changed) {
+        (true, _) => "--affected",
+        (false, true) => changed_tests::FLAG,
+        (false, false) => return Ok(argv),
+    };
     let base = args.base.as_deref().unwrap_or(DEFAULT_BASE);
-    let merge_base = runtime.merge_base(base).map_err(|error| {
-        fail_usage(format!(
-            "--affected finds no merge base of HEAD and {base}: {error}. Pass --base <rev>"
-        ))
-    })?;
+    let merge_base = runtime
+        .merge_base(base)
+        .map_err(|error| fail_usage(format!("{flag} finds no merge base of HEAD and {base}: {error}. Pass --base <rev>")))?;
     let at = argv.iter().position(|arg| arg == "--").unwrap_or(argv.len());
     let mut forwarded = Vec::with_capacity(argv.len() + 2);
     let mut flags = argv[..at].iter();
@@ -280,9 +317,28 @@ fn with_affected_base(args: &Args, argv: Vec<OsString>, runtime: &dyn Runtime) -
 
 /// Runs one parsed invocation.
 pub(crate) fn execute_args(args: &Args, runtime: &dyn Runtime, areas: &Areas) -> Result<Outcome, Refusal> {
-    let selectors: Vec<Selector> = match &args.module {
-        Some(module) => vec![Selector::new(SelectorKind::Module, module)],
-        None => args.selectors.iter().map(|raw| Selector::classify(raw)).collect::<Result<_, _>>()?,
+    if args.base.is_some() && !args.affected && !args.changed {
+        return Err(fail_usage("--base needs --affected or --changed"));
+    }
+    let inputs = ResolutionInputs::new(runtime, areas);
+    // The classes of `--changed` are the selectors of the run, as `bt <fqn> <fqn>...` would take them.
+    let changed = args
+        .changed
+        .then(|| changed_tests(runtime, args.base.as_deref(), &inputs))
+        .transpose()?;
+    if let Some(changed) = &changed
+        && changed.classes.is_empty()
+    {
+        return Ok(nothing_changed(args, changed));
+    }
+    let selectors: Vec<Selector> = match (&args.module, &changed) {
+        (Some(module), _) => vec![Selector::new(SelectorKind::Module, module)],
+        (None, Some(changed)) => changed
+            .classes
+            .iter()
+            .map(|fqn| Selector::classify(fqn))
+            .collect::<Result<_, _>>()?,
+        (None, None) => args.selectors.iter().map(|raw| Selector::classify(raw)).collect::<Result<_, _>>()?,
     };
     let lane_name = args.lane.as_deref();
     match (selectors.is_empty(), lane_name) {
@@ -314,13 +370,15 @@ pub(crate) fn execute_args(args: &Args, runtime: &dyn Runtime, areas: &Areas) ->
         ),
         None => None,
     };
-    let inputs = ResolutionInputs::new(runtime, areas);
     // The runner reads the value at the start of the test JVM, after the build. So bt reads its form first.
     let filter_form = args.filter.as_deref().map(|raw| canonical_filter(raw, &inputs)).transpose()?;
     let explicit_filter = filter_form.as_ref().map(|form| form.value.as_str());
 
     let mut lane: Option<(&Area, &LaneSpec)> = None;
     let mut extra: Vec<String> = Vec::new();
+    // The classes of each further target of a run of several classes. Each runs after the first bazel run, and the
+    // digest is one for all of them.
+    let mut class_runs: Vec<Resolution> = Vec::new();
     let mut resolution = match selectors.as_slice() {
         [] => {
             // Checked above: a run without a selector names a lane an area declares.
@@ -376,47 +434,65 @@ pub(crate) fn execute_args(args: &Args, runtime: &dyn Runtime, areas: &Areas) ->
             resolution
         }
         many => {
-            let class_names: Vec<&str> = many
-                .iter()
-                .filter(|selector| matches!(selector.kind, SelectorKind::SimpleName | SelectorKind::Fqn))
-                .map(|selector| selector.name.as_str())
-                .collect();
-            if !class_names.is_empty() {
-                return Err(fail_usage(format!(
-                    "Multiple selectors accept only labels, target patterns or directories, not class selector(s): {}\n\
-                     Run each class in its own call, or give the package of the classes: --module <module> --filter <package>",
-                    class_names.join(", ")
-                )));
-            }
             if explicit_filter.is_some() || test_filter_override(&args.passthrough).is_some() {
                 return Err(fail_usage("--filter (or --test_filter) cannot be combined with multiple selectors"));
             }
+            let class_names: Vec<&str> = many
+                .iter()
+                .filter(|selector| is_class_selector(selector))
+                .map(|selector| selector.name.as_str())
+                .collect();
+            inputs.prefetch_symbols(&class_names);
             let mut labels = Vec::new();
+            let mut has_wildcard = false;
+            // The classes by the target that runs them, in the order of the selectors.
+            let mut class_groups: Vec<(String, Vec<Resolution>)> = Vec::new();
             for selector in many {
                 let resolved = resolve_selector(runtime, selector, &inputs)?;
+                if is_class_selector(selector) {
+                    let label = resolved.labels.first().cloned().unwrap_or_default();
+                    match class_groups.iter_mut().find(|(known, _)| *known == label) {
+                        Some((_, group)) => group.push(resolved),
+                        None => class_groups.push((label, vec![resolved])),
+                    }
+                    continue;
+                }
+                has_wildcard |= matches!(selector.kind, SelectorKind::Pattern | SelectorKind::Dir);
                 for label in resolved.labels {
                     if !labels.contains(&label) {
                         labels.push(label);
                     }
                 }
             }
-            let has_wildcard = many
-                .iter()
-                .any(|selector| matches!(selector.kind, SelectorKind::Pattern | SelectorKind::Dir));
-            if has_wildcard {
-                extra = wildcard_guards(areas, &labels);
-            }
-            Resolution {
-                labels,
-                multi_target: true,
-                ..Resolution::default()
+            let mut groups = class_groups.into_iter().map(|(_, group)| Resolution::classes_of_one_target(group));
+            if labels.is_empty() {
+                let first = groups
+                    .next()
+                    .ok_or_else(|| fail_usage("Pass a selector, --module or --lane; see --help"))?;
+                class_runs.extend(groups);
+                first
+            } else {
+                if has_wildcard {
+                    extra = wildcard_guards(areas, &labels);
+                }
+                class_runs.extend(groups);
+                Resolution {
+                    labels,
+                    multi_target: true,
+                    ..Resolution::default()
+                }
             }
         }
     };
     resolution.notes.extend(filter_form.as_ref().and_then(|form| form.note.clone()));
+    if let Some(changed) = &changed {
+        resolution.notes.push(changed.summary());
+        resolution.notes.extend(unresolved_note(changed));
+        resolution.notes.extend(changed.partial.as_deref().map(partial_note));
+    }
 
     let affected = if args.affected {
-        let change = read_change(runtime, args.base.as_deref())?;
+        let change = read_change(runtime, args.base.as_deref(), "--affected")?;
         let heartbeat = |elapsed: u64| {
             runtime.write_error(&format!(
                 "  … the query of --affected still runs, {} elapsed",
@@ -432,7 +508,7 @@ pub(crate) fn execute_args(args: &Args, runtime: &dyn Runtime, areas: &Areas) ->
             area: lane.map(|(area, _)| area),
             own_package_tags: &own_package_tags,
         };
-        let selection = select(runtime, &target_scope, change, Some(&heartbeat))?;
+        let selection = select(runtime, &target_scope, change, runtime.heartbeats().then_some(&heartbeat))?;
         if let Some(labels) = selection.labels() {
             resolution.labels = labels.to_vec();
             extra = admitted;
@@ -450,7 +526,9 @@ pub(crate) fn execute_args(args: &Args, runtime: &dyn Runtime, areas: &Areas) ->
     let unsharded = args.unsharded || args.shards.is_some() || lane_spec.is_some_and(|spec| spec.unsharded);
     let effective_output = effective_test_output(args.test_output, &args.passthrough);
     let stream_output = args.shared.verbose || effective_output.is_some_and(TestOutput::is_streaming);
-    let class_time_budget_config = if resolution.multi_target {
+    // A repeated run times each class N times, so no time of it compares with a budget or a shard count.
+    let repeated = args.runs.is_some_and(|runs| runs > 1);
+    let class_time_budget_config = if resolution.multi_target && !repeated {
         lane_spec.and_then(|spec| spec.class_time_budget.as_ref())
     } else {
         None
@@ -463,7 +541,8 @@ pub(crate) fn execute_args(args: &Args, runtime: &dyn Runtime, areas: &Areas) ->
         runtime,
         path: PathBuf::from(&bep_path),
     });
-    let method_filtered = resolution.filter.as_deref().is_some_and(|filter| filter.contains('#'));
+    let method_filtered = resolution.filter.as_deref().is_some_and(|filter| filter.contains('#'))
+        || resolution.classes.iter().any(|class| class.contains('#'));
     let no_tests_hint = no_tests_hint(explicit_filter);
     let target_pattern_file = affected
         .as_ref()
@@ -487,6 +566,7 @@ pub(crate) fn execute_args(args: &Args, runtime: &dyn Runtime, areas: &Areas) ->
         passthrough: args.passthrough.clone(),
         target_pattern_file,
         local_test_jobs,
+        runs: args.runs,
     };
     let all_classes = runs_all_classes(&plan);
     let class_time_budget = class_time_budget_config.filter(|_| all_classes);
@@ -500,6 +580,22 @@ pub(crate) fn execute_args(args: &Args, runtime: &dyn Runtime, areas: &Areas) ->
             .map_err(|error| bt_core::fail_infra(format!("cannot write the labels of --affected to {file}: {error}")))?;
     }
 
+    // The plan of the classes of one further target: the flags of the run, no guards of a pattern, one shard.
+    let class_run_plan = |resolution: Resolution, bep_path: String| RunPlan {
+        resolution,
+        extra: Vec::new(),
+        unsharded: true,
+        bep_path,
+        owns_bep_file: true,
+        no_cache: args.no_cache,
+        test_output: args.test_output,
+        test_env: args.test_env.clone(),
+        passthrough: args.passthrough.clone(),
+        target_pattern_file: None,
+        local_test_jobs: None,
+        runs: args.runs,
+    };
+
     let is_lane = lane.is_some();
     if args.shared.dry_run {
         let mut text = affected
@@ -509,6 +605,12 @@ pub(crate) fn execute_args(args: &Args, runtime: &dyn Runtime, areas: &Areas) ->
         if !nothing {
             text.push_str(&dry_run_text(&plan.resolution, &command));
         }
+        for resolution in class_runs {
+            let plan = class_run_plan(resolution, plan.bep_path.clone());
+            let command = bazel_command(runtime.repo_root(), runtime.platform(), &build_bazel_args(&plan));
+            text.push('\n');
+            text.push_str(&dry_run_text(&plan.resolution, &command));
+        }
         return Ok(Outcome {
             exit_code: exit::GREEN,
             text: text.trim_end().to_owned(),
@@ -516,7 +618,12 @@ pub(crate) fn execute_args(args: &Args, runtime: &dyn Runtime, areas: &Areas) ->
         });
     }
 
-    for note in &plan.resolution.notes {
+    for note in plan
+        .resolution
+        .notes
+        .iter()
+        .chain(class_runs.iter().flat_map(|run| run.notes.iter()))
+    {
         runtime.write_error(&format!("note: {note}"));
     }
     if let Some(selection) = &affected {
@@ -528,10 +635,10 @@ pub(crate) fn execute_args(args: &Args, runtime: &dyn Runtime, areas: &Areas) ->
 
     let class_time_budget_baseline = class_time_budget.map(|budget| budget.load_baseline(runtime)).transpose()?;
 
-    let BazelRun { spawned, bep, mut result } = run_bazel(runtime, &command, &bazel_args, &plan.bep_path, stream_output);
+    let BazelRun { spawned, bep, result } = run_bazel(runtime, &command, &bazel_args, &plan.bep_path, stream_output);
 
     // Before anything else reads the run: the next run of a failed target overwrites its logs.
-    let kept_run = keep_failed_evidence(runtime, &bep);
+    let mut kept_run = keep_failed_evidence(runtime, &bep);
 
     // Only the times of this run count. A failed or a cached target has no timing.
     let class_time_budget_violations: Vec<String> =
@@ -544,15 +651,15 @@ pub(crate) fn execute_args(args: &Args, runtime: &dyn Runtime, areas: &Areas) ->
         } else {
             Vec::new()
         };
-    if args.enforce_time_budget && !class_time_budget_violations.is_empty() && result.status == RunStatus::Pass {
-        result.status = RunStatus::Fail;
-        result.exit_code = exit::TEST_FAILED;
-    }
-
+    // The advice is for the maintainer of a lane, who asks for it or reads it in CI. An agent in its edit loop acts on
+    // the verdict alone, and the advice only grew its answer.
+    let advice = args.advice || runtime.is_ci();
     // A filtered run times only some classes of a target, so its times want too few shards. An unsharded run, also one
     // with a strategy of the caller or `--test_output=streamed`, does not give each target the shards of its
     // `shard_count`.
-    let shard_advice = if all_classes
+    let shard_advice = if advice
+        && all_classes
+        && !repeated
         && !plan.unsharded
         && effective_output != Some(TestOutput::Streamed)
         && !names_a_sharding_strategy(&plan.passthrough)
@@ -562,27 +669,71 @@ pub(crate) fn execute_args(args: &Args, runtime: &dyn Runtime, areas: &Areas) ->
         Vec::new()
     };
 
+    // The classes of each further target run after the first run, because one `--test_filter` is global to a bazel
+    // command. Each run keeps its own BEP file and its evidence, and one result holds them all.
+    let mut bazel_output = spawned.output;
+    let mut analysis_ms = bep.analysis_ms;
+    let mut results = vec![result];
+    // Each further BEP file goes away with the invocation, as the first one does.
+    let mut bep_files: Vec<TempFile<'_>> = Vec::new();
+    for (index, resolution) in class_runs.into_iter().enumerate() {
+        let bep_path = runtime
+            .temp_file(&format!("bt-test-bep-{}", index + 2))
+            .to_string_lossy()
+            .into_owned();
+        bep_files.push(TempFile {
+            runtime,
+            path: PathBuf::from(&bep_path),
+        });
+        let plan = class_run_plan(resolution, bep_path);
+        let bazel_args = build_bazel_args(&plan);
+        let command = bazel_command(runtime.repo_root(), runtime.platform(), &bazel_args);
+        let run = run_bazel(runtime, &command, &bazel_args, &plan.bep_path, stream_output);
+        let kept = keep_failed_evidence(runtime, &run.bep);
+        if kept_run.is_none() {
+            kept_run = kept;
+        }
+        bazel_output.push_str(&run.spawned.output);
+        analysis_ms += run.bep.analysis_ms;
+        results.push(run.result);
+    }
+    let mut result = if results.len() == 1 {
+        results.remove(0)
+    } else {
+        RunResult::merge(results)
+    };
+    drop(bep_files);
+    let repeats = args
+        .runs
+        .filter(|runs| *runs > 1)
+        .map_or_else(Vec::new, |runs| fold_runs(&mut result, runs));
+    if args.enforce_time_budget && !class_time_budget_violations.is_empty() && result.status == RunStatus::Pass {
+        result.status = RunStatus::Fail;
+        result.exit_code = exit::TEST_FAILED;
+    }
+
     // The words of bazel are the only evidence when bt reads nothing structural from the run: an INFRA run, and a
     // failed build without a build error. Streaming mode already wrote every line live to stderr.
     if !stream_output && (result.status == RunStatus::Infra || (result.status == RunStatus::BuildFailed && result.build_errors.is_empty()))
     {
-        runtime.write_error(&tail_lines(&spawned.output, DIGEST_TAIL_LINES));
+        runtime.write_error(&tail_lines(&bazel_output, DIGEST_TAIL_LINES));
     }
     let time = RunTime {
         self_build_ms: runtime.self_build_ms(),
         bazel_ms: result.duration_ms,
-        analysis_ms: bep.analysis_ms,
+        analysis_ms,
     };
 
-    let rerun_hint = result.failures.first().map(|failure| rerun_command(bt_wrapper(runtime), failure));
+    let rerun_hint = rerun_hint(bt_wrapper(runtime), &result.failures);
     let bazel_log = (result.status == RunStatus::BuildFailed)
-        .then(|| keep_bazel_output(runtime, kept_run.as_deref(), &spawned.output))
+        .then(|| keep_bazel_output(runtime, kept_run.as_deref(), &bazel_output))
         .flatten();
     let json = args.shared.json.then(|| {
         let mut payload = to_json(&result);
         payload.class_time_budget_violations = class_time_budget_violations.clone();
         payload.shard_advice = shard_advice.clone();
         payload.affected = affected.as_ref().map(AffectedPayload::of);
+        payload.changed = changed.as_ref().map(ChangedPayload::of);
         payload
     });
     let text = render_digest(
@@ -592,14 +743,27 @@ pub(crate) fn execute_args(args: &Args, runtime: &dyn Runtime, areas: &Areas) ->
             rerun_hint,
             method_filtered,
             no_tests_hint,
-            kept_run,
-            class_time_budget_violations,
+            kept_run: kept_run.clone(),
+            class_time_budget_violations: if advice || args.enforce_time_budget {
+                class_time_budget_violations
+            } else {
+                Vec::new()
+            },
             class_time_budget_enforced: args.enforce_time_budget,
             shard_advice,
             time: Some(time),
             bazel_log,
+            runs: args.runs.filter(|runs| *runs > 1),
+            repeats,
         },
     );
+    // A streamed run and a payload keep the whole digest on the stderr: the first is read live, the second by a
+    // program. Each other digest stays within the bound, and the whole text goes to the run directory.
+    let text = if stream_output || args.shared.json {
+        text
+    } else {
+        bound_text(runtime, text, kept_run.as_deref())
+    };
     Ok(Outcome {
         exit_code: result.exit_code,
         json,
@@ -607,9 +771,22 @@ pub(crate) fn execute_args(args: &Args, runtime: &dyn Runtime, areas: &Areas) ->
     })
 }
 
-/// The test filter of a run as one value: a class or a method, or a package.
-fn filter_text(resolution: &Resolution) -> Option<String> {
-    resolution.filter.clone().or_else(|| resolution.include_package.clone())
+/// The digest within its bound, see [`bound_digest`]. A digest over the bound goes to `digest.txt` of the run directory
+/// first, so the `more` line names a file that is there. When the file cannot be written, the digest stays whole: a cut
+/// without the whole text would lose the failures.
+fn bound_text(runtime: &dyn Runtime, text: String, kept_run: Option<&str>) -> String {
+    if text.lines().count() <= DIGEST_MAX_LINES && text.len() <= DIGEST_MAX_BYTES {
+        return text;
+    }
+    match keep_digest(runtime, kept_run, &text) {
+        Some(whole) => bound_digest(&text, &whole),
+        None => text,
+    }
+}
+
+/// Whether a selector names a class, which accio resolves to its target and its filter.
+const fn is_class_selector(selector: &Selector) -> bool {
+    matches!(selector.kind, SelectorKind::SimpleName | SelectorKind::Fqn)
 }
 
 /// One bazel spawn, and what it produced.
@@ -619,8 +796,8 @@ pub(crate) struct BazelRun {
     pub(crate) result: RunResult,
 }
 
-/// Echoes the command line on the stderr, runs bazel (streaming live when requested, otherwise with a heartbeat),
-/// and reads its BEP and its results.
+/// Runs bazel (streaming live when requested, otherwise quiet with a heartbeat for a terminal), and reads its BEP and
+/// its results.
 pub(crate) fn run_bazel(
     runtime: &dyn Runtime,
     command: &[OsString],
@@ -640,7 +817,9 @@ pub(crate) fn run_bazel(
     BazelRun { spawned, bep, result }
 }
 
-/// Echoes the command line on the stderr, runs bazel, and reads its BEP.
+/// Runs bazel and reads its BEP. A streaming run echoes the command line on the stderr first, and writes each line
+/// of bazel. A quiet run writes nothing but the heartbeat of [`Runtime::heartbeats`]: the digest names the target, and
+/// `--dry-run` shows the command line, so the echo would only grow a captured stderr.
 ///
 /// The BEP path is stripped from the echo: it is a temporary file nobody can act on, and it would make every echoed
 /// command line differ from the last.
@@ -651,20 +830,20 @@ fn spawn_bazel(
     bep_path: &str,
     stream_output: bool,
 ) -> (SpawnResult, BepSummary) {
-    let echoed: Vec<&str> = bazel_args
-        .iter()
-        .map(String::as_str)
-        .filter(|argument| !argument.strip_prefix(BEP_FLAG).is_some_and(|rest| rest.starts_with('=')))
-        .collect();
-    runtime.write_error(&format!("> bazel {}", echoed.join(" ")));
     let spawned = if stream_output {
+        let echoed: Vec<&str> = bazel_args
+            .iter()
+            .map(String::as_str)
+            .filter(|argument| !argument.strip_prefix(BEP_FLAG).is_some_and(|rest| rest.starts_with('=')))
+            .collect();
+        runtime.write_error(&format!("> bazel {}", echoed.join(" ")));
         let on_line = |line: &str| runtime.write_error(line);
         runtime.spawn_streaming(command, None, Some(&on_line))
     } else {
         let heartbeat = |elapsed: u64| {
             runtime.write_error(&format!("  … still running, {} elapsed", format_duration(elapsed)));
         };
-        runtime.spawn_streaming(command, Some(&heartbeat), None)
+        runtime.spawn_streaming(command, runtime.heartbeats().then_some(&heartbeat), None)
     };
     let bep = parse_bep(runtime.read_lines(Path::new(bep_path)), runtime.platform());
     (spawned, bep)
@@ -687,10 +866,45 @@ fn names_a_sharding_strategy(passthrough: &[String]) -> bool {
 fn runs_all_classes(plan: &RunPlan) -> bool {
     let resolution = &plan.resolution;
     resolution.filter.is_none()
+        && resolution.classes.is_empty()
         && resolution.include_package.is_none()
         && test_filter_override(&plan.passthrough).is_none()
         && !plan.test_env.iter().any(|name| name.starts_with("JB_TEST_JUNIT5_FILTERS"))
         && !plan.passthrough.iter().any(|argument| argument.contains("JB_TEST_JUNIT5_FILTERS"))
+}
+
+/// How many classes the rerun hint of several failures names.
+const RERUN_CLASSES: usize = 8;
+
+/// The command that reruns the failures of a run, or `None` without a failure.
+///
+/// One failure, or failures that name no JVM class a selector can spell, rerun through the target and the filter of
+/// the first failure ([`rerun_command`]), which needs no accio. Failures of several JVM classes rerun as one call with
+/// the class of each, as `a.B#method` or `a.B`, so the hint is one command for the whole red set.
+pub(crate) fn rerun_hint(wrapper: &str, failures: &[Failure]) -> Option<String> {
+    let first = failures.first()?;
+    let mut classes: Vec<String> = Vec::new();
+    for failure in failures {
+        let Some(filter) = rerun_filter(&failure.case) else {
+            return Some(rerun_command(wrapper, first));
+        };
+        let is_fqn = Selector::classify(&filter).is_ok_and(|selector| selector.kind == SelectorKind::Fqn);
+        if !is_fqn {
+            return Some(rerun_command(wrapper, first));
+        }
+        if !classes.contains(&filter) {
+            classes.push(filter);
+        }
+    }
+    if classes.len() < 2 {
+        return Some(rerun_command(wrapper, first));
+    }
+    let mut words = vec![wrapper.to_owned()];
+    words.extend(classes.iter().take(RERUN_CLASSES).map(|class| posix_shell_quote(class)));
+    if classes.len() > RERUN_CLASSES {
+        words.push(format!("… (+{} more classes)", classes.len() - RERUN_CLASSES));
+    }
+    Some(words.join(" "))
 }
 
 /// The command that reruns one failure: the target that ran it, and the filter of the case in that target.
@@ -732,7 +946,7 @@ fn dry_run_text(resolution: &Resolution, command: &[OsString]) -> String {
         0 | 1 => String::new(),
         count => format!(" (+{} more)", count - 1),
     };
-    let filter = filter_text(resolution).unwrap_or_else(|| "(none)".to_owned());
+    let filter = resolution.filter_text().unwrap_or_else(|| "(none)".to_owned());
     let mut lines = vec![format!("label   {first}{suffix}"), format!("filter  {filter}")];
     lines.extend(resolution.notes.iter().map(|note| format!("note    {note}")));
     lines.push(format!("argv    {}", command_line(command)));
@@ -777,6 +991,56 @@ fn affected_text(selection: &Selection, is_lane: bool) -> String {
     let mut text = lines.join("\n");
     text.push('\n');
     text
+}
+
+/// The note of a `--changed` run with a JVM test file whose class `accio symbol` does not name.
+fn unresolved_note(changed: &ChangedTests) -> Option<String> {
+    (!changed.unresolved.is_empty()).then(|| {
+        format!(
+            "accio names no class for {} test file(s), which --changed does not run: {}",
+            changed.unresolved.len(),
+            changed.unresolved.join(", ")
+        )
+    })
+}
+
+/// The note of a `--changed` run whose list of accio is not complete.
+fn partial_note(reason: &str) -> String {
+    format!(
+        "the list of accio is partial, so a test outside it can reach the change too; the gate before a commit is --affected. accio: {reason}"
+    )
+}
+
+/// The answer of a `--changed` run that reaches no test class. Nothing ran a test, so the run records no tree.
+fn nothing_changed(args: &Args, changed: &ChangedTests) -> Outcome {
+    let mut lines = vec![format!(
+        "NOTHING CHANGED  no test class reaches the {} changed path(s) since {} ({}), so no test ran.",
+        changed.change.paths.len(),
+        changed.change.short_merge_base(),
+        changed.change.base
+    )];
+    if !changed.other.is_empty() {
+        lines.push(format!(
+            "note   {} test file(s) of another framework reach the change, which --changed does not run: {}",
+            changed.other.len(),
+            changed.other.join(", ")
+        ));
+    }
+    lines.extend(unresolved_note(changed).map(|note| format!("note   {note}")));
+    lines.extend(changed.partial.as_deref().map(|reason| format!("note   {}", partial_note(reason))));
+    let json = args.shared.json.then(|| {
+        let mut payload = infra_payload("");
+        payload.status = RunStatus::Pass;
+        payload.exit_code = exit::GREEN;
+        payload.errors = Vec::new();
+        payload.changed = Some(ChangedPayload::of(changed));
+        payload
+    });
+    Outcome {
+        exit_code: exit::GREEN,
+        text: lines.join("\n"),
+        json,
+    }
 }
 
 /// The answer of an `--affected` run that selects no test target. Nothing ran a test, so the run records no tree.

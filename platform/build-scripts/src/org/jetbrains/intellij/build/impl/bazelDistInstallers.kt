@@ -57,14 +57,25 @@ class BazelDistExport(
   @JvmField val jarChecksums: Path,
   @JvmField val libraryMetadata: Path,
   @JvmField val linuxArchive: Path? = null,
+  /** Each snap package by its name, see `ide_linux_snap` of `community/build/ide_linux_snap_rules.bzl`. */
+  @JvmField val snaps: Map<String, Path> = emptyMap(),
   @JvmField val windowsZip: Path? = null,
   @JvmField val windowsZipWithoutRuntime: Path? = null,
   @JvmField val windowsExe: Path? = null,
   @JvmField val windowsUninstaller: Path? = null,
   @JvmField val macZip: Path? = null,
   @JvmField val macZipWithoutRuntime: Path? = null,
+  @JvmField val macSit: BazelMacSit? = null,
+  @JvmField val macSitWithoutRuntime: BazelMacSit? = null,
   @JvmField val runtimeChecksums: Path? = null,
 )
+
+/**
+ * The macOS archive [file] that Bazel signed, see `ide_mac_sit` of `community/build/ide_mac_archive_rules.bzl`. A signed build
+ * gets it in place of the unsigned `.zip`. [notarizationLog] is the log of Apple, or `null` when Bazel did not notarize the archive.
+ */
+@ApiStatus.Internal
+class BazelMacSit(@JvmField val file: Path, @JvmField val notarizationLog: Path?)
 
 /**
  * The inputs of [buildDistributionsFromBazelDist].
@@ -126,6 +137,9 @@ internal fun readBazelDistInstallerInputs(manifest: Path, resolve: (String) -> P
     val platform = required(export, "platform", "An export")
     check(exportsByPlatform.put(platform, export) == null) { "The platform $platform has two exports in $manifest" }
   }
+  fun macSit(export: Map<*, *>, suffix: String): BazelMacSit? = optional(export, "macSit$suffix")?.let {
+    BazelMacSit(file = resolve(it), notarizationLog = optional(export, "macNotarizationLog$suffix")?.let(resolve))
+  }
   val exports = SUPPORTED_DISTRIBUTIONS.mapNotNull { (os, arch, libc) ->
     val platform = bazelDistPlatform(os, arch)
     val export = exportsByPlatform.remove(platform) ?: return@mapNotNull null
@@ -140,12 +154,15 @@ internal fun readBazelDistInstallerInputs(manifest: Path, resolve: (String) -> P
       productInfo = resolve(required(export, "productInfo", owner)),
       productInfoWithoutRuntime = resolve(required(export, "productInfoWithoutRuntime", owner)),
       linuxArchive = if (os == OsFamily.LINUX) resolve(required(export, "linuxArchive", owner)) else null,
+      snaps = (export.get("snaps") as? Map<*, *>).orEmpty().entries.associate { (name, path) -> name as String to resolve(path as String) },
       windowsZip = optional(export, "windowsZip")?.let(resolve),
       windowsZipWithoutRuntime = optional(export, "windowsZipWithoutRuntime")?.let(resolve),
       windowsExe = optional(export, "windowsExe")?.let(resolve),
       windowsUninstaller = optional(export, "windowsUninstaller")?.let(resolve),
       macZip = optional(export, "macZip")?.let(resolve),
       macZipWithoutRuntime = optional(export, "macZipWithoutRuntime")?.let(resolve),
+      macSit = macSit(export, suffix = ""),
+      macSitWithoutRuntime = macSit(export, suffix = "WithoutRuntime"),
       runtimeChecksums = optional(export, "runtimeChecksums")?.let(resolve),
     )
   }
@@ -181,7 +198,8 @@ private class PreparedExport(
  *
  * Bazel builds all platform archives, Windows NSIS installers, cross-platform portable zip, jar checksums, and runs all
  * validations (junk files, class files, native signatures) directly from zero-copy `resolved-layout.json` manifests.
- * This entry point runs only the thin agent publishing steps: macOS `.dmg`/notarization, Linux Snap, GPG signing and
+ * It also signs and notarizes the macOS `.sit` archives.
+ * This entry point runs only the thin agent publishing steps: macOS `.dmg`, GPG signing and
  * checksums, SBOM emission, optional sources/Maven artifacts, and TeamCity artifact notifications.
  */
 @ApiStatus.Internal
@@ -189,9 +207,6 @@ fun buildDistributionsFromBazelDist(
   context: BuildContext,
   inputs: BazelDistInstallerInputs = readBazelDistInstallerInputs(),
 ): Unit = block("build distributions from Bazel dist") {
-  check(context.productProperties.excludedRuntimePaths.isEmpty()) {
-    "A Bazel distribution keeps every runtime file, and the product excludes ${context.productProperties.excludedRuntimePaths}"
-  }
   prepareDistributionBuild(context)
 
   val exports = prepareExports(inputs, context)
@@ -276,7 +291,8 @@ internal fun readBootClassPathJarNames(productInfoFile: Path): List<String> {
 }
 
 /**
- * Checks that Bazel prepared [inputs] for the platforms of [isRequested] and for the steps that [stepsToSkip] does not name.
+ * Checks that Bazel prepared [inputs] for the platforms of [isRequested], for the steps that [stepsToSkip] does not name, and with the
+ * snap packages [snaps] of each Linux platform.
  *
  * Bazel takes the choice from the flags of `community/build/installer_selection.bzl`, and the build scripts take it from [BuildOptions].
  * Without the check, a build silently makes installers that it does not publish, or publishes installers without a part.
@@ -286,6 +302,7 @@ internal fun checkBazelInstallerSelection(
   inputs: BazelDistInstallerInputs,
   isRequested: (OsFamily, JvmArchitecture) -> Boolean,
   stepsToSkip: Set<String>,
+  snaps: Set<String>,
 ) {
   val unrequested = inputs.exports.filterNot { isRequested(it.os, it.arch) }
   check(unrequested.isEmpty()) {
@@ -298,13 +315,25 @@ internal fun checkBazelInstallerSelection(
     "Bazel skipped the steps $missingSteps by --@community//build:installer_skip_steps, and the build scripts run them. " +
     "Name them in '${BuildOptions.BUILD_STEPS_TO_SKIP_PROPERTY}' too"
   }
+  for (export in inputs.exports) {
+    check(export.os != OsFamily.LINUX || export.snaps.keys == snaps) {
+      "Bazel built the snap packages ${export.snaps.keys} of ${bazelDistPlatform(export.os, export.arch)}, and the build publishes $snaps. " +
+      "Give Bazel the same choice: --@community//build:installer_snaps for '${BuildOptions.UNIX_SNAPS_PROPERTY}'. " +
+      "If the names differ, run the plan generator"
+    }
+  }
 }
 
 /**
  * Loads the runtime content manifest of each platform without staging any `.dist` directory.
  */
 private fun prepareExports(inputs: BazelDistInstallerInputs, context: BuildContext): List<PreparedExport> {
-  checkBazelInstallerSelection(inputs = inputs, isRequested = context::shouldBuildDistributionForOS, stepsToSkip = context.options.buildStepsToSkip)
+  checkBazelInstallerSelection(
+    inputs = inputs,
+    isRequested = context::shouldBuildDistributionForOS,
+    stepsToSkip = context.options.buildStepsToSkip,
+    snaps = if (context.options.buildUnixSnaps) context.linuxDistributionCustomizer?.snaps.orEmpty().mapTo(LinkedHashSet()) { it.name } else emptySet(),
+  )
   val exports = inputs.exports
   val missing = supportedAndRequestedDistributions(context)
     .filter { (os, arch) -> context.shouldBuildDistributionForOS(os, arch) && exports.none { it.os == os && it.arch == arch } }
@@ -448,8 +477,8 @@ internal fun resolvePublishedPluginZips(repositoryDir: Path, zips: List<Publishe
 }
 
 /**
- * Publishes the pre-built Bazel artifacts of each platform and runs agent-bound OS steps (macOS `.dmg`/notarization,
- * Linux Snap, GPG signing/checksums, repair utility manifests).
+ * Publishes the pre-built Bazel artifacts of each platform and runs agent-bound OS steps (macOS `.dmg`,
+ * GPG signing/checksums, repair utility manifests).
  */
 private fun buildArtifactsFromExports(context: BuildContext, exports: List<PreparedExport>): List<DistributionForOsTaskResult> {
   return context.executeStep(spanBuilder("build OS-specific distributions from the Bazel exports"), BuildOptions.OS_SPECIFIC_DISTRIBUTIONS_STEP) {
@@ -466,16 +495,15 @@ private fun buildArtifactsFromExports(context: BuildContext, exports: List<Prepa
           when (builder) {
             is LinuxDistributionBuilder -> {
               val archive = checkNotNull(prepared.export.linuxArchive) { "The Linux export $prepared has no archive" }
-              builder.publishBazelArchive(archive = archive, productInfo = prepared.export.productInfo, arch = prepared.arch)
+              builder.publishBazelArchive(
+                archive = archive,
+                productInfo = prepared.export.productInfo,
+                arch = prepared.arch,
+                snaps = prepared.export.snaps,
+              )
             }
             is MacDistributionBuilder -> {
-              builder.publishBazelZip(
-                bazelMacZip = prepared.export.macZip,
-                bazelMacZipWithoutRuntime = prepared.export.macZipWithoutRuntime,
-                productInfo = prepared.export.productInfo,
-                productInfoWithoutRuntime = prepared.export.productInfoWithoutRuntime,
-                arch = prepared.arch,
-              )
+              builder.publishBazelArchives(prepared.export)
             }
             is WindowsDistributionBuilder -> {
               val winZip = checkNotNull(prepared.export.windowsZip) { "The Windows export $prepared has no windowsZip" }

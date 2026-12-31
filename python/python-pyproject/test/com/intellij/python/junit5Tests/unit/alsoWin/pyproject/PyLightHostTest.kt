@@ -1,6 +1,10 @@
 // Copyright 2000-2026 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
 package com.intellij.python.junit5Tests.unit.alsoWin.pyproject
 
+import com.intellij.openapi.actionSystem.ActionManager
+import com.intellij.openapi.actionSystem.CommonDataKeys
+import com.intellij.openapi.actionSystem.impl.SimpleDataContext
+import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.readAction
 import com.intellij.openapi.module.ModuleManager
 import com.intellij.openapi.vfs.LocalFileSystem
@@ -13,6 +17,7 @@ import com.intellij.python.pyproject.model.api.autoConfigureSdkExistingOnly
 import com.intellij.python.pyproject.model.api.isPyProjectTomlBased
 import com.intellij.python.pyproject.model.evolution.EvoPyProjectModel
 import com.intellij.python.pyproject.model.evolution.StoredInterpreterReference
+import com.intellij.python.pyproject.model.evolution.findRunConfigurationPyProject
 import com.intellij.python.pyproject.model.evolution.keyOf
 import com.intellij.python.pyproject.model.evolution.storedInterpreterKey
 import com.intellij.python.pyproject.model.internal.SuggestedSdk
@@ -28,6 +33,7 @@ import com.intellij.python.sdk.backend.PyInterpreterLibraryName
 import com.intellij.python.sdk.backend.PyInterpreterOwnerDir
 import com.intellij.python.sdk.common.PyEnvRef
 import com.intellij.python.sdk.common.PyInterpreterRef
+import com.intellij.testFramework.TestActionEvent
 import com.intellij.testFramework.common.timeoutRunBlocking
 import com.intellij.testFramework.junit5.RegistryKeyAppLevel
 import com.intellij.testFramework.junit5.TestApplication
@@ -47,6 +53,10 @@ import com.jetbrains.python.project.PyProjectSettingsKey
 import com.jetbrains.python.project.findPyProjectForFile
 import com.jetbrains.python.project.isMain
 import com.jetbrains.python.project.pyProjects
+import com.jetbrains.python.project.sourceRoots
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.entry
 import org.assertj.core.api.InstanceOfAssertFactories.type
@@ -85,6 +95,58 @@ internal class PyLightHostTest {
   }
 
   @Test
+  fun `manual roots reach the model and survive discovery without replacing automatic roots`(): Unit = timeoutRunBlocking {
+    val project = projectFixture.get()
+    val base = pathFixture.get()
+    val manual = base.resolve("foo/nested/lib")
+    val auto = base.resolve("foo/nested/src")
+    manual.resolve("main.py").write("")
+    auto.resolve("main.py").write("")
+    rebuildPyProjectModelForTest(project)
+    val host = PyProjectGraphService.getInstance(project).host as LightHost
+    val model = EvoPyProjectModel.getInstance(project)
+    val nested = project.pyProjects.single { it.name == "nested" }
+    val parent = project.pyProjects.single { it.name == "foo" }
+    val root = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(manual)!!
+
+    suspend fun awaitRoot(marked: Boolean) {
+      model.snapshotFlow().first { snapshot ->
+        val node = snapshot.source.graph.projects.single { it.baseDir == nested.baseDir }
+        (manual in node.sourceRoots) == marked && auto in node.sourceRoots
+      }
+      readAction {
+        assertThat(root in nested.sourceRoots()).isEqualTo(marked)
+        assertThat(parent.sourceRoots()).doesNotContain(root)
+      }
+    }
+
+    suspend fun toggle() {
+      val action = requireNotNull(ActionManager.getInstance().getAction("Python.LightSourceRoot"))
+      val context = SimpleDataContext.builder().add(CommonDataKeys.PROJECT, project)
+        .add(CommonDataKeys.VIRTUAL_FILE_ARRAY, arrayOf(root)).build()
+      val event = TestActionEvent.createTestEvent(action, context)
+      readAction { action.update(event) }
+      assertThat(event.presentation.isEnabledAndVisible).isTrue()
+      withContext(Dispatchers.EDT) { action.actionPerformed(event) }
+    }
+
+    awaitRoot(false)
+    assertThat(host.sourceRootMark(auto)).isNull()
+    assertThat(host.sourceRootMark(outsidePathFixture.get())).isNull()
+    assertThat(host.sourceRootMark(manual)).isFalse()
+    toggle()
+    awaitRoot(true)
+    val version = host.currentSnapshot.version
+    host.setSourceRoot(manual, true)
+    assertThat(host.currentSnapshot.version).isEqualTo(version)
+    rebuildPyProjectModelForTest(project)
+    assertThat(host.sourceRootMark(manual)).isTrue()
+    toggle()
+    awaitRoot(false)
+    SettingsVault.getInstance().flush(SettingsContext.project(project))
+  }
+
+  @Test
   fun `a rebuild gives the projects and the main project, and no module`(): Unit = timeoutRunBlocking {
     val project = projectFixture.get()
     val modulesBefore = ModuleManager.getInstance(project).modules.toSet()
@@ -96,6 +158,19 @@ internal class PyLightHostTest {
     assertThat(project.pyProjects.map { it.platformModule }).describedAs("a light project has no module").containsOnlyNulls()
     assertThat(project.pyProjects).allMatch { it.isValid }
     assertThat(ModuleManager.getInstance(project).modules.toSet()).describedAs("the light host writes no module").isEqualTo(modulesBefore)
+  }
+
+  @Test
+  fun `a run configuration follows parent segments in the working directory`(): Unit = timeoutRunBlocking {
+    val project = projectFixture.get()
+    rebuildPyProjectModelForTest(project)
+    val foo = pathFixture.get().resolve("foo")
+
+    fun owner(path: String) = findRunConfigurationPyProject(project, foo.resolve(path).toString())?.baseDir
+
+    assertThat(owner("nested/../missing")).isEqualTo(foo)
+    assertThat(owner("./nested/missing")).isEqualTo(foo.resolve("nested"))
+    assertThat(owner("nested/../../..")).isEqualTo(pathFixture.get())
   }
 
   @Test
@@ -257,6 +332,25 @@ internal class PyLightHostTest {
       .describedAs("a project back in its default state has no value")
       .isNull()
     assertThat(TEST_SETTINGS.hasStoredState(foo)).isFalse()
+  }
+
+  @Test
+  fun `a child can reset the last option that it inherits from its parent`(): Unit = timeoutRunBlocking {
+    val project = projectFixture.get()
+    rebuildPyProjectModelForTest(project)
+    val parent = project.pyProjects.single { it.name == "foo" }
+    val child = project.pyProjects.single { it.name == "nested" }
+    TEST_SETTINGS.storeOf(parent).update { it.flag = true }
+    assertThat(TEST_SETTINGS.storeOf(child).read().flag).isTrue()
+
+    TEST_SETTINGS.storeOf(child).write(TestSettings())
+    assertThat(TEST_SETTINGS.storeOf(child).read().flag).isFalse()
+    val context = SettingsContext.project(project)
+    SettingsVault.getInstance().flush(context)
+    SettingsVault.getInstance().reload(context)
+    assertThat(PY_LIGHT_SETTINGS[context]).containsEntry("foo/nested", emptyMap())
+    assertThat(TEST_SETTINGS.storeOf(child).read().flag).isFalse()
+    assertThat(TEST_SETTINGS.storeOf(parent).read().flag).isTrue()
   }
 
   @Test
