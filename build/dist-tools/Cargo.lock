@@ -64,9 +64,11 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "appinfo",
+ "checksums",
  "cli",
  "distpath",
  "fscopy",
+ "serde_json",
  "testkit",
  "walkdir 3.1.1",
 ]
@@ -1431,9 +1433,9 @@ name = "sbom"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "appinfo",
  "checksums",
  "cli",
- "platform",
  "serde",
  "serde_json",
  "spdx",
@@ -1711,6 +1713,19 @@ dependencies = [
  "tempfile",
  "testkit",
  "xxh3",
+]
+
+[[package]]
+name = "toolbox-feed"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "appinfo",
+ "cli",
+ "flate2",
+ "tempfile",
+ "testkit",
+ "zip",
 ]
 
 [[package]]
