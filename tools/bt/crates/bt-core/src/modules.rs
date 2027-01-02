@@ -255,6 +255,34 @@ pub const fn no_class_tags() -> Result<Vec<String>, Refusal> {
     Ok(Vec::new())
 }
 
+/// The rule call that runs the class of a class selector.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TestRule {
+    /// One of [`TEST_RULE_KINDS`].
+    pub kind: String,
+    pub name: String,
+    /// The repo-relative `BUILD.bazel` that holds the call.
+    pub build_file: String,
+}
+
+impl TestRule {
+    pub(crate) fn of(entry: &ModuleEntry, target: &BazelTarget) -> Self {
+        Self {
+            kind: target.kind.clone(),
+            name: target.name.clone().unwrap_or_default(),
+            build_file: file_in(&entry.root, "BUILD.bazel"),
+        }
+    }
+
+    /// The literal `tags` of the call. accio does not answer them, so this reads the `BUILD.bazel`.
+    pub fn tags(&self, runtime: &dyn Runtime) -> Result<Vec<String>, Refusal> {
+        let text = read_text(runtime, &self.build_file)?;
+        Ok(rule_calls(&text)
+            .find(|call| call.name() == Some(self.name.as_str()))
+            .map_or_else(Vec::new, |call| call.strings("tags")))
+    }
+}
+
 /// The test target of a module root that runs the tests of `module`, or `None` when no target runs them.
 ///
 /// A target of [`TEST_RULE_KINDS`] runs the module when its `runtime_deps` name a rule of the root whose `module_name`
@@ -278,7 +306,7 @@ pub fn module_test_target<'e>(
     module: &str,
     class: Option<&str>,
     class_tags: ClassTags<'_>,
-) -> Result<Option<&'e str>, Refusal> {
+) -> Result<Option<&'e BazelTarget>, Refusal> {
     let entry = root.entry;
     let targets = entry.targets();
     let named = |name: &str| targets.iter().find(|target| target.name.as_deref() == Some(name));
@@ -350,7 +378,7 @@ pub fn module_test_target<'e>(
                     only.name.as_deref().unwrap_or_default()
                 )));
             }
-            Ok(only.name.as_deref())
+            Ok(Some(only))
         }
         _ => Err(fail_infra(format!(
             "Expected one test target of module {module} in {build_file}, found {}: {}",
@@ -454,7 +482,7 @@ pub fn resolve_module(
     let layout = Layout::detect(runtime);
     let root = ModuleRoot::read(runtime, entry)?;
     let class_tags = || class.map_or_else(no_class_tags, |fqn| class_tags_by_fqn(runtime, inputs, fqn));
-    let Some(name) = module_test_target(&root, module, class, &class_tags)? else {
+    let Some(target) = module_test_target(&root, module, class, &class_tags)? else {
         let reason = format!("{build_file} declares no jps_test that runs the module");
         let Some(only) = only_main_test_target(&root) else {
             return Err(without_target(reason, ""));
@@ -467,7 +495,7 @@ pub fn resolve_module(
         return Err(without_target(reason, &hint).with_details(json!({ "module": module, "label": label })));
     };
 
-    let label = layout.label(dir, name);
+    let label = layout.label(dir, target.name.as_deref().unwrap_or_default());
     check_migrated(runtime, areas, module, dir, &label, "<FQN>")?;
     Ok(Resolution {
         labels: vec![label],

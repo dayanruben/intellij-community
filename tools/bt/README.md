@@ -41,8 +41,12 @@ tests with `bazel run`, from both roots. `:bt-windows-x86_64` and `:bt-windows-a
 A selector is a class name, `ClassName#method`, an FQN, a directory, a label or a pattern. One call takes several:
 `bt FooTest BarTest`, `bt //a:test //b:test`, `bt //a/... //b/...`, `bt dir1 dir2`, or a mix. The classes of one test
 target run in one JVM: bt passes them to the runner as `JB_TEST_FILTER`, `;`-separated, and disables the sharding of
-the target. The classes of another target run in a `bazel test` of their own after the first, and one digest holds
-every run. A run of several labels, patterns or directories passes `-k` and takes no filter. `wildcard_guards` applies
+the target. The classes of several `jps_test` targets share one `bazel test -k`, so Bazel builds and tests the targets in
+parallel. One `--test_env` is global to a Bazel command, so `JB_TEST_FILTER_BY_TARGET` names the target of each class, and
+the runner takes the classes of its `TEST_TARGET`. A target that the value does not name fails. The value is a part of the
+cache key of each target of the run, so a new class runs all of them again. A `starter_test` starts an IDE, so its classes
+run in a `bazel test` of their own after the shared one. The classes of each target also run on their own when the
+list is too long for the command line, which on Windows takes 8191 characters. One digest holds every run. A run of several labels, patterns or directories passes `-k` and takes no filter. `wildcard_guards` applies
 only when at least one selector is a pattern or a directory, so an explicit label keeps its tags.
 
 `--runs <N>` runs each test N times, without the test cache (`--cache_test_results=no --runs_per_test=N`). The digest
@@ -167,12 +171,29 @@ change and the merge base are the ones of `--affected`.
 
 accio names each test by its file and its declaration, without the FQN. One `accio symbol` call for the class names
 gives the FQN of the class of each file, and the FQN resolves as a class selector does, so a class that several test
-targets of one module run goes to the main one. A test of another framework, such as a Rust test of a crate, is
-counted in the `note` line and not run. The answer of accio is structural and can be partial: a change outside a
+targets of one module run goes to the main one. accio names an abstract test class and not its subclasses, so
+`accio implementations` gives the subclasses that run in its place. A test of another framework, such as a Rust test of
+a crate, is counted in the `note` line and not run.
+
+After a green run, the next `--changed` takes only what changed since, and its `note` line says so. bt writes the work
+tree as a commit before accio selects the tests, through a copy of the index, and untracked files are a part of it. An edit
+during the run is then a change of the next run. When every test passed, the file `bt/changed-green` in the git directory
+of the work tree names the commit. Its parent is the merge base, so a rebase makes the next run take the whole
+change again. These runs keep the earlier state: a run that is not `PASS`, a run with a flag after `--`, which can narrow
+its tests, and a run whose accio answer the time or a limit cut short. An answer that is partial only by the depth of the
+walk is enough, because the earlier state would give the same answer again. Almost every answer is. `--base <rev>` turns
+this off: `--changed --base master` runs the tests of the whole change. A run that leaves a class out names it once, and the
+next run does not repeat it. No ref names the commit, so `git gc` can remove it after two weeks, and the next run then
+takes the whole change.
+
+The edit loop leaves out a slow target: one with a tag that a lane table excludes from broad runs, or with the tag
+`manual`. These are the targets that `--lane fast` leaves out. A class that `bt <fqn>` refuses with exit 2, such as a class
+of a module outside the migrated list, is left out too, and the other classes run. A `note` line names both. When the
+run leaves out every class, the answer is `NOTHING RUN` with exit 0. The answer of accio is structural and can be partial: a change outside a
 declaration is not analysed, and a walk stops at its depth. A partial answer is one `note` line with the first clauses
 of the reason of accio. A change that no test class reaches is `NOTHING CHANGED` with exit 0. `--dry-run` prints the
-classes of each target and the commands. The `--json` payload has `changed`: the base, the merge base, the count of
-the changed paths, the classes, and the reason of a partial list. `--changed` stands alone: a selector, `--lane`,
+classes of each target and the commands. The `--json` payload has `changed`: the base, the merge base, `green` for a run since the last green one, the count of
+the changed paths, the classes, the `skipped` targets, the `refused` classes, and the reason of a partial list. `--changed` stands alone: a selector, `--lane`,
 `--module`, `--filter` and `--affected` beside it are refused. On a host, `bt --host` gives `--base <merge base>` as it
 does for `--affected`.
 

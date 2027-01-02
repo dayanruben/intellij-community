@@ -197,37 +197,22 @@ class MacDistributionBuilder(
         publishBazelSit(
           archive = if (isRuntimeBundled) archive else withoutRuntime(),
           productInfo = if (isRuntimeBundled) export.productInfo else export.productInfoWithoutRuntime,
-          isRuntimeBundled = isRuntimeBundled,
           suffix = suffix,
-          arch = arch,
         )
       }
     }
   }
 
-  private fun publishBazelSit(archive: BazelMacArchive, productInfo: Path, isRuntimeBundled: Boolean, suffix: String, arch: JvmArchitecture) {
+  private fun publishBazelSit(archive: BazelMacArchive, productInfo: Path, suffix: String) {
     val source = archive.installer.file
     check(archive.isSigned == context.isMacCodeSignEnabled) {
       "Bazel ${if (archive.isSigned) "signed" else "did not sign"} $source, and the build scripts expect the opposite. " +
       "Pass --@community//platform/build-scripts/bazel-rules:native_files_signing to Bazel for a signed build, " +
       "and skip the step '${BuildOptions.MAC_SIGN_STEP}' for each other build"
     }
-    check(!archive.isSigned || (archive.notarizationLog != null) == isNotarizationEnabled) {
-      "Bazel ${if (archive.notarizationLog == null) "did not notarize" else "notarized"} $source, and the build scripts expect the opposite. " +
+    check(!archive.isSigned || (archive.notarySubmission != null) == isNotarizationEnabled) {
+      "Bazel ${if (archive.notarySubmission == null) "did not send" else "sent"} $source to Apple, and the build scripts expect the opposite. " +
       "Give Bazel the choice of 'intellij.build.mac.notarize': --@community//build:installer_mac_notarize"
-    }
-
-    // Bazel checks the `.zip`. The signing service writes the archive again, so the check reads the result.
-    if (archive.isSigned) {
-      checkArchiveProductInfoAndExecutablePermissions(
-        distribution = source,
-        root = getMacZipRoot(customizer, context),
-        productInfoPath = productInfoPathPrefix + PRODUCT_INFO_FILE_NAME,
-        includeRuntime = isRuntimeBundled,
-        arch = arch,
-        libc = targetLibcImpl,
-        context = context,
-      )
     }
 
     val sitFile = getSitFile(suffix)
@@ -238,11 +223,7 @@ class MacDistributionBuilder(
       checkBazelInstallerName(archive.installer, sitFile)
       linkOrCopy(source, sitFile)
     }
-    archive.notarizationLog?.let {
-      val logFile = getNotarizationLogFile(sitFile, context)
-      Files.copy(it, logFile, StandardCopyOption.REPLACE_EXISTING)
-      context.notifyArtifactBuilt(logFile)
-    }
+    archive.notarySubmission?.let { publishForNotarizationBuild(file = it, name = "${sitFile.name}.json", context) }
     buildDmg(sitFile, productInfo, dmgName = "${sitFile.nameWithoutExtension}.dmg", staple = isNotarizationEnabled, sbom = archive.dmgSbom)
   }
 

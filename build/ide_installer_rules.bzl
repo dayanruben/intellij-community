@@ -11,7 +11,7 @@ load("//platform/build-scripts/bazel-rules:dist_tool_info.bzl", "dist_tool_input
 load("//platform/build-scripts/bazel-rules:intellij_dist.bzl", "DistPlacementInfo", "IntellijDevComponentInfo", "IntellijDistInfo", "dist_home_path")
 load("//platform/build-scripts/bazel-rules:native_files_signing.bzl", "NATIVE_FILES_SIGNING_ATTRS", "SIGN_NATIVE_FILES_EXECUTION_REQUIREMENTS", "check_native_files_signatures", "native_files_signing_for", "sign_home")
 load("//platform/build-scripts/bazel-rules/ij-ide-build-settings:defs.bzl", "INSTALLER_STAMPS_ATTRS", "installer_stamps_execution_requirements")
-load(":ide_mac_archive_rules.bzl", "MacSitInfo", "mac_zips_for_notarization")
+load(":ide_mac_archive_rules.bzl", "MacSitInfo", "signed_mac_zips")
 load(":ide_published_file_rules.bzl", "DMG_SBOM_ATTRS", "PUBLISHED_FILE_ATTRS", "dmg_sbom", "published_file", "published_file_outputs", "sbom_inputs")
 
 WindowsInstallerInfo = provider(
@@ -320,29 +320,47 @@ signed loose files and rewritten `.jar` files as a replacement tree for `intelli
     } | NATIVE_FILES_SIGNING_ATTRS,
 )
 
-def _ide_installer_artifact_directory_impl(ctx):
+ARTIFACT_DIRECTORY_ATTRS = {
+    "_artifact_directory": attr.label(default = Label(_ARTIFACT_DIRECTORY_TOOL), executable = True, cfg = "exec"),
+    "_build_number": attr.label(
+        default = Label("//platform/build-scripts/bazel-rules/ij-ide-build-settings:ide_build_number_file"),
+        allow_single_file = True,
+    ),
+}
+
+def write_artifact_directory(ctx, files, trees = []):
+    """Declares the directory `<label name>` with `files` and the files of `trees`, and returns it as the default output.
+
+    Args:
+        ctx: the context of a rule with `ARTIFACT_DIRECTORY_ATTRS` and `INSTALLER_STAMPS_ATTRS`.
+        files: the pairs of a path in the directory and a file. `@BUILD_NUMBER@` in a path takes the build number.
+        trees: directories whose files the directory holds at the same paths.
+
+    Returns:
+        The providers of the rule.
+    """
     out = ctx.actions.declare_directory(ctx.label.name)
-    arguments = ["--build-number=" + ctx.file._build_number.path, "--out=" + out.path]
-    inputs = [ctx.file._build_number]
-    for target, destination in ctx.attr.files.items():
-        files = target[DefaultInfo].files.to_list()
-        if len(files) != 1:
-            fail("%s gives %d files, and the artifact %s needs one" % (target.label, len(files), destination), attr = "files")
-        arguments.append("--file=%s=%s" % (destination, files[0].path))
-        inputs.append(files[0])
-    for tree in ctx.files.trees:
-        arguments.append("--tree=" + tree.path)
-        inputs.append(tree)
     ctx.actions.run(
         executable = ctx.executable._artifact_directory,
-        arguments = arguments,
-        inputs = inputs,
+        arguments = ["--build-number=" + ctx.file._build_number.path, "--out=" + out.path] +
+                    ["--file=%s=%s" % (destination, file.path) for destination, file in files] +
+                    ["--tree=" + tree.path for tree in trees],
+        inputs = [ctx.file._build_number] + [file for _, file in files] + trees,
         outputs = [out],
         mnemonic = "DistArtifactDirectory",
         execution_requirements = installer_stamps_execution_requirements(ctx),
         progress_message = "Writing the artifact directory %{label}",
     )
     return [DefaultInfo(files = depset([out]), runfiles = ctx.runfiles(files = [out]))]
+
+def _ide_installer_artifact_directory_impl(ctx):
+    artifacts = []
+    for target, destination in ctx.attr.files.items():
+        files = target[DefaultInfo].files.to_list()
+        if len(files) != 1:
+            fail("%s gives %d files, and the artifact %s needs one" % (target.label, len(files), destination), attr = "files")
+        artifacts.append((destination, files[0]))
+    return write_artifact_directory(ctx, files = artifacts, trees = ctx.files.trees)
 
 ide_installer_artifact_directory = rule(
     doc = """The files that the installer build publishes beside the installers, in one directory.
@@ -355,17 +373,12 @@ The build copies the directory into its artifact directory. The names of the fil
             allow_files = True,
         ),
         "trees": attr.label_list(doc = "Directories whose files the directory holds at the same paths."),
-        "_artifact_directory": attr.label(default = Label(_ARTIFACT_DIRECTORY_TOOL), executable = True, cfg = "exec"),
-        "_build_number": attr.label(
-            default = Label("//platform/build-scripts/bazel-rules/ij-ide-build-settings:ide_build_number_file"),
-            allow_single_file = True,
-        ),
-    } | INSTALLER_STAMPS_ATTRS,
+    } | ARTIFACT_DIRECTORY_ATTRS | INSTALLER_STAMPS_ATTRS,
 )
 
 def _mac_zips_first(ctx):
     """The macOS archives that the action of another archive waits for."""
-    return mac_zips_for_notarization([target[MacSitInfo] for target in ctx.attr.mac_archives])
+    return signed_mac_zips([target[MacSitInfo] for target in ctx.attr.mac_archives])
 
 def _linux_archive_resources(_os, _inputs):
     """`dist linux-archive` compresses on eight threads and holds at most sixteen blocks of 1 MiB with their output."""
@@ -431,7 +444,7 @@ A validation action reads the archive back and checks each entry, mode, link, an
             providers = [IntellijDistInfo],
         ),
         "mac_archives": attr.label_list(
-            doc = "The `ide_mac_sit` targets that the action waits for, see `mac_zips_for_notarization`.",
+            doc = "The `ide_mac_sit` targets that the action waits for, see `signed_mac_zips`.",
             providers = [MacSitInfo],
         ),
         "root_directory": attr.string(doc = "The name of the root directory, with `@BUILD_NUMBER@` for the build number.", mandatory = True),
@@ -521,7 +534,7 @@ launch paths.""",
             doc = "For macOS archives, `ApplicationInfo.xml` used to compute `<App>.app/Contents`.",
         ),
         "mac_archives": attr.label_list(
-            doc = "The `ide_mac_sit` targets that the action waits for, see `mac_zips_for_notarization`.",
+            doc = "The `ide_mac_sit` targets that the action waits for, see `signed_mac_zips`.",
             providers = [MacSitInfo],
         ),
         "root_directory": attr.string(
@@ -552,7 +565,7 @@ def _cross_platform_zip_impl(ctx):
         direct_inputs.append(info.resolved_layout)
         direct_inputs.append(info.product_info_without_runtime)
         transitive_inputs.append(info.resolved_files)
-        direct_inputs.extend(mac_zips_for_notarization([sit for sit in [info.mac_sit, info.mac_sit_without_runtime] if sit]))
+        direct_inputs.extend(signed_mac_zips([sit for sit in [info.mac_sit, info.mac_sit_without_runtime] if sit]))
     args.add(ctx.file.launch_model, format = "--launch-model=%s")
     for dep_file in ctx.files.dependencies:
         args.add(dep_file, format = "--dependencies=%s")
@@ -768,7 +781,7 @@ signer certificates against `codesignWindowsCertificate` (`CheckNativeFilesSigna
             mandatory = True,
         ),
         "mac_archives": attr.label_list(
-            doc = "The `ide_mac_sit` targets that the action waits for, see `mac_zips_for_notarization`.",
+            doc = "The `ide_mac_sit` targets that the action waits for, see `signed_mac_zips`.",
             providers = [MacSitInfo],
         ),
         "nsis": attr.label(
@@ -857,8 +870,8 @@ def _ide_installer_inputs_impl(ctx):
             ("windowsUninstaller", info.windows_uninstaller),
             ("macDmgSbom", info.mac_dmg_sbom),
             ("macDmgSbomWithoutRuntime", info.mac_dmg_sbom_without_runtime),
-            ("macNotarizationLog", info.mac_sit and info.mac_sit.notarization_log),
-            ("macNotarizationLogWithoutRuntime", info.mac_sit_without_runtime and info.mac_sit_without_runtime.notarization_log),
+            ("macNotarizationSubmission", info.mac_sit and info.mac_sit.notarization_submission),
+            ("macNotarizationSubmissionWithoutRuntime", info.mac_sit_without_runtime and info.mac_sit_without_runtime.notarization_submission),
         ]:
             if file:
                 export[key] = rlocation_path(ctx, file)
@@ -871,12 +884,18 @@ def _ide_installer_inputs_impl(ctx):
             fail("The Linux platform %s has no linux_archive" % platform, attr = "platforms")
         exports.append(export)
     manifest["exports"] = exports
+    if [key for export in exports for key in export if key.startswith("macNotarizationSubmission")]:
+        manifest["notaryClient"] = rlocation_path(ctx, ctx.executable._notary_client)
+        runfile_files.append(ctx.executable._notary_client)
     if ctx.file.cross_platform_zip:
         manifest["crossPlatformZip"] = rlocation_path(ctx, ctx.file.cross_platform_zip)
         runfile_files.append(ctx.file.cross_platform_zip)
     if ctx.attr.published_plugins:
         manifest["publishedPlugins"] = rlocation_path(ctx, _single_file(ctx.attr.published_plugins, "published_plugins"))
         targets.append(ctx.attr.published_plugins)
+    if ctx.attr.published_plugin_problems:
+        manifest["publishedPluginProblems"] = rlocation_path(ctx, ctx.file.published_plugin_problems)
+        runfile_files.append(ctx.file.published_plugin_problems)
     manifest["skippedSteps"] = sorted([step for step in ctx.attr._skip_steps[BuildSettingInfo].value if step.strip()])
 
     out = ctx.actions.declare_file(ctx.label.name + ".json")
@@ -906,7 +925,17 @@ the file doc. The runfiles hold only the installers with their checksums and the
             mandatory = True,
             providers = [IdeInstallerPlatformInfo],
         ),
+        "published_plugin_problems": attr.label(
+            doc = "The report of `published_plugin_problems` on `published_plugins`.",
+            allow_single_file = [".json"],
+        ),
         "published_plugins": attr.label(doc = "The layout of the published plugins.", allow_files = True),
+        # The build publishes it with the submissions, and a small Linux agent without a checkout runs it.
+        "_notary_client": attr.label(
+            default = Label("//build/dist-tools/bins/notary-client:Linux-X86_64"),
+            executable = True,
+            cfg = "target",
+        ),
         "_skip_steps": attr.label(default = Label("//build:installer_skip_steps"), providers = [BuildSettingInfo]),
     },
 )

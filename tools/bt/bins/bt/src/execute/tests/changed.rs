@@ -30,8 +30,8 @@ fn two_targets() -> String {
     .to_string()
 }
 
-/// The classes of accio run as `bt <fqn> <fqn>...` does: the classes of one target in one JVM, each target in a
-/// command of its own, in the test target that the module of each class picks. The dry run names the selection and
+/// The classes of accio run as `bt <fqn> <fqn>...` does: one command for the targets, and each target takes its own
+/// classes, in the test target that the module of each class picks. The dry run names the selection and
 /// says that the list is partial.
 #[test]
 fn a_changed_dry_run_runs_the_classes_of_accio_by_their_targets_and_notes_a_partial_list() {
@@ -41,23 +41,17 @@ fn a_changed_dry_run_runs_the_classes_of_accio_by_their_targets_and_notes_a_part
     assert!(fake.spawned().is_empty(), "{:?}", fake.spawned());
     assert_eq!(fake.accio_calls()[0], ACCIO_CALL);
     let argv: Vec<&str> = outcome.text.lines().filter(|line| line.starts_with("argv    ")).collect();
-    assert_eq!(argv.len(), 2, "{}", outcome.text);
-    assert!(
-        argv[0].contains(
-            "--test_env=JB_TEST_FILTER=com.intellij.sample.shared.core.AgentThreadIdentityTest;com.intellij.sample.shared.core.AgentThreadCliTest"
-        ) && argv[0].contains(CORE_LABEL),
-        "{}",
-        argv[0]
-    );
-    assert!(
-        argv[1].contains("--test_filter=com.intellij.sample.backend.vcs.context.AgentPromptChangesTreeContextContributorTest"),
-        "{}",
-        argv[1]
+    assert_eq!(argv.len(), 1, "{}", outcome.text);
+    assert_mentions(
+        argv[0],
+        &[
+            "--test_env=JB_TEST_FILTER_BY_TARGET=//plugins/sample/shared/core:ai-agent-core-tests_test;com.intellij.sample.shared.core.AgentThreadIdentityTest;com.intellij.sample.shared.core.AgentThreadCliTest;//plugins/sample/backend/vcs:sample-backend-vcs-tests_test;com.intellij.sample.backend.vcs.context.AgentPromptChangesTreeContextContributorTest",
+        ],
     );
     assert_mentions(
         &outcome.text,
         &[
-            "note    --changed reaches 3 test class(es) since base01234567 (the merge base of HEAD and master)",
+            "note    --changed runs 3 test class(es) that reach the change since base01234567 (the merge base of HEAD and master)",
             "note    the list of accio is partial, so a test outside it can reach the change too; the gate before a commit is --affected. accio: incomplete: callers 3 calls away were not walked further",
         ],
     );
@@ -78,7 +72,7 @@ fn a_change_that_no_test_class_reaches_runs_nothing() {
     assert_mentions(
         &outcome.text,
         &[
-            "NOTHING CHANGED  no test class reaches the 1 changed path(s) since base01234567 (master), so no test ran.",
+            "NOTHING CHANGED  no test class reaches the 1 changed path(s) since base01234567 (the merge base of HEAD and master), so no test ran.",
             "note   1 test file(s) of another framework reach the change, which --changed does not run: tools/x/src/a.rs",
         ],
     );
@@ -88,6 +82,40 @@ fn a_change_that_no_test_class_reaches_runs_nothing() {
     assert_eq!(changed.merge_base, CHANGED_MERGE_BASE);
     assert_eq!(changed.classes, Vec::<String>::new());
     assert_eq!(changed.partial, None);
+}
+
+/// A change that reaches only classes which the run leaves out says so: no test ran, and the answer is not the one of a
+/// change that no test reaches.
+#[test]
+fn a_change_whose_every_class_is_left_out_says_that_no_test_ran() {
+    let fake = changed_checkout(&["plugins/sample/shared/core/src/Thread.kt"], &{
+        serde_json::json!({
+            "complete": true,
+            "tests": [
+                {"file": "plugins/sample/shared/core/testSrc/AgentThreadIdentityTest.kt", "declaration": "AgentThreadIdentityTest.a"},
+                {"file": "plugins/sample/notest/testSrc/OrphanTest.kt", "declaration": "OrphanTest.a"},
+            ],
+        })
+        .to_string()
+    });
+    let build = build_bazel_text("ai-agent-core-tests_test").replace("  sandbox = True,", "  tags = [\"manual\"],");
+    fake.put("plugins/sample/shared/core/BUILD.bazel", &build);
+    let outcome = run(&["--changed", "--json"], &fake);
+    assert_eq!(outcome.exit_code, exit::GREEN, "{}", outcome.text);
+    assert!(fake.spawned().is_empty(), "{:?}", fake.spawned());
+    assert_mentions(
+        &outcome.text,
+        &[
+            "NOTHING RUN  2 test class(es) reach the 1 changed path(s) since base01234567 (the merge base of HEAD and master), and the run leaves out every one, so no test ran.",
+            &format!(
+                "note   --changed leaves out 1 class(es) of slow or manual targets; pass the label of one to run it: {CORE_LABEL} (manual, 1 class(es))"
+            ),
+            "note   --changed cannot run 1 class(es): module intellij.sample.notest.tests of",
+        ],
+    );
+    let changed = outcome.json.expect("a payload").changed.expect("the selection");
+    assert_eq!(changed.skipped[0].label, CORE_LABEL);
+    assert_eq!(changed.refused[0].fqn, "com.intellij.sample.notest.OrphanTest");
 }
 
 /// A real run of `--changed` is a run of its classes: the digest of the classes, and the payload names the selection.
@@ -119,13 +147,53 @@ fn a_changed_run_answers_the_digest_of_its_classes_and_names_them_in_the_payload
     let changed = outcome.json.expect("a payload").changed.expect("the selection");
     assert_eq!(changed.classes, ["com.intellij.sample.shared.core.AgentThreadIdentityTest"]);
     assert!(
-        fake.state()
-            .stderr
-            .iter()
-            .any(|line| line == "note: --changed reaches 1 test class(es) since base01234567 (the merge base of HEAD and master)"),
+        fake.state().stderr.iter().any(|line| line
+            == "note: --changed runs 1 test class(es) that reach the change since base01234567 (the merge base of HEAD and master)"),
         "{:?}",
         fake.state().stderr
     );
+}
+
+/// Only a run whose every test passed is the base of the next one. A failed run keeps the earlier base, so its tests run
+/// again. A flag for bazel can narrow the tests, and a dry run has none.
+#[test]
+fn only_a_green_run_is_the_base_of_the_next_one() {
+    let answer = serde_json::json!({
+        "complete": true,
+        "tests": [{"file": "plugins/sample/shared/core/testSrc/AgentThreadIdentityTest.kt", "declaration": "AgentThreadIdentityTest.aThread"}],
+    })
+    .to_string();
+    for (argv, status, exit_code, recorded) in [
+        (&["--changed"][..], "PASSED", 0, true),
+        (&["--changed"][..], "FAILED", 3, false),
+        (&["--changed", "--base", "master"][..], "PASSED", 0, false),
+        (&["--changed", "--", "--test_tag_filters=x"][..], "PASSED", 0, false),
+        (&["--changed", "--dry-run"][..], "PASSED", 0, false),
+    ] {
+        let fake = changed_checkout(&["plugins/sample/shared/core/src/Thread.kt"], &answer);
+        let case = if status == "PASSED" {
+            case("a")
+        } else {
+            failing("a", "E", "boom", "")
+        };
+        one_attempt(&fake, status, &suite_xml(&suite("AgentThreadIdentityTest", vec![case])));
+        spawn_answers(&fake, exit_code, "");
+        run(argv, &fake);
+        let green = fake.state().green_snapshot.clone().map(|green| green.commit);
+        assert_eq!(green.is_some(), recorded, "{argv:?} {status}");
+
+        if recorded {
+            fake.state().changed_paths.insert(SNAPSHOT.to_owned(), Vec::new());
+            let again = run(argv, &fake);
+            assert_eq!(again.exit_code, exit::GREEN);
+            assert_eq!(
+                again.text,
+                "NOTHING CHANGED  no test class reaches the 0 changed path(s) since the last green --changed run (snapshot0123), so no test ran.\n\
+                 note   an earlier green run took the rest of the change; --changed --base master takes all of it"
+            );
+            single_test_command(&fake);
+        }
+    }
 }
 
 /// `--changed` stands alone: a selector, a lane, a module, a filter or `--affected` beside it is refused, and `--base`

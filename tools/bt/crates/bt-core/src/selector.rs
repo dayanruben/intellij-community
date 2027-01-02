@@ -10,7 +10,9 @@ use refusal::Refusal;
 use crate::accio::{ModulesAnswer, SymbolAnswer, SymbolHit, accio_failed, parse_modules, parse_symbols};
 use crate::areas::Areas;
 use crate::exit::fail_usage;
-use crate::modules::{Layout, MODULE_WITHOUT_TEST_TARGET, ModuleRoot, check_migrated, class_tags, module_test_target, resolve_module};
+use crate::modules::{
+    Layout, MODULE_WITHOUT_TEST_TARGET, ModuleRoot, TestRule, check_migrated, class_tags, module_test_target, resolve_module,
+};
 use crate::runtime::{Platform, Runtime, read_dir_or_none};
 use crate::{paths, regex, runtime::repo_file};
 
@@ -193,6 +195,11 @@ pub struct Resolution {
     /// The classes of a run of several classes in one target, each a class FQN, optionally `#method`. The runner reads
     /// them through `JB_TEST_FILTER`, see [`crate::lanes::class_list_env`]. Empty for every other run.
     pub classes: Vec<String>,
+    /// The classes of each target of a run of several targets, in the order of the labels. Each target takes its own
+    /// through `JB_TEST_FILTER_BY_TARGET`, see [`crate::lanes::target_class_list_env`]. Empty for every other run.
+    pub classes_by_target: Vec<TargetClasses>,
+    /// The rule call of the test target that a class resolved to. `None` for every other selector.
+    pub rule: Option<TestRule>,
     /// A package. It goes through `--test_filter` too, and unlike [`Resolution::filter`] it keeps the shards of the
     /// target. The runner reads a value whose last part starts with a lower-case letter as a package.
     pub include_package: Option<String>,
@@ -201,6 +208,14 @@ pub struct Resolution {
     /// What the caller must know about the resolution, such as the outer class that the filter of a nested class
     /// names. Each note is one line.
     pub notes: Vec<String>,
+}
+
+/// The classes that one target of a run of several targets runs.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TargetClasses {
+    pub label: String,
+    /// Each a class FQN, optionally `#method`.
+    pub classes: Vec<String>,
 }
 
 impl Resolution {
@@ -212,6 +227,7 @@ impl Resolution {
         for resolution in resolutions {
             if merged.labels.is_empty() {
                 merged.labels = resolution.labels;
+                merged.rule = resolution.rule;
             }
             if let Some(filter) = resolution.filter
                 && !filters.contains(&filter)
@@ -224,6 +240,31 @@ impl Resolution {
             merged.filter = filters.pop();
         } else {
             merged.classes = filters;
+        }
+        merged
+    }
+
+    /// The resolution of one run of several targets, from the resolution of the classes of each
+    /// ([`Self::classes_of_one_target`]): every label, and the classes of each target.
+    pub fn classes_of_several_targets(targets: Vec<Self>) -> Self {
+        let mut merged = Self {
+            multi_target: true,
+            ..Self::default()
+        };
+        for target in targets {
+            let classes = if target.classes.is_empty() {
+                target.filter.into_iter().collect()
+            } else {
+                target.classes
+            };
+            for label in target.labels {
+                merged.classes_by_target.push(TargetClasses {
+                    label: label.clone(),
+                    classes: Vec::clone(&classes),
+                });
+                merged.labels.push(label);
+            }
+            merged.notes.extend(target.notes);
         }
         merged
     }
@@ -534,7 +575,7 @@ impl<'r> ResolutionInputs<'r> {
 
     /// Asks accio once for the module roots of every path that the memo does not hold yet: one
     /// `modules --paths <path>...` call.
-    fn prefetch_modules(&self, paths: &[&str]) {
+    pub(crate) fn prefetch_modules(&self, paths: &[&str]) {
         let missing: Vec<&str> = {
             let known = lock(&self.modules);
             let mut missing: Vec<&str> = Vec::new();
@@ -590,12 +631,12 @@ pub fn resolve_selector(runtime: &dyn Runtime, selector: &Selector, inputs: &Res
     }
 }
 
-/// One class that a name can mean: its FQN, the outer class of a nested class, and its test label or the refusal of
-/// its module.
+/// One class that a name can mean: its FQN, the outer class of a nested class, and the test target that runs it.
 struct Candidate {
     fqn: String,
     top_level: Option<String>,
-    label: Result<String, Refusal>,
+    /// The test label and its rule, or the refusal of the module.
+    target: Result<(String, TestRule), Refusal>,
 }
 
 /// Resolves a class name or an FQN, in the whole repository.
@@ -640,10 +681,11 @@ fn resolve_class(runtime: &dyn Runtime, selector: &Selector, inputs: &Resolution
         };
         let layout = Layout::detect(runtime);
         let root = ModuleRoot::read(runtime, entry)?;
-        let label = match module_test_target(&root, &owner.name, Some(&fqn), &|| class_tags(runtime, hit))? {
-            Some(name) => {
-                let label = layout.label(&entry.root, name);
-                check_migrated(runtime, inputs.areas(), &owner.name, &entry.root, &label, &fqn).map(|()| label)
+        let target = match module_test_target(&root, &owner.name, Some(&fqn), &|| class_tags(runtime, hit))? {
+            Some(target) => {
+                let label = layout.label(&entry.root, target.name.as_deref().unwrap_or_default());
+                check_migrated(runtime, inputs.areas(), &owner.name, &entry.root, &label, &fqn)
+                    .map(|()| (label, TestRule::of(entry, target)))
             }
             None => Err(Refusal::new(
                 MODULE_WITHOUT_TEST_TARGET,
@@ -664,7 +706,7 @@ fn resolve_class(runtime: &dyn Runtime, selector: &Selector, inputs: &Resolution
             found.push(Candidate {
                 fqn,
                 top_level: hit.top_level.clone(),
-                label,
+                target,
             });
         }
     }
@@ -692,8 +734,8 @@ fn resolve_class(runtime: &dyn Runtime, selector: &Selector, inputs: &Resolution
         let listed: Vec<String> = found
             .iter()
             .map(|candidate| {
-                let label = match &candidate.label {
-                    Ok(label) => label.clone(),
+                let label = match &candidate.target {
+                    Ok((label, _)) => label.clone(),
                     Err(refusal) => refusal.message.lines().next().unwrap_or_default().to_owned(),
                 };
                 format!("  {}\n      {label}", candidate.fqn)
@@ -706,8 +748,8 @@ fn resolve_class(runtime: &dyn Runtime, selector: &Selector, inputs: &Resolution
         )));
     }
 
-    let Candidate { fqn, top_level, label } = found.swap_remove(0);
-    let label = label?;
+    let Candidate { fqn, top_level, target } = found.swap_remove(0);
+    let (label, rule) = target?;
     let mut notes = Vec::new();
     let filter = match (&selector.method, top_level) {
         (Some(method), _) => format!("{fqn}#{method}"),
@@ -723,6 +765,7 @@ fn resolve_class(runtime: &dyn Runtime, selector: &Selector, inputs: &Resolution
     Ok(Resolution {
         labels: vec![label],
         filter: Some(filter),
+        rule: Some(rule),
         notes,
         ..Resolution::default()
     })
@@ -758,6 +801,16 @@ pub fn apparent_label(label: &str) -> String {
         "" => format!("//{rest}"),
         name if name.contains('+') => label.to_owned(),
         name => format!("@{name}//{rest}"),
+    }
+}
+
+/// A label as Bazel names it to a test in `TEST_TARGET`: the repository by its canonical name, so `@community//x:t`
+/// becomes `@@community+//x:t`. A label of the main repository stays `//x:t`. It is the inverse of
+/// [`apparent_label`] for a module of the root `MODULE.bazel`.
+pub fn canonical_label(label: &str) -> String {
+    match label.strip_prefix('@').and_then(|tail| tail.split_once("//")) {
+        Some((repository, rest)) if !repository.is_empty() && !repository.starts_with('@') => format!("@@{repository}+//{rest}"),
+        _ => label.to_owned(),
     }
 }
 

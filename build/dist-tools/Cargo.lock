@@ -35,6 +35,8 @@ dependencies = [
  "codesign",
  "flate2",
  "testkit",
+ "zip",
+ "ziparchive",
 ]
 
 [[package]]
@@ -1547,6 +1549,22 @@ dependencies = [
  "homestage",
  "serde_json",
  "testkit",
+]
+
+[[package]]
+name = "sources-archive"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "cli",
+ "fscopy",
+ "quick-xml",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "testkit",
+ "zip",
+ "ziparchive",
 ]
 
 [[package]]

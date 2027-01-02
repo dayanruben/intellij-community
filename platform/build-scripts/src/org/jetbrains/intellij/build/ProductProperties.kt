@@ -383,6 +383,7 @@ abstract class ProductProperties {
 
   /**
    * If `true`, a .zip archive containing sources of modules included in the product will be produced.
+   * A product whose distributions Bazel builds sets `sources_archive_attrs` of its `ide_installer_targets` instead.
    * See also [includeIntoSourcesArchiveFilter].
    */
   var buildSourcesArchive: Boolean = false
@@ -654,7 +655,12 @@ abstract class ProductProperties {
    * @param pluginId may be null if missing or a plugin descriptor is malformed
    * @return list of plugin validation errors.
    */
-  open fun validatePlugin(pluginId: String?, result: PluginCreationResult<IdePlugin>): List<PluginProblem> = when (result) {
+  open fun validatePlugin(pluginId: String?, result: PluginCreationResult<IdePlugin>): List<PluginProblem> = findPluginProblems(result)
+}
+
+/** The rules of [ProductProperties.validatePlugin] for the plugins of every product. */
+internal fun findPluginProblems(result: PluginCreationResult<IdePlugin>): List<PluginProblem> {
+  return when (result) {
     is PluginCreationSuccess -> buildList {
       addAll(result.unacceptableWarnings)
       if (result.plugin.pluginVersion == null) {

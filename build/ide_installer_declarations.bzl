@@ -8,12 +8,13 @@ and the manifest holds the `$(rlocationpath)` of each input:
 
 - `exports`: for each platform (`ide_installer_platform`), the runtime module repository layout, `product-info.json` (with
   and without runtime), and the installers (`.tar.gz`, the snap packages, `.mac.zip` or the signed `.sit` with its
-  notarization log, `.win.zip`, Windows NSIS `.exe` / `Uninstall.exe`). Each installer has its published name, its
+  notarization submission, `.win.zip`, Windows NSIS `.exe` / `Uninstall.exe`). Each installer has its published name, its
   checksums and its software bill of materials, see `ide_published_file_rules.bzl`;
 - `crossPlatformZip`: optional cross-platform portable `.zip` built by `ide_cross_platform_zip` from all six
   `resolved-layout.json` manifests;
 - `artifacts`: the artifact directory of `ide_installer_artifact_directory`, which the build publishes beside the
   installers;
+- `publishedPluginProblems`: optional, the violations that `published_plugin_problems` finds in the published plugins;
 - `publishedPlugins`: optional, the layout of the published plugins that `published_plugins` gives;
 - `skippedSteps`: the steps that the flag `--//build:installer_skip_steps` skips. The build scripts fail when they do not
   skip a step of this list.
@@ -50,10 +51,12 @@ load(
     "ide_zip_archive",
     "is_linux_platform",
 )
-load(":ide_linux_snap_rules.bzl", "ide_linux_snap")
+load(":ide_linux_snap_rules.bzl", "ide_linux_snap", "ide_linux_snaps")
 load(":ide_mac_archive_rules.bzl", "ide_mac_sit")
-load(":installer_selection.bzl", "NOTARIZED_PLATFORM_CONDITION", "selected_by_platform", "selected_by_step")
+load(":installer_selection.bzl", "MAC_ARCHIVE_PLATFORM_CONDITION", "selected_by_platform", "selected_by_step")
 load(":intellij_dist_declarations.bzl", "expand_launch_model", "jbr_runtime_archive_checksums_label")
+load(":published_plugin_rules.bzl", "published_plugin_problems")
+load(":sources_archive_rules.bzl", "sources_archive")
 
 def installer_products(plans):
     """The products of `plans` with installers, each with `target_prefix` of its `installer_artifacts`, the prefix of its targets."""
@@ -121,6 +124,8 @@ def _ide_installer_targets(
         build_mac_zip_without_runtime,
         build_windows_zip_without_runtime,
         resigned_mac_library_dirs,
+        sources_archive_attrs,
+        step_artifact_files,
         visibility):
     """Declares the targets of `ide_installer_targets` of `ide_installer_declarations`."""
     if "//" + native.package_name() != tables.product_package(product):
@@ -287,8 +292,28 @@ def _ide_installer_targets(
         if platform.startswith("darwin_")
     }
 
-    # The archives of the other platforms wait for these ones, see `mac_zips_for_notarization`.
-    notarized_mac_archives = selected_by_platform(mac_sit_targets, condition = NOTARIZED_PLATFORM_CONDITION, empty = [])
+    # The archives of the other platforms wait for these ones, see `signed_mac_zips`.
+    first_mac_archives = selected_by_platform(mac_sit_targets, condition = MAC_ARCHIVE_PLATFORM_CONDITION, empty = [])
+
+    snaps = getattr(plan.installer_artifacts, "snaps", {})
+    if snaps:
+        ide_linux_snaps(
+            name = prefix + "_installer_snaps",
+            application_info = application_info.source,
+            base_file_name = plan.launch.model["baseFileName"],
+            dists = selected_by_platform(
+                {
+                    platform: {platform: ":%s_installer_layout_%s" % (dist_name, platform)}
+                    for platform in platform_sets
+                    if is_linux_platform(platform)
+                },
+                empty = {},
+            ),
+            mac_archives = first_mac_archives,
+            snaps = snaps,
+            tags = ["manual"],
+            visibility = visibility,
+        )
     for platform, platform_set in platform_sets.items():
         platform_extra = extra_platform_components.get(platform, struct(components = [], names = []))
         dist_installer_jars(
@@ -342,23 +367,19 @@ def _ide_installer_targets(
             ide_linux_archive(
                 name = "%s_installer_linux_archive_%s" % (prefix, platform),
                 dist = ":" + layout_target,
-                mac_archives = notarized_mac_archives,
+                mac_archives = first_mac_archives,
                 root_directory = _linux_root_directory(plan.installer_artifacts),
                 tags = ["manual"],
                 visibility = visibility,
             )
-            for snap_name, snap_description in getattr(plan.installer_artifacts, "snaps", {}).items():
+            for snap_name in snaps:
                 snap_target = "%s_installer_snap_%s_%s" % (prefix, snap_name, platform)
                 snap_targets[snap_name] = ":" + snap_target
                 ide_linux_snap(
                     name = snap_target,
-                    application_info = application_info.source,
-                    base_file_name = plan.launch.model["baseFileName"],
-                    description = snap_description,
-                    dist = ":" + layout_target,
-                    mac_archives = notarized_mac_archives,
                     platform = platform,
                     snap_name = snap_name,
+                    snaps = ":%s_installer_snaps" % prefix,
                     tags = ["manual"],
                     visibility = visibility,
                 )
@@ -367,7 +388,7 @@ def _ide_installer_targets(
             ide_zip_archive(
                 name = "%s_installer_win_zip_%s" % (prefix, platform),
                 dist = ":" + layout_target,
-                mac_archives = notarized_mac_archives,
+                mac_archives = first_mac_archives,
                 tags = ["manual"],
                 visibility = visibility,
             )
@@ -376,7 +397,7 @@ def _ide_installer_targets(
                 ide_zip_archive(
                     name = "%s_installer_win_zip_without_runtime_%s" % (prefix, platform),
                     dist = ":" + layout_target,
-                    mac_archives = notarized_mac_archives,
+                    mac_archives = first_mac_archives,
                     without_runtime = installer_sets[platform].installer_product_info_without_runtime,
                     tags = ["manual"],
                     visibility = visibility,
@@ -391,7 +412,7 @@ def _ide_installer_targets(
                     dist = ":" + layout_target,
                     images = windows_installer["images"],
                     launch_model = ":" + launch_model_target,
-                    mac_archives = notarized_mac_archives,
+                    mac_archives = first_mac_archives,
                     nsis = Label("@nsisbi_extracted//:files") if windows_installer.get("use_big_nsis", False) else Label("@nsis_extracted//:files"),
                     publish_uninstaller = windows_installer.get("publish_uninstaller", True),
                     system_selector = windows_installer.get("system_selector", ""),
@@ -500,9 +521,28 @@ def _ide_installer_targets(
             launcher = plan.launch.model["baseFileName"],
             product_code = plan.launch.model["productCode"],
         ))
+    if sources_archive_attrs != None:
+        sources_archive(
+            name = prefix + "_installer_sources_archive",
+            platforms = selected_by_platform(
+                {platform: {platform: ":%s_installer_platform_%s" % (prefix, platform)} for platform in platform_sets},
+                empty = {},
+            ),
+            tags = ["manual"],
+            visibility = visibility,
+            **sources_archive_attrs
+        )
+        step_artifact_files = step_artifact_files | {
+            "installer_sources_archive": {":%s_installer_sources_archive" % prefix: plan.installer_artifacts.base_name + "-sources.zip"},
+        }
+    selected_files = host_select(
+        lambda platform: _artifact_files(prefix, plan, ":%s_product_files" % platform_sets[platform]) | published_files,
+    )
+    for condition, files in step_artifact_files.items():
+        selected_files = selected_files | selected_by_step(condition, files, empty = {})
     ide_installer_artifact_directory(
         name = prefix + "_installer_artifacts",
-        files = host_select(lambda platform: _artifact_files(prefix, plan, ":%s_product_files" % platform_sets[platform]) | published_files),
+        files = selected_files,
         trees = extra_artifact_trees,
         tags = ["manual"],
         visibility = visibility,
@@ -514,6 +554,16 @@ def _ide_installer_targets(
         visibility = visibility,
     )
 
+    published_plugin_problems_target = None
+    if published_plugins:
+        published_plugin_problems_target = prefix + "_installer_published_plugin_problems"
+        published_plugin_problems(
+            name = published_plugin_problems_target,
+            published_plugins = published_plugins,
+            tags = ["manual"],
+            visibility = visibility,
+        )
+
     # The inputs of an installer target of the selected platforms with the published plugins, and of a local installer target
     # of the host platform without them.
     ide_installer_inputs(
@@ -524,6 +574,10 @@ def _ide_installer_targets(
             {platform: {platform: ":%s_installer_platform_%s" % (prefix, platform)} for platform in platform_sets},
             empty = {},
         ),
+        published_plugin_problems = selected_by_step(
+            "installer_published_plugin_problems",
+            ":" + published_plugin_problems_target,
+        ) if published_plugin_problems_target else None,
         published_plugins = selected_by_step("installer_published_plugins", published_plugins) if published_plugins else None,
         tags = ["manual"],
         visibility = visibility,
@@ -543,7 +597,7 @@ def _ide_installer_targets(
             for platform in platform_sets
             if platform.startswith("darwin_")
         ],
-        artifacts = ":%s_installer_artifacts" % prefix,
+        artifacts = ":%s_installer_local_artifacts" % prefix,
         layouts = {platform: ":%s_installer_layout_%s" % (dist_name, platform) for platform in platform_sets},
         product = product,
         published_plugins = published_plugins,
@@ -588,6 +642,8 @@ def ide_installer_declarations(tables):
             build_mac_zip_without_runtime = False,
             build_windows_zip_without_runtime = False,
             resigned_mac_library_dirs = [],
+            sources_archive_attrs = None,
+            step_artifact_files = {},
             visibility = None):
         """Declares the inputs of the installers of one product in the package of the product.
 
@@ -607,6 +663,7 @@ def ide_installer_declarations(tables):
           NSIS `.exe` / `Uninstall.exe`).
         - `<prefix>_installer_snap_<name>_<platform>`, a snap package of a Linux platform for each `snaps` in
           `installer_artifacts` of the plan, see `ide_linux_snap`. Only `--//build:installer_snaps` adds it to the installers.
+          One action of `<prefix>_installer_snaps` writes the snaps of every selected platform.
         - `<prefix>_installer_mac_sit_<platform>`, the signed and notarized archive of a macOS platform, see `ide_mac_sit`.
         - `<prefix>_installer_archive_signatures_<platform>`, the check of the archives of a macOS platform for unsigned files.
         - `<prefix>_installer_artifacts` and `<prefix>_installer_local_artifacts`, the artifact directory of the target
@@ -649,6 +706,10 @@ def ide_installer_declarations(tables):
             build_windows_zip_without_runtime: whether to also build without-runtime `.win.zip` targets in Bazel.
             resigned_mac_library_dirs: the directories of the macOS home whose libraries get the JetBrains signature even when
                 another signer signed them, as the notarization of such a library needs.
+            sources_archive_attrs: the arguments of `sources_archive` for a product whose build publishes the open sources, `{}` for
+                the community sources alone. The artifact directory with the published plugins then holds the archive.
+            step_artifact_files: more files of the artifact directory with the published plugins for a build that does not
+                skip their step. The keys are conditions of `selected_by_step`, and a value is as in `extra_artifact_files`.
             visibility: the visibility of the inputs targets and of the targets that they name.
         """
         _ide_installer_targets(
@@ -675,6 +736,8 @@ def ide_installer_declarations(tables):
             build_mac_zip_without_runtime = build_mac_zip_without_runtime,
             build_windows_zip_without_runtime = build_windows_zip_without_runtime,
             resigned_mac_library_dirs = resigned_mac_library_dirs,
+            sources_archive_attrs = sources_archive_attrs,
+            step_artifact_files = step_artifact_files,
             visibility = visibility,
         )
 
